@@ -1,4 +1,5 @@
 import { RetirementApprovals } from "./RetirementApprovals";
+import { CALastRevocationList } from "./CALastRevocationList";
 import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
 import { newIdempotencyKey } from "@/lib/apiTransport";
@@ -391,6 +392,9 @@ function RetirementChecklistPanel({ keyId }: { keyId: string }) {
             </li>
           ))}
         </ul>
+      )}
+      {checklist.last_revocation_list && !destroyed && (
+        <CALastRevocationList caId={keyId} list={checklist.last_revocation_list} onPublished={() => void refresh()} />
       )}
       {releasable.length > 0 && !destroyed && <CAReprotectionPanel keyId={keyId} certificateIDs={releasable.map((dep) => dep.ref)} onRefresh={refresh} />}
       {releasable.length > 0 && !destroyed && (

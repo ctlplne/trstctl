@@ -58,6 +58,9 @@ func (s *Store) NewUnissuedCertificatesOfRunTx(ctx context.Context, tx pgx.Tx, t
 		                WHERE p.tenant_id = r.tenant_id AND p.source_id = r.source_id AND p.id <> r.id
 		                  AND p.completed_at IS NOT NULL AND p.created_at < r.created_at
 		                  AND p.status IN ('succeeded', 'partial'))
+		   -- A reconciled emergency certificate was ordered, offline.
+		   AND NOT EXISTS (SELECT 1 FROM breakglass_offline_receipts b
+		                    WHERE b.tenant_id = $1 AND b.fingerprint = lower(f.fingerprint))
 		   AND NOT EXISTS (SELECT 1 FROM certificates h
 		                    WHERE h.tenant_id = f.tenant_id AND lower(h.fingerprint) = lower(f.fingerprint)
 		                      AND (h.created_at < r.created_at

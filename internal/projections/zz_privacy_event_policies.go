@@ -1588,6 +1588,8 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/previous_retry", events.PrivacyFieldOpaqueExact),
 	)
 	addIncidentClosedPrivacyPolicies(policies)
+	addIncidentDeclarationPrivacyPolicies(policies)
+	addBreakglassOfflinePrivacyPolicies(policies)
 	addKeyVaultDisablePrivacyPolicies(policies)
 	addCertificatePresencePrivacyPolicies(policies)
 	addSlackAppPrivacyPolicies(policies)
@@ -2263,6 +2265,8 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	addExpiryResponsePrivacyShapes(shapes)
 	shapes[privacyEventPolicyKey{EventNotificationRetryRequested, 1}] = privacyPayloadShape[store.NotificationRetry]()
 	addIncidentClosedPrivacyShapes(shapes)
+	addIncidentDeclarationPrivacyShapes(shapes)
+	addBreakglassOfflinePrivacyShapes(shapes)
 	addKeyVaultDisablePrivacyShapes(shapes)
 	addCertificatePresencePrivacyShapes(shapes)
 	addSlackAppPrivacyShapes(shapes)

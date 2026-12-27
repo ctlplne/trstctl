@@ -79,6 +79,9 @@ var privacyPersonNameColumns = []string{
 	"discovery_segments.last_swept_by",
 	"endpoint_recovery_checks.requested_by",
 	"factory_batches.created_by",
+	"breakglass_offline_receipts.requester",
+	"compromise_incidents.closed_by",
+	"compromise_incidents.declared_by",
 	"incident_closures.closed_by",
 	"install_state.claimed_by",
 	"installation_checks.requested_by",
@@ -172,6 +175,10 @@ var privacyPersonNameColumns = []string{
 
 // privacyFreeTextColumns hold text that somebody wrote.
 var privacyFreeTextColumns = []string{
+	"breakglass_offline_receipts.reason",
+	"breakglass_offline_receipts.subject",
+	"compromise_incidents.close_note",
+	"compromise_incidents.title",
 	"access_bundle_grants.removed_reason",
 	"access_bundle_standing_approvals.reason",
 	"access_bundle_standing_approvals.revoke_reason",
@@ -251,6 +258,9 @@ var privacyReviewedColumns = map[string]string{ // #nosec G101 -- names of colum
 	"certificates.key_generated_by":                           "the agent or component that generated the key; the certificate trigger admits a write of it only in event order",
 	"certificates.observed_by":                                "the agent or component that observed the certificate; the certificate trigger admits a write of it only in event order",
 	"deployment_kek_domain.last_transition_actor":             "has no tenant_id: it names the operator of the deployment, not a person of a tenant",
+	"compromise_incidents.reason":                             "keyCompromise, cACompromise, aACompromise or empty; the API and the projection admit nothing else",
+	"code_signing_keys.replaced_by":                           "the name of the signing key that took over",
+	"outbox.refusal_reason":                                   "what a destination answered to a delivery, without what was sent to it; a delivery that succeeds clears it",
 	"revocation_endpoint_health.certificate_subject":          "the subject of a CA or responder certificate that was probed, not a person of the tenant",
 	"revocation_endpoint_health.issuer_subject":               "the subject of a CA or responder certificate that was probed, not a person of the tenant",
 	"revocation_endpoint_health.responder_subject":            "the subject of a CA or responder certificate that was probed, not a person of the tenant",

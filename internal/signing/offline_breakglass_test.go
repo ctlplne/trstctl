@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,6 +83,18 @@ func TestOfflineVaultSignerCustodyAndColdReplay(t *testing.T) {
 	approvals := []offline.OfflineApproval{{CustodianID: "alice", Signature: signA(message)}, {CustodianID: "bob", Signature: signB(message)}}
 	if _, _, err := vault.Issue(req, approvals[:1]); err == nil {
 		t.Fatal("one custodian issued a certificate")
+	}
+	// A request from somebody whom the policy does not name is not issued, however many
+	// custodians sign it.
+	stranger := req
+	stranger.ID, stranger.Requester = "operation-stranger", "on-call-ticket"
+	strangerBytes, err := stranger.CanonicalBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := vault.Issue(stranger, []offline.OfflineApproval{{CustodianID: "alice", Signature: signA(strangerBytes)}, {CustodianID: "bob", Signature: signB(strangerBytes)}}); err == nil ||
+		!strings.Contains(err.Error(), "listed under requesters") {
+		t.Fatalf("a requester the policy does not name: %v", err)
 	}
 	first, replayed, err := vault.Issue(req, approvals)
 	if err != nil || replayed {

@@ -63,6 +63,8 @@ type RetirementChecklist struct {
 	RecoveryAction string `json:"recovery_action"`
 	FinalEpoch     uint64 `json:"final_epoch,omitempty"`
 	Guidance       string `json:"guidance"`
+	// LastRevocationList is set for a CA key while certificates of the CA are still valid.
+	LastRevocationList *RetirementLastList `json:"last_revocation_list,omitempty"`
 }
 
 // RetirementChecklistSource is the licensed seam that answers the checklist.
@@ -114,12 +116,20 @@ func (a *API) getCARetirementChecklist(w http.ResponseWriter, r *http.Request) {
 	if list.RecoveryAction == "" {
 		list.RecoveryAction = "none"
 	}
+	list.LastRevocationList, err = a.retirementLastList(r.Context(), tenantID, keyID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	list.Guidance = retirementGuidance
 	switch list.RecoveryAction {
 	case "fresh_command":
 		list.Guidance = "The failed pending command froze older dependency evidence. Do not retry it. Review the current checklist and start a fresh irreversible retirement command; the old command and audit record remain retained. " + retirementGuidance
 	case "retry_delivery":
 		list.Guidance = "The failed command still matches the dependency evidence it froze. Review the exact command and grant only one bounded delivery attempt. " + retirementGuidance
+	}
+	if last := list.LastRevocationList; last != nil && !last.Covered {
+		list.Guidance = "Before the key goes, publish the last revocation list of this CA: after that, nothing can sign one. " + list.Guidance
 	}
 	a.writeJSON(w, http.StatusOK, list)
 }
@@ -141,7 +151,7 @@ func (a *API) explainRevokedDependents(ctx context.Context, tenantID string, dep
 		}
 		dependents[i].Detail = "Revoked, but it still counts until it ends on " + cert.NotAfter.UTC().Format(time.RFC3339) +
 			": until then this CA's revocation list has to name it, and only this key can sign the list. " +
-			"Keep the key until then, or release it and accept that the list cannot be renewed after the key is destroyed."
+			"Publish the last revocation list of this CA, which lasts until then, and release it. Without that list, clients are left without one once the key is destroyed."
 	}
 }
 

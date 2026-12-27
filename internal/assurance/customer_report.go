@@ -65,6 +65,9 @@ type CustomerInputs struct {
 	// says why there is none.
 	Previous     *CustomerReport
 	PreviousNote string
+	// Exposure and Actions come from the incident evidence of the same period.
+	Exposure []CustomerExposure
+	Actions  []CustomerAction
 }
 
 // CustomerReport is one customer assurance report. HTML is its branded
@@ -192,6 +195,25 @@ type CustomerIncidents struct {
 	// Credentials revoked for compromise in the period, with or without an incident run.
 	CompromisedCertificates int `json:"compromised_certificates,omitempty"`
 	CompromisedAuthorities  int `json:"compromised_authorities,omitempty"`
+	// Exposure is how long each checked site still presented a compromised certificate, and
+	// Actions what was done, without the names of the people who decided.
+	Exposure []CustomerExposure `json:"exposure,omitempty"`
+	Actions  []CustomerAction   `json:"actions,omitempty"`
+}
+
+// CustomerExposure is one site that presented a compromised certificate.
+type CustomerExposure struct {
+	Address    string    `json:"address"`
+	DeclaredAt time.Time `json:"declared_at"`
+	// StoppedAt is absent while the last check still saw the compromised certificate.
+	StoppedAt      *time.Time `json:"stopped_at,omitempty"`
+	ExposedSeconds int64      `json:"exposed_seconds"`
+}
+
+// CustomerAction is one act in an incident and when it was decided.
+type CustomerAction struct {
+	At     time.Time `json:"at"`
+	Action string    `json:"action"`
 }
 
 // CustomerIncident is one incident run with its evidence bundle.
@@ -294,6 +316,7 @@ func BuildCustomerReport(in CustomerInputs) (CustomerReport, error) {
 			InPeriod: f.IncidentsInPeriod, OpenedInPeriod: f.IncidentsOpenedInPeriod, Open: f.IncidentsOpen,
 			Items:                   []CustomerIncident{},
 			CompromisedCertificates: f.CompromisedCertificates, CompromisedAuthorities: f.CompromisedAuthorities,
+			Exposure: in.Exposure, Actions: in.Actions,
 		},
 		Limits: []string{
 			fmt.Sprintf("Each list names at most %d items; the count beside it is exact.", store.CustomerAssuranceListLimit),
@@ -488,7 +511,11 @@ func customerSummary(r CustomerReport) []string {
 		out = append(out, fmt.Sprintf("Revoked for compromise in this period: %s and %s.",
 			plural(inc.CompromisedCertificates, "certificate", "certificates"), plural(inc.CompromisedAuthorities, "certificate authority", "certificate authorities")))
 	}
-	if inc.InPeriod == 0 && inc.CompromisedCertificates+inc.CompromisedAuthorities == 0 {
+	if len(inc.Exposure) > 0 {
+		out = append(out, fmt.Sprintf("%s a compromised certificate after it was declared; each is listed with how long.",
+			plural(len(inc.Exposure), "checked site presented", "checked sites presented")))
+	}
+	if inc.InPeriod == 0 && inc.CompromisedCertificates+inc.CompromisedAuthorities == 0 && len(inc.Actions) == 0 {
 		out = append(out, "No incident was open or active in this period.")
 	} else if inc.InPeriod > 0 {
 		out = append(out, fmt.Sprintf("%s opened in this period and %s open; each is listed with its evidence.",

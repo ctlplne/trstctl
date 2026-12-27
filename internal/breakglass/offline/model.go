@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -38,6 +39,9 @@ type OfflinePolicy struct {
 	// emergency certificate. A request from anybody else is not issued, so that
 	// "nobody approves their own request" compares two known names.
 	Requesters []string `json:"requesters,omitempty"`
+	// CRLURL, when set, is written into every emergency certificate as the address of the
+	// revocation list of the emergency CA.
+	CRLURL string `json:"crl_url,omitempty"`
 }
 
 // KnowsRequester says whether the policy names who asks: a custodian or one of
@@ -188,6 +192,11 @@ func ValidateOfflinePolicy(policy OfflinePolicy) error {
 	}
 	if len(policy.PermittedDNSSuffixes)+len(policy.PermittedIPCIDRs)+len(policy.PermittedEmailDomains)+len(policy.PermittedURIPrefixes) == 0 {
 		return errors.New("breakglass: offline policy must bound at least one SAN identity type")
+	}
+	if policy.CRLURL != "" {
+		if address, err := url.Parse(policy.CRLURL); err != nil || (address.Scheme != "http" && address.Scheme != "https") || address.Host == "" {
+			return errors.New("breakglass: crl_url must be an http or https address")
+		}
 	}
 	roster := make(map[string][]byte, len(policy.Custodians))
 	keys := make(map[string]string, len(policy.Custodians))

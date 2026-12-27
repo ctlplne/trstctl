@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 	"trstctl.com/trstctl/internal/eventstest"
+
+	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/audit"
@@ -133,6 +136,54 @@ func TestServedBreakglassReconcileRequiresPinnedOfflineCustodians(t *testing.T) 
 		"served-offline-tampered", map[string]any{"bundles": []breakglass.Bundle{tampered}})
 	if code != http.StatusUnprocessableEntity {
 		t.Fatalf("tampered custodian proof = %d, want 422", code)
+	}
+	servedOfflineCertificate(t, h, token, "incident-commander", true)
+	// The team is told of the use once, with who asked and who approved.
+	var told int
+	var detail string
+	if err := h.store.WithTenant(context.Background(), h.tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `SELECT count(*), coalesce(max(convert_from(payload, 'UTF8')::jsonb ->> 'detail'), '') FROM outbox
+			 WHERE tenant_id = $1 AND idempotency_key LIKE 'breakglass-told:%'`, h.tenant).Scan(&told, &detail)
+	}); err != nil || told != 1 || !strings.Contains(detail, "Requested by incident-commander") || !strings.Contains(detail, "alice, bob") {
+		t.Fatalf("told of the use %d times: %q %v", told, detail, err)
+	}
+
+	// A bundle whose requester the pinned policy does not name, as an earlier signer could
+	// issue it, still reconciles, and the record says that the requester was not proven.
+	older := kit
+	older.Policy.Requesters = nil
+	legacy := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
+		d.BreakglassCACertDER = older.CACertDER
+		d.BreakglassPublicKeyDER = older.PublicKeyDER
+		d.BreakglassOfflineKit = &older
+	})
+	legacyToken := seedServedAPIToken(t, context.Background(), legacy.store, legacy.tenant, "incident-commander", []string{string(authz.CertsIssue)})
+	code, body = doBearer(t, legacy.ts, http.MethodPost, "/api/v1/breakglass/reconcile", legacyToken,
+		"served-offline-older", map[string]any{"bundles": []breakglass.Bundle{bundle}})
+	if code != http.StatusOK {
+		t.Fatalf("older bundle = %d %s", code, body)
+	}
+	servedOfflineCertificate(t, legacy, legacyToken, "incident-commander", false)
+}
+
+func servedOfflineCertificate(t *testing.T, h *servedHarness, token, requester string, named bool) {
+	t.Helper()
+	code, body := doBearer(t, h.ts, http.MethodGet, "/api/v1/breakglass/offline-certificates", token, "", nil)
+	var list struct {
+		Items []struct {
+			Requester      string    `json:"requester"`
+			RequesterNamed bool      `json:"requester_named"`
+			Approvals      []string  `json:"approvals"`
+			Fingerprint    string    `json:"fingerprint"`
+			NotAfter       time.Time `json:"not_after"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil || code != http.StatusOK || len(list.Items) != 1 {
+		t.Fatalf("offline certificates = %d %s, %v", code, body, err)
+	}
+	got := list.Items[0]
+	if got.Requester != requester || got.RequesterNamed != named || len(got.Approvals) != 2 || got.Fingerprint == "" || got.NotAfter.IsZero() {
+		t.Fatalf("offline certificate = %+v", got)
 	}
 }
 
@@ -344,7 +395,8 @@ func TestBreakglassReconcileSerializesConcurrentStoreClients(t *testing.T) {
 		total += got.count
 	}
 	after, err := firstLog.LastSequence(t.Context())
-	if err != nil || total != 1 || after != before+1 {
+	// One issuance event and one record of who asked, however many replicas reconcile.
+	if err != nil || total != 1 || after != before+2 {
 		t.Fatalf("concurrent replicas appended %d issuance events; before=%d after=%d err=%v", total, before, after, err)
 	}
 	otherHead, err := secondLog.LastSequence(t.Context())
@@ -399,7 +451,8 @@ func TestBreakglassReconcileColdEventLogReplaySkipsSignedBundle(t *testing.T) {
 		t.Fatalf("cold partial-batch replay: count=%d err=%v", count, err)
 	}
 	after, err := log.LastSequence(t.Context())
-	if err != nil || after != before+1 {
+	// The new bundle adds its issuance and its record; the first one adds nothing.
+	if err != nil || after != before+2 {
 		t.Fatalf("cold partial-batch replay changed event head incorrectly: before=%d after=%d err=%v", before, after, err)
 	}
 	count, err = reconciler.ReconcileBreakglass(t.Context(), servedTestTenant, []breakglass.Bundle{bundle, nextBundle})

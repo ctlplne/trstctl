@@ -3100,6 +3100,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/breakglass/offline-certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the emergency certificates that a disconnected signer issued and that were reconciled */
+        get: operations["listBreakglassOfflineCertificates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/breakglass/reconcile": {
         parameters: {
             query?: never;
@@ -3520,6 +3537,23 @@ export interface paths {
         put?: never;
         /** Decide a leaf request by the checks issuance makes, without signing or recording anything */
         post: operations["evaluateHierarchyLeaf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ca/authorities/{id}/last-crl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish the last revocation list of a CA whose key is to be destroyed; it lasts until the last certificate of the CA ends */
+        post: operations["publishCALastCRL"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7407,6 +7441,58 @@ export interface paths {
         get: operations["listOutboxReconciliationConflicts"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incidents/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List incidents of compromise, open ones first, with what is still to do */
+        get: operations["listIncidentRecords"];
+        put?: never;
+        /** Open an incident by hand */
+        post: operations["declareIncidentRecord"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incidents/records/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Show one incident, what it covers and what is still to do */
+        get: operations["getIncidentRecord"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incidents/records/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close an incident with a note; what was still open is kept with it */
+        post: operations["closeIncidentRecord"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17889,6 +17975,23 @@ export interface components {
             bundle: components["schemas"]["BreakglassBundle"];
             reconciled: number;
         };
+        BreakglassOfflineCertificate: {
+            approvals: string[];
+            fingerprint: string;
+            /** Format: date-time */
+            issued_at: string;
+            /** Format: date-time */
+            not_after: string;
+            reason: string;
+            request_id: string;
+            requester: string;
+            requester_named: boolean;
+            subject: string;
+        };
+        BreakglassOfflineCertificateList: {
+            items: components["schemas"]["BreakglassOfflineCertificate"][];
+            next_cursor?: string;
+        };
         BreakglassPrerequisite: {
             detail: string;
             id: string;
@@ -18666,6 +18769,15 @@ export interface components {
             /** Format: uuid */
             parent_id?: string;
             spec: components["schemas"]["CASpec"];
+        };
+        CALastCRL: {
+            /** Format: uuid */
+            ca_id: string;
+            /** Format: date-time */
+            next_update: string;
+            revoked_count: number;
+            /** Format: date-time */
+            this_update: string;
         };
         CALeafEvaluation: {
             allowed: boolean;
@@ -21536,10 +21648,25 @@ export interface components {
             html: string;
             html_sha256: string;
             incidents: {
+                /** @description What was done in incidents, without the names of people. */
+                actions?: {
+                    action: string;
+                    /** Format: date-time */
+                    at: string;
+                }[];
                 /** @description CA authorities revoked for compromise in the period. */
                 compromised_authorities?: number;
                 /** @description Certificates revoked for compromise in the period. */
                 compromised_certificates?: number;
+                /** @description Checked sites that presented a compromised certificate after it was declared. */
+                exposure?: {
+                    address: string;
+                    /** Format: date-time */
+                    declared_at: string;
+                    exposed_seconds: number;
+                    /** Format: date-time */
+                    stopped_at?: string;
+                }[];
                 /** @description Incident runs open or updated in the period. */
                 in_period: number;
                 /** @description At most 10, newest first. */
@@ -23525,6 +23652,7 @@ export interface components {
             current_state: {
                 [key: string]: number;
             };
+            decisions?: components["schemas"]["IncidentDecision"][];
             exposure?: components["schemas"]["CompromiseExposure"][];
             format: string;
             /** @enum {string} */
@@ -25131,6 +25259,18 @@ export interface components {
             servicenow?: "queued" | "resolved" | "failed";
             servicenow_error?: string;
         };
+        IncidentDecision: {
+            /** Format: date-time */
+            at: string;
+            decided_by?: string;
+            event: string;
+            event_id: string;
+            section: string;
+        };
+        IncidentDeclareRequest: {
+            reason?: string;
+            title: string;
+        };
         IncidentExecution: {
             blast_radius: components["schemas"]["GraphImpact"];
             /** Format: uuid */
@@ -25172,6 +25312,50 @@ export interface components {
             reason?: string;
             replacement_name?: string;
             target?: string;
+        };
+        IncidentRecord: {
+            close_note?: string;
+            /** Format: date-time */
+            closed_at?: string;
+            closed_by?: string;
+            covers: {
+                kind: string;
+                name?: string;
+                ref: string;
+            }[];
+            covers_count: number;
+            /** Format: date-time */
+            declared_at: string;
+            declared_by: string;
+            id: string;
+            /** Format: date-time */
+            last_act_at: string;
+            left_open: {
+                count: number;
+                /** @enum {string} */
+                task: "sites_presenting" | "trust_hosts" | "revocation_lists" | "host_credentials" | "report";
+            }[];
+            reason: string;
+            remaining: {
+                count: number;
+                items: {
+                    detail?: string;
+                    name: string;
+                }[];
+                /** @enum {string} */
+                task: "sites_presenting" | "trust_hosts" | "revocation_lists" | "host_credentials" | "report";
+            }[];
+            /** @enum {string} */
+            source: "revocation" | "manual";
+            /** @enum {string} */
+            state: "open" | "closed";
+            title: string;
+        };
+        IncidentRecordCloseRequest: {
+            note: string;
+        };
+        IncidentRecordList: {
+            items: components["schemas"]["IncidentRecord"][];
         };
         InstallationCheck: {
             /** Format: uuid */
@@ -32376,6 +32560,7 @@ export interface components {
             final_epoch?: number;
             guidance: string;
             key_id: string;
+            last_revocation_list?: components["schemas"]["RetirementLastList"];
             outstanding: components["schemas"]["RetirementDependent"][];
             /** @enum {string} */
             recovery_action: "none" | "retry_delivery" | "fresh_command";
@@ -32387,6 +32572,13 @@ export interface components {
             detail?: string;
             kind: string;
             ref: string;
+        };
+        RetirementLastList: {
+            /** Format: date-time */
+            certificates_end: string;
+            covered: boolean;
+            /** Format: date-time */
+            list_until?: string;
         };
         RevocationCachePosture: {
             guidance: string;
@@ -46018,6 +46210,44 @@ export interface operations {
             };
         };
     };
+    listBreakglassOfflineCertificates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BreakglassOfflineCertificateList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     reconcileBreakglass: {
         parameters: {
             query?: never;
@@ -47171,6 +47401,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CALeafEvaluation"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publishCALastCRL: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CALastCRL"];
                 };
             };
             /** @description client error */
@@ -58321,6 +58594,181 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OutboxReconciliationConflictList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listIncidentRecords: {
+        parameters: {
+            query?: {
+                /** @description open or closed; both when empty */
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentRecordList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    declareIncidentRecord: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IncidentDeclareRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentRecord"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getIncidentRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description incident id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentRecord"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    closeIncidentRecord: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description incident id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IncidentRecordCloseRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentRecord"];
                 };
             };
             /** @description client error */

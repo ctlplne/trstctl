@@ -3272,6 +3272,31 @@ BreakglassIssueResponse = TypedDict(
     total=False,
 )
 
+BreakglassOfflineCertificate = TypedDict(
+    'BreakglassOfflineCertificate',
+    {
+        'approvals': list[str],
+        'fingerprint': str,
+        'issued_at': str,
+        'not_after': str,
+        'reason': str,
+        'request_id': str,
+        'requester': str,
+        'requester_named': bool,
+        'subject': str,
+    },
+    total=False,
+)
+
+BreakglassOfflineCertificateList = TypedDict(
+    'BreakglassOfflineCertificateList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
 BreakglassPrerequisite = TypedDict(
     'BreakglassPrerequisite',
     {
@@ -4119,6 +4144,17 @@ CAKeyImportOfferRequest = TypedDict(
         'certificate_pem': str,
         'parent_id': str,
         'spec': dict[str, Any],
+    },
+    total=False,
+)
+
+CALastCRL = TypedDict(
+    'CALastCRL',
+    {
+        'ca_id': str,
+        'next_update': str,
+        'revoked_count': int,
+        'this_update': str,
     },
     total=False,
 )
@@ -8625,6 +8661,7 @@ EvidenceReport = TypedDict(
     {
         'compromises': list[dict[str, Any]],
         'current_state': dict[str, Any],
+        'decisions': list[dict[str, Any]],
         'exposure': list[dict[str, Any]],
         'format': str,
         'kind': str,
@@ -9889,6 +9926,27 @@ IncidentClosure = TypedDict(
     total=False,
 )
 
+IncidentDecision = TypedDict(
+    'IncidentDecision',
+    {
+        'at': str,
+        'decided_by': str,
+        'event': str,
+        'event_id': str,
+        'section': str,
+    },
+    total=False,
+)
+
+IncidentDeclareRequest = TypedDict(
+    'IncidentDeclareRequest',
+    {
+        'reason': str,
+        'title': str,
+    },
+    total=False,
+)
+
 IncidentExecution = TypedDict(
     'IncidentExecution',
     {
@@ -9934,6 +9992,44 @@ IncidentExecutionRequest = TypedDict(
         'reason': str,
         'replacement_name': str,
         'target': str,
+    },
+    total=False,
+)
+
+IncidentRecord = TypedDict(
+    'IncidentRecord',
+    {
+        'close_note': str,
+        'closed_at': str,
+        'closed_by': str,
+        'covers': list[dict[str, Any]],
+        'covers_count': int,
+        'declared_at': str,
+        'declared_by': str,
+        'id': str,
+        'last_act_at': str,
+        'left_open': list[dict[str, Any]],
+        'reason': str,
+        'remaining': list[dict[str, Any]],
+        'source': str,
+        'state': str,
+        'title': str,
+    },
+    total=False,
+)
+
+IncidentRecordCloseRequest = TypedDict(
+    'IncidentRecordCloseRequest',
+    {
+        'note': str,
+    },
+    total=False,
+)
+
+IncidentRecordList = TypedDict(
+    'IncidentRecordList',
+    {
+        'items': list[dict[str, Any]],
     },
     total=False,
 )
@@ -17523,6 +17619,7 @@ RetirementChecklist = TypedDict(
         'final_epoch': int,
         'guidance': str,
         'key_id': str,
+        'last_revocation_list': dict[str, Any],
         'outstanding': list[dict[str, Any]],
         'recovery_action': str,
         'refusal_record': str,
@@ -17538,6 +17635,16 @@ RetirementDependent = TypedDict(
         'detail': str,
         'kind': str,
         'ref': str,
+    },
+    total=False,
+)
+
+RetirementLastList = TypedDict(
+    'RetirementLastList',
+    {
+        'certificates_end': str,
+        'covered': bool,
+        'list_until': str,
     },
     total=False,
 )

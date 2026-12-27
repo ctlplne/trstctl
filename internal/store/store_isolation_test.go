@@ -316,6 +316,10 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// tenant IDs with no recorded decision, then reads each tenant's evidence
 		// back inside that tenant's RLS context. It returns no tenant payload.
 		"internal/store/control_plane_keygen.go": 1,
+		// The lifecycle sweep asks which tenants have no mark yet that their
+		// revocations for compromise open incidents. Tenant identifiers only; the
+		// mark is an event of each tenant.
+		"internal/store/compromise_incidents.go": 1,
 		// H5: the CA calendar's leader enumerator — "which tenants operate a CA
 		// authority with a known expiry" — mirrors the expiry-alert enumerator in
 		// lifecycle.go. It reads tenant ids only; the authority rows themselves are

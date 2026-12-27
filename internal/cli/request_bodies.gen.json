@@ -6169,6 +6169,30 @@
    }
   ]
  },
+ "POST /api/v1/incidents/records": {
+  "schema": "IncidentDeclareRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "title",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/incidents/records/{id}/close": {
+  "schema": "IncidentRecordCloseRequest",
+  "fields": [
+   {
+    "name": "note",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/incidents/response-integrations/dispatch": {
   "schema": "ResponseIntegrationDispatchRequest",
   "fields": [

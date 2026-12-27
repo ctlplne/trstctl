@@ -43,6 +43,38 @@ type evidenceSectionSpec struct {
 	types             []string
 	prefixes          []string
 	externalInventory bool
+	// only, when set, keeps the events whose payload it accepts.
+	only func([]byte) bool
+	// decisions lists each of the section's events with when and who decided.
+	decisions bool
+}
+
+// keeps reports whether an event of one of the section's types counts in it.
+func (s evidenceSectionSpec) keeps(e events.Event) bool {
+	return s.matches(e.Type) && (!s.externalInventory || externalInventoryRecord(e.Data)) && (s.only == nil || s.only(e.Data))
+}
+
+// leakedSecretFinding accepts the findings that are leaked secrets, and the moves of their
+// values into the store, which name no kind.
+func leakedSecretFinding(payload []byte) bool {
+	var finding struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal(payload, &finding) == nil && (finding.Kind == "" || finding.Kind == leakedSecretFindingKind)
+}
+
+// evidenceDecisionLimit bounds the decisions one report lists.
+const evidenceDecisionLimit = 200
+
+// IncidentDecision is one act in an incident: what was done, when, and by whom.
+type IncidentDecision struct {
+	At      time.Time `json:"at"`
+	Section string    `json:"section"`
+	Event   string    `json:"event"`
+	EventID string    `json:"event_id"`
+	// DecidedBy is left out of a scheduled report and of the customer report; the audit log
+	// names the person under EventID.
+	DecidedBy string `json:"decided_by,omitempty"`
 }
 
 type evidenceTemplate struct {
@@ -106,6 +138,11 @@ var evidenceTemplates = map[string]evidenceTemplate{
 	incidentResponseEvidenceReportType: {
 		kind: incidentResponseEvidenceReportType, title: "Incident response evidence",
 		sections: []evidenceSectionSpec{
+			{name: "incidents", types: []string{"incident.declared", "incident.declaration.closed"}, decisions: true},
+			{name: "moves away from an authority", types: []string{"issuer.move.started", "migration.led_run.started"}, decisions: true},
+			{name: "leaked secrets", types: []string{"discovery.finding.recorded", "discovery.finding.secret_moved"}, only: leakedSecretFinding, decisions: true},
+			{name: "emergency access", types: []string{"pam.emergency.opened", "pam.emergency.reviewed", "breakglass.issued"}, decisions: true},
+			{name: "SSH, signing and agent keys", types: []string{"ssh.cert.revoked", "codesign.key_disabled", "agent.cert.revoked"}, decisions: true},
 			{name: "incident executions", types: []string{"incident.execution.recorded"}},
 			{name: "fleet reissuance", types: []string{"incident.fleet_reissuance.recorded"}},
 			{name: "key compromise", types: []string{"certificate.subject_key.compromised", "identity.key_compromise_ca_effect_completed", "identity.key_compromise_effect_retried"}},
@@ -162,6 +199,7 @@ type EvidenceReport struct {
 	// Compromises and Exposure are set on the incident response report.
 	Compromises []CompromiseDeclaration `json:"compromises,omitempty"`
 	Exposure    []CompromiseExposure    `json:"exposure,omitempty"`
+	Decisions   []IncidentDecision      `json:"decisions,omitempty"`
 }
 
 // EvidenceSection is what one section's event types recorded in the window.
@@ -297,6 +335,7 @@ func (a *API) buildEvidenceReport(ctx context.Context, tenantID, kind string, fr
 			// which would let a tenant difference other tenants' volume.
 			var tenantEvents uint64
 			report.SourceHeadSequence = 0
+			report.Decisions = nil
 			if kind == incidentResponseEvidenceReportType {
 				compromises = newCompromiseTracker()
 			}
@@ -316,8 +355,11 @@ func (a *API) buildEvidenceReport(ctx context.Context, tenantID, kind string, fr
 					return nil
 				}
 				for i, section := range tmpl.sections {
-					if !section.matches(e.Type) || (section.externalInventory && !externalInventoryRecord(e.Data)) {
+					if !section.keeps(e) {
 						continue
+					}
+					if section.decisions {
+						addDecision(&report, section.name, e)
 					}
 					t := &tallies[i]
 					t.byType[e.Type]++
@@ -387,6 +429,18 @@ func (a *API) buildEvidenceReport(ctx context.Context, tenantID, kind string, fr
 	return report, nil
 }
 
+func addDecision(report *EvidenceReport, section string, e events.Event) {
+	// A discovered leaked secret is a finding, not a decision of a person.
+	if e.Type == "discovery.finding.recorded" || len(report.Decisions) >= evidenceDecisionLimit {
+		return
+	}
+	d := IncidentDecision{At: e.Time.UTC(), Section: section, Event: e.Type, EventID: e.ID}
+	if e.Actor != nil {
+		d.DecidedBy = e.Actor.Subject
+	}
+	report.Decisions = append(report.Decisions, d)
+}
+
 // getEvidenceReport renders one evidence template on demand, unsigned, for
 // review before it is scheduled.
 func (a *API) getEvidenceReport(w http.ResponseWriter, r *http.Request) {
@@ -432,10 +486,18 @@ func (a *API) scheduledEvidenceReport(ctx context.Context, tenantID, kind string
 	if err != nil {
 		return nil, err
 	}
-	for i := range report.Compromises {
-		report.Compromises[i].DecidedBy = ""
-	}
+	report.withoutNames()
 	return json.Marshal(report)
+}
+
+// withoutNames clears who decided, for a report that is retained or leaves the organization.
+func (r *EvidenceReport) withoutNames() {
+	for i := range r.Compromises {
+		r.Compromises[i].DecidedBy = ""
+	}
+	for i := range r.Decisions {
+		r.Decisions[i].DecidedBy = ""
+	}
 }
 
 func evidenceReportSchemas() map[string]*Schema {
@@ -448,6 +510,8 @@ func evidenceReportSchemas() map[string]*Schema {
 		"outcomes": counts, "subject_ids": list(str()), "truncated": {Type: "boolean"}},
 		Required: []string{"name", "events", "by_type", "outcomes", "subject_ids", "truncated"}}
 	schemas := compromiseSchemas()
+	schemas["IncidentDecision"] = &Schema{Type: "object", Properties: map[string]*Schema{"at": timestamp(), "section": str(), "event": str(), "event_id": str(), "decided_by": str()},
+		Required: []string{"at", "section", "event", "event_id"}}
 	for name, schema := range map[string]*Schema{
 		"EvidenceReport": {Type: "object", Properties: map[string]*Schema{
 			"format": str(), "kind": {Type: "string", Enum: []string{lifecycleEvidenceReportType, accessEvidenceReportType, rotationEvidenceReportType,
@@ -455,6 +519,7 @@ func evidenceReportSchemas() map[string]*Schema {
 			"title": str(), "window_from": timestamp(), "window_through": timestamp(), "source_head_sequence": integer(),
 			"scope": list(str()), "sections": list(section), "current_state": counts, "unobserved": list(str()),
 			"compromises": list(ref("CompromiseDeclaration")), "exposure": list(ref("CompromiseExposure")),
+			"decisions": list(ref("IncidentDecision")),
 		}, Required: []string{"format", "kind", "title", "window_from", "window_through", "source_head_sequence", "scope", "sections", "current_state", "unobserved"}},
 	} {
 		schemas[name] = schema

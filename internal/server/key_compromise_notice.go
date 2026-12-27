@@ -26,6 +26,29 @@ const (
 	keyCompromiseNoticeLimit  = 500
 )
 
+// startIncidentTracking marks the history of each organization that has no mark yet: from there
+// on a revocation for compromise opens an incident. Older ones never do, also in a rebuild.
+func (s *Server) startIncidentTracking(ctx context.Context) error {
+	if s.store == nil || s.orch == nil {
+		return nil
+	}
+	tenants, err := s.store.TenantsWithoutIncidentTracking(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, tenant := range tenants {
+		ready, err := s.lifecycleTenantReady(ctx, tenant.ID, "incident tracking")
+		if err == nil && ready {
+			err = s.orch.StartIncidentTracking(ctx, tenant.ID, tenant.RegisteredAt)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("organization %s: %w", tenant.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // runKeyCompromiseNoticesAt tells the team's channels of each declaration of
 // compromise, and mails the person who answers for the certificates, and the
 // deputy. One act is one message, however many certificates it revoked.
@@ -110,7 +133,7 @@ func (s *Server) queueCompromiseTeamNotices(ctx context.Context, tenant string, 
 		if act.Certificates > 1 && now.Sub(act.At) < compromiseActTold {
 			continue
 		}
-		key := "compromise-act:" + act.Reason + ":" + strconv.FormatInt(act.At.Unix(), 10) + ":" + act.AuthorityID
+		key := "compromise-act:" + act.Reason + ":" + strconv.FormatInt(act.At.Unix(), 10) + ":" + act.AuthorityID + act.Kind
 		payload, err := json.Marshal(compromiseTeamNotice(tenant, key, act))
 		if err != nil {
 			return queued, err
@@ -135,6 +158,9 @@ func (s *Server) queueCompromiseTeamNotices(ctx context.Context, tenant string, 
 
 func compromiseTeamNotice(tenant, key string, act store.CompromiseAct) notify.Alert {
 	alert := notify.Alert{Kind: notify.KindCompromiseDeclared, TenantID: tenant, OperationID: key, Severity: notify.AlertSeverityCritical}
+	if act.Kind != "" {
+		return otherCompromiseNotice(alert, act)
+	}
 	if act.AuthorityID != "" {
 		alert.Subject = act.Example
 		alert.Detail = fmt.Sprintf("The CA %s was revoked at %s for compromise (%s). Replace every certificate it issued and take its root or anchor off the hosts that trust it: run trstctl-cli graph trust-stores %s, or open /ca-hierarchy.",
@@ -149,6 +175,25 @@ func compromiseTeamNotice(tenant, key string, act store.CompromiseAct) notify.Al
 	}
 	alert.Detail = fmt.Sprintf("%s revoked at %s for compromise (%s). Check that every server presents a certificate with another key, and find out how the old one got out. Open /certificates?status=revoked.",
 		what, notify.TimeText(act.At), act.Reason)
+	return alert
+}
+
+// otherCompromiseNotice says what was given up that is not a certificate of the inventory.
+func otherCompromiseNotice(alert notify.Alert, act store.CompromiseAct) notify.Alert {
+	noun, do := "agent certificate", "Offboard the agent or enroll it again with a new key, and renew what its host held."
+	switch act.Kind {
+	case "ssh":
+		noun, do = "SSH certificate", "Check that every host has the current revocation list, and issue a certificate for a new key."
+	case "signing_key":
+		noun, do = "code-signing key", "Sign again with another key, and find out what the old one signed."
+	}
+	alert.Subject = act.Example
+	what := "The " + noun + " " + act.Example + " was"
+	if act.Certificates > 1 {
+		alert.Subject = fmt.Sprintf("%d %ss", act.Certificates, noun)
+		what = fmt.Sprintf("%d %ss, among them %s, were", act.Certificates, noun, act.Example)
+	}
+	alert.Detail = fmt.Sprintf("%s given up at %s as compromised (%s). %s Open /incidents.", what, notify.TimeText(act.At), act.Reason, do)
 	return alert
 }
 

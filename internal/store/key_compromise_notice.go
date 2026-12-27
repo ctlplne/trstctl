@@ -36,9 +36,29 @@ const compromiseActGapSQL = `interval '10 minutes'`
 // revocation, and with it its name, while the window moves over it.
 const compromiseActsLookBack = 24 * time.Hour
 
+// otherCompromisesSQL is every agent certificate, SSH certificate and signing key that a
+// person gave up as compromised. Their reason is typed, so case and spacing do not count.
+const otherCompromisesSQL = `(
+	-- One revocation of an agent's certificate is a row for its serial and one for its
+	-- fingerprint.
+	SELECT tenant_id, 'agent' AS kind, max(reason) AS reason, revoked_at, coalesce(nullif(max(agent_name), ''), agent_id::text) AS name
+	  FROM agent_cert_revocations GROUP BY tenant_id, agent_id, revoked_at
+	UNION ALL SELECT tenant_id, 'ssh', reason, revoked_at, CASE WHEN serial <> '' THEN 'serial ' || serial ELSE 'named by key ID' END FROM ssh_certificate_revocations
+	UNION ALL SELECT tenant_id, 'signing_key', reason, changed_at, key_id FROM code_signing_key_states WHERE disabled
+) o`
+
+const typedCompromiseSQL = ` lower(regexp_replace(o.reason, '[^A-Za-z]', '', 'g')) IN ('keycompromise', 'cacompromise', 'aacompromise')`
+
+// authorityCompromiseSQL is the same question about a CA authority, whose revocation names
+// its reason as the ceremony does, such as ca_compromise.
+const authorityCompromiseSQL = ` lower(regexp_replace(revocation_reason, '[^A-Za-z]', '', 'g')) IN ('keycompromise', 'cacompromise', 'aacompromise')`
+
 // CompromiseAct is one declaration of compromise: the certificates revoked for
-// one reason in one go, or one CA authority.
+// one reason in one go, one CA authority, or the other credentials of one kind
+// given up in one go.
 type CompromiseAct struct {
+	// Kind is empty for certificates and authorities, else "agent", "ssh" or "signing_key".
+	Kind   string
 	Reason string
 	// At is when the first was revoked.
 	At time.Time
@@ -64,18 +84,26 @@ func (s *Store) CompromiseActs(ctx context.Context, tenantID string, since time.
 			         count(*) FILTER (WHERE gap IS NULL OR gap > `+compromiseActGapSQL+`) OVER (PARTITION BY revocation_reason ORDER BY revoked_at, id) AS act
 			    FROM recent
 			)
-			SELECT revocation_reason, min(revoked_at), count(*)::int, min(subject), ''
+			SELECT '', revocation_reason, min(revoked_at), count(*)::int, min(subject), ''
 			  FROM acts GROUP BY revocation_reason, act HAVING min(revoked_at) >= $2
 			UNION ALL
-			SELECT revocation_reason, revoked_at, 0, common_name, id::text FROM ca_authorities
-			 WHERE tenant_id = $1 AND revocation_reason IN `+compromiseReasonsSQL+` AND revoked_at >= $2
-			 ORDER BY 2, 1`, tenantID, since, since.Add(-compromiseActsLookBack))
+			SELECT '', revocation_reason, revoked_at, 0, common_name, id::text FROM ca_authorities
+			 WHERE tenant_id = $1 AND`+authorityCompromiseSQL+` AND revoked_at >= $2
+			UNION ALL
+			SELECT kind, min(reason), min(revoked_at), count(*)::int, min(name), ''
+			  FROM (SELECT kind, reason, revoked_at, name,
+			               count(*) FILTER (WHERE gap IS NULL OR gap > `+compromiseActGapSQL+`) OVER (PARTITION BY kind ORDER BY revoked_at, name) AS act
+			          FROM (SELECT o.*, revoked_at - lag(revoked_at) OVER (PARTITION BY kind ORDER BY revoked_at, name) AS gap
+			                  FROM `+otherCompromisesSQL+`
+			                 WHERE o.tenant_id = $1 AND o.revoked_at >= $3 AND`+typedCompromiseSQL+`) g) n
+			 GROUP BY kind, act HAVING min(revoked_at) >= $2
+			 ORDER BY 3, 1, 2`, tenantID, since, since.Add(-compromiseActsLookBack))
 		if err != nil {
 			return err
 		}
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (CompromiseAct, error) {
 			var a CompromiseAct
-			err := row.Scan(&a.Reason, &a.At, &a.Certificates, &a.Example, &a.AuthorityID)
+			err := row.Scan(&a.Kind, &a.Reason, &a.At, &a.Certificates, &a.Example, &a.AuthorityID)
 			return a, err
 		})
 		return err
@@ -91,7 +119,9 @@ func (s *Store) TenantsWithKeyCompromise(ctx context.Context, since time.Time) (
 		`SELECT tenant_id::text FROM certificates
 		  WHERE status = 'revoked' AND revocation_reason IN `+compromiseReasonsSQL+` AND revoked_at >= $1
 		 UNION SELECT tenant_id::text FROM ca_authorities
-		  WHERE revocation_reason IN `+compromiseReasonsSQL+` AND revoked_at >= $1 ORDER BY 1`, since)
+		  WHERE`+authorityCompromiseSQL+` AND revoked_at >= $1
+		 UNION SELECT o.tenant_id::text FROM `+otherCompromisesSQL+`
+		  WHERE o.revoked_at >= $1 AND`+typedCompromiseSQL+` ORDER BY 1`, since)
 	if err != nil {
 		return nil, err
 	}

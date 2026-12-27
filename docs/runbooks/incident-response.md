@@ -39,6 +39,35 @@ credential leak. It assumes you operate trstctl per the other runbooks
    depends on them with the served graph API (`/api/v1/graph/blast-radius/{id}`) or
    the `trstctl-cli graph blast-radius` command.
 
+## The incident that trstctl keeps
+
+A revocation for compromise (`keyCompromise`, `cACompromise` or `aACompromise`) of a certificate,
+a CA, an agent certificate, an SSH certificate or a code-signing key opens an incident. One act is
+one incident: revocations of the same reason less than ten minutes apart join it, a compromised CA
+keeps one incident until you close it, and everything revoked while an incident that you opened by
+hand is open joins that one. Home and **Incidents** show who declared it and when, what it covers,
+and what is still to do. trstctl computes that list each time you read it:
+
+| Still to do | When it is done |
+| --- | --- |
+| Sites that still present it | A check of each site sees another certificate. |
+| Hosts that trust the CA | A scan of each host no longer finds the anchor. |
+| Revocation lists that do not carry it yet | The latest list of each CA names it. |
+| Credentials that an affected host still holds | Each is renewed after the declaration. |
+| Signed incident report | An incident response evidence report completed after the last revocation. |
+
+Only what trstctl can see is listed: a site it never checked and a host without an agent are not.
+
+```sh
+trstctl-cli incidents list --state open
+trstctl-cli incidents show <id>
+trstctl-cli incidents open --file incident.json    # {"title": "A laptop with keys was stolen"}
+trstctl-cli incidents close <id> --file close.json  # {"note": "..."}
+```
+
+A person closes it with a note. What was still open then is recorded with the note.
+An upgrade does not open incidents for revocations made before it.
+
 ## Scenario: signer / CA key compromise
 
 The issuing CA key lives in the out-of-process signer, isolated from the API

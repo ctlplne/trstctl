@@ -1009,6 +1009,10 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "ownership_rol
 	"mdm_check_in_waves",
 	// P9-L1: projected from codesign.certificate_attached.
 	"code_signing_key_certificates", "code_signing_key_states", "code_signing_keys", "host_file_changes",
+	// Projected from revocations for compromise and from incident.declared.
+	"compromise_incidents", "compromise_incident_covers",
+	// Projected from breakglass.offline.recorded.
+	"breakglass_offline_receipts",
 	"code_signing_transparency_entries",
 	// P12: projected from edge.factory_batch.created, edge.factory_birth.recorded
 	// and edge.factory_device.enrolled.

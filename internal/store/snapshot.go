@@ -472,7 +472,10 @@ import (
 // again. It also keeps what an organization decided about the access keys that its people make
 // for themselves, every change of a provider's work session, and installed files that changed
 // on a host.
-const SnapshotFormatVersion = 177
+// Version 178 keeps the incidents of compromise, open and closed. An earlier snapshot would
+// restore an installation that no longer knows of an incident nobody has closed. It also keeps
+// the reconciled offline emergency certificates.
+const SnapshotFormatVersion = 178
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -588,6 +591,10 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	"code_signing_key_certificates", "code_signing_key_states", "host_file_changes", "code_signing_transparency_entries",
 	// Format 177: code-signing keys made through the API, and exchanged keys.
 	"code_signing_keys",
+	// Format 178: the incidents of compromise; no foreign keys.
+	"compromise_incidents",
+	"compromise_incident_covers",
+	"breakglass_offline_receipts",
 	// Format 87: P12's factory batches and their birth certificates.
 	"factory_batches", "factory_birth_certificates",
 	// Format 88: P13's incident closures.
@@ -1111,6 +1118,11 @@ SELECT jsonb_build_object(
   'sso_people', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM sso_people t),
   'tenant_setup_preferences', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_setup_preferences t),
   'tenant_provider_work_changes', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_provider_work_changes t)
+) || jsonb_build_object(
+  -- The fifth object is full: the incidents of compromise start a sixth.
+  'compromise_incidents', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM compromise_incidents t),
+  'compromise_incident_covers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM compromise_incident_covers t),
+  'breakglass_offline_receipts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM breakglass_offline_receipts t)
 )`
 		var payload []byte
 		if err := tx.QueryRow(ctx, payloadSQL,

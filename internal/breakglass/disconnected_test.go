@@ -3,10 +3,12 @@
 package breakglass
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
 
 func TestDisconnectedApprovalBindsExactRequestAndDistinctCustodians(t *testing.T) {
@@ -114,6 +116,25 @@ func TestDisconnectedBundleCarriesVerifiableCustodianEvidence(t *testing.T) {
 	other.TenantID = "another-tenant"
 	if err := VerifyDisconnected(bundle, other, caDER, svc.PublicKeyDER()); err == nil {
 		t.Fatal("accepted other tenant's bundle")
+	}
+	if info, err := certinfo.Inspect(bundle.CertDER); err != nil || len(info.CRLDistributionPoints) != 0 {
+		t.Fatalf("revocation address without one in the policy: %+v, %v", info.CRLDistributionPoints, err)
+	}
+	policy.CRLURL = "http://crl.example.test/emergency.crl"
+	req.ID = "offline-2"
+	if message, err = req.CanonicalBytes(); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err = svc.IssueDisconnected(policy, req, []OfflineApproval{{CustodianID: "op1", Signature: signA(message)}, {CustodianID: "op2", Signature: signB(message)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := certinfo.Inspect(bundle.CertDER); err != nil || !slices.Equal(info.CRLDistributionPoints, []string{policy.CRLURL}) {
+		t.Fatalf("revocation address: %+v, %v", info.CRLDistributionPoints, err)
+	}
+	policy.CRLURL = "file:///etc/crl"
+	if ValidateOfflinePolicy(policy) == nil {
+		t.Fatal("accepted a revocation address that no client fetches")
 	}
 }
 

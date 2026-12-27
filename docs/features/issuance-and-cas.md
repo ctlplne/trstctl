@@ -458,6 +458,27 @@ authority name together, using the tenant's successor CA record. A warm restart
 repairs names projected by older builds from the retained cutover events without
 changing a later CA selection or recreating an offboarded identity.
 
+### The last revocation list of a CA
+
+Once a CA key is destroyed, nothing can sign a revocation list for it. While certificates of the
+CA are still valid, the retirement checklist says until when, and whether the published list lasts
+that long. Publish the last list first:
+
+```sh
+trstctl-cli ca authorities last-crl <authority id>
+```
+
+It names everything revoked so far, its next update is the end of the last certificate of the CA,
+and it is served at the same address as before. A later revocation, while the key still exists,
+is added to it and keeps that date. Then release the revoked certificates on the checklist and
+destroy the key.
+
+A revocation list has no field that says it is the last one. A client that reads it for months
+sees a next update in the future, so it accepts the list and expects no newer one before that
+date; by then every certificate it could name has ended. Clients that cached an earlier list get
+this one at their own next update. OCSP answers for this CA stop when the key is gone, because the
+responder certificate can no longer be renewed.
+
 ### Signing a CA certificate for another product
 
 A CA of yours can sign a CA certificate for a key that lives elsewhere: another PKI product,

@@ -195,3 +195,22 @@ func TestScanSaysWhatNobodyOrdered(t *testing.T) {
 		})
 	}
 }
+
+// A reconciled emergency certificate was ordered, offline: a scan does not say otherwise.
+func TestScanDoesNotCallAReconciledEmergencyCertificateUnordered(t *testing.T) {
+	s := newStore(t)
+	log := openLog(t)
+	startDigestSource(t, log, `{"segment":"lab"}`)
+	mustAppend(t, log, events.Event{Type: projections.EventBreakglassOfflineRecorded, TenantID: tenantA,
+		Data: mustJSONAUD96(t, projections.BreakglassOfflineRecorded{RequestID: "op-1", Subject: "rescue.lab.test",
+			Fingerprint: "fp-rescue.lab.test:443", IssuedAt: time.Now().Add(-3 * time.Hour), NotAfter: time.Now().Add(time.Hour)})})
+	digestScan(t, log, 0, time.Now().Add(-3*time.Hour), map[string]int{"old.lab.test:443": 10})
+	digestScan(t, log, 1, time.Now().Add(-2*time.Hour), map[string]int{"rescue.lab.test:443": 10, "stranger.lab.test:8443": 10})
+	if err := projections.New(s).ProjectCatchUp(context.Background(), log); err != nil {
+		t.Fatal(err)
+	}
+	got := digestMessages(t, s)
+	if len(got) != 1 || !strings.Contains(got[0], "New and not from trstctl: 1") || strings.Contains(got[0], "rescue.lab.test") {
+		t.Fatalf("messages = %q, want only the stranger", got)
+	}
+}

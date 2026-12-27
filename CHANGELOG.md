@@ -2605,6 +2605,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - When two agents report their inventory at the same moment, the second is
   answered `Unavailable` and the agent retries it shortly, instead of logging an
   internal error and skipping its files until the next scan.
+- The front doors of the demo laboratory stay on the release line of each program instead of one
+  exact build, so the image still builds after a security update of Alpine.
 
 ## [0.7.5] - 2026-12-16
 

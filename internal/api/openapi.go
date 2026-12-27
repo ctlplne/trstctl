@@ -268,6 +268,15 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range incidentCloseSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range compromiseIncidentSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range breakglassOfflineSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range caLastCRLSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range ticketSchemas() {
 		schemas[name] = schema
 	}
@@ -7164,8 +7173,9 @@ func componentSchemas() map[string]*Schema {
 		"refusal_record": str(), "command_event_id": str(),
 		"delivery_status": str(), "delivery_attempts": {Type: "integer"},
 		"delivery_attempt_limit": {Type: "integer"}, "final_epoch": {Type: "integer"},
-		"recovery_action": {Type: "string", Enum: []string{"none", "retry_delivery", "fresh_command"}},
-		"guidance":        str(),
+		"recovery_action":      {Type: "string", Enum: []string{"none", "retry_delivery", "fresh_command"}},
+		"guidance":             str(),
+		"last_revocation_list": ref("RetirementLastList"),
 	}, "key_id", "blocked", "outstanding", "accounted", "total", "recovery_action", "guidance")
 	// H2: read-only migration assessment.
 	migrationAssessRequest := object(map[string]*Schema{

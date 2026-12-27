@@ -517,6 +517,7 @@ func (r *configuredBreakglassRuntime) ReconcileBreakglass(ctx context.Context, t
 	r.mu.Unlock()
 	// Validate the entire request against the pinned active/overlap trust set
 	// before recording the first audit event. A bad tail cannot leave a prefix.
+	named := map[string]bool{}
 	for _, bundle := range bundles {
 		verified := false
 		for _, verifier := range verifiers {
@@ -532,6 +533,7 @@ func (r *configuredBreakglassRuntime) ReconcileBreakglass(ctx context.Context, t
 				continue
 			}
 			if verifyErr == nil {
+				named[bundle.RequestID] = policyNamesRequester(verifier.offlinePolicy, bundle)
 				verified = true
 				break
 			}
@@ -540,7 +542,7 @@ func (r *configuredBreakglassRuntime) ReconcileBreakglass(ctx context.Context, t
 			return 0, fmt.Errorf("%w: bundle %q failed every active/overlap verifier", api.ErrBreakglassInvalidBundle, bundle.RequestID)
 		}
 	}
-	return reconcileVerifiedBreakglassBundles(ctx, tenantID, bundles, r.store, r.log)
+	return reconcileVerifiedBreakglassBundles(ctx, tenantID, bundles, r.store, r.log, named)
 }
 
 func (r *configuredBreakglassRuntime) consumeAndVerifyCeremony(ctx context.Context, tx pgx.Tx, ceremonyID, purpose string) ([]string, bool, error) {

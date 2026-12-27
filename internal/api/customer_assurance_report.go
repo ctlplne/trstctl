@@ -141,6 +141,9 @@ func (a *API) customerAssuranceReport(ctx context.Context, tenantID string, now,
 	} else if in.Records, in.RecordsTruncated, err = a.assurance.Recent(ctx, tenantID, from, through); err != nil {
 		return assurance.CustomerReport{}, err
 	}
+	if err := a.addIncidentEvidence(ctx, &in, tenantID); err != nil {
+		return assurance.CustomerReport{}, err
+	}
 	return assurance.BuildCustomerReport(in)
 }
 
@@ -262,6 +265,36 @@ func (a *API) getReportSigningKey(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	a.writeJSON(w, http.StatusOK, key)
+}
+
+// customerActionNames says in a customer's words what each recorded act was.
+var customerActionNames = map[string]string{
+	"incident.declared": "An incident was opened", "incident.declaration.closed": "An incident was closed",
+	"issuer.move.started": "Certificates were moved away from an authority", "migration.led_run.started": "A move to another authority was started",
+	"discovery.finding.secret_moved": "A leaked secret was moved into the secret store",
+	"pam.emergency.opened":           "Emergency access was opened", "pam.emergency.reviewed": "Emergency access was reviewed",
+	"breakglass.issued": "An emergency certificate was issued", "ssh.cert.revoked": "An SSH certificate was revoked",
+	"codesign.key_disabled": "A code-signing key was switched off", "agent.cert.revoked": "An agent's certificate was revoked",
+}
+
+// addIncidentEvidence adds the period's exposure and decisions from the incident evidence,
+// without the names of people.
+func (a *API) addIncidentEvidence(ctx context.Context, in *assurance.CustomerInputs, tenantID string) error {
+	if a.log == nil {
+		return nil
+	}
+	report, err := a.buildEvidenceReport(ctx, tenantID, incidentResponseEvidenceReportType, in.From, in.Through)
+	if err != nil {
+		return err
+	}
+	for _, seen := range report.Exposure {
+		in.Exposure = append(in.Exposure, assurance.CustomerExposure{Address: seen.Address, DeclaredAt: seen.DeclaredAt,
+			StoppedAt: seen.StoppedAt, ExposedSeconds: seen.ExposedSeconds})
+	}
+	for _, decision := range report.Decisions {
+		in.Actions = append(in.Actions, assurance.CustomerAction{At: decision.At, Action: customerActionNames[decision.Event]})
+	}
+	return nil
 }
 
 // CustomerAssuranceRuns lists the tenant's completed customer assurance
@@ -390,6 +423,10 @@ func customerAssuranceSchemas() map[string]*Schema {
 					"evidence_format": str(), "evidence_sha256": str(),
 					"evidence": {Type: "string", Description: "The incident's evidence bundle when it is at most 64 KiB."},
 				}, "kind", "id", "status", "phase", "opened_at", "updated_at"), Description: "At most 10, newest first."},
+				"exposure": {Type: "array", Description: "Checked sites that presented a compromised certificate after it was declared.", Items: object(map[string]*Schema{
+					"address": str(), "declared_at": timestamp(), "stopped_at": timestamp(), "exposed_seconds": count("")}, "address", "declared_at", "exposed_seconds")},
+				"actions": {Type: "array", Description: "What was done in incidents, without the names of people.", Items: object(map[string]*Schema{
+					"at": timestamp(), "action": str()}, "at", "action")},
 			}, "in_period", "opened_in_period", "open", "items"),
 			"changes": object(map[string]*Schema{
 				"comparable": {Type: "boolean"}, "note": str(),

@@ -44,6 +44,7 @@ import { useTranslation, type I18nContextValue, translateNow } from "@/i18n/I18n
 import { IncidentExecutionProof, IncidentSeverityBadge, IncidentSituationSummary } from "./incidents/IncidentsPageParts";
 import { FleetReissuanceConfiguration, FleetReissuanceTable } from "./incidents/FleetReissuanceParts";
 import { OwnCACompromise } from "./incidents/OwnCACompromise";
+import { IncidentRecordsPanel } from "@/components/incidents/IncidentRecords";
 import { OutboxRecoveryPanel } from "./incidents/OutboxRecoveryPanel";
 import { RehearsalsPanel } from "./incidents/RehearsalsPanel";
 import { formatDateTime } from "@/i18n/format";
@@ -1347,6 +1348,7 @@ export function Incidents() {
       </section>
 
       <section {...tabPanelProps("incidents", "overview")} className={tab === "overview" ? "grid gap-3 border-y border-border py-4" : "hidden"}>
+        <IncidentRecordsPanel />
         <div>
           <h2 id="evidence-heading" className="text-title font-semibold">
             {translateNow("source.execution.evidence.81ad27c5fa")}

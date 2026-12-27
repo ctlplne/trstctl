@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 )
@@ -21,7 +20,7 @@ import (
 
 // compromiseEventTypes are the revocations whose reason can declare a compromise.
 var compromiseEventTypes = []string{"certificate.revoked", "certificate.revocation.batch.applied", "ca.authority.revoked",
-	"agent.cert.revoked", "identity.revoked", "ca.certificate.revoked"}
+	"agent.cert.revoked", "identity.revoked", "ca.certificate.revoked", "ssh.cert.revoked", "codesign.key_disabled"}
 
 // CompromiseDeclaration is one revocation for compromise.
 type CompromiseDeclaration struct {
@@ -61,10 +60,6 @@ func newCompromiseTracker() *compromiseTracker {
 	return &compromiseTracker{declared: map[string]time.Time{}, authorities: map[string]time.Time{}}
 }
 
-func isCompromiseReason(reason string) bool {
-	return reason == string(crypto.RevocationReasonKeyCompromise) || reason == "cACompromise" || reason == "aACompromise"
-}
-
 func declare(times map[string]time.Time, key string, at time.Time) {
 	key = strings.ToLower(key)
 	if prior, ok := times[key]; key != "" && (!ok || at.Before(prior)) {
@@ -97,10 +92,14 @@ func (t *compromiseTracker) observe(e events.Event, inWindow bool) {
 			Matched     bool   `json:"matched"`
 		} `json:"items"`
 	}
-	if json.Unmarshal(e.Data, &revoked) != nil || !isCompromiseReason(revoked.Reason) {
+	if json.Unmarshal(e.Data, &revoked) != nil {
 		return
 	}
-	d := CompromiseDeclaration{DeclaredAt: e.Time, Reason: revoked.Reason, Event: e.Type, EventID: e.ID, Count: 1}
+	reason := projections.CompromiseReason(revoked.Reason)
+	if reason == "" {
+		return
+	}
+	d := CompromiseDeclaration{DeclaredAt: e.Time, Reason: reason, Event: e.Type, EventID: e.ID, Count: 1}
 	if e.Actor != nil {
 		d.DecidedBy = e.Actor.Subject
 	}

@@ -2231,6 +2231,9 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 		defaults = append(defaults, api.WithCTSubmission(ctSubmit))
 	}
 	if hierarchySvc != nil {
+		if managed, ok := hierarchySvc.(*caHierarchyService); ok {
+			managed.publishLastList = s.publishLastAuthorityCRL
+		}
 		defaults = append(defaults, api.WithCAHierarchy(hierarchySvc))
 	}
 	if edgeSvc := s.buildEdgeDelegationService(d, orch); edgeSvc != nil {
@@ -5346,6 +5349,9 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 		sweepErrors = append(sweepErrors, fmt.Errorf("revoked certificates in service: %w", err))
 	}
 	alerted += served
+	if err := s.startIncidentTracking(ctx); err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("incident tracking: %w", err))
+	}
 	compromised, err := s.runKeyCompromiseNoticesAt(ctx, time.Now().UTC())
 	if err != nil {
 		sweepErrors = append(sweepErrors, fmt.Errorf("key compromise notices: %w", err))

@@ -2201,6 +2201,7 @@ func (a *API) routes() []route {
 	routes = append(routes, a.mdmCheckInWaveRoutes()...)  // see mdm_check_in_waves.go
 	routes = append(routes, a.factoryBatchRoutes()...)    // see factory_batches.go
 	routes = append(routes, a.incidentCloseRoutes()...)   // see incident_close.go
+	routes = append(routes, a.compromiseIncidentRoutes()...)
 	routes = append(routes, a.ticketRoutes()...)          // see itsm.go
 	routes = append(routes, a.keyVaultDisableRoutes()...) // see key_vault_disable.go
 	routes = append(routes, a.platformRoutes()...)

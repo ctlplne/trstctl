@@ -17942,6 +17942,19 @@ export const messages = {
   "breakglass.issue.execute": { defaultMessage: "Issue emergency certificate", description: "Action that executes an approved break-glass request." },
   "breakglass.issue.audit": { defaultMessage: "Audit evidence: {event}", description: "Break-glass audit event confirmation." },
   "breakglass.startAgain": { defaultMessage: "Start another emergency request", description: "Reset action after break-glass issuance." },
+  "breakglass.offline.title": { defaultMessage: "Emergency certificates issued offline", description: "Emergency certificates issued offline and reconciled." },
+  "breakglass.offline.issued": { defaultMessage: "Issued {time}, ends {end}", description: "Emergency certificates issued offline and reconciled." },
+  "breakglass.offline.reason": { defaultMessage: "Reason: {reason}", description: "Emergency certificates issued offline and reconciled." },
+  "breakglass.offline.askedNamed": {
+    defaultMessage: "Asked by {name}, whom the emergency policy names",
+    description: "Emergency certificates issued offline and reconciled.",
+  },
+  "breakglass.offline.askedNotProven": {
+    defaultMessage: "Asked by {name}: requester not proven, the emergency policy does not name them",
+    description: "Emergency certificates issued offline and reconciled.",
+  },
+  "breakglass.offline.nobody": { defaultMessage: "nobody on record", description: "Emergency certificates issued offline and reconciled." },
+  "breakglass.offline.approved": { defaultMessage: "Approved by {names}", description: "Emergency certificates issued offline and reconciled." },
   "breakglass.history.title": { defaultMessage: "Issued emergency certificates", description: "Durable online break-glass issue history title." },
   "breakglass.history.help": {
     defaultMessage:
@@ -20364,6 +20377,21 @@ export const messages = {
     defaultMessage: "Review managed intermediate ceremony",
     description: "Open the effect-free review for an exact managed intermediate ceremony.",
   },
+  "caHierarchy.lastList.heading": { defaultMessage: "Last revocation list", description: "The last revocation list of a CA before its key is destroyed." },
+  "caHierarchy.lastList.needed": {
+    defaultMessage:
+      "Certificates of this CA are valid until {end}. Once the key is destroyed nothing can sign a list for them. Publish one that lasts until then.",
+    description: "The last revocation list of a CA before its key is destroyed.",
+  },
+  "caHierarchy.lastList.covered": {
+    defaultMessage: "The published list lasts until {end}, when the last certificate of this CA ends.",
+    description: "The last revocation list of a CA before its key is destroyed.",
+  },
+  "caHierarchy.lastList.publish": {
+    defaultMessage: "Publish the last revocation list",
+    description: "The last revocation list of a CA before its key is destroyed.",
+  },
+  "caHierarchy.lastList.failed": { defaultMessage: "Could not publish the list", description: "The last revocation list of a CA before its key is destroyed." },
   "caHierarchy.release.heading": { defaultMessage: "Release a CA leaf dependency", description: "CA retirement dependent-release workspace heading." },
   "caHierarchy.reprotect.heading": { defaultMessage: "Re-protect managed certificate", description: "CA retirement host-held dependent workflow heading." },
   "caHierarchy.reprotect.explanation": {
@@ -54943,6 +54971,114 @@ export const messages = {
   "keyVaultDisable.failed": {
     defaultMessage: "The vault could not be asked to disable this version.",
     description: "Disabling a certificate version in Azure Key Vault.",
+  },
+  "incidents.records.heading": {
+    defaultMessage: "Incidents of compromise",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.none": {
+    defaultMessage: "No incident of compromise is recorded.",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.loadFailed": {
+    defaultMessage: "Could not load the incidents",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.homeLabel": {
+    defaultMessage: "Open incidents",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.homeLine": {
+    defaultMessage: "Incident open: {title}. {count, plural, one {# kind of task} other {# kinds of task}} left.",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.declaredAt": {
+    defaultMessage: "Declared {time}",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.declaredBy": {
+    defaultMessage: "Declared {time} by {name}",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.covers": {
+    defaultMessage: "Covers {count, plural, one {# credential} other {# credentials}}: {names}",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.stillToDo": {
+    defaultMessage: "Still to do",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.nothingLeft": {
+    defaultMessage: "Nothing is left to do. Close the incident with a note.",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.task.sites": {
+    defaultMessage: "Sites that still present it",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.task.trustHosts": {
+    defaultMessage: "Hosts that trust the CA",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.task.lists": {
+    defaultMessage: "Revocation lists that do not carry it yet",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.task.credentials": {
+    defaultMessage: "Credentials that an affected host still holds",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.task.report": {
+    defaultMessage: "Signed incident report",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.reportLink": {
+    defaultMessage: "Schedule or run the incident response evidence report.",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.itemDetail": {
+    defaultMessage: "{name}: {detail}",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.note": {
+    defaultMessage: "Closing note",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.noteHelp": {
+    defaultMessage: "Say what was done. What is still open is kept with the note.",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.close": {
+    defaultMessage: "Close incident",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.closeFailed": {
+    defaultMessage: "Could not close the incident",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.closedBy": {
+    defaultMessage: "Closed {time} by {name}",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.closedClean": {
+    defaultMessage: "Nothing was open when it was closed.",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.leftOpen": {
+    defaultMessage: "Still open when it was closed: {list}",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.openTitle": {
+    defaultMessage: "Name of a new incident",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.open": {
+    defaultMessage: "Open an incident",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
+  },
+  "incidents.records.openFailed": {
+    defaultMessage: "Could not open the incident",
+    description: "An incident of compromise: what was declared, what is still to do, and who closed it.",
   },
   "incidents.closure.heading": { defaultMessage: "Closing this incident", description: "Closing an incident and resolving its ServiceNow incident." },
   "incidents.closure.readDenied": {

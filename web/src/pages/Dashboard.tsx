@@ -23,6 +23,7 @@ import { useCertificateHealth } from "@/lib/useCertificateHealth";
 import { useApiQuery } from "@/lib/query";
 import type { MessageKey } from "@/i18n/messages";
 import { ChangedHostFiles, useHostFileChanges } from "@/components/ChangedHostFiles";
+import { OpenIncidentLines } from "@/components/incidents/IncidentRecords";
 import { AttentionLines, ChannelProblemLines, OfflineHostLines, WarningsReminder } from "@/pages/dashboard/HomeReminders";
 import { useCapabilityExecution } from "@/lib/capabilities";
 import { effectiveOwnerForRisk, type EffectiveOwner } from "@/lib/effectiveOwnership";
@@ -575,6 +576,7 @@ function DashboardOverview() {
       <ProviderHostActions />
       <OwnerRoleRequests />
 
+      <OpenIncidentLines />
       <ChangedHostFiles />
       <AttentionLines lines={["ended", "renewals"]} />
       <OfflineHostLines />

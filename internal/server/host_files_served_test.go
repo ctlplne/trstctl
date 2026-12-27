@@ -121,3 +121,58 @@ func TestDeletedKeyIsReportedToldAndPutBack(t *testing.T) {
 		t.Fatalf("a handed-over file is still reported: %+v", watch.Report())
 	}
 }
+
+// Where the host no longer holds the key, putting the files back asks for a new key and
+// certificate.
+func TestHostFilesArePutBackByRenewalWhereTheKeyIsGone(t *testing.T) {
+	host := newHealingHost(t, "changed-files-renewal.test", "720h", nil)
+	ctx := t.Context()
+	fingerprint := host.issueFirst()
+	root, err := filepath.EvalSymlinks(host.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	watch := host.state.Files()
+	token := seedScopedToken(t, host.store, host.tenant, "identities:read", "identities:write", "certs:read", "certs:issue", "connectors:read", "connectors:write")
+	// The host's retained copy of the delivery is lost, then the key. The store's own
+	// sealing key stays.
+	entries, err := os.ReadDir(host.rollbackDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() == "sealing.key" {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(host.rollbackDir, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(root, "listener.key")); err != nil {
+		t.Fatal(err)
+	}
+	watch.Check()
+	if _, err := host.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: host.agent, Version: "heal", Status: "active", ManagedFiles: watch.Report()}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := secretsReq(t, host.servedHarness, http.MethodGet, "/api/v1/hosts/file-changes", token, nil)
+	var list struct {
+		Items []struct {
+			ID      string
+			PutBack string `json:"put_back"`
+		}
+	}
+	if code != http.StatusOK || json.Unmarshal(body, &list) != nil || len(list.Items) != 1 || list.Items[0].PutBack != "new_key" {
+		t.Fatalf("changes = %d %s", code, body)
+	}
+	before := host.hostJobs()
+	code, body = secretsReqKey(t, host.servedHarness, http.MethodPost, "/api/v1/hosts/file-changes/"+list.Items[0].ID+"/put-back", token, "put-back-new-key", nil)
+	if code != http.StatusAccepted {
+		t.Fatalf("put back = %d %s", code, body)
+	}
+	host.awaitHostJob("renewal", before)
+	host.healed("new key and certificate", fingerprint)
+	if _, err := os.Stat(filepath.Join(root, "listener.key")); err != nil {
+		t.Fatalf("the key is not back: %v", err)
+	}
+}

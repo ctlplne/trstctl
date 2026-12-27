@@ -21,7 +21,11 @@ private key with the workload.
    bounds is refused even if custodians sign it. Name under `requesters` every
    person who may ask for an emergency certificate and is not a custodian; a
    request from anybody else is not issued. A custodian who asks cannot approve
-   that request, so with a 2-of-3 roster the other two sign it.
+   that request, so with a 2-of-3 roster the other two sign it. If clients must
+   be able to learn that an emergency certificate was withdrawn, set `crl_url`
+   to the http or https address where you will publish a revocation list of the
+   recovery CA; every emergency certificate then carries it. trstctl does not
+   sign or serve that list: you publish it yourself, or leave `crl_url` out.
 3. On the isolated recovery signer, run
    `trstctl-signer --offline-init-policy <policy.json> --keystore <offline-vault>
    --kek <offline-kek>`. The signer seals a new CA key in the dedicated vault and
@@ -52,11 +56,15 @@ private key with the workload.
 On a macOS lab machine, add `--allow-insecure-dev-nonlinux` to every
 `trstctl-signer` command below.
 
-An emergency certificate carries no revocation address, so no client can learn
-that it was withdrawn. Ask for the shortest lifetime that bridges the outage,
-and replace it with an ordinary certificate as soon as the control plane is back.
+Without `crl_url` in the policy an emergency certificate carries no revocation
+address, so no client can learn that it was withdrawn. Ask for the shortest
+lifetime that bridges the outage, and replace it with an ordinary certificate as
+soon as the control plane is back.
 
-1. Create a PKCS#10 CSR with the workload key. Inspect its common name and
+1. Create a PKCS#10 CSR with the workload key, for example `openssl req -new
+   -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout <workload.key>
+   -subj /CN=<name> -addext subjectAltName=DNS:<name> -out <csr.pem>`, where the
+   names are within the policy's allowlist. Inspect its common name and
    every SAN with `openssl req -in <csr.pem> -noout -text`. Copy the public CSR
    to the isolated signer.
 2. Run `trstctl-signer --offline-prepare-kit <offline-kit.json>
@@ -110,6 +118,12 @@ An exact retry with another HTTP idempotency key records zero new events; a
 different bundle under the same tenant and request ID conflicts. Save the
 incident's stock-client served-certificate readback alongside the audit export.
 The team's alert channels are told of each reconciled emergency certificate.
+**Incidents**, and `trstctl-cli breakglass offline-certificates`, then list it
+with who asked and who approved, and a later scan that finds it does not report
+it as a certificate that nobody ordered. Reconcile before the next scan. A
+requester is shown as not proven when the pinned policy does not name them, as
+for a bundle of an earlier signer. The name is what the custodians signed: the
+requester does not sign anything.
 
 `--allow-insecure-dev-nonlinux` is only for a local macOS lab. Production
 recovery signers should run on a hardened Linux host with protected KEK storage.

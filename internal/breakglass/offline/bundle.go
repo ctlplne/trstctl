@@ -107,7 +107,11 @@ func IssueDisconnected(policy OfflinePolicy, request OfflineRequest, approvals [
 	for i, approval := range approvals {
 		names[i] = approval.CustodianID
 	}
-	certDER, err := crypto.SignLeafFromCSR(caCertDER, caSigner, request.CSRDER, time.Duration(request.TTLSeconds)*time.Second)
+	var profile crypto.LeafProfile
+	if policy.CRLURL != "" {
+		profile.CRLDistributionPoints = []string{policy.CRLURL}
+	}
+	certDER, err := crypto.SignLeafFromCSRWithProfile(caCertDER, caSigner, request.CSRDER, time.Duration(request.TTLSeconds)*time.Second, profile)
 	if err != nil {
 		return Bundle{}, fmt.Errorf("breakglass: sign disconnected emergency cert: %w", err)
 	}

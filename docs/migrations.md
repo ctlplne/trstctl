@@ -778,6 +778,12 @@ value that somebody changed at the target waits for a person. An earlier sync go
 Migration 0716 adds `deleted_at` to `discovery_sources`, so that what a deleted source found can
 stay beside it.
 
+Migration 0717 adds `compromise_incidents` and `compromise_incident_covers`: the incidents of
+compromise, and each credential that one covers. `tenants.incidents_since` keeps from which event on
+a revocation opens one, so that revocations from before the upgrade open none, now or when the read
+model is rebuilt. Migration 0718 adds `breakglass_offline_receipts`: emergency certificates of a
+disconnected signer that were reconciled. All of it fills from the event history.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

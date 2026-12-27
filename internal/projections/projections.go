@@ -7156,6 +7156,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applyEventProtectionTx(ctx, tx, e); handled {
 		return err
 	}
+	if err := p.applyCompromiseIncidentTx(ctx, tx, e); err != nil {
+		return err
+	}
+	if handled, err := p.applyIncidentDeclarationTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyBreakglassOfflineTx(ctx, tx, e); handled {
+		return err
+	}
 	switch e.Type {
 	case eventprivacy.EventAuthorizationDecision:
 		if schemaVersionOf(e) == eventprivacy.MinimalAuthzSchemaVersion {

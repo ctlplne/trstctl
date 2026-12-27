@@ -101,6 +101,41 @@ func (s *Server) managedCARevocationService(ctx context.Context, tenantID, caID 
 	return cached, nil
 }
 
+// publishLastAuthorityCRL signs, while the CA's key still exists, a revocation list that
+// lasts until the last certificate of the CA ends.
+func (s *Server) publishLastAuthorityCRL(ctx context.Context, tenantID, caID string) (api.CALastCRL, error) {
+	authority, err := s.store.GetCAAuthority(ctx, tenantID, caID)
+	if store.IsNotFound(err) {
+		return api.CALastCRL{}, api.ErrStatus(http.StatusNotFound, "no CA authority has this ID")
+	}
+	if err != nil {
+		return api.CALastCRL{}, err
+	}
+	var caEnd time.Time
+	if authority.NotAfter != nil {
+		caEnd = *authority.NotAfter
+	}
+	end, live, err := s.store.CACertificatesEnd(ctx, tenantID, caID, caEnd, time.Now())
+	if err != nil {
+		return api.CALastCRL{}, err
+	}
+	if !live {
+		return api.CALastCRL{}, api.ErrStatus(http.StatusConflict, "no certificate of this CA is still valid, so no last list is needed")
+	}
+	service, err := s.managedCARevocationService(ctx, tenantID, caID, true)
+	if err != nil {
+		return api.CALastCRL{}, err
+	}
+	if _, err := service.generateCRL(context.WithValue(ctx, crlUntilKey{}, end), tenantID); err != nil {
+		return api.CALastCRL{}, err
+	}
+	list, found, err := s.store.LatestCRL(ctx, tenantID, caID)
+	if err != nil || !found {
+		return api.CALastCRL{}, errors.Join(errors.New("server: the last revocation list was not recorded"), err)
+	}
+	return api.CALastCRL{CAID: caID, ThisUpdate: list.ThisUpdate, NextUpdate: list.NextUpdate, RevokedCount: list.RevokedCount}, nil
+}
+
 func (s *Server) publishManagedAuthorityCRL(ctx context.Context, tenantID, caID string) error {
 	service, err := s.managedCARevocationService(ctx, tenantID, caID, true)
 	if err != nil {

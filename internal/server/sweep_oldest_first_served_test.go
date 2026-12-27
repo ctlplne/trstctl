@@ -83,8 +83,8 @@ func TestServedKeyCompromiseNoticesReachPastThoseNobodyCanBeToldOf(t *testing.T)
 	}
 	revoked(person.ID, "janes-", 1, 1)
 	revoked(silent.ID, "silent-", 500, 2)
-	// The first sweep tells those who watch about the five hundred; the second goes on
-	// where it stopped and reaches Jane.
+	// The five hundred are one act, so those who watch are told once; the next sweep goes on
+	// and reaches Jane.
 	for range 2 {
 		if _, err := h.srv.runKeyCompromiseNoticesAt(ctx, now); err != nil {
 			t.Fatal(err)
@@ -98,8 +98,8 @@ func TestServedKeyCompromiseNoticesReachPastThoseNobodyCanBeToldOf(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if toJane != 1 || toWatchers != 500 {
-		t.Fatalf("Jane got %d notices and those who watch %d, want 1 and 500", toJane, toWatchers)
+	if toJane != 1 || toWatchers != 1 {
+		t.Fatalf("Jane got %d notices and those who watch %d, want 1 and 1", toJane, toWatchers)
 	}
 	if told, err := h.srv.runKeyCompromiseNoticesAt(ctx, now); err != nil || told != 0 {
 		t.Fatalf("a further sweep tells %d again: %v", told, err)

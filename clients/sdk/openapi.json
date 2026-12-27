@@ -13270,6 +13270,71 @@
         ],
         "type": "object"
       },
+      "BreakglassOfflineCertificate": {
+        "properties": {
+          "approvals": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "issued_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "requester": {
+            "type": "string"
+          },
+          "requester_named": {
+            "type": "boolean"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "subject",
+          "reason",
+          "requester",
+          "requester_named",
+          "approvals",
+          "fingerprint",
+          "issued_at",
+          "not_after"
+        ],
+        "type": "object"
+      },
+      "BreakglassOfflineCertificateList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BreakglassOfflineCertificate"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "BreakglassPrerequisite": {
         "properties": {
           "detail": {
@@ -15868,6 +15933,32 @@
           "ceremony_id",
           "certificate_pem",
           "spec"
+        ],
+        "type": "object"
+      },
+      "CALastCRL": {
+        "properties": {
+          "ca_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "next_update": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revoked_count": {
+            "type": "integer"
+          },
+          "this_update": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ca_id",
+          "this_update",
+          "next_update",
+          "revoked_count"
         ],
         "type": "object"
       },
@@ -25857,6 +25948,26 @@
           },
           "incidents": {
             "properties": {
+              "actions": {
+                "description": "What was done in incidents, without the names of people.",
+                "items": {
+                  "properties": {
+                    "action": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "format": "date-time",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "action"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "compromised_authorities": {
                 "description": "CA authorities revoked for compromise in the period.",
                 "type": "integer"
@@ -25864,6 +25975,34 @@
               "compromised_certificates": {
                 "description": "Certificates revoked for compromise in the period.",
                 "type": "integer"
+              },
+              "exposure": {
+                "description": "Checked sites that presented a compromised certificate after it was declared.",
+                "items": {
+                  "properties": {
+                    "address": {
+                      "type": "string"
+                    },
+                    "declared_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "exposed_seconds": {
+                      "type": "integer"
+                    },
+                    "stopped_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "declared_at",
+                    "exposed_seconds"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "in_period": {
                 "description": "Incident runs open or updated in the period.",
@@ -32786,6 +32925,12 @@
             },
             "type": "object"
           },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentDecision"
+            },
+            "type": "array"
+          },
           "exposure": {
             "items": {
               "$ref": "#/components/schemas/CompromiseExposure"
@@ -38430,6 +38575,47 @@
         ],
         "type": "object"
       },
+      "IncidentDecision": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_by": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "section",
+          "event",
+          "event_id"
+        ],
+        "type": "object"
+      },
+      "IncidentDeclareRequest": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
       "IncidentExecution": {
         "properties": {
           "blast_radius": {
@@ -38561,6 +38747,186 @@
         },
         "required": [
           "identity_id"
+        ],
+        "type": "object"
+      },
+      "IncidentRecord": {
+        "properties": {
+          "close_note": {
+            "type": "string"
+          },
+          "closed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "closed_by": {
+            "type": "string"
+          },
+          "covers": {
+            "items": {
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "ref"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "covers_count": {
+            "type": "integer"
+          },
+          "declared_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "declared_by": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_act_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "left_open": {
+            "items": {
+              "properties": {
+                "count": {
+                  "type": "integer"
+                },
+                "task": {
+                  "enum": [
+                    "sites_presenting",
+                    "trust_hosts",
+                    "revocation_lists",
+                    "host_credentials",
+                    "report"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "task",
+                "count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "remaining": {
+            "items": {
+              "properties": {
+                "count": {
+                  "type": "integer"
+                },
+                "items": {
+                  "items": {
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "task": {
+                  "enum": [
+                    "sites_presenting",
+                    "trust_hosts",
+                    "revocation_lists",
+                    "host_credentials",
+                    "report"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "task",
+                "count",
+                "items"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "revocation",
+              "manual"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "source",
+          "reason",
+          "title",
+          "declared_at",
+          "declared_by",
+          "last_act_at",
+          "covers_count",
+          "covers",
+          "remaining",
+          "left_open"
+        ],
+        "type": "object"
+      },
+      "IncidentRecordCloseRequest": {
+        "properties": {
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "type": "object"
+      },
+      "IncidentRecordList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentRecord"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -64263,6 +64629,9 @@
           "key_id": {
             "type": "string"
           },
+          "last_revocation_list": {
+            "$ref": "#/components/schemas/RetirementLastList"
+          },
           "outstanding": {
             "items": {
               "$ref": "#/components/schemas/RetirementDependent"
@@ -64313,6 +64682,26 @@
         "required": [
           "kind",
           "ref"
+        ],
+        "type": "object"
+      },
+      "RetirementLastList": {
+        "properties": {
+          "certificates_end": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "covered": {
+            "type": "boolean"
+          },
+          "list_until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "certificates_end",
+          "covered"
         ],
         "type": "object"
       },
@@ -93324,6 +93713,54 @@
         "x-trstctl-sensitive-response": true
       }
     },
+    "/api/v1/breakglass/offline-certificates": {
+      "get": {
+        "operationId": "listBreakglassOfflineCertificates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakglassOfflineCertificateList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the emergency certificates that a disconnected signer issued and that were reconciled",
+        "x-trstctl-permission": "certs:issue",
+        "x-trstctl-sensitive-response": true
+      }
+    },
     "/api/v1/breakglass/reconcile": {
       "post": {
         "operationId": "reconcileBreakglass",
@@ -95140,6 +95577,73 @@
         "summary": "Decide a leaf request by the checks issuance makes, without signing or recording anything",
         "x-trstctl-permission": "certs:issue",
         "x-trstctl-read-only": true
+      }
+    },
+    "/api/v1/ca/authorities/{id}/last-crl": {
+      "post": {
+        "operationId": "publishCALastCRL",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CALastCRL"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Publish the last revocation list of a CA whose key is to be destroyed; it lasts until the last certificate of the CA ends",
+        "x-trstctl-permission": "issuers:write"
       }
     },
     "/api/v1/ca/authorities/{id}/offline-cross-signs": {
@@ -112339,6 +112843,264 @@
         ],
         "summary": "List quarantined historical receiver-command conflicts without exposing executable payloads",
         "x-trstctl-permission": "incidents:read"
+      }
+    },
+    "/api/v1/incidents/records": {
+      "get": {
+        "operationId": "listIncidentRecords",
+        "parameters": [
+          {
+            "description": "open or closed; both when empty",
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentRecordList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List incidents of compromise, open ones first, with what is still to do",
+        "x-trstctl-permission": "incidents:read"
+      },
+      "post": {
+        "operationId": "declareIncidentRecord",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IncidentDeclareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentRecord"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Open an incident by hand",
+        "x-trstctl-permission": "incidents:write"
+      }
+    },
+    "/api/v1/incidents/records/{id}": {
+      "get": {
+        "operationId": "getIncidentRecord",
+        "parameters": [
+          {
+            "description": "incident id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentRecord"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Show one incident, what it covers and what is still to do",
+        "x-trstctl-permission": "incidents:read"
+      }
+    },
+    "/api/v1/incidents/records/{id}/close": {
+      "post": {
+        "operationId": "closeIncidentRecord",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "incident id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IncidentRecordCloseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentRecord"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Close an incident with a note; what was still open is kept with it",
+        "x-trstctl-permission": "incidents:write"
       }
     },
     "/api/v1/incidents/response-integrations/dispatch": {

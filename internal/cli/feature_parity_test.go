@@ -536,9 +536,11 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// Making and exchanging a code-signing key make 1051. Trying a rule on past requests,
 	// reading how the installation is governed and verifying a saved review result make 1054.
 	// Deleting a discovery source, and listing and removing what was written into accounts,
-	// make 1058.
-	if len(out) != 1058 {
-		t.Fatalf("CLI commands = %d, want 1058", len(out))
+	// make 1058. Listing, opening, showing and closing an incident of compromise make 1062,
+	// listing the reconciled offline emergency certificates 1063 and publishing the last
+	// revocation list of a CA 1064.
+	if len(out) != 1064 {
+		t.Fatalf("CLI commands = %d, want 1064", len(out))
 	}
 	return out
 }

@@ -418,6 +418,9 @@ func (s *revocationService) rotateOCSPResponder(ctx context.Context, tenantID, p
 // listing all of that tenant's revoked serials under the issuing CA. The signature
 // is produced by the signer (AN-4); the publication emits a ca.crl.published event
 // (AN-2). Tenant-scoped under RLS (AN-1).
+// crlUntilKey carries the next update of a last revocation list into its generation.
+type crlUntilKey struct{}
+
 func (s *revocationService) generateCRL(ctx context.Context, tenantID string) ([]byte, error) {
 	if err := s.catchUp(ctx); err != nil {
 		return nil, err
@@ -496,6 +499,13 @@ func (s *revocationService) generateCRLLocked(ctx context.Context, tenantID stri
 	}
 	now := s.now()
 	nextUpdate := now.Add(crlValidity)
+	// The last list of a CA whose key is to go stays last: a later revocation adds to it
+	// without shortening how long it lasts.
+	if until, ok := ctx.Value(crlUntilKey{}).(time.Time); ok && until.After(nextUpdate) {
+		nextUpdate = until
+	} else if previousFound && previous.NextUpdate.After(now.Add(crlValidity)) {
+		nextUpdate = previous.NextUpdate
+	}
 	var fullURLs []string
 	if s.fullCRLURLs != nil {
 		fullURLs = s.fullCRLURLs(tenantID)
