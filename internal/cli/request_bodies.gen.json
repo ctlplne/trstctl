@@ -12019,6 +12019,11 @@
     "name": "max_lifetime_days",
     "type": "integer",
     "description": "Longest life of a personal key, 1 to 366 days; 30 unless the organization says otherwise"
+   },
+   {
+    "name": "sign_in_days",
+    "type": "integer",
+    "description": "For a person without a member record: their own keys rest when the last sign-in is older than this, 1 to 366 days; 30 unless the organization says otherwise"
    }
   ]
  },

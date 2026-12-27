@@ -713,4 +713,4 @@ A delegated edge CA's name constraints cover DNS, IP, email and URI names only; 
 AI-agent broker) · [Signing service design](../design/signing-service.md) ·
 [Editions](../editions.md) · [Current limitations](../limitations.md)
 
-While an operator role change is pending for an agent, HTTP certificate renewal is refused with a conflict and the agent renews over the agent channel, which signs the granted roles; one presented certificate yields one successor on either channel.
+While an operator role change is pending for an agent, HTTP certificate renewal is refused with a conflict and the agent renews over the agent channel, which signs the granted roles; one presented certificate has one standing successor on either channel.

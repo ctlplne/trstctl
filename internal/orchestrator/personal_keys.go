@@ -11,9 +11,9 @@ import (
 )
 
 // SetPersonalKeys records an organization's rule for personal access keys.
-func (o *Orchestrator) SetPersonalKeys(ctx context.Context, tenantID string, enabled bool, maxLifetime time.Duration, setBy string) error {
+func (o *Orchestrator) SetPersonalKeys(ctx context.Context, tenantID string, enabled bool, maxLifetime, signInMaxAge time.Duration, setBy string) error {
 	raw, err := json.Marshal(projections.PersonalKeysSet{
-		Enabled: enabled, MaxLifetimeSeconds: int64(maxLifetime / time.Second), SetBy: setBy, SetAt: time.Now().UTC(),
+		Enabled: enabled, MaxLifetimeSeconds: int64(maxLifetime / time.Second), SignInMaxAgeSeconds: int64(signInMaxAge / time.Second), SetBy: setBy, SetAt: time.Now().UTC(),
 	})
 	if err != nil {
 		return err

@@ -254,10 +254,23 @@ a certificate rule:
 - A job that uses attested issuance needs only the new `certs:attest` scope. A key
   with `certs:issue` still works there, and can also issue on its own: replace it.
 - A device renewal with a new key now succeeds, at most five times for one
-  certificate. It was refused before.
-- Every signed-in person can make their own access keys, for at most 30 days. An
-  administrator switches this off or changes the limit with
-  `trstctl-cli access my-keys set-rule`.
+  certificate. It was refused before. Only a signed certificate counts, so an outage does
+  not use them up.
+- A second renewal of one agent certificate revokes the certificate from the first one. If
+  that one was already used, the renewal is refused and you are told that
+  [the key is in two places](../troubleshooting.md#an-agents-key-is-in-two-places). A
+  machine restored from an image with an older certificate shows this and has to be
+  enrolled again.
+- Every signed-in person can make their own access keys, for at most 30 days. A key never
+  does more than its person may do now. For a person who gets their role from a group at
+  your identity provider, that is what the last sign-in gave, and the key rests when that
+  sign-in is older than 30 days; it works again after the next one. A key ends when an
+  administrator or your directory removes the person, or when your identity provider sends
+  a back-channel logout that names the person and no single session. A logout of one
+  browser session leaves the key. This also applies to an API token that a person made
+  with their own name as its subject. An administrator switches personal keys off, or
+  changes both limits, under **Access → Access keys that people make for themselves**, or
+  with `trstctl-cli access my-keys set-rule`.
 
 ## A compromise run of your own CA across releases
 

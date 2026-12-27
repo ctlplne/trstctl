@@ -809,7 +809,9 @@ func (e enrollerAdapter) Enroll(ctx context.Context, csrDER []byte, profileName,
 	}
 	// This adapter receives the client CSR for simple enrollment. EST server
 	// key generation has a separate interface and does not take this path.
-	return e.issuer.issueProtocolLeafWithOriginProfile(ctx, tenant, protocol, idempotencyKey, csrDER, 0, custody.OriginRequester, selectedProfile)
+	return inRenewalSlot(ctx, e.issuer.idem, tenant, func(ctx context.Context) ([]byte, error) {
+		return e.issuer.issueProtocolLeafWithOriginProfile(ctx, tenant, protocol, idempotencyKey, csrDER, 0, custody.OriginRequester, selectedProfile)
+	})
 }
 
 // servedEnrollAuth is the EST §3.2.3 HTTP authenticator for the served EST endpoint:
@@ -825,6 +827,8 @@ type servedEnrollAuth struct {
 	store              *store.Store
 	tenantID           string
 	perm               authz.Permission
+	// authority is what a token may do now: no more than its person may.
+	authority func(context.Context, store.APITokenRecord) (authz.Principal, error)
 }
 
 // requiredPermission returns the authority this endpoint demands, defaulting to
@@ -880,13 +884,16 @@ func (a servedEnrollAuth) Authenticate(r *http.Request) est.AuthenticationResult
 	if tenantID == "" {
 		tenantID = rec.TenantID
 	}
-	principal := auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: rec.Scopes,
-		AuthorityID: rec.LimitAuthorityID, ProfileName: rec.LimitProfileName}.Principal()
+	var principal authz.Principal
 	if _, isRun := orchestrator.BundleRunPrincipal(rec.Subject); isRun {
 		principal, err = api.BundleRunTokenPrincipal(r.Context(), a.store, rec, time.Now())
-		if err != nil {
-			return servedESTBearerDenial(http.StatusUnauthorized, "invalid_token")
-		}
+	} else if a.authority != nil {
+		principal, err = a.authority(r.Context(), rec)
+	} else {
+		err = errors.New("server: token authority is unavailable")
+	}
+	if err != nil {
+		return servedESTBearerDenial(http.StatusUnauthorized, "invalid_token")
 	}
 	if !principal.Can(a.requiredPermission(), authz.Scope{TenantID: tenantID}) {
 		return servedESTBearerDenial(http.StatusForbidden, "insufficient_scope")

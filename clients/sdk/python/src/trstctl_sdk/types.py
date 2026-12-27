@@ -1220,6 +1220,7 @@ APIToken = TypedDict(
         'origin': str,
         'owner_id': str,
         'profile_name': str,
+        'rests_because': str,
         'revocation_reason': str,
         'revoked_at': str,
         'revoked_by': str,
@@ -16968,6 +16969,7 @@ PersonalKeySetting = TypedDict(
     {
         'enabled': bool,
         'max_lifetime_days': int,
+        'sign_in_days': int,
     },
     total=False,
 )

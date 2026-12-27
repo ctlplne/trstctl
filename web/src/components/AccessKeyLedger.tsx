@@ -1,3 +1,4 @@
+import { KeyStanding } from "@/components/KeyStanding";
 import { useRef, useState, type ReactNode } from "react";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
@@ -144,6 +145,7 @@ export function AccessKeyLedger({ page, admin = false, canRevoke, onAccepted, on
                   </td>
                   <td className="font-mono text-xs">
                     {token.scopes.join(", ")}
+                    <KeyStanding effective={token.effective_scopes} rests={token.rests_because} />
                     {token.authority_id && token.profile_name && (
                       <span className="block font-sans text-muted-foreground">
                         {t("keyReview.limit", { authority: token.authority_id, rule: token.profile_name })}

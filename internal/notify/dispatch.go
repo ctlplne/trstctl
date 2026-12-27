@@ -1077,6 +1077,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("The result of an agent job could not be recorded")
 	case KindHeldKeyNotProven:
 		b.WriteString("A host did not prove that it holds a key it reported")
+	case KindAgentKeyReused:
+		b.WriteString("The key of an agent is in two places")
 	case KindAgentOffline:
 		b.WriteString("An agent that renews certificates is offline")
 	case KindValidationRecordLeft:

@@ -15689,7 +15689,7 @@ export interface components {
             authority_id?: string;
             /** Format: date-time */
             created_at: string;
-            /** @description What of the scopes the key can use now; present only when the roles of its person give less. */
+            /** @description What of the scopes the key can use now; present only when the roles of its person give less, or the key rests. */
             effective_scopes?: string[];
             /** @description Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header. */
             ends_soon: boolean;
@@ -15716,6 +15716,11 @@ export interface components {
             owner_id?: string;
             /** @description The one certificate rule that the token issues under: a request that names no rule gets this one, and a request that names another is refused. Empty for a token without a limit. */
             profile_name?: string;
+            /**
+             * @description Why the key can do nothing now. sign_in_too_old: its person's last sign-in is older than the rule allows, and the key works again after the next one. access_ended: its person's access ended. change_pending: a change to its person's roles is not finished.
+             * @enum {string}
+             */
+            rests_because?: "sign_in_too_old" | "access_ended" | "change_pending";
             revocation_reason?: string;
             /** Format: date-time */
             revoked_at?: string;
@@ -32404,6 +32409,8 @@ export interface components {
             enabled: boolean;
             /** @description Longest life of a personal key, 1 to 366 days; 30 unless the organization says otherwise. */
             max_lifetime_days?: number;
+            /** @description For a person without a member record: their own keys rest when the last sign-in is older than this, 1 to 366 days; 30 unless the organization says otherwise. */
+            sign_in_days?: number;
         };
         PlatformAirGap: {
             buyer_evidence_receipts: string[];

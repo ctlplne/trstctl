@@ -176,7 +176,10 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 
 	if cfg.EST.Enabled {
 		sp.estTenant = firstNonEmpty(cfg.EST.TenantID, tenantFallback)
-		estAuth := servedEnrollAuth{store: s.store, tenantID: sp.estTenant, tenantServiceCheck: s.tenantServiceCheck, perm: authz.CertsIssue}
+		estAuth := servedEnrollAuth{store: s.store, tenantID: sp.estTenant, tenantServiceCheck: s.tenantServiceCheck, perm: authz.CertsIssue,
+			authority: func(ctx context.Context, rec store.APITokenRecord) (authz.Principal, error) {
+				return s.api.TokenAuthority(ctx, rec)
+			}}
 		estSrv := est.New(est.Config{
 			Enroller:            enrollerAdapter{tenantID: sp.estTenant, issuer: issuer},
 			Auth:                estAuth,

@@ -147,6 +147,8 @@ type apiTokenResponse struct {
 	// EffectiveScopes is what of Scopes the key can use now. It is present only
 	// when the roles of its person give less.
 	EffectiveScopes *[]string `json:"effective_scopes,omitempty"`
+	// RestsBecause says why the key can do nothing now.
+	RestsBecause string `json:"rests_because,omitempty"`
 	// AuthorityID and ProfileName are the one certificate authority and the one rule that the
 	// token is limited to. They are empty for a token without a limit.
 	AuthorityID string     `json:"authority_id,omitempty"`

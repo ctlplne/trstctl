@@ -203,6 +203,8 @@ const (
 	// KindHeldKeyNotProven means a host was asked to prove that it holds the key of a
 	// certificate it reported, and did not: nothing was signed for it.
 	KindHeldKeyNotProven = "agent.held_key_not_proven"
+	// KindAgentKeyReused means that two holders of one agent key asked to renew.
+	KindAgentKeyReused = "agent.key_in_two_places"
 	// KindAgentOffline means an agent that renews certificates has been quiet for longer
 	// than its sites can wait.
 	KindAgentOffline = "agent.offline"

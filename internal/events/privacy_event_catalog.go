@@ -189,6 +189,8 @@ var coreProductionPrivacyEventCatalog = func() []productionPrivacyEventPolicy {
 			catalogPrivacyRule("/old_certificate_checked_against", token)),
 		entry("agent.jobs.key_proof_refused", catalogPrivacyRule("/agent", exact), catalogPrivacyRule("/job_id", opaque),
 			catalogPrivacyRule("/identity_id", opaque), catalogPrivacyRule("/fingerprint", opaque), catalogPrivacyRule("/reason", clear)),
+		entry("agent.cert.key_reused", catalogPrivacyRule("/agent", exact), catalogPrivacyRule("/serial", opaque),
+			catalogPrivacyRule("/fingerprint", opaque), catalogPrivacyRule("/successor_serial", opaque)),
 		entry("agent.jobs.signed_result_recovered", catalogPrivacyRule("/agent", exact),
 			catalogPrivacyRule("/job_id", opaque), catalogPrivacyRule("/fingerprint", opaque)),
 		entry("agent.gateway.server_certificate_signed", catalogPrivacyRule("/agent", exact),

@@ -17,6 +17,7 @@ import { hasPermission } from "@/lib/access";
 import { AdminHeaderActions } from "@/components/AdminHeaderActions";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { AccessKeyLedger } from "@/components/AccessKeyLedger";
+import { KeyStanding } from "@/components/KeyStanding";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
@@ -1703,6 +1704,7 @@ function AccessWorkspace() {
                       <li key={token.id} className="break-all rounded-control border border-border p-2">
                         <span className="font-mono">{token.id}</span>
                         <span className="block">{token.scopes.join(", ")}</span>
+                        <KeyStanding effective={token.effective_scopes} rests={token.rests_because} />
                         <span className="block">
                           {t("admin.access.expires")}: {formatOptionalDate(token.expires_at, formatPolicy)}
                         </span>

@@ -4,33 +4,82 @@ package api
 
 import (
 	"context"
-	"errors"
+	"time"
 
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/store"
 )
 
-// currentMemberTokenPrincipal applies a recorded member's current roles to
-// its token scopes. Service subjects without a member record keep their
-// token's explicitly granted scopes.
+// keyRests says why a key can do nothing now. It can work again.
+type keyRests string
+
+const (
+	keyRestsAccessEnded   keyRests = "access_ended"
+	keyRestsChangePending keyRests = "change_pending"
+	keyRestsSignInTooOld  keyRests = "sign_in_too_old"
+)
+
+func (k keyRests) Error() string { return "api: member authority unavailable: " + string(k) }
+
+// personRoles are the roles that limit the keys of a person: those of their
+// member record, else, for a key they made for themselves, those of their last
+// sign-in while it is recent enough. limited is false for a service subject.
+func personRoles(member store.TokenMember) (roles []string, limited bool, err error) {
+	switch {
+	case member.Pending:
+		return nil, true, keyRestsChangePending
+	case member.Found && member.Status != "active":
+		return nil, true, keyRestsAccessEnded
+	case member.Found:
+		return member.Roles, true, nil
+	case member.SignIn == nil:
+		return nil, false, nil
+	case time.Since(member.SignIn.At) > member.SignIn.MaxAge:
+		return nil, true, keyRestsSignInTooOld
+	}
+	return member.SignIn.Roles, true, nil
+}
+
+// personAuthority reads what is known of a person who made a key for themselves.
+func (a *API) personAuthority(ctx context.Context, tenantID, subject string) (store.TokenMember, error) {
+	roles, status, found, pending, err := a.store.MemberSessionAuthority(ctx, tenantID, subject)
+	member := store.TokenMember{Roles: roles, Status: status, Found: found, Pending: pending}
+	if err == nil && !found {
+		member.SignIn, err = a.store.LastSignInOf(ctx, tenantID, subject)
+	}
+	return member, err
+}
+
+// currentMemberTokenPrincipal applies a person's current roles to their token
+// scopes. Service subjects keep their token's explicitly granted scopes.
 func (a *API) currentMemberTokenPrincipal(ctx context.Context, rec store.APITokenRecord) (authz.Principal, error) {
 	token := tokenPrincipal(rec, rec.Scopes)
 	member := rec.Member
 	if member == nil {
-		roles, status, found, pending, err := a.store.MemberSessionAuthority(ctx, rec.TenantID, rec.Subject)
+		current, err := a.personAuthority(ctx, rec.TenantID, rec.Subject)
 		if err != nil {
 			return authz.Principal{}, err
 		}
-		member = &store.TokenMember{Roles: roles, Status: status, Found: found, Pending: pending}
+		if rec.MintedBy != rec.Subject {
+			current.SignIn = nil
+		}
+		member = &current
 	}
-	if member.Pending || (member.Found && member.Status != "active") {
-		return authz.Principal{}, errors.New("api: member authority unavailable")
+	roles, limited, err := personRoles(*member)
+	if err != nil {
+		return authz.Principal{}, err
 	}
-	if !member.Found {
+	if !limited {
 		return token, nil
 	}
-	return a.memberTokenPrincipal(ctx, rec, member.Roles)
+	return a.memberTokenPrincipal(ctx, rec, roles)
+}
+
+// TokenAuthority is what a live token may do now, for the listeners that sign a
+// bearer in outside this API.
+func (a *API) TokenAuthority(ctx context.Context, rec store.APITokenRecord) (authz.Principal, error) {
+	return a.currentMemberTokenPrincipal(ctx, rec)
 }
 
 // tokenPrincipal is the principal of a token with the given scopes, limited as the token is.

@@ -18,10 +18,12 @@ const EventPersonalKeysSet = "tenant.personal_keys.set"
 
 // PersonalKeysSet is the payload of tenant.personal_keys.set.
 type PersonalKeysSet struct {
-	Enabled            bool      `json:"enabled"`
-	MaxLifetimeSeconds int64     `json:"max_lifetime_seconds"`
-	SetBy              string    `json:"set_by"`
-	SetAt              time.Time `json:"set_at"`
+	Enabled            bool  `json:"enabled"`
+	MaxLifetimeSeconds int64 `json:"max_lifetime_seconds"`
+	// SignInMaxAgeSeconds is absent in a rule set before there was one.
+	SignInMaxAgeSeconds int64     `json:"sign_in_max_age_seconds,omitempty"`
+	SetBy               string    `json:"set_by"`
+	SetAt               time.Time `json:"set_at"`
 }
 
 func (p *Projector) applyPersonalKeysSetTx(ctx context.Context, tx pgx.Tx, e events.Event) error {
@@ -32,8 +34,12 @@ func (p *Projector) applyPersonalKeysSetTx(ctx context.Context, tx pgx.Tx, e eve
 	if pl.MaxLifetimeSeconds <= 0 || pl.SetBy == "" {
 		return errors.New("projections: personal key rule needs a lifetime and who set it")
 	}
+	signIn := time.Duration(pl.SignInMaxAgeSeconds) * time.Second
+	if signIn <= 0 {
+		signIn = store.DefaultPersonalKeySignInAge
+	}
 	return p.store.ApplyPersonalKeySettingTx(ctx, tx, store.PersonalKeySetting{
 		TenantID: e.TenantID, Enabled: pl.Enabled, MaxLifetime: time.Duration(pl.MaxLifetimeSeconds) * time.Second,
-		SetBy: pl.SetBy, SetAt: pl.SetAt,
+		SignInMaxAge: signIn, SetBy: pl.SetBy, SetAt: pl.SetAt,
 	})
 }

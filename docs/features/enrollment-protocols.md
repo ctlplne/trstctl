@@ -668,9 +668,15 @@ it is in [`clients/embedded/README.md`](https://github.com/ctlplne/trstctl/blob/
 A bootstrap token is checked-and-deleted atomically, so it works exactly once.
 
 A renewal that lost its answer is asked again: the same request gets the same
-certificate, and a new key gets a new one. One certificate renews at most five times
-(a sixth is refused with `409`), and a revoked certificate is refused with `403` and the
-reason.
+certificate. A new key gets a new certificate, and the one signed before it, which was
+never used, is revoked. If that earlier one was already used to connect or to renew, two
+holders have the key: the renewal is refused and you are told. See
+[an agent's key is in two places](../troubleshooting.md#an-agents-key-is-in-two-places).
+One certificate renews at most five times (a sixth is refused with `409`), and a revoked
+certificate is refused with `403` and the reason.
+
+A device that renews with EST uses one of the five renewals of its certificate only when
+a certificate is signed. Attempts during an outage do not count.
 
 **Status:** the running control plane mounts **`POST /enroll/bootstrap`** on the
 control-plane HTTPS listener and, when `agent_channel.enabled`, serves

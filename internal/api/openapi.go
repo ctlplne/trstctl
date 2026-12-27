@@ -5607,7 +5607,8 @@ func componentSchemas() map[string]*Schema {
 	apiTokenEndsSoon := &Schema{Type: "boolean", Description: "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header."}
 	apiToken := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "made_on_host_by": {Type: "string", Description: "The operating-system user who ran the host command that made the token; empty for a token made any other way."}, "made_on_host": {Type: "string", Description: "The host name where that command ran."}, "origin": {Type: "string", Enum: []string{"api", "host_cli"}, Description: "Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one)."}, "scopes": {Type: "array", Items: str()},
-		"effective_scopes": {Type: "array", Items: str(), Description: "What of the scopes the key can use now; present only when the roles of its person give less."},
+		"effective_scopes": {Type: "array", Items: str(), Description: "What of the scopes the key can use now; present only when the roles of its person give less, or the key rests."},
+		"rests_because":    {Type: "string", Enum: []string{"sign_in_too_old", "access_ended", "change_pending"}, Description: "Why the key can do nothing now. sign_in_too_old: its person's last sign-in is older than the rule allows, and the key works again after the next one. access_ended: its person's access ended. change_pending: a change to its person's roles is not finished."},
 		"authority_id":     {Type: "string", Description: "The one certificate authority that the token may issue from. Empty for a token without a limit."}, "profile_name": {Type: "string", Description: "The one certificate rule that the token issues under: a request that names no rule gets this one, and a request that names another is refused. Empty for a token without a limit."},
 		"expires_at": timestamp(), "created_at": timestamp(), "revoked_at": timestamp(),
 		"ends_soon":  apiTokenEndsSoon,
@@ -10543,7 +10544,7 @@ func componentSchemas() map[string]*Schema {
 		"APITokenList":                          list("APIToken"),
 		"APITokenCreateRequest":                 apiTokenCreateReq,
 		"OwnAPIKeyRequest":                      object(map[string]*Schema{"scopes": {Type: "array", Items: str()}, "expires_at": {Type: "string", Format: "date-time", Description: "Left out, the key lasts as long as the organization allows."}}, "scopes"),
-		"PersonalKeySetting":                    object(map[string]*Schema{"enabled": {Type: "boolean"}, "max_lifetime_days": {Type: "integer", Description: "Longest life of a personal key, 1 to 366 days; 30 unless the organization says otherwise."}}, "enabled"),
+		"PersonalKeySetting":                    object(map[string]*Schema{"enabled": {Type: "boolean"}, "max_lifetime_days": {Type: "integer", Description: "Longest life of a personal key, 1 to 366 days; 30 unless the organization says otherwise."}, "sign_in_days": {Type: "integer", Description: "For a person without a member record: their own keys rest when the last sign-in is older than this, 1 to 366 days; 30 unless the organization says otherwise."}}, "enabled"),
 		"APITokenCreateResponse":                apiTokenCreateResp,
 		"APITokenRevokeRequest":                 apiTokenRevokeReq,
 		"HoneyToken":                            honeyToken,

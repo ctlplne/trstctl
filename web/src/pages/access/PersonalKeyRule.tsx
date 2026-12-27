@@ -61,10 +61,21 @@ export function PersonalKeyRule() {
             onChange={(event) => setSetting({ ...setting, max_lifetime_days: Number(event.target.value) })}
           />
         </label>
+        <label className="grid gap-1">
+          {t("ownKeys.signInDays")}
+          <Input
+            type="number"
+            min={1}
+            max={366}
+            value={setting.sign_in_days ?? 30}
+            onChange={(event) => setSetting({ ...setting, sign_in_days: Number(event.target.value) })}
+          />
+        </label>
         <Button type="submit" variant="outline" size="sm" disabled={busy}>
           {t("ownKeys.save")}
         </Button>
       </div>
+      <p className="text-muted-foreground">{t("ownKeys.signInHelp")}</p>
       {note && (
         <p role={note.failed ? "alert" : "status"} className={note.failed ? "font-medium text-destructive" : "text-muted-foreground"}>
           {note.text}

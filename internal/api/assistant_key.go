@@ -105,18 +105,19 @@ func (a *API) assistantPrincipal(r *http.Request, key []byte) (authz.Principal, 
 	return principal, nil
 }
 
-// assistantAuthority is what the key holds now: its scopes, and where the person who made
-// it is a recorded member, no more than that member's roles still allow.
+// assistantAuthority is what the key holds now: its scopes, and no more than the roles of
+// the person who made it still allow.
 func (a *API) assistantAuthority(ctx context.Context, rec store.APITokenRecord) (authz.Principal, error) {
 	if rec.MintedBy != "" {
-		roles, status, found, pending, err := a.store.MemberSessionAuthority(ctx, rec.TenantID, rec.MintedBy)
+		member, err := a.personAuthority(ctx, rec.TenantID, rec.MintedBy)
 		if err != nil {
 			return authz.Principal{}, err
 		}
-		if pending || (found && status != "active") {
-			return authz.Principal{}, errors.New("api: the authority of the person who made this key is unavailable")
+		roles, limited, err := personRoles(member)
+		if err != nil {
+			return authz.Principal{}, err
 		}
-		if found {
+		if limited {
 			return a.memberTokenPrincipal(ctx, rec, roles)
 		}
 	}

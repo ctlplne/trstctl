@@ -520,13 +520,24 @@ func TestServedAgentChannelEndToEnd(t *testing.T) {
 		t.Fatal("a retried renewal (same presented cert + CSR) minted a DIFFERENT certificate — AN-5 idempotency violated")
 	}
 
-	// A raw renewal slot belongs to one exact CSR, not merely to the old
-	// certificate. Reusing that slot with a different key must fail closed rather
-	// than returning the cached certificate for the first key. The latter creates
-	// a permanent key/certificate mismatch on the agent.
+	// A different key for the same certificate is a second renewal: the certificate
+	// signed for the first key was never used, so it ends and this one replaces it.
 	differentCSR := newAgentCSR(t, "edge-agent-1")
-	if _, err := rawClient.Renew(ctx, &transport.RenewRequest{CSRDER: differentCSR}); status.Code(err) != codes.AlreadyExists {
-		t.Fatalf("same renewal slot with a different CSR error = %v, want AlreadyExists", err)
+	replacement, err := rawClient.Renew(ctx, &transport.RenewRequest{CSRDER: differentCSR})
+	if err != nil || string(replacement.CertChainPEM) == string(first.CertChainPEM) {
+		t.Fatalf("second renewal of an unused successor = %v", err)
+	}
+	ended, err := mtls.FirstCertDER(first.CertChainPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := certinfo.Inspect(ended)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoked, err := h.store.AgentCertRevoked(ctx, h.tenant, agentRowID(h.tenant, "edge-agent-1"), info.SerialNumber, info.SHA256Fingerprint)
+	if err != nil || !revoked {
+		t.Fatalf("the replaced certificate is not ended: %v, %v", revoked, err)
 	}
 }
 

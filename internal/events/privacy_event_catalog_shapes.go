@@ -265,6 +265,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 			catalogPrivacyShapeOptions{Optional: []string{"/old_certificate_checked_against"}}), true
 	case "agent.jobs.key_proof_refused":
 		return shape(`{"agent":"","job_id":1,"identity_id":"","fingerprint":"","reason":""}`), true
+	case "agent.cert.key_reused":
+		return shape(`{"agent":"","serial":"","fingerprint":"","successor_serial":""}`), true
 	case "agent.jobs.signed_result_recovered":
 		return shape(`{"agent":"","job_id":1,"fingerprint":""}`), true
 	case "agent.gateway.server_certificate_signed":

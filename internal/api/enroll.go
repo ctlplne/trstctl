@@ -326,6 +326,8 @@ func (a *API) writeRenewalError(w http.ResponseWriter, err error) {
 		a.writeError(w, errStatus(http.StatusForbidden, agentRenewalRefusalDetail(err)))
 	case errors.Is(err, ErrUnauthenticatedAgentRenewal):
 		a.writeError(w, errStatus(http.StatusUnauthorized, "agent renewal requires a valid verified client certificate for the current tenant registration; enroll again with a new authorized bootstrap token if this identity is no longer valid"))
+	case errors.Is(err, ErrAgentEnrollmentBusy):
+		a.writeError(w, errStatus(http.StatusConflict, "another renewal of this agent is in progress; retry later"))
 	case errors.Is(err, orchestrator.ErrRenewalLimit):
 		a.writeError(w, errStatusFrom(http.StatusConflict, err))
 	default:

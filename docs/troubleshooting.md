@@ -162,6 +162,45 @@ listed in **Agents** as "enrolled, never connected". If it is lost, revoke its c
 there (**Revoke certificate**, or `trstctl-cli agents revoke-cert`) and enroll it again; that
 is what the `409` "still has a valid certificate" asks for.
 
+## An agent's key is in two places
+
+An agent's renewal is refused with `this certificate's key is in use in two places`, a
+critical notification **The key of an agent is in two places** arrives, and the audit log
+has `agent.cert.key_reused`. trstctl saw two holders of one key: one certificate was
+renewed twice and both results were used.
+
+Causes:
+
+- The machine, or its disk, was restored from an image or a backup that holds an older
+  certificate of the agent.
+- A second machine was cloned from this one.
+- Somebody copied the key and certificate files.
+
+If the copy renewed first, trstctl finds out when your machine presents the certificate
+that was taken for unused, and revokes what both holders have. Otherwise the holder that
+renews second is refused, and the other one keeps working: you cannot tell from here which
+one is your machine. Do this:
+
+1. Revoke every certificate of the agent: **Workloads & Machines → Agents → Revoke
+   certificate**, then **Every working certificate (the host is lost, rebuilt or
+   compromised)**. From the command line:
+
+   ```bash
+   agent="$(trstctl-cli agents list --name edge-agent-1 | jq -er '.agents[0].id')"
+   printf '{"all":true,"reason":"keyCompromise"}' | trstctl-cli agents revoke-cert "$agent" -f - --force
+   ```
+
+2. On the machine, stop the agent and delete its key and certificate files.
+3. Enroll it again with a new token for the same name, as described
+   [below](#an-agent-stays-offline-after-its-machine-was-off). It keeps its destinations
+   and history.
+4. Find out who else has the key. If you find no restore or clone that explains it, treat
+   it as stolen.
+
+A machine whose clock stands still or runs far behind is a different case: it does not
+renew in time, its certificate ends and it goes offline, with no message about two places.
+Set the clock, then enroll it again as below.
+
 ## An agent stays offline after its machine was off
 
 An agent's certificate lasts 24 hours, and the agent renews it every 12 hours. An agent

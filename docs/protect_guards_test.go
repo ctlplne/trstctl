@@ -1677,7 +1677,7 @@ func TestTrustRootControlsStayRequired(t *testing.T) {
 		"mtls.PeerCertInfoFromAuthInfo",
 		"TenantID: info.TenantID",
 		"spiffeURI := mtls.AgentSPIFFEID(info.TenantID, info.CommonName)",
-		"a.idem.DoBound(ctx, info.TenantID",
+		"a.idem.DoSuccessor(ctx, info.TenantID",
 		"binding := crypto.SHA256Hex(req.CSRDER)",
 		"EventAgentHeartbeat",
 		"EventAgentCertRenewed",

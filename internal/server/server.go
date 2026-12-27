@@ -2133,7 +2133,8 @@ func (s *Server) configureAgentEnrollment(ctx context.Context, d Deps) error {
 }
 
 func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Orchestrator, idem *orchestrator.Idempotency) (*api.API, *audit.Service, error) {
-	ea := enrollAuthority{a: s.agentEnroll, peerCheck: agentRenewalPeerCheck(d.Store, d.Log)}
+	lineage := agentLineage{store: d.Store, log: d.Log, orch: orch, outbox: s.outbox, logger: s.logger}
+	ea := enrollAuthority{a: s.agentEnroll, peerCheck: agentRenewalPeerCheck(lineage), lineage: lineage}
 	// Per-feature telemetry (COVER-009): register the feature metrics on the shared
 	// registry (set in Build before this runs) and wire the served API to emit a
 	// non-sensitive feature/action/outcome signal on each high-risk feature operation.

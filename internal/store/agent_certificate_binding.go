@@ -161,3 +161,72 @@ func (s *Store) ApplyAgentCertificateBindingTx(ctx context.Context, tx pgx.Tx, b
 		binding.TenantID, binding.AgentID, strings.ToLower(binding.Serial), strings.ToLower(binding.Fingerprint), binding.NotAfter, binding.EventSeq, strings.ToLower(binding.ParentSerial))
 	return err
 }
+
+// MarkAgentCertificateUsedTx records that a certificate authenticated an agent.
+func (s *Store) MarkAgentCertificateUsedTx(ctx context.Context, tx pgx.Tx, tenantID, agentID, serial string) error {
+	_, err := tx.Exec(ctx, `UPDATE agent_certificate_bindings SET used = true
+		 WHERE tenant_id=$1 AND agent_id=$2 AND serial=$3 AND NOT used`,
+		tenantID, agentID, strings.ToLower(serial))
+	return err
+}
+
+// AgentCertificateSuccessor is a certificate that another one was renewed into.
+type AgentCertificateSuccessor struct {
+	AgentCertificateRef
+	// Used means that it authenticated the agent or was renewed itself.
+	Used bool
+}
+
+// AgentCertificateSuccessors returns the certificates renewed from parentSerial
+// that are not revoked.
+func (s *Store) AgentCertificateSuccessors(ctx context.Context, tenantID, agentID, parentSerial string) ([]AgentCertificateSuccessor, error) {
+	var all []AgentCertificateSuccessor
+	if err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT b.serial, b.fingerprint, b.used OR EXISTS (
+				SELECT 1 FROM agent_certificate_bindings child
+				 WHERE child.tenant_id=$1 AND child.agent_id=$2 AND child.parent_serial=b.serial)
+			  FROM agent_certificate_bindings b
+			 WHERE b.tenant_id=$1 AND b.agent_id=$2 AND b.parent_serial=$3 ORDER BY b.event_seq`,
+			tenantID, agentID, strings.ToLower(parentSerial))
+		if err != nil {
+			return err
+		}
+		var next AgentCertificateSuccessor
+		_, err = pgx.ForEachRow(rows, []any{&next.Serial, &next.Fingerprint, &next.Used}, func() error {
+			all = append(all, next)
+			return nil
+		})
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	var standing []AgentCertificateSuccessor
+	for _, c := range all {
+		revoked, err := s.AgentCertRevoked(ctx, tenantID, agentID, c.Serial, c.Fingerprint)
+		if err != nil {
+			return nil, err
+		}
+		if !revoked {
+			standing = append(standing, c)
+		}
+	}
+	return standing, nil
+}
+
+// AgentCertificateReplaced reports whether exactly this certificate was revoked
+// with reason, and the serial it was renewed from.
+func (s *Store) AgentCertificateReplaced(ctx context.Context, tenantID, agentID, fingerprint, reason string) (parentSerial string, replaced bool, err error) {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT b.parent_serial FROM agent_certificate_bindings b
+			  JOIN agent_cert_revocations r ON r.tenant_id=$1 AND r.agent_id=$2
+			   AND r.selector_type='fingerprint' AND r.selector=b.fingerprint AND r.reason=$4
+			 WHERE b.tenant_id=$1 AND b.agent_id=$2 AND b.fingerprint=$3`,
+			tenantID, agentID, normalizeAgentCertSelector(AgentCertSelectorFingerprint, fingerprint), reason).Scan(&parentSerial)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		replaced = err == nil
+		return err
+	})
+	return parentSerial, replaced, err
+}

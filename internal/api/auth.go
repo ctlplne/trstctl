@@ -819,7 +819,13 @@ func (a *API) authOIDCBackChannelLogout(w http.ResponseWriter, r *http.Request) 
 		}
 		return
 	}
-	if err := a.auth.Sessions.LogoutOIDCContext(r.Context(), claims, crypto.SHA256Hex([]byte(raw))); err != nil {
+	err = a.auth.Sessions.LogoutOIDCContext(r.Context(), claims, crypto.SHA256Hex([]byte(raw)))
+	// A message that names the person and no session ends the person here, not
+	// one browser: their own keys go too.
+	if err == nil && claims.SID == "" && claims.Subject != "" {
+		err = a.endKeysOfProviderPerson(r.Context(), claims.Subject, claims.IssuedAt)
+	}
+	if err != nil {
 		if a.auth.ReleaseOIDCLogoutJTI != nil {
 			a.auth.ReleaseOIDCLogoutJTI(claims.JTI)
 		}

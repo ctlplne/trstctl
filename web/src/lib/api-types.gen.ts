@@ -880,6 +880,7 @@ export interface APIToken {
   origin?: "api" | "host_cli";
   owner_id?: string;
   profile_name?: string;
+  rests_because?: "sign_in_too_old" | "access_ended" | "change_pending";
   revocation_reason?: string;
   revoked_at?: string;
   revoked_by?: string;
@@ -12256,6 +12257,7 @@ export interface PendingApprovalRequest {
 export interface PersonalKeySetting {
   enabled: boolean;
   max_lifetime_days?: number;
+  sign_in_days?: number;
 }
 
 export interface PlatformAirGap {

@@ -30,6 +30,12 @@ describe("a person's own access keys", () => {
     auth.user.permissions = ["certs:read", "certs:request"];
   });
 
+  it("says why a key rests", async () => {
+    apiMock.ownAPIKeys.mockResolvedValue({ items: [{ ...key, effective_scopes: [], rests_because: "sign_in_too_old" }] });
+    show(<MyAccessKeysDialog onClose={vi.fn()} returnFocusRef={createRef()} />);
+    expect(await screen.findByText(/Rests: the last sign-in of its person is too old/)).toBeInTheDocument();
+  });
+
   it("offers only the person's own rights, shows a new key once and revokes it", async () => {
     apiMock.ownAPIKeys
       .mockResolvedValueOnce({ items: [] })

@@ -8977,7 +8977,10 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		row.HeartbeatRecordedAt = &e.Time
-		return p.store.ApplyAgentHeartbeatTx(ctx, tx, row)
+		if err := p.store.ApplyAgentHeartbeatTx(ctx, tx, row); err != nil {
+			return err
+		}
+		return p.store.MarkAgentCertificateUsedTx(ctx, tx, e.TenantID, pl.ID, pl.CertSerial)
 	case EventAgentCertEnrolled, EventAgentCertLegacyBound:
 		var pl AgentCertEnrolled
 		if err := decode(e, &pl); err != nil {

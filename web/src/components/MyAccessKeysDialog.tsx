@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent, type RefObject } from "react";
 import { useAuth } from "@/auth/AuthProvider";
+import { KeyStanding } from "@/components/KeyStanding";
 import { AccessScopePicker } from "@/components/AccessScopePicker";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
@@ -111,11 +112,7 @@ export function MyAccessKeysDialog({ onClose, returnFocusRef }: { onClose: () =>
             <li key={key.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
               <span>
                 <code className="text-xs">{key.scopes.join(", ")}</code>
-                {key.effective_scopes && (
-                  <span className="block text-caption text-status-warning">
-                    {t("ownKeys.effective", { scopes: key.effective_scopes.join(", ") || t("ownKeys.nothing") })}
-                  </span>
-                )}
+                <KeyStanding effective={key.effective_scopes} rests={key.rests_because} mine />
                 <span className="block text-caption text-muted-foreground">
                   {t("ownKeys.ends", { when: key.expires_at ? formatDateTime(key.expires_at, { locale, timeZone }) : "—" })}
                 </span>

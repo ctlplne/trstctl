@@ -640,7 +640,11 @@ func agentBulkheadError(ctx context.Context, method string, err error) error {
 // interface so the channel test can drive it without the full orchestrator when it
 // wants, while the served path passes the real *orchestrator.Idempotency.
 type idempotentRunner interface {
-	DoBound(ctx context.Context, tenantID, key, binding string, fn func(context.Context) ([]byte, error)) ([]byte, error)
+	DoSuccessor(ctx context.Context, tenantID, slot, binding string, fn func(context.Context) ([]byte, error)) ([]byte, error)
+}
+
+func (a *agentService) lineage() agentLineage {
+	return agentLineage{store: a.store, log: a.log, orch: a.orch, outbox: a.outbox, logger: a.logger}
 }
 
 // peerInfo extracts the agent's verified certificate identity from the gRPC peer in
@@ -756,6 +760,7 @@ func (a *agentService) checkedPeerIdentity(ctx context.Context, info mtls.PeerCe
 		return mtls.PeerCertInfo{}, status.Errorf(codes.Internal, "check agent certificate revocation: %v", err)
 	}
 	if revoked {
+		a.lineage().presentedRevoked(ctx, info)
 		return mtls.PeerCertInfo{}, status.Error(codes.PermissionDenied, "agent certificate has been revoked")
 	}
 	offboarded, err := a.store.AgentOffboarded(ctx, info.TenantID, agentID)
@@ -1413,11 +1418,10 @@ func (a *agentService) Renew(ctx context.Context, req *transport.RenewRequest) (
 	}
 	// AN-5: the raw slot is the agent + serial it presented, while the immutable
 	// binding is the exact CSR digest. A byte-identical retry returns the original
-	// chain; a different CSR cannot read those cached public certificate bytes and
-	// cannot mint a second successor under the same old certificate.
+	// chain; a different CSR is a second renewal, which the lineage rule decides.
 	key := "agent-renew:" + info.CommonName + ":" + info.Serial
 	binding := crypto.SHA256Hex(req.CSRDER)
-	out, err := a.idem.DoBound(ctx, info.TenantID, key, binding, func(ctx context.Context) ([]byte, error) {
+	sign := func(ctx context.Context) ([]byte, error) {
 		chainPEM, serr := crypto.SignAgentClientCSR(a.caCertDER, a.caSigner, req.CSRDER, spiffeURI, roleURIs, agentClientCertTTL)
 		if serr != nil {
 			return nil, serr
@@ -1458,10 +1462,18 @@ func (a *agentService) Renew(ctx context.Context, req *transport.RenewRequest) (
 			}
 		}
 		return chainPEM, nil
+	}
+	out, err := a.idem.DoSuccessor(ctx, info.TenantID, key, binding, func(ctx context.Context) ([]byte, error) {
+		return a.lineage().renew(ctx, info, sign)
 	})
 	if err != nil {
-		if errors.Is(err, orchestrator.ErrIdempotencyConflict) {
-			return nil, status.Error(codes.AlreadyExists, "renewal slot was already used with a different CSR; reconnect with the current certificate before rotating again")
+		switch {
+		case errors.Is(err, errAgentKeyReused):
+			return nil, status.Error(codes.PermissionDenied, errAgentKeyReused.Error())
+		case errors.Is(err, orchestrator.ErrRenewalLimit):
+			return nil, status.Error(codes.AlreadyExists, err.Error())
+		case errors.Is(err, store.ErrIdentityIssuanceBusy):
+			return nil, status.Error(codes.Unavailable, "another renewal of this agent is in progress; retry later")
 		}
 		return nil, status.Errorf(codes.Internal, "renew agent certificate: %v", err)
 	}

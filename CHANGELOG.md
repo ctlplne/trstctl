@@ -40,6 +40,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - CMP and SCEP answer under the CA that signs your devices when the default rule binds a managed CA.
 - A certificate profile says what it refuses, and a request it refuses fails when it is made.
 - Single sign-on works behind a round-robin load balancer and with Okta, Auth0 and Microsoft Entra ID.
+- A personal access key never does more than its person may do now, rests after a long time without a sign-in, and ends when the person does.
+- A copied agent key is noticed: two certificates from one cannot both be used, and administrators are told.
+- A CA outage no longer uses up the renewals of a device certificate.
 - Offboarding a person ends their sign-ins, API tokens, privileged sessions and SSH user certificates.
 - The console counts and searches the whole inventory, not the first rows of each list.
 - Issuing a certificate needs fewer round trips to PostgreSQL, and an idle server asks far less of it.

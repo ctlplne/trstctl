@@ -234,3 +234,18 @@ func TestMigration0715KeepsCommandsAndSyncs(t *testing.T) {
 		`INSERT INTO secret_scoped_syncs (tenant_id, id, name, source_prefix, target, created_at, updated_at, event_sequence)
 		 VALUES ($1, '66690000-0000-4000-8000-0000000000f4', 'shop', 'shop/', 'aws', '2026-12-01T08:00:00Z', '2026-12-01T08:00:00Z', 9)`)
 }
+
+// An agent certificate recorded before its use was counted may have been used, so
+// a second renewal of its predecessor must not end it.
+func TestMigration0722CountsEarlierAgentCertificatesAsUsed(t *testing.T) {
+	addedColumnKeepsRows(t, 722, "agent_certificate_bindings", "used", "true",
+		`INSERT INTO agent_certificate_bindings (tenant_id, agent_id, serial, fingerprint, not_after, event_seq)
+		 VALUES ($1, '66690000-0000-4000-8000-0000000000f5', '0a', 'aa', '2027-01-01T00:00:00Z', 9)`)
+}
+
+// A rule set before keys rested keeps its limits and takes the default of 30 days.
+func TestMigration0723KeepsThePersonalKeyRule(t *testing.T) {
+	addedColumnKeepsRows(t, 723, "tenant_personal_keys", "sign_in_max_age_seconds", "2592000",
+		`INSERT INTO tenant_personal_keys (tenant_id, enabled, max_lifetime_seconds, set_by, set_at)
+		 VALUES ($1, true, 86400, 'admin', '2026-12-01T08:00:00Z')`)
+}

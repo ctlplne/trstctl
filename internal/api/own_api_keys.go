@@ -12,13 +12,15 @@ import (
 
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
 // The access keys that a person makes for themselves: for the command line, the
 // SDKs, `run` and the assistant. A key has no more than its person's rights,
-// ends within the organization's limit, and goes when the person goes.
+// rests when their last sign-in is old, ends within the organization's limit,
+// and goes when the person goes.
 
 type ownAPIKeyRequest struct {
 	Scopes    []string   `json:"scopes"`
@@ -28,6 +30,7 @@ type ownAPIKeyRequest struct {
 type personalKeySetting struct {
 	Enabled         bool `json:"enabled"`
 	MaxLifetimeDays int  `json:"max_lifetime_days"`
+	SignInDays      int  `json:"sign_in_days,omitempty"`
 }
 
 // requirePerson refuses a caller that is not a signed-in person: a job or a
@@ -154,7 +157,8 @@ func (a *API) getPersonalKeySetting(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, personalKeySetting{Enabled: setting.Enabled, MaxLifetimeDays: int(setting.MaxLifetime / (24 * time.Hour))})
+	a.writeJSON(w, http.StatusOK, personalKeySetting{Enabled: setting.Enabled, MaxLifetimeDays: int(setting.MaxLifetime / (24 * time.Hour)),
+		SignInDays: int(setting.SignInMaxAge / (24 * time.Hour))})
 }
 
 //trstctl:mutation
@@ -170,11 +174,18 @@ func (a *API) setPersonalKeySetting(w http.ResponseWriter, r *http.Request) {
 		if req.MaxLifetimeDays < 1 || req.MaxLifetimeDays > 366 {
 			return 0, nil, errStatus(http.StatusBadRequest, "max_lifetime_days must be between 1 and 366")
 		}
+		if req.SignInDays == 0 {
+			req.SignInDays = int(store.DefaultPersonalKeySignInAge / (24 * time.Hour))
+		}
+		if req.SignInDays < 1 || req.SignInDays > 366 {
+			return 0, nil, errStatus(http.StatusBadRequest, "sign_in_days must be between 1 and 366")
+		}
 		principal, err := requestAuthzPrincipal(ctx)
 		if err != nil {
 			return 0, nil, err
 		}
-		if err := a.orch.SetPersonalKeys(ctx, tenantID, req.Enabled, time.Duration(req.MaxLifetimeDays)*24*time.Hour, principal.Subject); err != nil {
+		if err := a.orch.SetPersonalKeys(ctx, tenantID, req.Enabled, time.Duration(req.MaxLifetimeDays)*24*time.Hour,
+			time.Duration(req.SignInDays)*24*time.Hour, principal.Subject); err != nil {
 			return 0, nil, err
 		}
 		return http.StatusOK, req, nil
@@ -195,6 +206,10 @@ func (a *API) apiTokenView(ctx context.Context, token store.APITokenRecord) (api
 	cut := err != nil
 	if cut && (store.IsUnavailable(err) || store.IsBusy(err)) {
 		return view, err
+	}
+	var rests keyRests
+	if errors.As(err, &rests) {
+		view.RestsBecause = string(rests)
 	}
 	effective := []string{}
 	for _, scope := range token.Scopes {
@@ -230,4 +245,25 @@ func (a *API) writeAPITokenPage(w http.ResponseWriter, r *http.Request, tenantID
 		next = encodeCursor(tokens[len(tokens)-1].ID)
 	}
 	a.writeJSON(w, http.StatusOK, apiTokenListResponse{Items: items, NextCursor: next})
+}
+
+// endKeysOfProviderPerson revokes the keys that a person made for themselves,
+// after their identity provider ended every session they have, as it does for a
+// closed account. A key made after the provider's message stays.
+func (a *API) endKeysOfProviderPerson(ctx context.Context, subject string, issuedAt int64) error {
+	if a.store == nil || a.orch == nil {
+		return nil
+	}
+	// A minute covers a provider whose clock is behind this one.
+	keys, err := a.store.KeysMadeByProviderPerson(ctx, subject, "oidc", auth.AssistantSubjectPrefix, time.Unix(issuedAt, 0).Add(time.Minute))
+	if err != nil {
+		return err
+	}
+	ctx = events.ContextWithActor(ctx, events.Actor{Subject: subject})
+	for _, key := range keys {
+		if err := a.orch.RevokeAPIToken(ctx, key.TenantID, key.ID, "the identity provider ended every session of its person"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

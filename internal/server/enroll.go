@@ -12,7 +12,6 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto/mtls"
-	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -28,6 +27,8 @@ type enrollAuthority struct {
 	// peerCheck applies the agent channel's revocation and offboarding checks to
 	// the HTTP renewal listener (F269). It must be set wherever renewal is served.
 	peerCheck func(context.Context, mtls.PeerCertInfo) error
+	// lineage decides whether a certificate may still renew.
+	lineage agentLineage
 }
 
 func (e enrollAuthority) IssueBootstrapToken(
@@ -90,7 +91,15 @@ func (e enrollAuthority) EnrollRenewal(ctx context.Context, peerCertsDER [][]byt
 	if err := e.peerCheck(ctx, info); err != nil {
 		return nil, err
 	}
-	chain, err := e.a.EnrollRenewal(ctx, peerCertsDER, csrDER)
+	chain, err := e.lineage.renew(ctx, info, func(ctx context.Context) ([]byte, error) {
+		return e.a.EnrollRenewal(ctx, peerCertsDER, csrDER)
+	})
+	if errors.Is(err, errAgentKeyReused) {
+		return nil, fmt.Errorf("%w: %v", api.ErrAgentRenewalRefused, err)
+	}
+	if errors.Is(err, store.ErrIdentityIssuanceBusy) {
+		return nil, fmt.Errorf("%w", api.ErrAgentEnrollmentBusy)
+	}
 	if errors.Is(err, enroll.ErrRenewalIdentityChange) {
 		return nil, fmt.Errorf("%w: %s", api.ErrAgentRenewalRefused, strings.TrimPrefix(err.Error(), enroll.ErrRenewalIdentityChange.Error()+": "))
 	}
@@ -105,7 +114,8 @@ func (e enrollAuthority) EnrollRenewal(ctx context.Context, peerCertsDER [][]byt
 
 // agentRenewalPeerCheck refuses renewal for a revoked agent certificate or an
 // offboarded agent, the same checks the agent channel applies to every RPC.
-func agentRenewalPeerCheck(st *store.Store, log *events.Log) func(context.Context, mtls.PeerCertInfo) error {
+func agentRenewalPeerCheck(lineage agentLineage) func(context.Context, mtls.PeerCertInfo) error {
+	st, log := lineage.store, lineage.log
 	return func(ctx context.Context, info mtls.PeerCertInfo) error {
 		if st == nil {
 			return fmt.Errorf("%w: agent revocation store is not configured", api.ErrAgentRenewalRefused)
@@ -116,6 +126,7 @@ func agentRenewalPeerCheck(st *store.Store, log *events.Log) func(context.Contex
 			return fmt.Errorf("check agent certificate revocation: %w", err)
 		}
 		if revoked {
+			lineage.presentedRevoked(ctx, info)
 			return fmt.Errorf("%w: this agent certificate has been revoked", api.ErrAgentRenewalRefused)
 		}
 		offboarded, err := st.AgentOffboarded(ctx, info.TenantID, agentID)
