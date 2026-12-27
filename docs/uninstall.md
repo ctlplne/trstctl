@@ -198,13 +198,21 @@ decommissioning the node identity or intentionally forcing future re-enrollment.
 
 Offboard each agent first, on the server, so that it does not wait for a host that
 is gone. Run the command first without `--force`: it names the sites that only that
-agent serves, and changes nothing. Then offboard it:
+agent serves, and changes nothing. It can name them only with a token that may read
+identities (`identities:read`); otherwise it says how many there are. Then offboard
+it:
 
 ```bash
 echo '{}' | trstctl-cli agents offboard <agent-id> -f - --force
 ```
 
 In the console: **Agents**, the agent, **Offboard agent**.
+
+An offboarded agent says once in its log what happened, stops asking the server and
+does nothing more; `systemctl status trstctl-agent` shows that it has nothing to do.
+Its name stays retired. To use the host again without reinstalling, add an agent
+under a new name, save its token to the file that `--bootstrap-token-file` names,
+change `--name` in `agent.env` and restart the service.
 
 Then on the host:
 
@@ -223,8 +231,10 @@ sudo userdel trstctl-agent
 ```
 
 `/var/lib/trstctl-agent` holds the agent's identity key and the encrypted earlier
-keys of your services. `/etc/postgresql-tls`, if you used
-`allow-service postgresql`, holds the key that PostgreSQL still reads.
+keys of your services. If you used `allow-service postgresql`, the PostgreSQL key
+is on the host twice: `/etc/postgresql-tls/server.key`, which PostgreSQL still
+reads, and `/etc/trstctl-agent/postgresql/server.key`, the copy that the agent
+wrote. The commands above delete the second copy and keep the first.
 
 The control plane, after [a backup](disaster-recovery.md#linux-packages) if you may
 need it again:

@@ -208,6 +208,17 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
       });
     }
   }
+  if (lines.includes("renewals")) {
+    for (const site of (data.installations_refused ?? []).slice(0, 3)) {
+      const key = site.renewal ? "home.attention.renewalNotInstalled" : "home.attention.notInstalled";
+      rows.push({
+        key: "not-installed-" + site.identity_id,
+        to: `/identities?identity=${encodeURIComponent(site.identity_id)}`,
+        show: t("home.attention.showSite"),
+        text: t(key, { name: site.name, destination: site.destination, detail: site.detail }),
+      });
+    }
+  }
   if (lines.includes("revoked") && (data.revoked_served ?? 0) > 0) {
     rows.push({ key: "revoked", to: "/identities?attention=revoked", text: t("home.attention.revoked", { count: data.revoked_served ?? 0 }) });
   }

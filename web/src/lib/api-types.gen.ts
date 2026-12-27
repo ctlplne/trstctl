@@ -6688,6 +6688,7 @@ export interface HandedOverList {
 export interface HomeAttention {
   agents_to_replace?: { agent_name: string; agent_release: string; ends_at: string; identity_id: string; name: string }[];
   ended_served?: HomeCount;
+  installations_refused?: { at: string; destination: string; detail: string; identity_id: string; name: string; renewal: boolean }[];
   installations_unconfirmed?: number;
   lapsed_sites?: number;
   old_agents?: { count: number; ends_at: string; names: string[] };
@@ -6789,6 +6790,7 @@ export interface Identity {
   attributes?: Record<string, unknown>;
   created_at?: string;
   id: string;
+  install_refusal?: { at: string; destination: string; detail: string; renewal: boolean };
   installation_check?: { address?: string; checked_at?: string; destination?: string; found: "unreachable" | "another_certificate" | "not_checked"; since: string };
   installed_on?: { address?: string; destination: string; server?: string };
   inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";

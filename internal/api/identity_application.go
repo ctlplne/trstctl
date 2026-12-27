@@ -508,7 +508,12 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 	if err != nil {
 		return identityApplicationView{}, store.Identity{}, err
 	}
-	view.InventoryState = inventoryState(view.Identity.Status, shown, shownFound, failed[id])
+	refused, err := a.installRefusals(ctx, tenantID, []string{id})
+	if err != nil {
+		return identityApplicationView{}, store.Identity{}, err
+	}
+	view.Identity.InstallRefusal = refused[id]
+	view.InventoryState = inventoryState(view.Identity.Status, shown, shownFound, failed[id] || refused[id] != nil)
 	view.Identity.InventoryState = view.InventoryState
 	if !found && shownFound && !shown.VerificationFailed() && shown.ObservedVantage != "" {
 		current := view.Certificate != nil && strings.EqualFold(view.Certificate.Fingerprint, shown.Fingerprint)
@@ -530,7 +535,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 			view.Served = &applicationServed{Fingerprint: e.Fingerprint, Vantage: "connector", At: &at, MatchesCurrent: current}
 		}
 	}
-	view.placeCertificate(failed[id])
+	view.placeCertificate(failed[id] || refused[id] != nil)
 	return view, identity, nil
 }
 
@@ -643,6 +648,9 @@ func (a *API) identityApplicationRest(r *http.Request, tenantID string, view ide
 		}
 	}
 	view.Renewal.NextAction = nextAutomatedAction(view.Identity.Status, view.Renewal)
+	if view.Identity.InstallRefusal != nil {
+		sayInstallRefused(&view.Renewal, view.Identity.InstallRefusal)
+	}
 	if a.applicationHistoryAccess(r, tenantID, authz.NotificationsRead) == nil {
 		alerts, next, err := a.identityAlertsPage(ctx, tenantID, id, 0)
 		if err != nil {

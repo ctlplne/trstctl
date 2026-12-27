@@ -6270,9 +6270,10 @@ func (s *Server) shutdown(ctx context.Context, closeStore bool) error {
 	// comment here always claimed.
 	// An order that waits for DNS goes on after the start instead.
 	s.outbox.StopWaiting()
+	// What could not be delivered stays queued, so the stop is still clean.
 	if !s.rehearsalCopy {
 		if err := s.Drain(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("drain outbox: %w", err))
+			s.logger.Warn("drain outbox: stopped before everything queued was delivered; the rest is delivered after the next start", "error", err.Error())
 		}
 	}
 	// After the drain, which records what it delivered.

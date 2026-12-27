@@ -19,6 +19,7 @@ const { apiMock } = vi.hoisted(() => ({
     authMethods: vi.fn(),
     logout: vi.fn(),
     certificateHealth: vi.fn(),
+    homeAttention: vi.fn(),
     certificatePage: vi.fn(),
     getCertificate: vi.fn(),
     ingestCertificate: vi.fn(),
@@ -259,6 +260,7 @@ describe("auth + dashboards", () => {
     apiMock.riskRanking.mockReset();
     apiMock.contextualRiskPriorities.mockReset();
     apiMock.certificateHealth.mockResolvedValue(certificateHealthFixture({}));
+    apiMock.homeAttention.mockResolvedValue({ ownership_lapse_stops_renewal: false });
     apiMock.logout.mockResolvedValue(undefined);
     apiMock.certificatePage.mockResolvedValue({ items: [] });
     apiMock.identities.mockResolvedValue([]);
@@ -501,6 +503,25 @@ describe("auth + dashboards", () => {
     expect(dash.queryByText("No urgent credential risk is reported.")).toBeNull();
     expect(apiMock.certificateHealth).toHaveBeenCalledTimes(1);
     expect(within(dash.getByRole("list", { name: "Tool health" })).getByRole("link", { name: /Certificates.*1 expired/ })).toBeVisible();
+  });
+
+  it("does not stay quiet on Home while a host refuses an installation", async () => {
+    apiMock.me.mockResolvedValue(sessionForRole("viewer"));
+    apiMock.contextualRiskPriorities.mockResolvedValue({
+      priorities: [],
+      summary: { critical: 0, high: 0 },
+      urgent_summary: { status: "complete", urgent: 0, credential_risk: { critical: 0, high: 0 } },
+    });
+    apiMock.homeAttention.mockResolvedValue({
+      ownership_lapse_stops_renewal: false,
+      installations_refused: [
+        { identity_id: "a", name: "web1", destination: "web1-nginx", renewal: false, detail: "not replaced", at: "2026-12-27T05:00:00Z" },
+      ],
+    });
+    renderAt("/");
+    const dash = within(await screen.findByRole("region", { name: "Home" }));
+    expect(await dash.findByRole("heading", { name: "1 certificate could not be installed." })).toBeVisible();
+    expect(dash.queryByText("No urgent credential risk is reported.")).toBeNull();
   });
 
   it("keeps known expirations separate from the contextual risk count", async () => {

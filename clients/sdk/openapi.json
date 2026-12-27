@@ -35166,6 +35166,43 @@
           "ended_served": {
             "$ref": "#/components/schemas/HomeCount"
           },
+          "installations_refused": {
+            "description": "Sites whose certificate an agent could not install, the longest waiting first.",
+            "items": {
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "destination": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "identity_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "renewal": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "identity_id",
+                "name",
+                "destination",
+                "renewal",
+                "detail",
+                "at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "installations_unconfirmed": {
             "description": "Sites whose installed certificate no check has found at its listener yet.",
             "type": "integer"
@@ -35607,6 +35644,33 @@
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "install_refusal": {
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "destination": {
+                "description": "The deployment target whose agent could not install the certificate.",
+                "type": "string"
+              },
+              "detail": {
+                "description": "What the host said.",
+                "type": "string"
+              },
+              "renewal": {
+                "description": "An earlier certificate is installed there and stays. False: nothing has been installed there yet.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "destination",
+              "renewal",
+              "detail",
+              "at"
+            ],
+            "type": "object"
           },
           "installation_check": {
             "description": "Present while the installed certificate has not been found at its listener. trstctl looks again by itself, and renews at the usual time.",

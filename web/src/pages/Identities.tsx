@@ -849,12 +849,20 @@ export function Identities() {
           <span className="grid gap-0.5">
             <span className="font-medium">{identity.name}</span>
             <span className="text-xs text-muted-foreground">{identityKindLabel(identity.kind)}</span>
-            {identity.installed_on && (
-              <span className="text-xs text-muted-foreground">
-                {translateNow("identities.installedOn", {
-                  place: [identity.installed_on.server, identity.installed_on.destination, identity.installed_on.address].filter(Boolean).join(" · "),
+            {identity.install_refusal ? (
+              <span className="text-xs font-medium text-foreground">
+                {translateNow(identity.install_refusal.renewal ? "identities.renewalNotInstalled" : "identities.notInstalledYet", {
+                  detail: identity.install_refusal.detail,
                 })}
               </span>
+            ) : (
+              identity.installed_on && (
+                <span className="text-xs text-muted-foreground">
+                  {translateNow("identities.installedOn", {
+                    place: [identity.installed_on.server, identity.installed_on.destination, identity.installed_on.address].filter(Boolean).join(" · "),
+                  })}
+                </span>
+              )
             )}
           </span>
         ),

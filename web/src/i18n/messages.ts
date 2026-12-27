@@ -4411,6 +4411,15 @@ export const messages = {
   "caList.checkFailed": { defaultMessage: "{at}: failed a connection check. {reason}", description: "External CA setup and connection check." },
   "caList.orderOk": { defaultMessage: "{at}: issued a certificate", description: "External CA setup and connection check." },
   "caList.orderFailed": { defaultMessage: "{at}: did not complete an order. {reason}", description: "External CA setup and connection check." },
+  "home.attention.notInstalled": {
+    defaultMessage: "{name} is not installed yet on {destination}. The host said: {detail}",
+    description: "Home line for a first installation that the host refused.",
+  },
+  "home.attention.renewalNotInstalled": {
+    defaultMessage: "The renewed certificate of {name} is not installed on {destination}. The host said: {detail}",
+    description: "Home line for a renewal that the host refused.",
+  },
+  "home.attention.showSite": { defaultMessage: "See what to do", description: "Link from a Home line to the certificate." },
   "home.attention.refusedCertificate": {
     defaultMessage: "A certificate was refused. {detail}",
     description: "Home line for a certificate that broke its rule.",
@@ -7422,6 +7431,14 @@ export const messages = {
   "dashboard.attention.expiryUnknown": {
     defaultMessage: "Certificate expiry could not be checked. Open the inventory to review it.",
     description: "Home warning when there is no reliable expiry count.",
+  },
+  "dashboard.attention.notInstalled": {
+    defaultMessage: "{count, plural, one {# certificate could not be installed.} other {# certificates could not be installed.}}",
+    description: "Home headline when hosts refused installations.",
+  },
+  "dashboard.attention.notInstalledHelp": {
+    defaultMessage: "The lines below say what each host answered.",
+    description: "Under the Home headline for refused installations.",
   },
   "dashboard.attention.quietScores": {
     defaultMessage: "No high or critical risk scores were reported.",
@@ -19205,6 +19222,14 @@ export const messages = {
   "certificateCockpit.answer.attention": {
     defaultMessage: "{count} certificates need action. Start with the first row; the evidence below explains why.",
     description: "Answer-first certificate attention summary.",
+  },
+  "identities.notInstalledYet": {
+    defaultMessage: "Not installed yet: {detail}",
+    description: "Under an identity's name in the list when the host refused its first installation.",
+  },
+  "identities.renewalNotInstalled": {
+    defaultMessage: "Renewed certificate not installed: {detail}",
+    description: "Under an identity's name in the list when the host refused its renewed certificate.",
   },
   "identities.installedOn": {
     defaultMessage: "Installed on {place}",
@@ -31193,6 +31218,10 @@ export const messages = {
   "agents.offboard.sites": {
     defaultMessage: "Only this agent serves these sites ({count}). Nobody renews them once it is offboarded.",
     description: "Warning in the offboard dialog, above the names of the sites that depend on the agent.",
+  },
+  "agents.offboard.sites.hidden": {
+    defaultMessage: "Their names are hidden because you may not read identities. Ask somebody who may before you offboard this agent.",
+    description: "Offboard dialog, for a person who may not see which sites depend on the agent.",
   },
   "agents.offboard.sites.more": {
     defaultMessage: "And {count} more.",

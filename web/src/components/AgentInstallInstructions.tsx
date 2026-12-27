@@ -20,6 +20,7 @@ export function AgentInstallInstructions({ plan, deploy = true }: { plan: AgentI
   const hostCommand = deploy && plan.hostCommand;
   const [trustStores, setTrustStores] = useState(false);
   const base = hostCommand || plan.command;
+  const packaged = (!deploy && plan.packagedLook) || plan.packaged;
   const command = trustStores && plan.trustStoreOption ? `${base}${base.includes("\\\n") ? " \\\n  " : " "}${plan.trustStoreOption}` : base;
   return (
     <div className="grid min-w-0 gap-3 text-caption">
@@ -66,16 +67,16 @@ export function AgentInstallInstructions({ plan, deploy = true }: { plan: AgentI
       </pre>
       {plan.loopbackOnly && <p className="text-status-warning">{t("agents.install.loopbackOnly")}</p>}
       <CopyAgentInstallCommand key={command} command={command} />
-      {plan.packaged && (
+      {packaged && (
         <details className="rounded-control border border-border p-3">
           <summary className="cursor-pointer text-brand-accent">{t("agents.install.packaged")}</summary>
           <p className="my-2">{t(hostCommand ? "agents.install.packagedHost" : "agents.install.packagedNetwork")}</p>
           <pre className="overflow-x-auto rounded-control bg-muted p-3" aria-label={t("agents.install.packagedSteps")}>
-            <code>{plan.packaged.steps}</code>
+            <code>{packaged.steps}</code>
           </pre>
           <p className="my-2">{t("agents.install.packagedEnv")}</p>
           <pre className="whitespace-pre-wrap break-all rounded-control bg-muted p-3" aria-label={t("agents.install.packagedEnvLabel")}>
-            <code>{plan.packaged.env}</code>
+            <code>{packaged.env}</code>
           </pre>
         </details>
       )}

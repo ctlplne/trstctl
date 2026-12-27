@@ -58,6 +58,7 @@ func (s *Store) LastRenewalExecutors(ctx context.Context, tenantID string) ([]En
 			     SELECT job_id, agent, outcome, observed_at
 			       FROM agent_job_receipts
 			      WHERE tenant_id = $1 AND state = 'verified' AND kind = $2
+			        AND outcome <> 'failed'
 			 ), scoped_jobs AS (
 			     -- convert_from(...)::jsonb, not payload->>'target'.
 			     --

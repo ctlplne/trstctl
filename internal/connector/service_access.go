@@ -120,45 +120,60 @@ func ownerRefusal(err error) error {
 	return err
 }
 
+// ServiceFile is a file that a destination replaces. Secret says that the new
+// content holds a private key.
+type ServiceFile struct {
+	Path   string
+	Secret bool
+}
+
 // PreflightServiceFiles repeats the file access decision without staging a
-// credential: whether each file that is there can keep its owner. The actual
-// activation checks the previous inode again.
-func PreflightServiceFiles(cfg LocalOpsConfig, family string, paths ...string) error {
+// file. Every file that the agent could not give its owner is named at once.
+func PreflightServiceFiles(cfg LocalOpsConfig, family string, files ...ServiceFile) error {
 	raw, err := NewLocalOps(cfg)
 	if err != nil {
 		return err
 	}
 	ops := raw.(*localOps)
-	for _, path := range paths {
-		if path == "" {
+	var owners []error
+	for _, file := range files {
+		if file.Path == "" {
 			continue
 		}
-		clean, err := ops.allowedPath(path)
-		if err != nil {
-			return err
-		}
-		gid, err := ops.serviceReadGID(family, clean)
-		if err != nil {
-			return err
-		}
-		if gid != 0 {
-			continue
-		}
-		root, rel, err := ops.openConfined(clean)
-		if err != nil {
-			return err
-		}
-		info, err := root.Lstat(rel)
-		if err == nil && info.Mode().IsRegular() {
-			var access fileaccess.Access
-			if access, err = fileaccess.For(clean, nil, info, true); err == nil {
-				err = ownerRefusal(access.Check())
-			}
-		}
-		_ = root.Close()
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		err := ops.preflightServiceFile(family, file)
+		if errors.Is(err, fileaccess.ErrOwner) {
+			owners = append(owners, err)
+		} else if err != nil {
 			return err
 		}
 	}
-	return nil
+	return ownerRefusal(fileaccess.Combine(owners))
+}
+
+func (o *localOps) preflightServiceFile(family string, file ServiceFile) error {
+	clean, err := o.allowedPath(file.Path)
+	if err != nil {
+		return err
+	}
+	gid, err := o.serviceReadGID(family, clean)
+	if err != nil || gid != 0 {
+		return err
+	}
+	root, rel, err := o.openConfined(clean)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(rel)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	access, err := fileaccess.For(clean, nil, info, file.Secret)
+	if err != nil {
+		return err
+	}
+	return access.Check()
 }

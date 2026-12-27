@@ -146,6 +146,20 @@ describe("what Home says about hosts", () => {
     ]);
   });
 
+  it("says what a host answered when it refused an installation, first or renewed", async () => {
+    apiMock.homeAttention.mockResolvedValue({
+      ownership_lapse_stops_renewal: false,
+      installations_refused: [
+        { identity_id: "a", name: "web1", destination: "web1-nginx", renewal: false, detail: "server.key is not replaced", at: "2026-12-27T05:00:00Z" },
+        { identity_id: "b", name: "db1", destination: "db1-postgresql", renewal: true, detail: "the reload failed", at: "2026-12-27T05:00:00Z" },
+      ],
+    });
+    show(<AttentionLines lines={["renewals"]} />);
+    expect(await screen.findByText("web1 is not installed yet on web1-nginx. The host said: server.key is not replaced")).toBeInTheDocument();
+    expect(screen.getByText("The renewed certificate of db1 is not installed on db1-postgresql. The host said: the reload failed")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "See what to do" })[0]).toHaveAttribute("href", "/identities?identity=a");
+  });
+
   it("says which host's agent has to be replaced, and by when", async () => {
     apiMock.homeAttention.mockResolvedValue({
       agents_to_replace: [{ identity_id: "id-1", name: "shop.example.test", agent_name: "web-1", agent_release: "v0.7.5", ends_at: "2030-01-05T00:00:00Z" }],

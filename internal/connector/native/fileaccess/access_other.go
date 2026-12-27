@@ -4,7 +4,10 @@
 
 package fileaccess
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
 // Windows and WebAssembly files take their access from the directory and the private-file rule
 // that the writer applies.
@@ -17,3 +20,6 @@ func (a Access) Check() error { return nil }
 
 // Apply leaves the staged file as the writer secured it.
 func (a Access) Apply(*os.File) error { return nil }
+
+// Combine joins errors; there are no owner problems to merge here.
+func Combine(problems []error) error { return errors.Join(problems...) }

@@ -9248,6 +9248,7 @@ HomeAttention = TypedDict(
     {
         'agents_to_replace': list[dict[str, Any]],
         'ended_served': dict[str, Any],
+        'installations_refused': list[dict[str, Any]],
         'installations_unconfirmed': int,
         'lapsed_sites': int,
         'old_agents': dict[str, Any],
@@ -9393,6 +9394,7 @@ Identity = TypedDict(
         'attributes': dict[str, Any],
         'created_at': str,
         'id': str,
+        'install_refusal': dict[str, Any],
         'installation_check': dict[str, Any],
         'installed_on': dict[str, Any],
         'inventory_state': str,

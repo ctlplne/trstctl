@@ -867,10 +867,19 @@ func runAgent(ctx context.Context, o agentOptions) error {
 	if o.selfUpgrade && strings.TrimSpace(o.upgradePublisherKeyFile) == "" {
 		return errors.New("--self-upgrade requires --upgrade-publisher-key; a campaign-supplied sha256 cannot authorize a new executable")
 	}
+	if waitsAsOffboarded(o) {
+		return waitOffboarded(ctx, os.Stderr, o)
+	}
 	for {
 		err := runAgentUntilRotation(ctx, o)
 		if errors.Is(err, errAgentIdentityRotated) {
 			continue
+		}
+		if errors.Is(err, errAgentOffboarded) {
+			if moveErr := setAsideOffboarded(o); moveErr != nil {
+				fmt.Fprintln(os.Stderr, "trstctl-agent: the offboarded identity could not be moved aside:", moveErr)
+			}
+			return waitOffboarded(ctx, os.Stderr, o)
 		}
 		return err
 	}
@@ -1072,6 +1081,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	if resp, herr := firstHeartbeat(ctx, func() (*agent.HeartbeatResponse, error) {
 		return a.Heartbeat(ctx, ch, nil)
 	}); herr != nil {
+		if offboardedAnswer(herr) {
+			return errAgentOffboarded
+		}
 		nextHeartbeat = rotateBackoff(heartbeatFailures, rng)
 		fmt.Fprintln(os.Stderr, "trstctl-agent: initial heartbeat failed:", heartbeatFailureText(herr)+"; "+waitingForControlPlane(nextHeartbeat))
 		heartbeatFailures++
@@ -1268,6 +1280,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			// control-plane restart. Failures retry with the same full-jitter backoff
 			// family as renewal, keeping a saturated control plane from being hammered.
 			if resp, herr := a.Heartbeat(ctx, ch, nil); herr != nil {
+				if offboardedAnswer(herr) {
+					return errAgentOffboarded
+				}
 				// A throttled beat waits at least as long as the control plane asked.
 				wait := rotateBackoff(heartbeatFailures, rng)
 				if asked := transport.RetryAfter(herr); asked > wait {
@@ -1324,6 +1339,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		case result := <-relayDone:
 			cancelRelay()
 			relayDone = nil
+			if offboardedAnswer(result.err) {
+				return errAgentOffboarded
+			}
 			if result.err != nil {
 				fmt.Fprintln(os.Stderr, "trstctl-agent: relay claim failed:", result.err.Error()+"; "+waitingForControlPlane(o.relayPollEvery))
 			} else if result.executed > 0 {
@@ -1434,7 +1452,7 @@ func reportFilesystemInventory(ctx context.Context, a *agent.Agent, ch agent.Cha
 		return err
 	}
 	if !coverage.Complete() {
-		fmt.Fprintf(os.Stderr, "trstctl-agent: incomplete certificate scan (malformed files %d, unreadable or oversized entries %d, limits reached %d). Check certificate encoding, directory access and file sizes, then rescan. Missing files remain unconfirmed.\n", coverage.Malformed, coverage.Unreadable, coverage.Limited)
+		fmt.Fprintf(os.Stderr, "trstctl-agent: incomplete certificate scan (malformed files %d, unreadable or oversized entries %d, limits reached %d). Check certificate encoding, directory access and file sizes, then rescan. Missing files remain unconfirmed.%s\n", coverage.Malformed, coverage.Unreadable, coverage.Limited, coverage.SkippedText())
 	}
 	if coverage.Scope == "" {
 		return errors.New("no certificate scan roots available")
@@ -1639,7 +1657,7 @@ func reportPrivateKeyInventory(ctx context.Context, _ *agent.Agent, ch agent.Cha
 		return err
 	}
 	if !coverage.Complete() {
-		fmt.Fprintf(os.Stderr, "trstctl-agent: incomplete private-key scan (unparsable files %d, unreadable or oversized entries %d). Check directory access and file sizes, then rescan. Missing files remain unconfirmed.\n", coverage.Malformed, coverage.Unreadable)
+		fmt.Fprintf(os.Stderr, "trstctl-agent: incomplete private-key scan (unparsable files %d, unreadable or oversized entries %d). Check directory access and file sizes, then rescan. Missing files remain unconfirmed.%s\n", coverage.Malformed, coverage.Unreadable, coverage.SkippedText())
 	}
 	if coverage.Scope == "" {
 		return errors.New("no private-key scan roots available")

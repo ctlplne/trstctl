@@ -106,7 +106,7 @@ for arch in $arches; do
 				cp deploy/linux/systemd/trstctl-agent.service "${stage}/trstctl-agent.service"
 				cp deploy/linux/systemd/trstctl-agent-root.conf "${stage}/trstctl-agent-root.conf"
 				cp deploy/linux/scripts/agent-enable-root.sh "${stage}/agent-enable-root.sh"
-				for helper in agent-allow-service agent-service-action agent-publish-postgresql; do
+				for helper in agent-allow-service agent-service-action agent-publish-postgresql agent-check-postgresql; do
 					cp "deploy/linux/scripts/${helper}.sh" "${stage}/${helper}.sh"
 				done
 				chmod 0755 "${stage}"/agent-*.sh

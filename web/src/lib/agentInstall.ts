@@ -8,6 +8,8 @@ export interface AgentInstallPlan {
   enrollmentTLS?: boolean;
   /** For an agent from a .deb or .rpm package: the lines that enroll it and run it as a service. */
   packaged?: { env: string; steps: string };
+  /** The same for a host agent that only lists what it finds: it takes no jobs and may write no service. */
+  packagedLook?: { env: string; steps: string };
   /** The command names a loopback address, so it works on the control plane's own computer only. */
   loopbackOnly?: boolean;
   /** The option that also lists the roots this host trusts. A person adds it on purpose: the roots are not services of the host. */
@@ -88,6 +90,7 @@ export function buildAgentInstallPlan({
   const separator = multiline ? " \\\n  " : " ";
   const command = args.join(separator);
   const host = roles.includes("host");
+  const packagedLook = host ? packagedAgent(args, false) : undefined;
   const plan = {
     command,
     trustStoreOption,
@@ -98,7 +101,7 @@ export function buildAgentInstallPlan({
   if (!roles.includes("host")) return plan;
   if (!roles.includes("network")) args.push("--relay-claim");
   args.push("--host-exec-profile ./trstctl-host.json");
-  return { ...plan, hostCommand: args.join(separator) };
+  return { ...plan, packagedLook, hostCommand: args.join(separator) };
 }
 
 // The package's service reads its arguments from agent.env, split on spaces, and

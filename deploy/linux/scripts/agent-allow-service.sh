@@ -77,7 +77,7 @@ case "$service" in
 		folder="$root/postgresql"
 		program=""
 		getent passwd postgres >/dev/null || fail "there is no postgres account on this host; install PostgreSQL first"
-		check=/usr/bin/true
+		check=/usr/lib/trstctl-agent/check-postgresql
 		reload=/usr/lib/trstctl-agent/publish-postgresql
 		;;
 	*) usage ;;
@@ -184,6 +184,7 @@ if [ "$mode" = --off ]; then
 	fi
 	# Files that the agent added stay with root, which reads them as before.
 	if [ -d "$folder" ]; then
+		find "$folder" -maxdepth 1 -type f -user "$account" -group "$account" -exec chown -h root:root {} +
 		find "$folder" -maxdepth 1 -type f -user "$account" -exec chown -h root {} +
 		if grep -q '^made$' "$record"; then
 			if rmdir "$folder" 2>/dev/null; then
@@ -240,9 +241,20 @@ if [ ! -d "$folder" ]; then
 	install -d -m 0755 "$folder"
 fi
 # The agent keeps a file's owner when it replaces it, so what is there now becomes
-# the agent's. Groups and permissions stay. With -h a link that somebody puts in a file's
-# place meanwhile gets the new owner, and not what it points at.
+# the agent's. Permissions stay, and so do groups, except one with rights over the
+# machine: the agent never joins such a group, so a file of it gets the agent's group.
+# With -h a link that somebody puts in a file's place meanwhile gets the new owner,
+# and not what it points at. The agent's advice holds the same list of groups.
+find "$folder" -maxdepth 1 -type f \( ! -user "$account" -o ! -group "$account" \) -exec echo "allow-service: the agent now owns {}" \;
 find "$folder" -maxdepth 1 \( -type d -o -type f \) -exec chown -h "$account" {} +
+{
+	for group in root wheel sudo admin adm disk docker shadow kmem lxd incus libvirt staff sys; do
+		getent group "$group" | cut -d: -f3
+	done
+	stat -c %g / /etc /usr /usr/bin /usr/sbin /usr/lib /usr/local /boot /root /var /var/lib /var/log /etc/systemd/system 2>/dev/null
+} | sort -u | while read -r gid; do
+	find "$folder" -maxdepth 1 -type f -group "$gid" -exec chgrp -h "$account" {} +
+done
 if [ "$service" = postgresql ]; then
 	chmod 0750 "$folder"
 	install -d -m 0750 -o postgres -g postgres /etc/postgresql-tls
@@ -260,6 +272,8 @@ for unit in "$check_unit" "$reload_unit"; do
 		if [ "$unit" = "$check_unit" ]; then
 			echo "ExecStart=$check"
 			echo "StandardOutput=null"
+			# Why a check failed goes to the journal; without this it follows the output.
+			echo "StandardError=journal"
 		else
 			echo "ExecStart=$reload"
 		fi
@@ -332,4 +346,5 @@ case "$service" in
 	postfix | dovecot) say "point the certificate and key settings at files in $folder; the postfix destination needs both postfix and dovecot switched on" ;;
 	postgresql) say "give the destination cert_path $folder/server.crt and key_path $folder/server.key, and set ssl_cert_file and ssl_key_file to /etc/postgresql-tls/server.crt and /etc/postgresql-tls/server.key" ;;
 esac
+say "if you put a temporary certificate there later, give it to the agent: sudo chown -h $account:$account $folder/<file>, or run this command again"
 say "add this to TRSTCTL_AGENT_ARGS in $root/agent.env if it is not there: --relay-claim --host-exec-profile=$profile"

@@ -598,21 +598,26 @@ func ExecuteOnHost(
 // keepsOwners reports whether every file that the destination replaces can stay
 // with its owner and group.
 func keepsOwners(profile connector.LocalOpsConfig, name string, target HostTargetConfig) error {
-	var paths []string
+	public := func(path string) connector.ServiceFile { return connector.ServiceFile{Path: path} }
+	secret := func(path string) connector.ServiceFile { return connector.ServiceFile{Path: path, Secret: true} }
+	var files []connector.ServiceFile
 	switch name {
 	case "haproxy":
-		paths = []string{target.CRTPath}
+		files = []connector.ServiceFile{secret(target.CRTPath)}
 	case "files":
-		paths = []string{target.CertPath, target.KeyPath, target.ChainPath, target.BundlePath}
+		files = []connector.ServiceFile{public(target.CertPath), secret(target.KeyPath), public(target.ChainPath), secret(target.BundlePath)}
 	case "postfix":
-		paths = []string{target.PostfixCertPath, target.PostfixKeyPath, target.DovecotCertPath, target.DovecotKeyPath}
+		files = []connector.ServiceFile{public(target.PostfixCertPath), secret(target.PostfixKeyPath), public(target.DovecotCertPath), secret(target.DovecotKeyPath)}
 	default:
-		paths = []string{target.CertPath, target.KeyPath}
+		files = []connector.ServiceFile{public(target.CertPath), secret(target.KeyPath)}
+		if target.CertPath == target.KeyPath {
+			files = files[1:]
+		}
 	}
-	if !slices.ContainsFunc(paths, func(path string) bool { return path != "" }) {
+	if !slices.ContainsFunc(files, func(f connector.ServiceFile) bool { return f.Path != "" }) {
 		return nil
 	}
-	return connector.PreflightServiceFiles(profile, name, paths...)
+	return connector.PreflightServiceFiles(profile, name, files...)
 }
 
 // A fixed command can discard the connector's arguments. Refuse a stale

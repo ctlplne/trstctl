@@ -29,6 +29,11 @@ RestartSec=5s
 # 78 means a setting that cannot be read: starting again would be refused again.
 # Every other failure can pass by itself and is tried again.
 RestartPreventExitStatus=78
+# A stop goes to the control plane alone: it delivers what is queued, then ends the
+# signer and the bundled PostgreSQL itself. Signalling the whole group at once would
+# take the database away in the middle of that. What is left after the control plane
+# has ended is killed.
+KillMode=mixed
 TimeoutStopSec=120s
 UMask=0077
 

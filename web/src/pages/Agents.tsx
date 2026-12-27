@@ -131,6 +131,7 @@ function OffboardedSites({ agent }: { agent: Agent }) {
           <li key={name}>{name}</li>
         ))}
       </ul>
+      {names.length === 0 && <p>{translateNow("agents.offboard.sites.hidden")}</p>}
       {names.length > 0 && count > names.length && <p>{translateNow("agents.offboard.sites.more", { count: count - names.length })}</p>}
     </div>
   );

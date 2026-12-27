@@ -6,6 +6,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# Lets the agent say under "systemctl status" that it has nothing to do.
+NotifyAccess=main
 User=trstctl-agent
 Group=trstctl-agent
 # The package ships /etc/trstctl-agent/agent.env as a configuration file that

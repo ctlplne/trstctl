@@ -320,6 +320,19 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 	return flags, false, nil
 }
 
+// writeChangedSettings prints the value in effect of every setting that was changed
+// from its default.
+func writeChangedSettings(w io.Writer, cfg *config.Config) {
+	changed := config.ChangedSettings(cfg)
+	if len(changed) == 0 {
+		return
+	}
+	_, _ = io.WriteString(w, "changed from the defaults:\n")
+	for _, setting := range changed {
+		_, _ = fmt.Fprintf(w, "  %s: %s\n", setting.Name, setting.Value)
+	}
+}
+
 // nameMisspelledSettings says which variables were meant to be settings, and which names in the
 // settings file no setting has. They have no effect.
 func nameMisspelledSettings(w io.Writer, environ []string, inFile []config.UnknownSetting) {
@@ -378,6 +391,7 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		}
 		_, _ = fmt.Fprintf(stdout, "external_cas: %d (offline configuration and file checks only. No provider contact or authorization test.)\n", len(cfg.ExternalCAs))
 		_, _ = io.WriteString(stdout, configSummary(cfg))
+		writeChangedSettings(stdout, cfg)
 		nameMisspelledSettings(stdout, os.Environ(), cfg.UnknownSettings)
 		notices := append(cfg.RevocationNotices(), cfg.AlertNotices()...)
 		notices = append(notices, databaseHostNotices(context.Background(), cfg.SecretIntegrations.DynamicProviders, net.DefaultResolver.LookupHost)...)

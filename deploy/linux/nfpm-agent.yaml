@@ -48,6 +48,10 @@ contents:
     dst: /usr/lib/trstctl-agent/publish-postgresql
     file_info:
       mode: 0755
+  - src: ${PKG_STAGE}/agent-check-postgresql.sh
+    dst: /usr/lib/trstctl-agent/check-postgresql
+    file_info:
+      mode: 0755
   - dst: /etc/trstctl-agent
     type: dir
     file_info:

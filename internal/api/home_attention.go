@@ -47,8 +47,10 @@ type homeAttentionResponse struct {
 	// RefusedCertificates lists the identities whose CA sent a certificate that the rule
 	// refuses, and that wait for a person.
 	RefusedCertificates []homeRefusedCertificate `json:"refused_certificates,omitempty"`
-	OwnersLapsed        *int                     `json:"owners_lapsed,omitempty"`
-	LapsedSites         *int                     `json:"lapsed_sites,omitempty"`
+	// InstallationsRefused lists the sites whose certificate an agent could not install.
+	InstallationsRefused []homeRefusedInstallation `json:"installations_refused,omitempty"`
+	OwnersLapsed         *int                      `json:"owners_lapsed,omitempty"`
+	LapsedSites          *int                      `json:"lapsed_sites,omitempty"`
 	// RulesEnding lists the certificate rules that end within two weeks, with the identities that
 	// follow each. Left out when the reader may not read rules.
 	RulesEnding []homeRuleEnding `json:"rules_ending,omitempty"`
@@ -75,6 +77,12 @@ type homeRefusedCertificate struct {
 	IdentityID string `json:"identity_id"`
 	// Detail says what the CA sent, what the rule wants and what became of the certificate.
 	Detail string `json:"detail"`
+}
+
+type homeRefusedInstallation struct {
+	IdentityID string `json:"identity_id"`
+	Name       string `json:"name"`
+	identityInstallRefusal
 }
 
 type homeRuleEnding struct {
@@ -173,6 +181,15 @@ func (a *API) getHomeAttention(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, err)
 			return
 		}
+	}
+	installs, err := a.store.RefusedInstallations(r.Context(), tenantID, nil)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	for _, site := range installs {
+		out.InstallationsRefused = append(out.InstallationsRefused, homeRefusedInstallation{
+			IdentityID: site.IdentityID, Name: site.Name, identityInstallRefusal: *installRefusalOf(site)})
 	}
 	refused, err := a.store.ExternalCAWaitingRefusals(r.Context(), tenantID)
 	if err != nil {

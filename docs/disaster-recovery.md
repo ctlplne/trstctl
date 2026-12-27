@@ -198,6 +198,13 @@ The restore also puts the backed-up settings file in place and keeps the one tha
 was there as `trstctl.env.before-restore`. Agents reconnect by themselves when the
 server keeps its name. Then read [after a restore](#after-a-restore).
 
+The backup holds your data and not the PostgreSQL programs. On a new machine the
+first start downloads PostgreSQL again, over verified HTTPS. Without internet
+access, copy the [pinned PostgreSQL archive](configuration.md#offline-bundled-postgresql)
+to a folder that the `trstctl` account can read and add
+`TRSTCTL_BUNDLED_PG_ARCHIVE_DIR=/that/folder` to `/etc/trstctl/trstctl.env` after
+the restore and before the start.
+
 With an external PostgreSQL or event store, use the procedure below instead.
 
 ## Recovery with external storage

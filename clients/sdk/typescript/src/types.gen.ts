@@ -23966,6 +23966,17 @@ export interface components {
                 name: string;
             }[];
             ended_served?: components["schemas"]["HomeCount"];
+            /** @description Sites whose certificate an agent could not install, the longest waiting first. */
+            installations_refused?: {
+                /** Format: date-time */
+                at: string;
+                destination: string;
+                detail: string;
+                /** Format: uuid */
+                identity_id: string;
+                name: string;
+                renewal: boolean;
+            }[];
             /** @description Sites whose installed certificate no check has found at its listener yet. */
             installations_unconfirmed?: number;
             /** @description Sites in service that those owner records stand for. */
@@ -24108,6 +24119,16 @@ export interface components {
             created_at?: string;
             /** Format: uuid */
             id: string;
+            install_refusal?: {
+                /** Format: date-time */
+                at: string;
+                /** @description The deployment target whose agent could not install the certificate. */
+                destination: string;
+                /** @description What the host said. */
+                detail: string;
+                /** @description An earlier certificate is installed there and stays. False: nothing has been installed there yet. */
+                renewal: boolean;
+            };
             /** @description Present while the installed certificate has not been found at its listener. trstctl looks again by itself, and renews at the usual time. */
             installation_check?: {
                 /** @description Where trstctl looked. Absent when the failed check left no observation, and for a caller without connectors:read. */

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"trstctl.com/trstctl/internal/agent/decoy"
@@ -65,6 +66,42 @@ type FilesystemCoverage struct {
 	Malformed  int
 	Unreadable int
 	Limited    int
+	// Skipped names the first entries behind those counts, for the agent's own
+	// log. It does not leave the host.
+	Skipped []string
+}
+
+// skippedNamed bounds how many entries a scan names.
+const skippedNamed = 5
+
+// unreadable counts an entry that the scan could not read, and names it.
+func (c *FilesystemCoverage) unreadable(path string) {
+	c.Unreadable++
+	c.skip(path)
+}
+
+// limited counts a file or directory that reached a bound of the scan, and names it.
+func (c *FilesystemCoverage) limited(path string) {
+	c.Limited++
+	c.skip(path)
+}
+
+func (c *FilesystemCoverage) skip(path string) {
+	if len(c.Skipped) < skippedNamed && !slices.Contains(c.Skipped, path) {
+		c.Skipped = append(c.Skipped, path)
+	}
+}
+
+// SkippedText lists the named entries for a log line, or "" when there are none.
+func (c FilesystemCoverage) SkippedText() string {
+	if len(c.Skipped) == 0 {
+		return ""
+	}
+	quoted := make([]string, len(c.Skipped))
+	for i, path := range c.Skipped {
+		quoted[i] = strconv.Quote(path)
+	}
+	return " Not read, among them: " + strings.Join(quoted, ", ") + "."
 }
 
 // Complete means this result can establish absence within the same scope.
@@ -90,7 +127,7 @@ func (s *FilesystemSource) Scan(ctx context.Context) ([]Found, FilesystemCoverag
 				return ctx.Err()
 			}
 			if err != nil {
-				coverage.Unreadable++
+				coverage.unreadable(path)
 				return nil
 			}
 			if d.IsDir() || decoy.Is(path) {
@@ -103,7 +140,7 @@ func (s *FilesystemSource) Scan(ctx context.Context) ([]Found, FilesystemCoverag
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				coverage.Unreadable++
+				coverage.unreadable(path)
 				return nil
 			}
 			rows, malformed, limited := inspectCertificateFile(path, data)
@@ -114,12 +151,12 @@ func (s *FilesystemSource) Scan(ctx context.Context) ([]Found, FilesystemCoverag
 				coverage.Malformed++
 			}
 			if limited {
-				coverage.Limited++
+				coverage.limited(path)
 			}
 			remaining := maxCertFindings - len(out)
 			if len(rows) >= remaining {
 				out = append(out, rows[:remaining]...)
-				coverage.Limited++
+				coverage.limited(path)
 				return fs.SkipAll
 			}
 			out = append(out, rows...)

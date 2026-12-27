@@ -88,7 +88,7 @@ func (s *PrivateKeySource) Scan(ctx context.Context) ([]PrivateKeyFound, Filesys
 				return ctx.Err()
 			}
 			if err != nil {
-				coverage.Unreadable++
+				coverage.unreadable(path)
 				return nil
 			}
 			if d.IsDir() {
@@ -99,7 +99,7 @@ func (s *PrivateKeySource) Scan(ctx context.Context) ([]PrivateKeyFound, Filesys
 			}
 			fi, ierr := d.Info()
 			if ierr != nil {
-				coverage.Unreadable++
+				coverage.unreadable(path)
 				return nil
 			}
 			if !fi.Mode().IsRegular() {
@@ -107,7 +107,7 @@ func (s *PrivateKeySource) Scan(ctx context.Context) ([]PrivateKeyFound, Filesys
 			}
 			data, rerr := safefile.ReadRegularPath(ctx, path, s.maxSize)
 			if rerr != nil {
-				coverage.Unreadable++
+				coverage.unreadable(path)
 				return nil
 			}
 			info, perr := cryptoboundary.InspectPrivateKey(data)

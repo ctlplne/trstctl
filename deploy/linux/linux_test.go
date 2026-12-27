@@ -80,6 +80,8 @@ func TestUnitsAreHardenedAndRunUnprivileged(t *testing.T) {
 	// The bundled PostgreSQL's archive must outlive the private temporary folder, or every
 	// start downloads it and a start without internet fails.
 	requireAll(t, "systemd/trstctl.service", server, "CacheDirectory=trstctl", "TRSTCTL_BUNDLED_PG_CACHE_ROOT=/var/cache/trstctl")
+	// The program stops its database itself, after it has delivered what is queued.
+	requireAll(t, "systemd/trstctl.service", server, "KillMode=mixed")
 	if strings.Index(server, "TRSTCTL_BUNDLED_PG_CACHE_ROOT") > strings.Index(server, "EnvironmentFile=") {
 		t.Error("the configuration file must be read after the cache folder is set, so that it can name another")
 	}
@@ -207,7 +209,11 @@ func TestMacOSPackageSignsOnlyWhenGivenIdentities(t *testing.T) {
 func TestAllowServiceIsShippedAndUndoneByRemoval(t *testing.T) {
 	def := read(t, "nfpm-agent.yaml")
 	requireAll(t, "nfpm-agent.yaml", def, "dst: /usr/lib/trstctl-agent/allow-service",
-		"dst: /usr/lib/trstctl-agent/service-action", "dst: /usr/lib/trstctl-agent/publish-postgresql")
+		"dst: /usr/lib/trstctl-agent/service-action", "dst: /usr/lib/trstctl-agent/publish-postgresql",
+		"dst: /usr/lib/trstctl-agent/check-postgresql")
+	// The check that allow-service writes looks at the configuration; it is not a stand-in.
+	requireAll(t, "agent-allow-service.sh", read(t, "scripts/agent-allow-service.sh"), "check=/usr/lib/trstctl-agent/check-postgresql", `echo "StandardError=journal"`)
+	requireAll(t, "agent-publish-postgresql.sh", read(t, "scripts/agent-publish-postgresql.sh"), "/usr/lib/trstctl-agent/check-postgresql")
 	script := read(t, "scripts/agent-allow-service.sh")
 	requireAll(t, "agent-allow-service.sh", script, "apache|dovecot|haproxy|nginx|postfix|postgresql", "--off",
 		"polkit.addRule", "NOPASSWD: /usr/bin/systemctl start", "visudo")

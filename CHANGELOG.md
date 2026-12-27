@@ -891,8 +891,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A purge looks at every file of a destination, and says for each of them what it did.
 - An agent renews Apache, Dovecot, HAProxy, NGINX, Postfix or PostgreSQL without running as root:
   `sudo /usr/lib/trstctl-agent/allow-service <service>` gives it one folder and two units, one
-  that checks the configuration and one that reloads the service, and `--off` takes both away and
-  gives the folder its permissions back. An agent that runs as root has full control of its host, and the guides say so.
+  that checks the configuration (for PostgreSQL, that the server would load it) and one that
+  reloads the service. Files of a group with rights over the machine get the agent's group, and
+  `--off` takes both away and gives the folder its permissions back. An agent that runs as root
+  has full control of its host, and the guides say so.
 - Offboarding an agent names the sites that only it serves, in the console and on the command
   line. Removing the package undoes what gave the agent rights, and says what stays.
 - Files with private keys that an interrupted delivery left behind are wiped and removed at the
@@ -900,6 +902,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A trust job that is sent again no longer keeps the root of the run through a rollback.
 - The agent reads its trust stores again after each job and at its rescan interval, not only at
   its start.
+- **A host that refuses an installation shows at once** on Home, on the certificate and on its
+  page, with the reason, and the owners get one notice after the second refusal, or at once when
+  the agent will not try again. "Last renewed by" names only an agent that installed a
+  certificate.
+- The agent names every file that it cannot replace, with one command that repairs all of them. It
+  never tells you to add it to a group with rights over the machine.
+- An offboarded agent says once what to do and stops asking. It registers again under a new name
+  without a reinstallation. The preview of an offboarding says why it cannot name sites.
 
 ### Discovery and inventory
 
@@ -1026,6 +1036,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   network can.
 - The alarm about a certificate that nobody ordered always reaches those who watch, and on top of
   them every owner of a name in it.
+- An incomplete inventory of a host names the first entries that the agent could not read.
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
@@ -2435,6 +2446,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   organization. `--upgrade-preflight` and the Operations page show the same number, and the three
   guides for going back say to check it. Compose and the Helm chart give a stop 45 seconds
   (`terminationGracePeriodSeconds`).
+- Stopping the packaged server is a clean stop. systemd showed it as failed, because the bundled
+  database was ended together with the program.
+- `trstctl --check-config` lists the values that differ from their defaults; a secret reads "set".
 
 ### Fixes that fit nowhere else
 

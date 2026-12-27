@@ -1039,6 +1039,13 @@ func (a *agentService) recordAgentConnectorDelivery(
 			receiptID, outboxID = evidenceID("connector-delivery", info.TenantID, receiptKey, req.JobID), nil
 		}
 	}
+	warn := false
+	if failed && a.store != nil && identityID != nil && refusalNeedsPerson(detail) {
+		var err error
+		if warn, err = a.refusalIsDue(ctx, info.TenantID, *identityID, claim.Destination, req); err != nil {
+			return err
+		}
+	}
 	eventKey := fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt)
 	eventID, err := a.retainedEvidenceID(ctx, "connector-delivery-agent-event", info.TenantID, eventKey, req.JobID)
 	if err != nil {
@@ -1061,6 +1068,9 @@ func (a *agentService) recordAgentConnectorDelivery(
 	})
 	if err != nil {
 		return err
+	}
+	if warn {
+		a.warnRefusedInstallation(ctx, info.TenantID, *identityID, intent.Target, req.JobID, detail)
 	}
 	if (req.Outcome != transport.JobOutcomeVerified && req.Outcome != transport.JobOutcomeVerifyFailed) || req.EvidenceDigest == "" {
 		return nil

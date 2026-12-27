@@ -169,6 +169,8 @@ type identityResponse struct {
 	// InstalledOn tells apart identities that share a name: the server and the
 	// destination that hold this certificate. Set on lists, for a caller with connectors:read.
 	InstalledOn *identityInstallPlaceResponse `json:"installed_on,omitempty"`
+	// InstallRefusal is set while the certificate could not be installed there.
+	InstallRefusal *identityInstallRefusal `json:"install_refusal,omitempty"`
 }
 
 type identityInstallPlaceResponse struct {
@@ -805,8 +807,14 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, err)
 			return
 		}
+		refused, err := a.installRefusals(r.Context(), tenantID, []string{it.ID})
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		response.InstallRefusal = refused[it.ID]
 		e, found := evidence[it.ID]
-		response.InventoryState = inventoryState(response.Status, e, found, failed[it.ID])
+		response.InventoryState = inventoryState(response.Status, e, found, failed[it.ID] || refused[it.ID] != nil)
 	}
 	response.TerminalTargetState = pending[it.ID]
 	response.TerminalPending = response.TerminalTargetState != ""
@@ -947,6 +955,11 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	refused, err := a.installRefusals(r.Context(), tenantID, ids)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	for _, it := range idents {
 		response := toIdentityResponse(it)
 		if it.NeedsIssuanceEvidence() && checks[it.ID] != nil {
@@ -959,8 +972,9 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		response.TerminalTargetState = pending[it.ID]
 		response.TerminalPending = response.TerminalTargetState != ""
 		response.InstallationCheck = checks[it.ID]
+		response.InstallRefusal = refused[it.ID]
 		e, found := evidence[it.ID]
-		response.InventoryState = inventoryState(response.Status, e, found, failed[it.ID])
+		response.InventoryState = inventoryState(response.Status, e, found, failed[it.ID] || refused[it.ID] != nil)
 		if place, ok := places[it.ID]; ok {
 			if !namesAgents {
 				place.Server = ""

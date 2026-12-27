@@ -83,23 +83,6 @@ func (a Access) Apply(f *os.File) error {
 	return nil
 }
 
-type ownerError struct{ message string }
-
-func (e ownerError) Error() string        { return e.message }
-func (e ownerError) Is(target error) bool { return target == ErrOwner }
-
-// ownerError says what is in the way and what to do. The agent has changed
-// nothing when it is returned.
-func (a Access) ownerError() error {
-	self := userName(os.Geteuid())
-	remedy := fmt.Sprintf("Either give the file to the agent once, if its service can still read it then (sudo chown %s %s), or run the agent as root (sudo /usr/lib/trstctl-agent/enable-root)", self, a.path)
-	if a.owner.uid == os.Geteuid() {
-		remedy = fmt.Sprintf("Add the agent to that group (sudo usermod -a -G %s %s), then restart the agent", groupName(a.owner.gid), self)
-	}
-	return ownerError{fmt.Sprintf("%q is not replaced: it belongs to %s:%s (mode %04o) and the agent runs as %s, which may not give a new file that owner and group, so the service that reads it could lose it. %s",
-		a.path, userName(a.owner.uid), groupName(a.owner.gid), a.mode|a.narrowed, self, remedy)}
-}
-
 func userName(uid int) string {
 	if found, err := user.LookupId(strconv.Itoa(uid)); err == nil {
 		return found.Username

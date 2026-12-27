@@ -1355,6 +1355,12 @@ func componentSchemas() map[string]*Schema {
 		"installed_on": object(map[string]*Schema{
 			"server": {Type: "string", Description: "The host agent that installs the certificate."}, "destination": {Type: "string", Description: "The deployment target that holds it."}, "address": {Type: "string", Description: "The address trstctl checks."},
 		}, "destination"),
+		"install_refusal": object(map[string]*Schema{
+			"destination": {Type: "string", Description: "The deployment target whose agent could not install the certificate."},
+			"renewal":     {Type: "boolean", Description: "An earlier certificate is installed there and stays. False: nothing has been installed there yet."},
+			"detail":      {Type: "string", Description: "What the host said."},
+			"at":          timestamp(),
+		}, "destination", "renewal", "detail", "at"),
 		"renewal_blocked": {Type: "string", Description: "Why nothing can carry out a renewal now, and what to do: the destination is switched off or removed, its agent was removed, or the CA or certificate rule is retired."},
 		// A36: why the last host renewal did not complete.
 		"renewal_failure": func() *Schema {
@@ -4609,11 +4615,14 @@ func componentSchemas() map[string]*Schema {
 		"first_ends_at": timestamp(),
 	}, "count")
 	homeAttention := object(map[string]*Schema{
-		"ended_served":              ref("HomeCount"),
-		"renewals_failed":           {Type: "integer", Description: "Sites whose renewal failed."},
-		"renewals_held":             {Type: "integer", Description: "Sites whose renewal is on hold."},
-		"revocation_lists_failed":   {Type: "integer", Description: "Certificate authorities whose newest revocation list could not be published and will not be tried again."},
-		"refused_certificates":      {Type: "array", Description: "Identities whose CA sent a certificate that the rule refuses, waiting for a person.", Items: object(map[string]*Schema{"identity_id": uuid(), "detail": str()}, "identity_id", "detail")},
+		"ended_served":            ref("HomeCount"),
+		"renewals_failed":         {Type: "integer", Description: "Sites whose renewal failed."},
+		"renewals_held":           {Type: "integer", Description: "Sites whose renewal is on hold."},
+		"revocation_lists_failed": {Type: "integer", Description: "Certificate authorities whose newest revocation list could not be published and will not be tried again."},
+		"refused_certificates":    {Type: "array", Description: "Identities whose CA sent a certificate that the rule refuses, waiting for a person.", Items: object(map[string]*Schema{"identity_id": uuid(), "detail": str()}, "identity_id", "detail")},
+		"installations_refused": {Type: "array", Description: "Sites whose certificate an agent could not install, the longest waiting first.", Items: object(map[string]*Schema{
+			"identity_id": uuid(), "name": str(), "destination": str(), "renewal": {Type: "boolean"}, "detail": str(), "at": timestamp(),
+		}, "identity_id", "name", "destination", "renewal", "detail", "at")},
 		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found at its listener yet."},
 		"revoked_served":            {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
 		"renewals_waiting":          {Type: "array", Description: "Sites whose renewal is queued or running and waits for an agent that does not answer.", Items: ref("RenewalWait")},

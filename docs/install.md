@@ -1116,8 +1116,17 @@ TRSTCTL_CA_PUBLICATION_BASE_URL=http://trstctl.example.internal:8081
 TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL=http://trstctl.example.internal:8081
 ```
 
-Open ports 8443, 9443 and 8081 in the host's firewall to the hosts that need them.
-Check the settings, then start:
+With these settings the control plane listens on every interface:
+
+| Port | What answers there | Open it in the firewall to |
+|---|---|---|
+| 8443 | the console, the API and agent enrollment (HTTPS) | browsers and agent hosts |
+| 9443 | the agent channel (mutual TLS) | agent hosts |
+| 9444 | certificate renewal for agents built on the client libraries; it starts with the agent channel | only the hosts that run such an agent |
+| 8081 | CRL, OCSP and CA certificates (plain HTTP) | everything that checks your certificates |
+
+The bundled PostgreSQL and the signer listen only on Unix sockets. Open 8443, 9443
+and 8081, then check the settings and start:
 
 ```bash
 sudo trstctl-service --check-config
@@ -1131,12 +1140,30 @@ names each value that it cannot read. On the first start the service downloads
 PostgreSQL over verified HTTPS; if `setup-link` reports that the link file is
 missing, wait and run it again.
 
+The server writes its log to the systemd journal: `sudo journalctl -u trstctl`
+(add `-f` to follow it). It writes no log files of its own.
+
 Copy the public certificate to your computer and trust it in your browser, then
 [claim the install](getting-started.md#claim-the-install):
 
 ```bash
 sudo cat /var/lib/trstctl/data/tls/internal-server.crt > trstctl-https-ca.pem
 ```
+
+To run `trstctl-cli` on the server itself, point it at the server's name, at the
+certificate authority that the server made for itself, and at a token file:
+
+```bash
+export TRSTCTL_SERVER=https://trstctl.example.internal:8443
+export TRSTCTL_CA_FILE="$PWD/trstctl-https-ca.pem"
+(umask 077; sudo trstctl-service token create --claimed --subject server-admin \
+  --scopes agents:read,agents:write,identities:read,certs:read --expires-in 24h > trstctl-token)
+export TRSTCTL_TOKEN_FILE="$PWD/trstctl-token"
+trstctl-cli agents list
+```
+
+The server's own name must resolve on the server; add it to `/etc/hosts` if it does
+not. Add the scopes that your command needs, and delete the token file afterwards.
 
 If you set `TRSTCTL_SIGNER_AUTO_TRUST=off`, follow
 [manual signer provisioning](getting-started.md#bare-binary-first-boot) from the
@@ -1172,7 +1199,12 @@ The line in `agent.env`:
 TRSTCTL_AGENT_ARGS="--enroll-url=https://trstctl.example.internal:8443 --enroll-ca-bundle=/etc/trstctl-agent/https-ca.pem --bootstrap-token-file=/etc/trstctl-agent/bootstrap-token --server=trstctl.example.internal:9443 --server-name=trstctl.example.internal --name=web1.example.internal --ca-bundle=/etc/trstctl-agent/ca-bundle.pem --key=/var/lib/trstctl-agent/agent.key --cert=/var/lib/trstctl-agent/agent.crt --relay-claim --host-exec-profile=/etc/trstctl-agent/host-profile.json"
 ```
 
-`journalctl -u trstctl-agent` then shows
+`--relay-claim` lets the agent take work from the server, which installing and
+renewing need. It takes only the work of the agent's roles: a `host` agent does not
+become a network relay. An agent that only lists what it finds runs without
+`--relay-claim` and `--host-exec-profile`, and needs no `allow-service`.
+
+The agent's log is in the journal: `sudo journalctl -u trstctl-agent`. It then shows
 `connected to trstctl.example.internal:9443 as web1.example.internal`. Delete the
 token file after the first heartbeat. On the HAProxy host, run the same commands
 with `allow-service haproxy` and that host's own token and name.
@@ -1206,12 +1238,54 @@ For a destination that was NGINX or HAProxy before, create it in the console und
 A renewal keeps the owner, the group and the permissions of each file that it
 replaces. A file with a private key is never left readable by others or writable by
 a group; a new certificate gets mode `0644` and a new key `0600`. Where the agent
-may not give a new file to the old owner, it replaces nothing and says which file
+may not give a new file to the old owner, it replaces nothing and says which files
 and what to do.
 
-Polkit is missing on a minimal Debian installation. `apt install polkitd` adds it.
+The agent owns every file that it replaces. `allow-service` hands it the files that
+are in the folder when you run it, and gives a file of a group with rights over the
+machine (`root`, `wheel`, `sudo`, `adm`, `disk`, `docker`, `shadow` and the like) the
+agent's group. If you put a temporary certificate and key there later, for example
+so that the service can start, give them to the agent:
+
+```bash
+sudo chown -h trstctl-agent:trstctl-agent /etc/nginx/tls/server.crt /etc/nginx/tls/server.key
+```
+
+Running `allow-service` again does the same.
+
+Polkit is missing on a minimal installation of Debian or AlmaLinux (and other
+Red Hat systems). `sudo apt install polkitd` or `sudo dnf install polkit` adds it.
 Without it the command writes a sudoers rule, and has to lift several limits of the
 agent's unit so that `sudo` can run.
+
+#### PostgreSQL: the first time
+
+PostgreSQL does not start with `ssl = on` while its certificate files are missing.
+Before the first deployment, put a temporary pair where it will read the real one
+(`allow-service postgresql` made the folder):
+
+```console
+sudo openssl req -x509 -newkey rsa:3072 -nodes -days 7 -subj /CN=db1.example.internal \
+  -keyout /etc/postgresql-tls/server.key -out /etc/postgresql-tls/server.crt
+sudo chown postgres:postgres /etc/postgresql-tls/server.key /etc/postgresql-tls/server.crt
+sudo chmod 600 /etc/postgresql-tls/server.key
+```
+
+In `postgresql.conf` set:
+
+```ini
+ssl = on
+ssl_cert_file = '/etc/postgresql-tls/server.crt'
+ssl_key_file = '/etc/postgresql-tls/server.key'
+listen_addresses = '*'   # or the addresses that clients use
+```
+
+Allow the clients in `pg_hba.conf` with a `hostssl` line, for example
+`hostssl all all 10.0.0.0/8 scram-sha-256`, and restart PostgreSQL. Then create the
+destination and bind the certificate; the first deployment replaces the temporary
+pair. Before it copies a new pair, `/usr/lib/trstctl-agent/check-postgresql` asks
+the running server whether it can load its configuration files, and stops the
+deployment if it cannot.
 
 ### Where root is still needed
 

@@ -35,3 +35,19 @@ it("gives an agent from a package its settings line and the command that needs n
   expect(plan.packaged?.env).toContain("--host-exec-profile=/etc/trstctl-agent/host-profile.json");
   expect(plan.packaged?.env).not.toContain("./");
 });
+
+it("leaves the job options out of the settings line for a host agent that only looks", () => {
+  const plan = buildAgentInstallPlan({
+    origin: "https://trstctl.example:8443",
+    agentName: "web1.example",
+    roles: ["host"],
+    agentServer: "trstctl.example:9443",
+    agentServerName: "trstctl.example",
+  });
+  render(<AgentInstallInstructions plan={plan} deploy={false} />);
+  const env = screen.getByLabelText("Settings line for a packaged agent").textContent ?? "";
+  expect(env).toContain("--server=trstctl.example:9443");
+  expect(env).not.toContain("--relay-claim");
+  expect(env).not.toContain("--host-exec-profile");
+  expect(screen.getByLabelText("Commands for a packaged agent").textContent).not.toContain("allow-service");
+});

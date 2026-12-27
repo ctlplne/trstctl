@@ -23,3 +23,16 @@ func TestAgentsOffboardNamesTheSitesBeforeItActs(t *testing.T) {
 		t.Fatalf("request = %s %s", cap.Method, cap.Path)
 	}
 }
+
+// A token that may not read identities gets no names, and is told why instead of
+// being given a count of "more" after none.
+func TestAgentsOffboardSaysWhyItCannotNameTheSites(t *testing.T) {
+	id := "11111111-1111-1111-1111-111111111111"
+	var cap capture
+	srv := mockServer(t, 200, `{"agents":[{"id":"`+id+`","name":"db1","sites_served":{"count":1}}]}`, &cap)
+	env := cli.Env{Server: srv.URL, Token: "tok", Tenant: "tenant-1", HTTPClient: srv.Client()}
+	code, _, stderr := run(t, []string{"agents", "offboard", id, "-f", "-"}, env, `{}`)
+	if code != 2 || !strings.Contains(stderr, "identities:read") || strings.Contains(stderr, "more") {
+		t.Fatalf("code %d stderr %q", code, stderr)
+	}
+}

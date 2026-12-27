@@ -69,7 +69,8 @@ func TestCertificateInventoryBoundsAndMissingRoot(t *testing.T) {
 	mustWrite(t, filepath.Join(dir, "bundle.pem"), []byte(strings.Repeat(cert1, 129)))
 	mustWrite(t, filepath.Join(dir, "large.file"), make([]byte, 1024*1024+1))
 	rows, report, err := discovery.NewFilesystemSource(dir, filepath.Join(dir, "absent")).Scan(t.Context())
-	if err != nil || len(rows) != 128 || report.Complete() || report.Limited != 1 || report.Unreadable != 2 {
+	if err != nil || len(rows) != 128 || report.Complete() || report.Limited != 1 || report.Unreadable != 2 ||
+		!strings.Contains(report.SkippedText(), "large.file") {
 		t.Fatalf("scan bounds: %d rows %+v err=%v", len(rows), report, err)
 	}
 	if _, e := os.Stat(filepath.Join(dir, "absent")); !os.IsNotExist(e) {

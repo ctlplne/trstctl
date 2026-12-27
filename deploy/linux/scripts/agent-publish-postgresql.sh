@@ -20,6 +20,10 @@ copy() {
 			'set -e; umask 077; cat >"$1.new"; [ -s "$1.new" ]; chmod "$2" "$1.new"' sh "$to/$name" "$mode"
 }
 
+# A configuration that PostgreSQL would not load would keep the old pair in use after a
+# reload that reports success. Refuse it before anything changes.
+/usr/lib/trstctl-agent/check-postgresql
+
 # Both are written before either takes its place: they are only valid together.
 copy server.key 0600
 copy server.crt 0644

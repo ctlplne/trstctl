@@ -403,6 +403,12 @@ function DashboardOverview() {
     live: { intervalMs: 60_000 },
   });
   const [dismissed, setDismissed] = useState(false);
+  // The same read as the lines of Home: a refused installation must not stand under a quiet headline.
+  const homeLines = useApiQuery(["home-attention"], () => api.homeAttention(), {
+    enabled: !preview && hasPermission(user, "identities:read"),
+    live: { intervalMs: 30_000 },
+  });
+  const notInstalled = homeLines.data?.installations_refused?.length ?? 0;
 
   const urgentSummary = dashboardSourceReady(urgentRisk) ? urgentRisk.data?.urgent_summary : undefined;
   // Risk scores and expired leaves overlap. They cannot be added together.
@@ -503,6 +509,9 @@ function DashboardOverview() {
       count: formatNumber(attentionCount),
     });
     attentionDetail = t("dashboard.attention.breakdown", { critical: formatNumber(criticalAttention), high: formatNumber(highAttention) });
+  } else if (notInstalled > 0) {
+    attentionTitle = t("dashboard.attention.notInstalled", { count: notInstalled });
+    attentionDetail = t("dashboard.attention.notInstalledHelp");
   } else if (attentionCount === 0) {
     attentionTitle = expiryWarning ?? t(expired === null ? "dashboard.attention.quietScores" : "dashboard.attention.healthy");
     attentionDetail = expiryWarning ? t("dashboard.attention.expiredHelp") : expired === null ? "" : t("dashboard.attention.healthyHelp");

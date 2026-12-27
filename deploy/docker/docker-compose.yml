@@ -238,7 +238,9 @@ services:
     # signer creates the control plane's kek.bin and binds the socket first). The
     # signer seals CA keys under its own KEK in a volume this service never mounts.
     restart: on-failure
-    # A stop finishes requests and deliveries, then completes the read model.
+    # A stop ends this service before the databases (depends_on), finishes requests and
+    # deliveries, then completes the read model. The default of ten seconds would kill it in
+    # the middle.
     stop_grace_period: 45s
     depends_on:
       postgres:

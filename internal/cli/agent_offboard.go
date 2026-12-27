@@ -57,6 +57,11 @@ func tellWhatOffboardingLeaves(ctx context.Context, w io.Writer, id string, list
 				return
 			}
 			_, _ = fmt.Fprintf(w, "Only agent %s serves %d site(s). Nobody renews them once it is offboarded:\n", agent.Name, agent.SitesServed.Count)
+			// The names are identities, which the token may not be allowed to read.
+			if len(agent.SitesServed.Names) == 0 {
+				_, _ = fmt.Fprintln(w, "  Their names are hidden: this token may not read identities (identities:read). See them in the console under Agents.")
+				return
+			}
 			for _, name := range agent.SitesServed.Names {
 				_, _ = fmt.Fprintf(w, "  %s\n", name)
 			}
