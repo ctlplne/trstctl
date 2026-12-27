@@ -545,8 +545,6 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	"secret_scoped_syncs", "secret_scoped_sync_keys", "secret_scoped_sync_deletes",
 	// Format 75: A238's secret delivery reports.
 	"secret_deliveries",
-	// Format 177: the writers somebody removed from a secrets project.
-	"secret_project_removed_writers",
 	// Format 76: A243's secret migrations.
 	"secret_migrations", "secret_migration_objects", "secret_migration_consumer_reads",
 	// Format 77: A247's rehearsals.
