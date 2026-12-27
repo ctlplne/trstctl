@@ -96,39 +96,49 @@ def census_digest(names):
     return hashlib.sha256("\n".join(names).encode()).hexdigest()
 
 
+# The served lifecycle that needs a wall of its own, the tests whose cold agents compile the
+# connector from scratch, and those that build the real programs.
+LONG_CASE = "TestServedLargeSealedManifestExecutesEveryDependentA267"
+AGENT_CASES = (
+    "TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32",
+    "TestServedHostAgentOwnsDeployAndReloadsRemoteListenerAUD30",
+)
+BUILDER_CASES = (
+    "TestAutoTrustFirstBootOfTheRealBinariesNeedsNoManualStep",
+    "TestAutoTrustOffKeepsTheManualStep",
+    "TestFirstRunOfTheRealBinariesIssuesALinkAndSetupLinkPrintsIt",
+    "TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase",
+)
+
+
 def slice_census(names, index, count):
-    """This job's share of the census: every count-th name of the sorted census, from index."""
+    """This job's share of the census: the long tests dealt out first, then the rest, one to
+    each slice in turn. By census order alone, new tests moved most of the long ones into
+    one slice, whose part then reached the wall (CI run 52055665649, slice 6)."""
     if count < 1 or not 0 <= index < count:
         raise ValueError("--slice must be in [0, --slices)")
-    return names[index::count]
+    present = set(names)
+    long = [name for name in (AGENT_CASES[0], LONG_CASE, *BUILDER_CASES, AGENT_CASES[1]) if name in present]
+    dealt = set((long + [name for name in names if name not in set(long)])[index::count])
+    return [name for name in names if name in dealt]
 
 
 def partition_selected(selected, index, slices):
     """Start the long served lifecycle immediately in its own process."""
     if slices < 1 or not 0 <= index < slices:
         raise ValueError("--slice must be in [0, --slices)")
-    long_case = "TestServedLargeSealedManifestExecutesEveryDependentA267"
-    ordinary = [name for name in selected if name != long_case]
+    ordinary = [name for name in selected if name != LONG_CASE]
     # Each cold agent compiles the shipped WebAssembly connector from scratch.
     # In CI 49502873681 its first 90-second pass overlapped the full control
     # plane build in the other process. Keep those sequential Go tests in
     # one process when their slice coincides. Keep the per-agent deadlines
     # and the single wall for the whole slice.
-    agents = {
-        "TestServedHostAgentOwnsDeployAndReloadsRemoteListenerAUD30",
-        "TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32",
-    }
-    builders = {
-        "TestAutoTrustFirstBootOfTheRealBinariesNeedsNoManualStep",
-        "TestAutoTrustOffKeepsTheManualStep",
-        "TestFirstRunOfTheRealBinariesIssuesALinkAndSetupLinkPrintsIt",
-        "TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase",
-    }
-    if agents.intersection(ordinary) and builders.intersection(ordinary):
+    agents, builders = set(AGENT_CASES), set(BUILDER_CASES)
+    cold = agents | builders
+    if cold.intersection(ordinary):
         # CI 50666072191 spent 667 seconds in just two serialized tests.
         # Reserve that work before distributing the rest. These are rounded
         # scheduling weights from the two mixed slices, never test deadlines.
-        cold = agents | builders
 
         def weight(name):
             if name in builders:
@@ -151,8 +161,8 @@ def partition_selected(selected, index, slices):
         groups = [group for group in groups if group]
     else:
         groups = [group for group in (ordinary[::2], ordinary[1::2]) if group]
-    if long_case in selected:
-        groups.append([long_case])
+    if LONG_CASE in selected:
+        groups.append([LONG_CASE])
     return groups
 
 
@@ -213,6 +223,7 @@ def complete_run(events, expected):
         "complete": collections.Counter(starts) == want == collections.Counter(terminal),
         "expected": len(expected), "started": len(starts), "terminal": len(terminal),
         "missing": sorted(set(expected) - set(terminal)),
+        "unfinished": sorted(set(starts) - set(terminal)),
         "unexpected": sorted((set(starts) | set(terminal)) - set(expected)),
         "failed": failed, "skipped": skipped,
         "passed_access_cases": sorted(name for name in passed_access if name.partition("/")[0] not in incomplete_access),
@@ -493,6 +504,8 @@ def run(args):
             part["coverage_valid"] = valid_profile(profile, require_rows=True)
             record["parts"].append(part)
             print(f">> server part: exit={child.returncode}, completed={part['terminal']}/{part['expected']}, failures={part['failed']}, log={logpath}", flush=True)
+            if part["unfinished"]:
+                print(f">> still running when the part ended: {', '.join(part['unfinished'])}", flush=True)
             # A CI log is often all there is of a failure: print each failed test's own output.
             for name, lines in failure_output(read_events(logpath), part["failed"]).items():
                 print(f"--- FAIL: {name} (last {len(lines)} output lines)", flush=True)

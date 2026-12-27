@@ -160,6 +160,15 @@ class SliceTests(unittest.TestCase):
             with self.subTest(index=index, count=count), self.assertRaises(ValueError):
                 runner.slice_census(names, index, count)
 
+    def test_long_tests_are_dealt_out_before_the_rest(self):
+        long = {runner.LONG_CASE, *runner.AGENT_CASES, *runner.BUILDER_CASES}
+        names = sorted(long | {f'TestServedCase{n:04d}' for n in range(3600)})
+        slices = [runner.slice_census(names, index, 8) for index in range(8)]
+        self.assertEqual(sorted(name for part in slices for name in part), names)
+        self.assertTrue(all(len(long.intersection(part)) <= 1 for part in slices))
+        self.assertTrue(all(part == sorted(part) for part in slices))
+        self.assertLessEqual(max(map(len, slices)) - min(map(len, slices)), 1)
+
     def test_runners_agree_on_a_census_listed_at_different_times(self):
         def listing(stamp):
             return [{'Time': stamp, 'Action': 'output', 'Output': name + '\n'} for name in ('TestB', 'TestA', 'TestFairness')]
