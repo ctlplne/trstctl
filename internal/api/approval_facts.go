@@ -21,24 +21,37 @@ func (a *API) leafAsked(ctx context.Context, tenantID, caID string, ttlSeconds i
 			authority = ca.CommonName
 		}
 	}
-	facts := [][2]string{
-		{"certificate authority", authority},
-		{"common name", csr.CommonName},
-		{"DNS names", strings.Join(csr.DNSNames, ", ")},
-		{"IP addresses", strings.Join(csr.IPAddresses, ", ")},
-		{"email addresses", strings.Join(csr.EmailAddresses, ", ")},
-		{"URIs", strings.Join(csr.URIs, ", ")},
-		{"key algorithm", csr.KeyAlgorithm},
-		{"lifetime", lifetimeWords(ttlSeconds)},
-		{"certificate profile", profileName},
-	}
-	var lines []string
-	for _, fact := range facts {
-		if value := mcpPlainText(fact[1]); value != "" {
-			lines = append(lines, askedPrefix+fact[0]+": "+value)
+	var asked approvalresource.Asked
+	asked.Add("certificate authority", authority)
+	asked = append(asked, csrAsked(csr)...)
+	asked.Add("lifetime", lifetimeWords(ttlSeconds))
+	asked.Add("certificate profile", profileName)
+	return asked
+}
+
+// csrAsked names everything that a certificate request asks to have certified, each name whole
+// and on a line of its own: nobody can agree to a name that was cut off.
+func csrAsked(csr crypto.CSRInfo) approvalresource.Asked {
+	var asked approvalresource.Asked
+	asked.Add("common name", csr.CommonName)
+	for _, names := range []struct {
+		kind string
+		all  []string
+	}{
+		{"DNS name", csr.DNSNames},
+		{"IP address", csr.IPAddresses},
+		{"email address", csr.EmailAddresses},
+		{"URI", csr.URIs},
+		{"extended key usage", csr.RequestedEKUs},
+	} {
+		if len(names.all) == 1 {
+			asked.Add(names.kind, names.all[0])
+			continue
 		}
+		asked.Each(names.kind, names.all, "")
 	}
-	return lines
+	asked.Add("key algorithm", csr.KeyAlgorithm)
+	return asked
 }
 
 func lifetimeWords(seconds int64) string {

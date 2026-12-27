@@ -16,6 +16,7 @@ import (
 
 	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/approvalresource"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -107,6 +108,12 @@ func (a *API) askedInPlainWords(ctx context.Context, r *http.Request, tenantID, 
 		add("body", mcpNotShown)
 	}
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		if text, ok := fields[name].(string); ok {
+			if csr, ok := a.askedCertificateRequest(text); ok {
+				lines = append(lines, csr...)
+				continue
+			}
+		}
 		value, err := a.askedValue(ctx, tenantID, path, name, fields[name])
 		if err != nil {
 			return nil, err
@@ -114,6 +121,19 @@ func (a *API) askedInPlainWords(ctx context.Context, r *http.Request, tenantID, 
 		add(name, value)
 	}
 	return lines, nil
+}
+
+// askedCertificateRequest reads a certificate request among the arguments. It is public, and
+// the names in it, not the object that it is sent for, are what the approval certifies.
+func (a *API) askedCertificateRequest(value string) ([]string, bool) {
+	if !strings.Contains(value, "CERTIFICATE REQUEST-----") {
+		return nil, false
+	}
+	_, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(value), a.inspectSubjectCSR())
+	if err != nil {
+		return []string{askedPrefix + "certificate request: cannot be read"}, true
+	}
+	return append([]string{askedPrefix + "certificate request: signs a key of the requester for the names below"}, csrAsked(info)...), true
 }
 
 func (a *API) askedValue(ctx context.Context, tenantID, path, argument string, value any) (string, error) {
