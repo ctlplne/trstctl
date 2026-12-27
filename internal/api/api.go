@@ -209,6 +209,7 @@ type API struct {
 	projector                  *projections.Projector
 	cloudChanges               CloudMachineChangeService
 	pam                        PAMService
+	reviewResults              AccessReviewResultService
 	managedKeys                ManagedKeyService // served BYOK/HSM key lifecycle (CRYPTO-005); nil = not enabled
 	managedKeyCustody          ManagedKeyCustodyConfiguration
 	transit                    TransitService // served transit/EaaS key operations (KMS-01); nil = not enabled
@@ -246,6 +247,7 @@ type API struct {
 	license                            *license.Manager
 	fipsRequired                       bool
 	regulatedGovernance                bool
+	approvalsRequired                  int
 	remediation                        bool
 	notificationChannels               []string
 	notificationTestBindings           notify.ChannelTestBindings
@@ -440,6 +442,7 @@ type config struct {
 	projector                  *projections.Projector
 	cloudChanges               CloudMachineChangeService
 	pam                        PAMService
+	reviewResults              AccessReviewResultService
 	managedKeys                ManagedKeyService
 	managedKeyCustody          ManagedKeyCustodyConfiguration
 	transit                    TransitService
@@ -465,6 +468,7 @@ type config struct {
 	license                    *license.Manager
 	fipsRequired               bool
 	regulatedGovernance        bool
+	approvalsRequired          int
 	remediation                bool
 	notificationChannels       []string
 	notificationTestBindings   notify.ChannelTestBindings
@@ -816,6 +820,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		projector:                   cfg.projector,
 		cloudChanges:                cfg.cloudChanges,
 		pam:                         cfg.pam,
+		reviewResults:               cfg.reviewResults,
 		managedKeys:                 cfg.managedKeys,
 		managedKeyCustody:           cfg.managedKeyCustody,
 		transit:                     cfg.transit,
@@ -842,6 +847,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		license:                     cfg.license,
 		fipsRequired:                cfg.fipsRequired,
 		regulatedGovernance:         cfg.regulatedGovernance,
+		approvalsRequired:           cfg.approvalsRequired,
 		remediation:                 cfg.remediation,
 		notificationChannels:        append([]string(nil), cfg.notificationChannels...),
 		notificationTestBindings:    cfg.notificationTestBindings,
@@ -1721,6 +1727,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/policy/versions", opID: "listPolicyVersions", summary: "List authored and active lifecycle policy versions", handler: a.listPolicyVersions, resSchema: "PolicyVersionList", successCode: "200", perm: authz.PolicyRead},
 		{method: "POST", path: "/api/v1/policy/versions/{id}/activate", opID: "activatePolicyVersion", summary: "Activate a lifecycle policy version for the served mutation gate", handler: a.activatePolicyVersion, pathParams: policyVersionPath, reqSchema: "PolicyVersionActionRequest", resSchema: "PolicyVersion", successCode: "200", mutation: true, perm: authz.PolicyWrite},
 		{method: "POST", path: "/api/v1/policy/versions/{id}/rollback", opID: "rollbackPolicyVersion", summary: "Rollback the active lifecycle policy version to its prior module", handler: a.rollbackPolicyVersion, pathParams: policyVersionPath, reqSchema: "PolicyVersionActionRequest", resSchema: "PolicyVersion", successCode: "200", mutation: true, perm: authz.PolicyWrite},
+		{method: "POST", path: "/api/v1/policy/try-past", opID: "tryPolicyOnPastRequests", summary: "Say which past certificate requests a candidate rule would have decided otherwise, without storing anything", handler: a.tryPolicyOnPastRequests, reqSchema: "PolicyTryRequest", resSchema: "PolicyTry", successCode: "200", perm: authz.PolicyWrite},
 		{method: "POST", path: "/api/v1/policy/dry-run", opID: "dryRunPolicy", summary: "Validate and dry-run a candidate policy module with a bounded decision trace", handler: a.dryRunPolicy, reqSchema: "PolicyDryRunRequest", resSchema: "PolicyDryRun", successCode: "200", mutation: true, perm: authz.PolicyWrite},
 
 		{method: "POST", path: "/api/v1/certificates", opID: "ingestCertificate", summary: "Ingest a certificate into the inventory", handler: a.ingestCertificate, reqSchema: "CertificateIngest", resSchema: "Certificate", successCode: "201", mutation: true, perm: authz.CertsWrite},
@@ -2269,6 +2276,8 @@ type ctxKey int
 
 const (
 	principalCtxKey ctxKey = iota
+	// requestSourceKey holds "console" or "api", the way the request came in.
+	requestSourceKey
 	tenantCipherCtxKey
 )
 
@@ -2615,6 +2624,12 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 		defer release()
 		ctx := a.barProviderWrites(context.WithValue(historyCtx, principalCtxKey, principal), principal)
 		ctx = barAssistantWrites(ctx, principal)
+		// A signed-in browser sends a session cookie; everything else presents a token.
+		source := "console"
+		if r.Header.Get("Authorization") != "" {
+			source = "api"
+		}
+		ctx = context.WithValue(ctx, requestSourceKey, source)
 		ctx = events.ContextWithActor(ctx, events.Actor{Subject: principal.Subject, Roles: principalRoles(principal)})
 		h(w, r.WithContext(ctx))
 	}

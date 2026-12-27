@@ -75,6 +75,9 @@ func (a *API) releaseComplianceReportLegalHold(w http.ResponseWriter, r *http.Re
 		if err != nil {
 			return 0, nil, err
 		}
+		if err := a.decideHoldRelease(ctx, tenantID, r, id, "report run "+id); err != nil {
+			return 0, nil, err
+		}
 		run, err := a.orch.ReleaseComplianceReportLegalHold(ctx, tenantID, id)
 		if err != nil {
 			return 0, nil, mapComplianceReportHoldError(err)

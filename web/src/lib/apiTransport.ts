@@ -195,7 +195,7 @@ async function previewResponse(method: string): Promise<unknown> {
 
 // Exported for the estate-shape workflow module (H1/H2/H4/I1), which must go
 // through this same bounded transport.
-export async function req<T>(path: string, init?: RequestInit): Promise<T> {
+export async function req<T>(path: string, init?: RequestInit, keepReceived = false): Promise<T> {
   if (previewTransportIsolated) {
     // api methods are intercepted before reaching req. Keep this second wall
     // for direct/internal callers and future code that accidentally bypasses
@@ -244,7 +244,9 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) throw new ApiError(res.status, await res.text());
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  if (!keepReceived) return (await res.json()) as T;
+  const received = await res.text();
+  return { ...(JSON.parse(received) as object), received } as T;
 }
 
 /** newIdempotencyKey returns a fresh key so a retried mutation cannot execute

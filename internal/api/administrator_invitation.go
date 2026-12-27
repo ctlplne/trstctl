@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/firstrun"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
@@ -60,6 +61,8 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 		Username string          `json:"username"`
 		Role     json.RawMessage `json:"role"`
 		Email    string          `json:"email"`
+		// Reason says why, where a second person decides the grant of the role.
+		Reason string `json:"reason"`
 	}
 	if err := decodeJSONWithLimitOptions(r, &req, 2048, true); err != nil {
 		a.writeProblem(w, problem.New(http.StatusBadRequest, "enter the new user name and role"))
@@ -82,6 +85,12 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 	}
 	if !invitationEmailOK(req.Email) {
 		a.writeProblem(w, problem.New(http.StatusBadRequest, "enter one contact email address, such as person@example.com, or leave it out"))
+		return
+	}
+	// An invitation gives its role, so it is decided as a role grant is.
+	decided := events.ContextWithActor(r.Context(), events.Actor{Subject: sess.Subject})
+	if err := a.decideRoleGrant(decided, sess.TenantID, sess.Subject, r.Header.Get("Idempotency-Key"), subject, nil, []string{role}, req.Reason); err != nil {
+		a.writeError(w, err)
 		return
 	}
 	grant, err := a.orch.IssueAdministratorInvitation(r.Context(), orchestrator.IssueAdministratorInvitationInput{

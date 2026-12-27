@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -30,27 +31,29 @@ vi.mock("@/lib/api", async (orig) => {
 
 beforeEach(() => {
   apiMock.accessChangeRequests.mockReset().mockResolvedValue({ items: [accessChangeRequest()] });
-  apiMock.complianceEvidencePack.mockReset().mockResolvedValue({
-    framework: "soc2",
-    format: "application/json",
-    public_key_der: "BASE64DER",
-    custody: {
-      total: 0,
-      recorded: 0,
-      unrecorded: 0,
-      origins: { requester: 0, host_agent: 0, device: 0, control_plane: 0, signer: 0 },
-      storage: { locked_memory: 0, file: 0, os_store: 0, pkcs11: 0, device_bound: 0, service: 0 },
-      exportability: { exportable: 0, non_exportable: 0 },
-      unrecorded_certificates: [],
-    },
-    signed_export: { controls: 12, posture: "pass" },
-  });
+  apiMock.complianceEvidencePack.mockReset().mockResolvedValue(
+    asServed({
+      framework: "soc2",
+      format: "application/json",
+      public_key_der: "BASE64DER",
+      custody: {
+        total: 0,
+        recorded: 0,
+        unrecorded: 0,
+        origins: { requester: 0, host_agent: 0, device: 0, control_plane: 0, signer: 0 },
+        storage: { locked_memory: 0, file: 0, os_store: 0, pkcs11: 0, device_bound: 0, service: 0 },
+        exportability: { exportable: 0, non_exportable: 0 },
+        unrecorded_certificates: [],
+      },
+      signed_export: { controls: 12, posture: "pass" },
+    }),
+  );
   apiMock.complianceInventoryReport.mockReset().mockResolvedValue(complianceInventoryReport());
   apiMock.complianceReportSchedules.mockReset().mockResolvedValue({ items: [complianceSchedule()] });
   apiMock.createAccessChangeRequest.mockReset().mockResolvedValue(accessChangeRequest());
   apiMock.createComplianceReportSchedule.mockReset().mockResolvedValue(complianceSchedule());
   apiMock.decideAccessChangeRequest.mockReset().mockResolvedValue(accessChangeRequest("approved"));
-  apiMock.exportAudit.mockReset().mockResolvedValue({ format: "json", bundle: "BASE64BUNDLE" });
+  apiMock.exportAudit.mockReset().mockResolvedValue(asServed({ format: "json", bundle: "BASE64BUNDLE" }));
   apiMock.getAccessChangeRequest.mockReset().mockResolvedValue(accessChangeRequest());
   apiMock.nhiReviewCampaigns.mockReset().mockResolvedValue({ items: [nhiReviewCampaign()] });
   apiMock.policyVersions.mockReset().mockResolvedValue({

@@ -43,6 +43,8 @@ type auditFeedRequest struct {
 	// it presents to a receiver that requires RFC 5425 mutual TLS (P5-L2):
 	// an operator-approved env:NAME reference holding one PEM bundle.
 	ClientCertRef string `json:"client_cert_ref,omitempty"`
+	// Reason says why the feed stops or goes elsewhere, where a second person decides that.
+	Reason string `json:"reason,omitempty"`
 }
 
 type auditFeedResponse struct {
@@ -202,6 +204,9 @@ func (a *API) putAuditFeed(w http.ResponseWriter, r *http.Request) {
 		}
 		configuration, err := a.normalizeAuditFeedConfiguration(ctx, tenantID, r.PathValue("id"), body)
 		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.decideFeedRedirect(ctx, tenantID, idempotencyKey, configuration.Destination.ID, configuration.Destination.EndpointURL, configuration.Destination.Enabled, body.Reason); err != nil {
 			return 0, nil, err
 		}
 		// A233-L3: a name another feed holds is a refusal, not an event. The

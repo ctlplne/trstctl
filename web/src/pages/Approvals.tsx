@@ -1,3 +1,4 @@
+import { OwnerName } from "@/components/OwnerName";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Info } from "lucide-react";
@@ -1096,7 +1097,10 @@ function ScopedApprovals({ scope }: { scope: string }) {
               <ReviewFact label={t("approvals.design.policyResult")} value={t("approvals.design.policyRequired")} />
               <ReviewFact label={t("approvals.design.requester")} value={selectedIssuance.requester} />
               <ReviewFact label={translateNow("source.profile.d696a35bdd")} value={selectedIssuance.profile || "—"} mono />
-              <ReviewFact label={translateNow("source.owner.4b1b8aa360")} value={selectedIssuance.owner_id || "—"} mono />
+              <ReviewFact
+                label={translateNow("source.owner.4b1b8aa360")}
+                value={selectedIssuance.owner_id ? <OwnerName id={selectedIssuance.owner_id} /> : "—"}
+              />
               <ReviewFact label={t("issuance.review.deadline")} value={formatDateTime(selectedIssuance.expires_at)} />
               <ReviewFact label={t("approvals.design.requestId")} value={selectedIssuance.id} mono />
             </dl>
@@ -1364,7 +1368,7 @@ function WaitingElsewhere({ canReview, canReadCeremonies }: { canReview: boolean
   );
 }
 
-function ReviewFact({ label, value, mono = false, className = "" }: { label: string; value: string; mono?: boolean; className?: string }) {
+function ReviewFact({ label, value, mono = false, className = "" }: { label: string; value: ReactNode; mono?: boolean; className?: string }) {
   return (
     <div className={`min-w-0 ${className}`}>
       <dt className="text-caption font-medium text-muted-foreground">{label}</dt>

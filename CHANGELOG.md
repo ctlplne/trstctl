@@ -325,6 +325,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   Only the assistant interface accepts it. It reads no secret, decides no approval and changes
   nothing that a person has not approved. Replace every ordinary access key that stands in an
   assistant's settings: such a key does whatever its scopes allow.
+- **Where a second person decides about certificates, one also decides how the organization is
+  governed**: activation and rollback of a policy rule, the grant of a role that decides or
+  administers, an erasure, the release of a legal hold, and a change that stops or moves the audit
+  feed. The activation of a rule asks for a reason. While too few people could ever approve the
+  grant of a role, it goes through and says so.
 
 ### Certificates and renewals
 
@@ -1647,6 +1652,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   where two people are asked for.
 - An approved release of an uncertain delivery says that it waits for you, and one click finishes
   it, also in a new browser (`uncertain-deliveries release <ref> --approval-request-id <id>`).
+- A lifecycle rule reads what a request holds in `input.request`: names, lifetime, key, authority,
+  owner, source, roles and destination. **Try on the last 30 days** says which past requests a new
+  rule would have decided otherwise (`trstctl-cli policy try-past`).
+- The console says how the installation is governed: whether it is regulated, how many approvals a
+  request needs and who can give them. An approved request whose signing waits for more approvals
+  says so.
+- An access review can list everybody: members, their roles and every access key. Taking back in
+  the review removes the person, the role or the key.
 
 ### Secrets and connectors
 
@@ -1971,6 +1984,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   checked site still presented the certificate. The report for customers says so too.
 - `trstctl-cli graph trust-stores` answers for a CA of your own by its ID, with the hosts and the
   files, and names anchors that a later scan no longer found.
+- **A file that the console downloads verifies offline.** Exports, evidence packs, review results
+  and CycloneDX files are saved as the server sent them, and `trstctl-cli access reviews
+  verify-result` checks a review result.
+- **One erasure removes a person.** Whoever is named by account, mail address or identity-provider
+  ID, the export and the erasure find the person's other names, show them and cover all of them.
+  An address that somebody else has too is named and left alone.
+- The audit feed sends the records of who set it up or changed it. An export without a timestamp
+  authority says that none is configured.
 
 ### Assistant interface (MCP)
 

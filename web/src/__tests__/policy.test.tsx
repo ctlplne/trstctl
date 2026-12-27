@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -38,6 +39,9 @@ const { apiMock, authSubject, authPermissions } = vi.hoisted(() => ({
     rollbackPolicyVersion: vi.fn(),
     policyDryRun: vi.fn(),
     startNHIReviewCampaign: vi.fn(),
+    members: vi.fn().mockResolvedValue({ items: [{ subject: "erin@example.test", roles: ["operator"] }] }),
+    apiTokens: vi.fn().mockResolvedValue({ items: [] }),
+    identities: vi.fn().mockResolvedValue([]),
   },
 }));
 
@@ -468,236 +472,238 @@ describe("policy governance surface", () => {
     apiMock.policyDryRun.mockReset().mockResolvedValue(policyDryRunResult());
     apiMock.startNHIReviewCampaign.mockReset().mockResolvedValue(nhiReviewCampaign());
     apiMock.complianceEvidencePack.mockImplementation((framework: ComplianceEvidencePack["framework"]) =>
-      Promise.resolve({
-        format: "trstctl.compliance.evidence-pack.v4",
-        framework,
-        public_key_der: "BASE64PUBLICKEY",
-        custody: {
-          total: 2,
-          recorded: 1,
-          unrecorded: 1,
-          origins: { requester: 0, host_agent: 2, device: 0, control_plane: 0, signer: 0 },
-          storage: { locked_memory: 0, file: 1, os_store: 0, pkcs11: 0, device_bound: 0, service: 0 },
-          exportability: { exportable: 1, non_exportable: 0 },
-          unrecorded_certificates: [
-            { id: "cert-gap", fingerprint: "sha256:gap", subject: "gap.example.test", missing_fields: ["key_storage", "key_exportable"] },
-          ],
-        },
-        adcs: complianceADCSEvidence,
-        signed_export: {
-          manifest: {
-            tenant_id: "tenant-policy-audit",
-            generated_at: "2026-07-01T12:00:00Z",
-            evidence_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-            custody: {
-              total: 2,
-              recorded: 1,
-              unrecorded: 1,
-              origins: { requester: 0, host_agent: 2, device: 0, control_plane: 0, signer: 0 },
-              storage: { locked_memory: 0, file: 1, os_store: 0, pkcs11: 0, device_bound: 0, service: 0 },
-              exportability: { exportable: 1, non_exportable: 0 },
-              unrecorded_certificates: [
-                { id: "cert-gap", fingerprint: "sha256:gap", subject: "gap.example.test", missing_fields: ["key_storage", "key_exportable"] },
-              ],
-            },
-            adcs: complianceADCSEvidence,
-            controls: [
-              {
-                id: `${framework}-crypto-inventory`,
-                title: "Cryptographic inventory maintained",
-                status: "evidenced",
-                evidence: ["current tenant CBOM cryptographic inventory"],
-                evidence_refs: [
-                  {
-                    ref: "object:crypto-asset-001",
-                    source: "tenant_graph_snapshot",
-                    type: "crypto-asset",
-                    observed_at: "2026-07-01T12:00:00Z",
-                  },
-                ],
-                missing: [],
-                coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-              },
-              {
-                id: `${framework}-audit-trail`,
-                title: "Tamper-evident audit trail",
-                status: "evidenced",
-                evidence: ["credential lifecycle audit events"],
-                evidence_refs: [
-                  {
-                    ref: "event:evt-certificate-recorded",
-                    source: "audit_event",
-                    type: "certificate.recorded",
-                    observed_at: "2026-06-30T12:00:00Z",
-                    sequence: 41,
-                    digest: "sha256:certificate-recorded",
-                  },
-                ],
-                missing: [],
-                coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-              },
-              ...(framework === "cabf-br"
-                ? [
-                    {
-                      id: "cabf-br-profile-lint",
-                      title: "TLS server-certificate profiles are linted against CA/Browser Forum Baseline Requirements",
-                      status: "evidenced",
-                      evidence: ["profilelint structural CA/B checks", "external zlint corpus gate"],
-                    },
-                    {
-                      id: "cabf-br-public-trust-residual",
-                      title: "Public-trust policy operation remains an operator responsibility",
-                      status: "gap",
-                      evidence: ["external practitioner report"],
-                    },
-                  ]
-                : []),
-              ...(framework === "soc2"
-                ? [
-                    {
-                      id: "soc2-cc6-access-control",
-                      title: "Logical access controls for NHI credentials are evidenced",
-                      status: "evidenced",
-                      evidence: ["complete credential ownership attribution", "completed NHI access-review campaign and item decisions"],
-                      evidence_refs: [
-                        {
-                          ref: "event:evt-soc2-review",
-                          source: "audit_event",
-                          type: "nhi.access_review.campaign.started",
-                          observed_at: "2026-06-15T12:00:00Z",
-                          sequence: 42,
-                          digest: "sha256:soc2-review",
-                        },
-                        {
-                          ref: "object:credential-payments-api",
-                          source: "tenant_graph_snapshot",
-                          type: "credential",
-                          observed_at: "2026-07-01T12:00:00Z",
-                        },
-                      ],
-                      missing: [],
-                      coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-                    },
-                    {
-                      id: "soc2-attestation-residual",
-                      title: "CPA examination and trust-service scope remain operator responsibilities",
-                      status: "gap",
-                      evidence: [],
-                      evidence_refs: [],
-                      missing: ["independent CPA SOC 2 examination report"],
-                      coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-                    },
-                  ]
-                : []),
-              ...(framework === "fips-140"
-                ? [
-                    {
-                      id: "fips-140-module-post",
-                      title: "FIPS-capable build path and fail-closed power-on self-test are evidenced",
-                      status: "evidenced",
-                      evidence: ["make fips-build artifact gate", "--fips fail-closed POST"],
-                    },
-                    {
-                      id: "fips-140-cmvp-certificate-residual",
-                      title: "NIST CMVP validation certificate remains an external artifact",
-                      status: "gap",
-                      evidence: ["NIST CMVP certificate"],
-                    },
-                  ]
-                : []),
-              ...(framework === "common-criteria"
-                ? [
-                    {
-                      id: "common-criteria-security-target-evidence",
-                      title: "Security-target evidence map covers the served TOE controls",
-                      status: "evidenced",
-                      evidence: ["security-target evidence map"],
-                    },
-                    {
-                      id: "common-criteria-evaluation-residual",
-                      title: "External lab evaluation and certificate remain operator responsibilities",
-                      status: "gap",
-                      evidence: ["Common Criteria certificate"],
-                    },
-                  ]
-                : []),
-              ...(framework === "webtrust" || framework === "etsi"
-                ? [
-                    {
-                      id: `${framework}-ca-audit-posture`,
-                      title: framework === "webtrust" ? "CA lifecycle evidence supports WebTrust review" : "CA operations evidence supports ETSI review",
-                      status: "evidenced",
-                      evidence: ["CA issuance and revocation audit evidence"],
-                    },
-                  ]
-                : []),
-              ...((["nist-800-53", "nist-csf-2.0", "fedramp", "cmmc-2.0", "eidas", "nis2"] as Array<ComplianceEvidencePack["framework"]>).includes(framework)
-                ? [
-                    {
-                      id: `${framework}-regulatory-mapping`,
-                      title: "Regulatory control mapping from NHI posture and audit evidence",
-                      status: "evidenced",
-                      evidence: ["NHI inventory and posture evidence mappings", "signed audit evidence mapped to framework controls"],
-                    },
-                  ]
-                : []),
-              {
-                id: `${framework}-operator-attest`,
-                title: "Operator attestation needed",
-                status: "gap",
-                evidence: [],
-                evidence_refs: [],
-                missing: ["operator attestation"],
-                coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-              },
+      Promise.resolve(
+        asServed({
+          format: "trstctl.compliance.evidence-pack.v4",
+          framework,
+          public_key_der: "BASE64PUBLICKEY",
+          custody: {
+            total: 2,
+            recorded: 1,
+            unrecorded: 1,
+            origins: { requester: 0, host_agent: 2, device: 0, control_plane: 0, signer: 0 },
+            storage: { locked_memory: 0, file: 1, os_store: 0, pkcs11: 0, device_bound: 0, service: 0 },
+            exportability: { exportable: 1, non_exportable: 0 },
+            unrecorded_certificates: [
+              { id: "cert-gap", fingerprint: "sha256:gap", subject: "gap.example.test", missing_fields: ["key_storage", "key_exportable"] },
             ],
-            posture: { total_crypto_assets: 4, quantum_vulnerable: framework === "cnsa-2.0" ? 1 : 0, post_quantum: 2 },
-            product_evidences:
-              framework === "cabf-br"
-                ? ["CA/Browser Forum profile lint evidence", "external zlint corpus gate", "served CA issuance and revocation audit evidence"]
-                : framework === "soc2"
-                  ? ["event:evt-certificate-recorded", "event:evt-soc2-review", "object:credential-payments-api"]
-                  : framework === "fips-140"
-                    ? ["FIPS-capable build and fail-closed POST evidence"]
-                    : framework === "common-criteria"
-                      ? ["security-target evidence map over served controls"]
-                      : framework === "webtrust" || framework === "etsi"
-                        ? ["CA issuance and revocation audit evidence", "isolated signer and HSM-capable key-management posture"]
-                        : (["nist-800-53", "nist-csf-2.0", "fedramp", "cmmc-2.0", "eidas", "nis2"] as Array<ComplianceEvidencePack["framework"]>).includes(
-                              framework,
-                            )
-                          ? ["NHI inventory and posture evidence mappings", "signed audit evidence mapped to framework controls"]
-                          : ["FIPS 203/204/205 migration posture from the CBOM"],
-            operator_attests:
-              framework === "cabf-br"
-                ? ["independent WebTrust practitioner opinion for public-trust issuance", "CA/Browser Forum policy program operation"]
-                : framework === "soc2"
-                  ? ["SOC 2 trust-services category scope", "independent CPA SOC 2 examination report"]
-                  : framework === "fips-140"
-                    ? ["NIST CMVP certificate number for the deployed validated module"]
-                    : framework === "common-criteria"
-                      ? ["Common Criteria certificate and evaluation report"]
-                      : framework === "webtrust"
-                        ? ["WebTrust practitioner audit opinion"]
-                        : framework === "etsi"
-                          ? ["ETSI conformity assessment"]
-                          : framework === "eidas"
-                            ? ["eIDAS conformity assessment"]
-                            : framework === "nis2"
-                              ? ["NIS2 entity scope and national transposition obligations"]
-                              : framework === "fedramp"
-                                ? ["FedRAMP authorization package"]
-                                : framework === "cmmc-2.0"
-                                  ? ["CMMC scope and CUI boundary"]
-                                  : framework === "nist-800-53"
-                                    ? ["NIST SP 800-53 control tailoring"]
-                                    : framework === "nist-csf-2.0"
-                                      ? ["NIST CSF organizational profile"]
-                                      : ["organizational policies & governance"],
           },
-          signature: "signed-by-export-key",
-        },
-      }),
+          adcs: complianceADCSEvidence,
+          signed_export: {
+            manifest: {
+              tenant_id: "tenant-policy-audit",
+              generated_at: "2026-07-01T12:00:00Z",
+              evidence_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+              custody: {
+                total: 2,
+                recorded: 1,
+                unrecorded: 1,
+                origins: { requester: 0, host_agent: 2, device: 0, control_plane: 0, signer: 0 },
+                storage: { locked_memory: 0, file: 1, os_store: 0, pkcs11: 0, device_bound: 0, service: 0 },
+                exportability: { exportable: 1, non_exportable: 0 },
+                unrecorded_certificates: [
+                  { id: "cert-gap", fingerprint: "sha256:gap", subject: "gap.example.test", missing_fields: ["key_storage", "key_exportable"] },
+                ],
+              },
+              adcs: complianceADCSEvidence,
+              controls: [
+                {
+                  id: `${framework}-crypto-inventory`,
+                  title: "Cryptographic inventory maintained",
+                  status: "evidenced",
+                  evidence: ["current tenant CBOM cryptographic inventory"],
+                  evidence_refs: [
+                    {
+                      ref: "object:crypto-asset-001",
+                      source: "tenant_graph_snapshot",
+                      type: "crypto-asset",
+                      observed_at: "2026-07-01T12:00:00Z",
+                    },
+                  ],
+                  missing: [],
+                  coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+                },
+                {
+                  id: `${framework}-audit-trail`,
+                  title: "Tamper-evident audit trail",
+                  status: "evidenced",
+                  evidence: ["credential lifecycle audit events"],
+                  evidence_refs: [
+                    {
+                      ref: "event:evt-certificate-recorded",
+                      source: "audit_event",
+                      type: "certificate.recorded",
+                      observed_at: "2026-06-30T12:00:00Z",
+                      sequence: 41,
+                      digest: "sha256:certificate-recorded",
+                    },
+                  ],
+                  missing: [],
+                  coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+                },
+                ...(framework === "cabf-br"
+                  ? [
+                      {
+                        id: "cabf-br-profile-lint",
+                        title: "TLS server-certificate profiles are linted against CA/Browser Forum Baseline Requirements",
+                        status: "evidenced",
+                        evidence: ["profilelint structural CA/B checks", "external zlint corpus gate"],
+                      },
+                      {
+                        id: "cabf-br-public-trust-residual",
+                        title: "Public-trust policy operation remains an operator responsibility",
+                        status: "gap",
+                        evidence: ["external practitioner report"],
+                      },
+                    ]
+                  : []),
+                ...(framework === "soc2"
+                  ? [
+                      {
+                        id: "soc2-cc6-access-control",
+                        title: "Logical access controls for NHI credentials are evidenced",
+                        status: "evidenced",
+                        evidence: ["complete credential ownership attribution", "completed NHI access-review campaign and item decisions"],
+                        evidence_refs: [
+                          {
+                            ref: "event:evt-soc2-review",
+                            source: "audit_event",
+                            type: "nhi.access_review.campaign.started",
+                            observed_at: "2026-06-15T12:00:00Z",
+                            sequence: 42,
+                            digest: "sha256:soc2-review",
+                          },
+                          {
+                            ref: "object:credential-payments-api",
+                            source: "tenant_graph_snapshot",
+                            type: "credential",
+                            observed_at: "2026-07-01T12:00:00Z",
+                          },
+                        ],
+                        missing: [],
+                        coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+                      },
+                      {
+                        id: "soc2-attestation-residual",
+                        title: "CPA examination and trust-service scope remain operator responsibilities",
+                        status: "gap",
+                        evidence: [],
+                        evidence_refs: [],
+                        missing: ["independent CPA SOC 2 examination report"],
+                        coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+                      },
+                    ]
+                  : []),
+                ...(framework === "fips-140"
+                  ? [
+                      {
+                        id: "fips-140-module-post",
+                        title: "FIPS-capable build path and fail-closed power-on self-test are evidenced",
+                        status: "evidenced",
+                        evidence: ["make fips-build artifact gate", "--fips fail-closed POST"],
+                      },
+                      {
+                        id: "fips-140-cmvp-certificate-residual",
+                        title: "NIST CMVP validation certificate remains an external artifact",
+                        status: "gap",
+                        evidence: ["NIST CMVP certificate"],
+                      },
+                    ]
+                  : []),
+                ...(framework === "common-criteria"
+                  ? [
+                      {
+                        id: "common-criteria-security-target-evidence",
+                        title: "Security-target evidence map covers the served TOE controls",
+                        status: "evidenced",
+                        evidence: ["security-target evidence map"],
+                      },
+                      {
+                        id: "common-criteria-evaluation-residual",
+                        title: "External lab evaluation and certificate remain operator responsibilities",
+                        status: "gap",
+                        evidence: ["Common Criteria certificate"],
+                      },
+                    ]
+                  : []),
+                ...(framework === "webtrust" || framework === "etsi"
+                  ? [
+                      {
+                        id: `${framework}-ca-audit-posture`,
+                        title: framework === "webtrust" ? "CA lifecycle evidence supports WebTrust review" : "CA operations evidence supports ETSI review",
+                        status: "evidenced",
+                        evidence: ["CA issuance and revocation audit evidence"],
+                      },
+                    ]
+                  : []),
+                ...((["nist-800-53", "nist-csf-2.0", "fedramp", "cmmc-2.0", "eidas", "nis2"] as Array<ComplianceEvidencePack["framework"]>).includes(framework)
+                  ? [
+                      {
+                        id: `${framework}-regulatory-mapping`,
+                        title: "Regulatory control mapping from NHI posture and audit evidence",
+                        status: "evidenced",
+                        evidence: ["NHI inventory and posture evidence mappings", "signed audit evidence mapped to framework controls"],
+                      },
+                    ]
+                  : []),
+                {
+                  id: `${framework}-operator-attest`,
+                  title: "Operator attestation needed",
+                  status: "gap",
+                  evidence: [],
+                  evidence_refs: [],
+                  missing: ["operator attestation"],
+                  coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+                },
+              ],
+              posture: { total_crypto_assets: 4, quantum_vulnerable: framework === "cnsa-2.0" ? 1 : 0, post_quantum: 2 },
+              product_evidences:
+                framework === "cabf-br"
+                  ? ["CA/Browser Forum profile lint evidence", "external zlint corpus gate", "served CA issuance and revocation audit evidence"]
+                  : framework === "soc2"
+                    ? ["event:evt-certificate-recorded", "event:evt-soc2-review", "object:credential-payments-api"]
+                    : framework === "fips-140"
+                      ? ["FIPS-capable build and fail-closed POST evidence"]
+                      : framework === "common-criteria"
+                        ? ["security-target evidence map over served controls"]
+                        : framework === "webtrust" || framework === "etsi"
+                          ? ["CA issuance and revocation audit evidence", "isolated signer and HSM-capable key-management posture"]
+                          : (["nist-800-53", "nist-csf-2.0", "fedramp", "cmmc-2.0", "eidas", "nis2"] as Array<ComplianceEvidencePack["framework"]>).includes(
+                                framework,
+                              )
+                            ? ["NHI inventory and posture evidence mappings", "signed audit evidence mapped to framework controls"]
+                            : ["FIPS 203/204/205 migration posture from the CBOM"],
+              operator_attests:
+                framework === "cabf-br"
+                  ? ["independent WebTrust practitioner opinion for public-trust issuance", "CA/Browser Forum policy program operation"]
+                  : framework === "soc2"
+                    ? ["SOC 2 trust-services category scope", "independent CPA SOC 2 examination report"]
+                    : framework === "fips-140"
+                      ? ["NIST CMVP certificate number for the deployed validated module"]
+                      : framework === "common-criteria"
+                        ? ["Common Criteria certificate and evaluation report"]
+                        : framework === "webtrust"
+                          ? ["WebTrust practitioner audit opinion"]
+                          : framework === "etsi"
+                            ? ["ETSI conformity assessment"]
+                            : framework === "eidas"
+                              ? ["eIDAS conformity assessment"]
+                              : framework === "nis2"
+                                ? ["NIS2 entity scope and national transposition obligations"]
+                                : framework === "fedramp"
+                                  ? ["FedRAMP authorization package"]
+                                  : framework === "cmmc-2.0"
+                                    ? ["CMMC scope and CUI boundary"]
+                                    : framework === "nist-800-53"
+                                      ? ["NIST SP 800-53 control tailoring"]
+                                      : framework === "nist-csf-2.0"
+                                        ? ["NIST CSF organizational profile"]
+                                        : ["organizational policies & governance"],
+            },
+            signature: "signed-by-export-key",
+          },
+        }),
+      ),
     );
   });
 
@@ -989,10 +995,14 @@ describe("policy governance surface", () => {
 
     const activateButtons = screen.getAllByRole("button", { name: "Activate" });
     await user.click(activateButtons[1]);
+    await user.type(screen.getByLabelText("Why (recorded with the change)"), "quarterly update");
+    await user.click(screen.getByRole("button", { name: "Record and continue" }));
     await waitFor(() => expect(apiMock.activatePolicyVersion).toHaveBeenCalledWith("22222222-2222-4222-8222-222222222222", expect.any(Object)));
 
     const rollbackButtons = screen.getAllByRole("button", { name: "Rollback" });
     await user.click(rollbackButtons[0]);
+    await user.type(screen.getByLabelText("Why (recorded with the change)"), "quarterly update");
+    await user.click(screen.getByRole("button", { name: "Record and continue" }));
     await waitFor(() => expect(apiMock.rollbackPolicyVersion).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", expect.any(Object)));
   });
 
@@ -1014,7 +1024,7 @@ describe("policy governance surface", () => {
   });
 
   it("drops downloaded audit evidence when the active policy operator changes", async () => {
-    apiMock.exportAudit.mockResolvedValue({ format: "jws", bundle: "signed.first.operator" });
+    apiMock.exportAudit.mockResolvedValue(asServed({ format: "jws", bundle: "signed.first.operator" }));
     const user = userEvent.setup();
     const page = renderPolicy();
     await user.click(await screen.findByText("Framework evidence and reports"));
@@ -1031,7 +1041,7 @@ describe("policy governance surface", () => {
   });
 
   it("renders served compliance evidence packs and still exports audit evidence", async () => {
-    apiMock.exportAudit.mockResolvedValue({ format: "jws", bundle: "signed.audit.bundle" });
+    apiMock.exportAudit.mockResolvedValue(asServed({ format: "jws", bundle: "signed.audit.bundle" }));
     const user = userEvent.setup();
     renderPolicy();
 
@@ -1302,7 +1312,9 @@ describe("policy governance surface", () => {
     expect(screen.getByText(/Report held\./)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Release legal hold" }));
-    await waitFor(() => expect(apiMock.releaseComplianceReportLegalHold).toHaveBeenCalledWith(completed.id));
+    await user.type(screen.getByLabelText("Why (recorded with the change)"), "case closed");
+    await user.click(screen.getByRole("button", { name: "Record and continue" }));
+    await waitFor(() => expect(apiMock.releaseComplianceReportLegalHold).toHaveBeenCalledWith(completed.id, "case closed"));
     expect(await screen.findByText(/Hold released\./)).toBeInTheDocument();
   });
 
@@ -1449,12 +1461,14 @@ describe("policy governance surface", () => {
     expect(screen.getByRole("button", { name: "Exception" })).toBeDisabled();
 
     await user.type(screen.getByLabelText("Reviewer"), "other-reviewer@example.test");
+    await user.type(screen.getByLabelText("Find people, access keys and identities"), "erin");
+    await user.click(await screen.findByRole("button", { name: "Add erin@example.test (person)" }));
     await user.click(screen.getByRole("button", { name: "Start campaign" }));
     await waitFor(() =>
       expect(apiMock.startNHIReviewCampaign).toHaveBeenCalledWith(
         expect.objectContaining({
           name: "Quarterly NHI access certification",
-          items: [expect.objectContaining({ nhi_id: "svc-payments-api", resource: "k8s://prod/payments" })],
+          items: [expect.objectContaining({ nhi_id: "member:erin@example.test", nhi_kind: "person" })],
         }),
       ),
     );
@@ -1470,6 +1484,8 @@ describe("policy governance surface", () => {
     expect(screen.getByRole("button", { name: "Start campaign" })).toBeDisabled();
     await user.clear(screen.getByLabelText("Reviewer"));
     await user.type(screen.getByLabelText("Reviewer"), "other-reviewer@example.test");
+    await user.type(screen.getByLabelText("Find people, access keys and identities"), "erin");
+    await user.click(await screen.findByRole("button", { name: "Add erin@example.test (person)" }));
     expect(screen.getByRole("button", { name: "Start campaign" })).toBeEnabled();
   });
 

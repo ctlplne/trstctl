@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -325,7 +326,7 @@ describe("SIMP-03 policy, audit, and compliance remediation", () => {
       counts: { total: 0, active: 0, draft: 0, inactive: 0, rolled_back: 0 },
     });
     apiMock.startNHIReviewCampaign.mockReset().mockResolvedValue(nhiReviewCampaign());
-    apiMock.complianceEvidencePack.mockImplementation((framework: "soc2" | "cnsa-2.0") => Promise.resolve(evidencePack(framework)));
+    apiMock.complianceEvidencePack.mockImplementation((framework: "soc2" | "cnsa-2.0") => Promise.resolve(asServed(evidencePack(framework))));
   });
 
   it("renders framework compliance evidence packs from the served client with a signed-bundle download", async () => {

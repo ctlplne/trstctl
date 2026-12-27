@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -204,7 +205,7 @@ describe("Q1 access reviews that act", () => {
   });
 
   it("downloads a completed campaign's signed result, and offers none before it completes (A276)", async () => {
-    apiMock.nhiReviewResult.mockResolvedValueOnce({ artifact: "access-certification-result", result: { campaign_id: "c2" }, signature: "sig" });
+    apiMock.nhiReviewResult.mockResolvedValueOnce(asServed({ artifact: "access-certification-result", result: { campaign_id: "c2" }, signature: "sig" }));
     const create = vi.fn(() => "blob:result");
     const revoke = vi.fn();
     Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke });

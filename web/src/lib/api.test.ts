@@ -860,6 +860,7 @@ describe("exported API surface census", () => {
       // getCAKeyRetirementApprovalStatement is a KeysRead operation. No signer command is created.
       statementPath,
       // Computes the column mapping against current inventory. Apply is a separate POST.
+      "/api/v1/policy/try-past",
       "/api/v1/switching/imports/preview",
       "/api/v1/switching/imports/certificate%2Fid/waves/preview",
       // H2: assess enumerates what a migration WOULD touch and writes nothing.

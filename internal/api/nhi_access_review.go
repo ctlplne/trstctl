@@ -223,6 +223,9 @@ func (a *API) decideNHIReviewItem(w http.ResponseWriter, r *http.Request) {
 		// decision is recorded until what it did is recorded, so the reconcile
 		// never acts on the decision while this request does, and acts on the
 		// next pass if this request dies.
+		if err := a.refuseReviewOfOneself(ctx, tenantID, campaignID, itemID); err != nil {
+			return 0, nil, err
+		}
 		if err := a.refuseRegulatedSoleReview(ctx, tenantID, campaignID); err != nil {
 			return 0, nil, err
 		}

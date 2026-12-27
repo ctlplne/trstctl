@@ -10,7 +10,7 @@ import { Select } from "@/components/ui/select";
 import { SecretValue } from "@/components/SecretValue";
 import { translateNow as t } from "@/i18n/I18nProvider";
 import { api, type Role } from "@/lib/api";
-import { csrfHeaders, newIdempotencyKey } from "@/lib/apiTransport";
+import { apiErrorMessage, csrfHeaders, newIdempotencyKey } from "@/lib/apiTransport";
 import { invitationRoles, invitationSummary, roleDescription, roleLabel } from "@/lib/localInvitation";
 
 const formSchema = z.object({
@@ -25,6 +25,7 @@ const formSchema = z.object({
     .trim()
     .max(320)
     .refine((value) => value === "" || z.email().safeParse(value).success, t("auth.invite.emailInvalid")),
+  reason: z.string().trim().max(500),
 });
 
 /** The invitation form. Alone it shows a button that opens it; given `open` it is opened and closed by its owner,
@@ -43,7 +44,7 @@ export function AdministratorInvitation({ open: controlledOpen, onClose, onIssue
     formState: { errors, isSubmitting },
   } = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
-    defaultValues: { username: "", role: "viewer", email: "" },
+    defaultValues: { username: "", role: "viewer", email: "", reason: "" },
   });
   const selected = useWatch({ control, name: "role" });
   // The workspace's own roles. Without them the built-in ones still work.
@@ -63,7 +64,7 @@ export function AdministratorInvitation({ open: controlledOpen, onClose, onIssue
   // in another window, so what they typed here stays.
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [command, setCommand] = useState(newIdempotencyKey);
-  const issue = handleSubmit(async ({ username, role, email }) => {
+  const issue = handleSubmit(async ({ username, role, email, reason }) => {
     if (isSubmitting || issued) return;
     setError("");
     setNeedsSignIn(false);
@@ -74,11 +75,16 @@ export function AdministratorInvitation({ open: controlledOpen, onClose, onIssue
         cache: "no-store",
         referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json", "Idempotency-Key": command, ...csrfHeaders("POST") },
-        body: JSON.stringify({ username, role, ...(email ? { email } : {}) }),
+        body: JSON.stringify({ username, role, ...(email ? { email } : {}), ...(reason ? { reason } : {}) }),
       });
       if (!response.ok) {
         if (response.status === 401) setNeedsSignIn(true);
-        else setError(t(response.status === 409 ? "auth.invite.nameTaken" : "auth.invite.issueFailed"));
+        else {
+          // A role that decides or administers can wait for a second person; the server says so.
+          const body = await response.text?.();
+          if (body?.includes("dual control") || body?.includes("say why")) setError(apiErrorMessage(response.status, body));
+          else setError(t(response.status === 409 ? "auth.invite.nameTaken" : "auth.invite.issueFailed"));
+        }
         return;
       }
       const grant = await response.json();
@@ -172,6 +178,9 @@ export function AdministratorInvitation({ open: controlledOpen, onClose, onIssue
             {(control) => (
               <Input {...control} {...register("email", { onChange: changed })} type="email" maxLength={320} autoComplete="off" disabled={isSubmitting} />
             )}
+          </Field>
+          <Field label={t("governance.role.reason")}>
+            {(control) => <Input {...control} {...register("reason", { onChange: changed })} maxLength={500} disabled={isSubmitting} />}
           </Field>
         </>
       )}

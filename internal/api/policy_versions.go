@@ -153,6 +153,7 @@ type liveLifecyclePolicy interface {
 	SetModuleResolver(policy.ModuleResolver)
 	BootModule() (string, policy.ModuleInfo)
 	ActiveModule(context.Context, string) (string, policy.ModuleInfo, error)
+	Complete(context.Context, policy.Input) (policy.Input, error)
 }
 
 //trstctl:mutation
@@ -380,6 +381,9 @@ func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 		if evActor, ok := events.ActorFromContext(ctx); ok {
 			actor = evActor.Subject
 		}
+		if err := a.decidePolicyChange(ctx, tenantID, "activate", id, previousID, state, idempotencyKey, req.Reason, info, previousInfo); err != nil {
+			return 0, nil, err
+		}
 		payload, err := json.Marshal(policyVersionActivatedEvent{
 			ID: id, Kind: rec.Kind, Reason: req.Reason, EvidenceRefs: req.EvidenceRefs, ActivatedBy: actor,
 			PreviousID: payloadPreviousID, PreviousModule: previousModule, PreviousModuleSHA256: previousInfo.ModuleSHA256,
@@ -474,6 +478,9 @@ func (a *API) rollbackPolicyVersion(w http.ResponseWriter, r *http.Request) {
 		actor := ""
 		if evActor, ok := events.ActorFromContext(ctx); ok {
 			actor = evActor.Subject
+		}
+		if err := a.decidePolicyChange(ctx, tenantID, "rollback", id, id, state, idempotencyKey, req.Reason, info, policy.ModuleInfo{ModuleSHA256: rec.ModuleSHA256}); err != nil {
+			return 0, nil, err
 		}
 		payload, err := json.Marshal(policyVersionRolledBackEvent{
 			ID: id, Kind: rec.Kind, Reason: req.Reason, EvidenceRefs: req.EvidenceRefs, RolledBackBy: actor,
@@ -1038,3 +1045,27 @@ func policyVersionCompileError(err error) error {
 	}
 	return errStatusFrom(http.StatusBadRequest, err)
 }
+
+// decidePolicyChange records, and where a second person decides first asks for, one change of
+// the rule that decides certificate requests.
+func (a *API) decidePolicyChange(ctx context.Context, tenantID, action, id, activeID string, state *policyVersionState, command, reason string, to, from policy.ModuleInfo) error {
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	since := ""
+	if active := state.items[activeID]; active != nil && active.UpdatedAt != nil {
+		since = active.UpdatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	verb := "Activate"
+	if action == "rollback" {
+		verb = "Go back from"
+	}
+	return a.decideGovernanceChange(ctx, tenantID, principal.Subject, command, governedChange{
+		Change: "policy." + action, ResourceKind: "policy_version", Action: action, ResourceID: id,
+		Name: "certificate request rule " + id, From: from.ModuleSHA256 + "@" + since, Reason: reason,
+		Statement: []string{
+			fmt.Sprintf("%s rule version %s.", verb, id),
+			fmt.Sprintf("Every certificate request is then decided by the rule %s instead of %s.", shortDigest(to.ModuleSHA256), shortDigest(from.ModuleSHA256)),
+		},
+	})
+}
+
+func shortDigest(sha256 string) string { return "sha256:" + sha256[:min(12, len(sha256))] }

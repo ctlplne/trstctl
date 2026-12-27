@@ -1671,7 +1671,7 @@ export interface ApplicationTicketStatus {
 }
 
 export interface Approval {
-  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -1683,7 +1683,7 @@ export interface Approval {
 }
 
 export interface ApprovalDecision {
-  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -2158,6 +2158,7 @@ export interface AuditFeedRequest {
   name: string;
   private_egress_cidrs?: string[];
   provider: "splunk-hec" | "sentinel" | "syslog" | "elastic";
+  reason?: string;
   token_ref: string;
 }
 
@@ -6634,6 +6635,13 @@ export interface FleetReissuanceTakeBackRequest {
   rollback_ref?: string;
 }
 
+export interface Governance {
+  approvals_required: number;
+  kinds: { deciders: string[]; enough: boolean; kind: string; title: string }[];
+  mode: "regulated" | "standard";
+  second_person: boolean;
+}
+
 export interface GraphAccessGrant {
   approvers: GraphAccessLink[];
   credential: GraphNode;
@@ -7230,6 +7238,8 @@ export interface IssuanceRequest {
   issuance_failure_code?: string;
   issuance_failure_detail?: string;
   issuance_status?: string;
+  issue_approvals?: number;
+  issue_approvals_required?: number;
   issued_at?: string;
   issued_by?: string;
   issuer?: IssuanceRequestIssuer;
@@ -8537,6 +8547,7 @@ export interface MemberProfileRequest {
 export interface MemberRequest {
   display_name?: string;
   email?: string;
+  reason?: string;
   roles: string[];
   scim_identity?: { external_id?: string; subject_attribute: "userName" | "externalId"; user_name: string };
   source?: string;
@@ -9207,7 +9218,7 @@ export interface NHIReviewGenerateRequest {
   older_than_days?: number;
   reviewer_subject?: string;
   single_operator?: boolean;
-  source: "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
+  source: "people_and_keys" | "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
   target?: string;
 }
 
@@ -11744,7 +11755,7 @@ export interface PQCPilotWaveRequest {
 }
 
 export interface PendingApprovalRequest {
-  action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   asked?: { argument: string; text: string }[];
   certificate_review?: CertificateSigningReview;
@@ -11761,7 +11772,7 @@ export interface PendingApprovalRequest {
   requester_person?: string;
   required_approvals: number;
   resource_id: string;
-  resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
+  resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
   resource_name: string;
   status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
   target_version: string;
@@ -11861,6 +11872,24 @@ export interface PolicyDryRunTrace {
   op: string;
   parent_id?: number;
   query_id: number;
+}
+
+export interface PolicyTry {
+  changed: { action: string; actor?: string; at: string; missing: string[]; names: string[]; reason?: string; subject?: string; was_allowed: boolean; would_allow: boolean }[];
+  evaluated: number;
+  from: string;
+  incomplete: number;
+  module_sha256: string;
+  not_evaluated: number;
+  now_allowed: number;
+  now_refused: number;
+  through: string;
+  truncated: boolean;
+}
+
+export interface PolicyTryRequest {
+  days?: number;
+  module: string;
 }
 
 export interface PolicyVersion {
@@ -12021,6 +12050,7 @@ export interface PrivacyRetentionRunList {
 }
 
 export interface PrivacySubjectErasure {
+  also_erased?: string[];
   counts: Record<string, unknown>;
   erased_at: string;
   reason?: string;
@@ -12045,6 +12075,7 @@ export interface PrivacySubjectErasurePreview {
   execute_writes: string[];
   normalized_request: PrivacySubjectErasureRequest;
   operation: string;
+  person: { names: ({ found_in: string[]; kind: "account" | "email" | "display_name" | "identity_provider_subject"; value: string })[]; shared: { held_by: string[]; kind: string; value: string }[] };
   prerequisites: string[];
   preview_external_effects: string[];
   preview_writes: string[];
@@ -12060,6 +12091,7 @@ export interface PrivacySubjectErasurePreview {
 }
 
 export interface PrivacySubjectErasureRequest {
+  names?: string[];
   reason?: string;
   reviewed_fingerprint?: string;
   subject: string;
@@ -12075,6 +12107,7 @@ export interface PrivacySubjectExport {
   identities?: Record<string, unknown>[];
   mentions?: { rows: number; table: string }[];
   owners?: Record<string, unknown>[];
+  person?: { names: ({ found_in: string[]; kind: "account" | "email" | "display_name" | "identity_provider_subject"; value: string })[]; shared: { held_by: string[]; kind: string; value: string }[] };
   ssh_keys?: Record<string, unknown>[];
   subject: string;
   subject_ref: string;
@@ -14426,7 +14459,7 @@ export interface SingleOperator {
   configured: boolean;
   enabled: boolean;
   guidance: string;
-  kinds: ({ kind: "certificates" | "code_signing" | "profiles" | "ca_ceremonies" | "secrets" | "managed_keys" | "privileged_access" | "access_changes" | "access_bundles" | "access_reviews" | "ssh_krl" | "uncertain_deliveries" | "assistant_tool_calls"; may_approve_alone: boolean; operations: string[]; others_who_decide: string[]; title: string; you_can_decide: boolean })[];
+  kinds: ({ kind: "certificates" | "code_signing" | "profiles" | "ca_ceremonies" | "secrets" | "managed_keys" | "privileged_access" | "access_changes" | "access_bundles" | "access_reviews" | "ssh_krl" | "uncertain_deliveries" | "assistant_tool_calls" | "policy_rules" | "privacy_erasure" | "evidence_controls"; may_approve_alone: boolean; operations: string[]; others_who_decide: string[]; title: string; you_can_decide: boolean })[];
   only_operator?: boolean;
   secret_change_approval_required?: boolean;
   set_at: string;
@@ -14715,6 +14748,7 @@ export interface TSARotation {
 export interface TenantCustomRoleRequest {
   description?: string;
   permissions: string[];
+  reason?: string;
 }
 
 export interface TenantKeyDomainMigrateRequest {

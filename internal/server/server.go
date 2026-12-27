@@ -72,6 +72,7 @@ import (
 	"trstctl.com/trstctl/internal/outboundcred"
 	"trstctl.com/trstctl/internal/outboxgc"
 	"trstctl.com/trstctl/internal/pamdiscovery"
+	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/acme"
@@ -1304,6 +1305,7 @@ type Server struct {
 	restoreDrillRPO      time.Duration
 	restoreDrillRTO      time.Duration
 	restoreDrillSigner   *jose.SigningKey
+	auditResultSigner    *jose.SigningKey // signs a completed access review's result
 	restoreDrillRunMu    sync.Mutex
 	restoreDrillMu       sync.Mutex
 	lastRestoreDrill     *backup.DrillAttestation
@@ -1557,7 +1559,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		cloudTokenMinter:          d.CloudTokenMinter,
 		tenantCrypto:              d.TenantCrypto,
 		kek:                       d.KEK,
-		restoreDrillSigner:        d.AuditSigningKey, deploymentKEK: d.DeploymentKEK,
+		restoreDrillSigner:        d.AuditSigningKey, auditResultSigner: d.AuditSigningKey, deploymentKEK: d.DeploymentKEK,
 		decoyLoginWatchInterval: d.DecoyLoginWatchInterval, deletedSecretRetention: d.DeletedSecretRetention, decoyWatchGapGrace: d.DecoyLoginWatchGapGrace, dynamicSecretAccessInterval: d.DynamicSecretAccessInterval, secretMoveClosureInterval: d.SecretMoveClosureInterval, scopedSyncReconcileInterval: d.ScopedSyncReconcileInterval,
 		secretRotationSchedulerOff: d.SecretRotationSchedulerOff, secretRotationSchedulerInterval: d.SecretRotationSchedulerInterval,
 	}
@@ -2416,10 +2418,12 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 			d.PublicationBaseURL != "" || len(d.LeafProfile.CRLDistributionPoints)+len(d.LeafProfile.OCSPServers) > 0),
 		api.WithEphemeralIssuer(s),
 		api.WithPAM(s),
+		api.WithAccessReviewResults(s),
 		api.WithEventLog(d.Log),
 		api.WithLicense(d.License),
 		api.WithFIPSRequired(d.FIPSRequired),
 		api.WithRegulatedGovernance(d.RegulatedGovernance),
+		api.WithApprovalsRequired(twoPersonApprovals(d.RequiredApprovals, d.RegulatedGovernance)),
 		api.WithFeatureObserver(s.featureMetrics.Hook()),
 		api.WithCBOM(s.buildCBOMService(d)),
 		api.WithNotificationChannels(notificationChannelNames(d.NotificationChannels)...),
@@ -2728,6 +2732,9 @@ func (s *Server) configurePolicyGate(d Deps, orch *orchestrator.Orchestrator, de
 	}
 	s.mBulkheads = observ.NewBulkheadMetrics(s.registry)
 	gate, approvals, err := buildMutationGate(d, s.bulk, s.outbox, orch)
+	if engine, ok := gate.Policy.(*policy.LiveEngine); ok && d.Store != nil {
+		engine.SetInputCompleter(policyInputCompleter(d.Store, orch, d.DefaultProfile))
+	}
 	if err != nil {
 		return err
 	}

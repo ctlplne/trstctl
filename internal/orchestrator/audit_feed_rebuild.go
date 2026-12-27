@@ -26,9 +26,18 @@ func (o *Orchestrator) newFeedRebuild(log *events.Log) feedRebuild {
 // sealed values was hashed over them, and is rebuilt as it was hashed.
 func (r feedRebuild) records(ctx context.Context, tenantID string, queued projections.AuditFeedBatchQueued) ([]audit.Record, string, error) {
 	query := audit.Query{TenantID: tenantID, AfterSequence: queued.StartSequence - 1,
-		AsOfSequence: queued.EndSequence, ExcludeTypePrefixes: []string{"audit.feed."},
+		AsOfSequence: queued.EndSequence, ExcludeTypePrefixes: audit.FeedProgressTypePrefixes(),
 		Limit: queued.RecordCount}
 	records, seed, err := r.current.SearchWithSeed(ctx, query)
+	if err != nil || queuedBatchMatches(queued, records, seed) {
+		return records, seed, err
+	}
+	if records, seed, err = r.recorded.SearchWithSeed(ctx, query); err != nil || queuedBatchMatches(queued, records, seed) {
+		return records, seed, err
+	}
+	// A batch queued by an earlier release left out every record about feeds.
+	query.ExcludeTypePrefixes = []string{"audit.feed."}
+	records, seed, err = r.current.SearchWithSeed(ctx, query)
 	if err != nil || queuedBatchMatches(queued, records, seed) {
 		return records, seed, err
 	}

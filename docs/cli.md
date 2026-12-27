@@ -194,6 +194,10 @@ trstctl-cli certificates list --all --needs-action true | jq -r '.items[].subjec
 
 ## Verify audit exports offline
 
+The console saves signed files as the server sent them, so they verify as they are.
+`trstctl-cli access reviews verify-result --result <file> --audit-jwks audit.jwks.json`
+checks a saved access review result.
+
 ### Save evidence from the console
 
 1. Open **Change history**. Under **Search activity**, apply the filters you
@@ -546,7 +550,7 @@ exhaustive subcommand list:
 | `platform`                        | Running build, uptime, signer topology, and spine reachability (`system`)                                                                                                                                                                                                                                           |
 | `platform`                        | Tenant cryptographic custody: status, migration into a tenant key domain, seal, unseal, and key rotation (`tenant-key-domain status/migrate/seal/unseal/rotate`)                                                                                                                                                    |
 | `platform`                        | Deployment KEK custody and rotation by the operator tenant (`deployment-kek status/rotate`)                                                                                                                                                                                                                         |
-| `policy`                          | Author, list, activate, and roll back lifecycle policy versions; dry-run a candidate module (`versions create/list/activate/rollback` · `dry-run`)                                                                                                                                                                  |
+| `policy`                          | Author, list, activate, and roll back lifecycle policy versions; dry-run a candidate module (`versions create/list/activate/rollback` · `dry-run` · `try-past`)                                                                                                                                                                  |
 | `privacy`                         | Subject erasure, retention runs, archive-erasure attestations, export, personal-data catalog (`erasures` · `retention` · `archives` · `export` · `catalog`)                                                                                                                                                         |
 | `profiles`                        | Certificate profile versions and append-only recovery (`create` · `list` · `get-version` · `restore-preview` · `restore`)                                                                                                                                                                                           |
 | `remediation`                     | Automated remediation playbooks/runs and incident-operator owner actions (`playbooks` · `playbooks run` · `playbook-runs list/get` · `owner-actions list/accept`)                                                                                                                                             |

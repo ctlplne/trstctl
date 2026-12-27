@@ -1,3 +1,7 @@
+import { PolicyTryPast } from "@/pages/policy/PolicyTryPast";
+import { GovernanceSummary } from "@/components/GovernanceSummary";
+import { ConfirmChange } from "@/components/ConfirmChange";
+import { ReviewSubjectPicker } from "@/pages/policy/ReviewSubjectPicker";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AuditEvidenceBundle } from "@/pages/audit/AuditEvidenceBundle";
@@ -42,6 +46,7 @@ import {
   type PolicyDryRunRequest,
   type PolicyVersion,
   type PolicyVersionRequest,
+  type NHIReviewItemRequest,
 } from "@/lib/api";
 
 type ComplianceFramework = ComplianceEvidencePack["framework"];
@@ -219,14 +224,11 @@ function PolicyContent() {
   const [accessAction, setAccessAction] = useState<string | null>(null);
   const [accessDecisionReasons, setAccessDecisionReasons] = useState<Record<string, string>>({});
   const [accessDecisionEvidenceRefs, setAccessDecisionEvidenceRefs] = useState<Record<string, string>>({});
+  const [ruleChange, setRuleChange] = useState<{ kind: "activate" | "rollback"; version: PolicyVersion } | null>(null);
   const [reviewForm, setReviewForm] = useState({
     name: "Quarterly NHI access certification",
     reviewer: "",
-    nhiId: "svc-payments-api",
-    displayName: "Payments API workload",
-    resource: "k8s://prod/payments",
-    entitlement: "secret:payments/db/read",
-    evidenceRefs: "audit:nhi-discovery/latest",
+    items: [] as NHIReviewItemRequest[],
     risk: "medium",
   });
   const [accessForm, setAccessForm] = useState({
@@ -517,17 +519,7 @@ function PolicyContent() {
         name: reviewForm.name.trim(),
         reviewer_subject: optionalText(reviewForm.reviewer),
         scope: "quarterly_access",
-        items: [
-          {
-            nhi_id: reviewForm.nhiId.trim(),
-            nhi_kind: "workload",
-            display_name: optionalText(reviewForm.displayName),
-            resource: reviewForm.resource.trim(),
-            entitlement: reviewForm.entitlement.trim(),
-            risk: optionalText(reviewForm.risk),
-            evidence_refs: splitRefs(reviewForm.evidenceRefs),
-          },
-        ],
+        items: reviewForm.items.map((item) => ({ ...item, risk: optionalText(reviewForm.risk) })),
       });
       setActiveReview(campaign);
       setDecisionReasons({});
@@ -692,13 +684,13 @@ function PolicyContent() {
     }
   }
 
-  async function activatePolicyVersion(version: PolicyVersion) {
+  async function activatePolicyVersion(version: PolicyVersion, reason: string) {
     setPolicyVersionAction(`activate:${version.id}`);
     setPolicyVersionError(null);
     setPolicyVersionNotice(null);
     try {
       const activated = await api.activatePolicyVersion(version.id, {
-        reason: "Operator activated from Policy console",
+        reason,
         evidence_refs: version.evidence_refs ?? [],
       });
       setPolicyVersionNotice(`Policy version ${activated.module_sha256.slice(0, 12)} activated.`);
@@ -710,13 +702,13 @@ function PolicyContent() {
     }
   }
 
-  async function rollbackPolicyVersion(version: PolicyVersion) {
+  async function rollbackPolicyVersion(version: PolicyVersion, reason: string) {
     setPolicyVersionAction(`rollback:${version.id}`);
     setPolicyVersionError(null);
     setPolicyVersionNotice(null);
     try {
       const rolledBack = await api.rollbackPolicyVersion(version.id, {
-        reason: "Operator rollback from Policy console",
+        reason,
         evidence_refs: version.evidence_refs ?? [],
       });
       setPolicyVersionNotice(`Policy version ${rolledBack.module_sha256.slice(0, 12)} rolled back.`);
@@ -780,6 +772,27 @@ function PolicyContent() {
           </Button>
         }
       />
+
+      <GovernanceSummary />
+
+      {ruleChange ? (
+        <ConfirmChange
+          title={ruleChange.kind === "activate" ? t("governance.rule.activateTitle") : t("governance.rule.rollbackTitle")}
+          changes={[
+            t(ruleChange.kind === "activate" ? "governance.rule.activates" : "governance.rule.restores", {
+              hash: ruleChange.version.module_sha256.slice(0, 12),
+            }),
+            t("governance.rule.effect"),
+          ]}
+          confirm={t("governance.rule.confirm")}
+          onClose={() => setRuleChange(null)}
+          onConfirm={(reason) => {
+            const { kind, version } = ruleChange;
+            setRuleChange(null);
+            void (kind === "activate" ? activatePolicyVersion(version, reason) : rollbackPolicyVersion(version, reason));
+          }}
+        />
+      ) : null}
 
       {policyVersionLoading ? (
         <LoadingState>{t("policy.design.checking")}</LoadingState>
@@ -941,7 +954,7 @@ function PolicyContent() {
                           <Button
                             type="button"
                             variant="outline"
-                            onClick={() => void activatePolicyVersion(version)}
+                            onClick={() => setRuleChange({ kind: "activate", version })}
                             disabled={!verifiedEnforcement || !activateRule.runnable || version.active || policyVersionAction === `activate:${version.id}`}
                           >
                             {policyVersionAction === `activate:${version.id}` ? t("policy.versions.activating") : t("policy.versions.activate")}
@@ -949,7 +962,7 @@ function PolicyContent() {
                           <Button
                             type="button"
                             variant="outline"
-                            onClick={() => void rollbackPolicyVersion(version)}
+                            onClick={() => setRuleChange({ kind: "rollback", version })}
                             disabled={
                               !verifiedEnforcement ||
                               !rollbackRule.runnable ||
@@ -1183,7 +1196,7 @@ function PolicyContent() {
                     reviewAction === "start" ||
                     !user?.subject ||
                     !reviewForm.name.trim() ||
-                    !reviewForm.nhiId.trim() ||
+                    !reviewForm.items.length ||
                     !reviewForm.reviewer.trim() ||
                     reviewForm.reviewer.trim() === user.subject
                   }
@@ -1192,46 +1205,7 @@ function PolicyContent() {
                 </Button>
               </div>
               <p className="text-sm text-muted-foreground lg:col-span-6">{t("policy.nhiReview.distinctReviewerRequired")}</p>
-              <label className="grid gap-1 lg:col-span-2">
-                <span className="font-medium">{translateNow("source.nhi.id.52919bf0d5")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={reviewForm.nhiId}
-                  onChange={(event) => setReviewForm((current) => ({ ...current, nhiId: event.target.value }))}
-                />
-              </label>
-              <label className="grid gap-1 lg:col-span-2">
-                <span className="font-medium">{translateNow("source.display.name.2b7f6a84de")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={reviewForm.displayName}
-                  onChange={(event) => setReviewForm((current) => ({ ...current, displayName: event.target.value }))}
-                />
-              </label>
-              <label className="grid gap-1 lg:col-span-2">
-                <span className="font-medium">{translateNow("source.evidence.refs.edfa905c2f")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={reviewForm.evidenceRefs}
-                  onChange={(event) => setReviewForm((current) => ({ ...current, evidenceRefs: event.target.value }))}
-                />
-              </label>
-              <label className="grid gap-1 lg:col-span-3">
-                <span className="font-medium">{translateNow("source.resource.eb7a842ff9")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={reviewForm.resource}
-                  onChange={(event) => setReviewForm((current) => ({ ...current, resource: event.target.value }))}
-                />
-              </label>
-              <label className="grid gap-1 lg:col-span-3">
-                <span className="font-medium">{translateNow("source.entitlement.0d8f0b2d3a")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={reviewForm.entitlement}
-                  onChange={(event) => setReviewForm((current) => ({ ...current, entitlement: event.target.value }))}
-                />
-              </label>
+              <ReviewSubjectPicker items={reviewForm.items} onChange={(items) => setReviewForm((current) => ({ ...current, items }))} />
             </form>
 
             {reviewLoading && <LoadingState>{translateNow("source.loading.nhi.access.reviews.cd87c4f77e")}</LoadingState>}
@@ -1527,6 +1501,7 @@ function PolicyContent() {
                 </Link>
               </div>
             </form>
+            {dryRunKind === "lifecycle" ? <PolicyTryPast module={dryRunModule} /> : null}
             {dryRunError && <ErrorState title={t("policy.dryRun.errorTitle")}>{dryRunError}</ErrorState>}
             {dryRunResult && <PolicyDryRunResultPanel result={dryRunResult} />}
           </section>

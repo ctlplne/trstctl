@@ -638,6 +638,16 @@ jobs:
           TRSTCTL_REQUIRE_JAVA_SDK: "1"
         run: make sdk-install-check
 
+      # Every signed file the console saves verifies offline: the console's own
+      # download code runs against a served control plane, and the command line
+      # verifies what it saved.
+      - name: Console downloads verify offline
+        env:
+          TRSTCTL_REQUIRE_CONSOLE_DOWNLOADS: "1"
+        run: |
+          scripts/ci/install-web-deps.sh web
+          go test ./internal/server -run '^TestConsoleDownloadsVerifyOffline$' -count=1 -timeout=10m
+
       # A REAL `terraform apply` drives the provider against the acceptance
       # fixture server, so the provider's plan/apply/read/delete loop cannot
       # regress to a documented-but-unrun claim (B6). The terraform binary is a

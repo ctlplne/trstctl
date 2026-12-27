@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -286,7 +287,11 @@ func (a *API) admitExternalCAIssue(ctx context.Context, tenantID string, princip
 	if gate.Policy != nil && gate.Profile == "" {
 		return errStatus(http.StatusBadRequest, "external CA issuance requires an active certificate profile")
 	}
-	_, err := gate.checkWithApprovalScope(ctx, principal, tenantID, id, orchestrator.StateIssued,
+	asked := policy.RequestFrom(ctx)
+	asked.Issuer = &policy.IssuerFacts{Source: "external", ID: id, Name: id}
+	asked.LifetimeHours = int((request.TTLSeconds + 3599) / 3600)
+	asked.DNSNames = request.DNSNames
+	_, err := gate.checkWithApprovalScope(contextWithCSR(policy.WithRequest(ctx, asked), request.CSRDER), principal, tenantID, id, orchestrator.StateIssued,
 		map[string]string{"issuer": id, "profile": request.ProfileName}, nil,
 		authz.Scope{TenantID: tenantID, Issuer: id, Profile: request.ProfileName})
 	if err == nil {

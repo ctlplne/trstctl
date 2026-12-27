@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef } from "react";
+import { receivedText } from "@/lib/receivedText";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
 import type { AuditBundle } from "@/lib/api";
-import { signedRecords } from "@/lib/auditExport";
+import { downloadSameOriginFile, signedRecords } from "@/lib/auditExport";
 
 // A plain signed export carries Go's zero time. Preserve that canonical
 // envelope for the verifier, but never show it as an authority assertion.
@@ -29,7 +30,7 @@ export function AuditEvidenceBundle({ bundle, policy = false }: { bundle: AuditB
     download.current?.focus();
   }, [bundle]);
 
-  const artifact = `${JSON.stringify(bundle, null, 2)}\n`;
+  const artifact = receivedText(bundle);
   const payload = `${bundle.format}: ${bundle.bundle}`;
   const filename = "audit-evidence.jws.json";
   const { hasTimestamp, authorityTime } = timestampPresentation(bundle);
@@ -83,7 +84,7 @@ export function AuditEvidenceBundle({ bundle, policy = false }: { bundle: AuditB
       <details className="mt-3">
         <summary className="cursor-pointer font-medium">{t("audit.export.verifyOffline")}</summary>
         <p className="mt-2 max-w-3xl">{t("audit.export.trust")}</p>
-        <code className="mt-2 block wrap-anywhere rounded-control bg-muted p-3 text-xs">trstctl-cli audit verification-keys &gt; audit.jwks.json</code>
+        <VerificationKey />
         {hasTimestamp && <p className="mt-2 max-w-3xl">{t("audit.export.trustTSA")}</p>}
         <p className="mt-2 max-w-3xl">{t("audit.export.checkFile")}</p>
         <code className="mt-2 block wrap-anywhere rounded-control bg-muted p-3 text-xs">{verify}</code>
@@ -93,6 +94,28 @@ export function AuditEvidenceBundle({ bundle, policy = false }: { bundle: AuditB
         <p className="mt-2 max-h-48 overflow-auto break-all rounded-control bg-muted p-3 font-mono text-xs">{payload}</p>
       </details>
     </section>
+  );
+}
+
+/** The key that checks an export, for whoever may read the history: it needs no access key. */
+function VerificationKey() {
+  const { t } = useTranslation();
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => {
+          setFailed(false);
+          void downloadSameOriginFile("/api/v1/audit/verification-keys", "audit.jwks.json").catch(() => setFailed(true));
+        }}
+      >
+        {t("audit.export.downloadKey")}
+      </Button>
+      {failed ? <span role="alert">{t("audit.export.keyFailed")}</span> : null}
+    </div>
   );
 }
 
@@ -122,7 +145,7 @@ export function AuditEvidenceParts({ parts }: { parts: AuditBundle[] }) {
             <a
               className="font-medium text-link underline"
               download={partFile(index)}
-              href={`data:application/json;charset=utf-8,${encodeURIComponent(`${JSON.stringify(part, null, 2)}\n`)}`}
+              href={`data:application/json;charset=utf-8,${encodeURIComponent(receivedText(part))}`}
             >
               {partFile(index)}
             </a>
@@ -130,7 +153,7 @@ export function AuditEvidenceParts({ parts }: { parts: AuditBundle[] }) {
         ))}
       </ul>
       <p className="mt-3 max-w-3xl">{t("audit.export.trust")}</p>
-      <code className="mt-2 block wrap-anywhere rounded-control bg-muted p-3 text-xs">trstctl-cli audit verification-keys &gt; audit.jwks.json</code>
+      <VerificationKey />
       <p className="mt-2 max-w-3xl">{t("audit.export.checkParts")}</p>
       <code className="mt-2 block wrap-anywhere rounded-control bg-muted p-3 text-xs">{verify}</code>
     </section>

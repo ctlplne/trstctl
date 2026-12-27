@@ -1,4 +1,5 @@
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- Native-table overflow viewports must be focusable so keyboard users can reach and scroll clipped privacy columns. */
+import { receivedText } from "@/lib/receivedText";
 import { FormEvent, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   api,
@@ -349,7 +350,7 @@ export function Privacy() {
 
   function downloadSubjectExport() {
     if (!subjectExport) return;
-    const blob = new Blob([JSON.stringify(subjectExport, null, 2) + "\n"], { type: "application/json" });
+    const blob = new Blob([receivedText(subjectExport)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -553,6 +554,7 @@ export function Privacy() {
                       </tbody>
                     </table>
                   </div>
+                  {subjectExport.person ? <PrivacyPersonNames person={subjectExport.person} /> : null}
                   <p className="text-caption text-muted-foreground">{t("privacy.export.summary", { count: countSubjectRecords(subjectExport.counts) })}</p>
                   <Button type="button" variant="outline" onClick={downloadSubjectExport}>
                     {t("privacy.export.download")}
@@ -897,6 +899,7 @@ function PrivacyReviewDialog({
           </p>
         ))}
 
+        {"person" in preview ? <PrivacyPersonNames person={preview.person} /> : null}
         <PrivacyReviewList title={t("privacy.review.prerequisites")} items={preview.prerequisites} />
         <PrivacyReviewList title={t("privacy.review.effects")} items={[...preview.execute_writes, ...preview.execute_external_effects]} />
         <PrivacyReviewList title={t("policy.reporting.recovery")} items={preview.recovery_steps} />
@@ -921,6 +924,20 @@ function PrivacyReviewDialog({
         </Button>
       </footer>
     </Dialog>
+  );
+}
+
+/** Every name the records give the person, and the names that stay because somebody else has
+ * them too. */
+function PrivacyPersonNames({ person }: { person: PrivacySubjectErasurePreview["person"] }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <PrivacyReviewList title={t("privacy.person.names")} items={person.names.map((name) => `${name.value} (${name.found_in.join(", ")})`)} />
+      {person.shared.length ? (
+        <PrivacyReviewList title={t("privacy.person.shared")} items={person.shared.map((name) => `${name.value} (${name.held_by.join(", ")})`)} />
+      ) : null}
+    </>
   );
 }
 

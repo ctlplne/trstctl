@@ -457,8 +457,9 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return shape(`{"permission":"","action":"","actor":"","subject":"","profile":"","issuer":"","project":"","deny":true,"reason":"","error":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/action", "/actor", "/subject", "/profile", "/issuer", "/project", "/reason", "/error"}}), true
 	case "policy.decision":
-		return shape(`{"action":"","profile":"","actor":"","allow":true,"reason":"","error":""}`,
-			catalogPrivacyShapeOptions{Optional: []string{"/profile", "/actor", "/reason", "/error"}}), true
+		return shape(`{"action":"","profile":"","actor":"","allow":true,"reason":"","error":"","subject":"","request":{"common_name":"","dns_names":[""],"ip_addresses":[""],"email_addresses":[""],"uris":[""],"lifetime_hours":1,"key":{"algorithm":"","bits":1},"issuer":{"source":"","id":"","name":""},"owner":{"named":true,"id":"","name":"","kind":"","team":"","environment":"","service":"","application_id":"","business_unit":""},"tags":[""],"source":"","requester_roles":[""],"destination":{"connector":"","target":""}}}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/profile", "/actor", "/reason", "/error", "/subject", "/request",
+				"/request/common_name", "/request/dns_names", "/request/ip_addresses", "/request/email_addresses", "/request/uris", "/request/lifetime_hours", "/request/key", "/request/key/algorithm", "/request/key/bits", "/request/issuer", "/request/issuer/source", "/request/issuer/id", "/request/issuer/name", "/request/owner/id", "/request/owner/name", "/request/owner/kind", "/request/owner/team", "/request/owner/environment", "/request/owner/service", "/request/owner/application_id", "/request/owner/business_unit", "/request/tags", "/request/source", "/request/requester_roles", "/request/destination", "/request/destination/connector", "/request/destination/target"}}), true
 	case "policy.version.authored":
 		return shape(`{"id":"","kind":"","module":"","module_sha256":"","package":"","query":"","description":"","change_ref":"","evidence_refs":[""],"author":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/description", "/change_ref", "/evidence_refs", "/author"}}), true

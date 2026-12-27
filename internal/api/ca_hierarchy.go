@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/oneline"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -1107,7 +1108,11 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 			profileRequirement.ProfileSpecDigest, id, evaluation.CAID),
 	}
 	intent.Facts = append(intent.Facts, a.leafAsked(ctx, tenantID, evaluation.CAID, req.TTLSeconds, gate.Profile, csr.Info)...)
-	authority, err := gate.checkWithApprovalScopeAttrs(ctx, principal, tenantID, evaluation.CAID, orchestrator.StateIssued,
+	asked := policy.RequestFrom(ctx)
+	asked.SetCSR(csr.Info)
+	asked.LifetimeHours = int((req.TTLSeconds + 3599) / 3600)
+	asked.Issuer = &policy.IssuerFacts{Source: "private", ID: evaluation.CAID}
+	authority, err := gate.checkWithApprovalScopeAttrs(policy.WithRequest(ctx, asked), principal, tenantID, evaluation.CAID, orchestrator.StateIssued,
 		map[string]string{"issuer": evaluation.CAID, "profile": gate.Profile, "csr_sha256": csrDigest}, intent,
 		a.leafGateScope(ctx, tenantID, id, evaluation.CAID, gate.Profile),
 		map[string]any{"issuer_id": evaluation.CAID, "csr_sha256": csrDigest, "ttl_seconds": req.TTLSeconds,

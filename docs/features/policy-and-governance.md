@@ -121,6 +121,129 @@ cannot be read or disagrees with the returned active version, the read fails
 instead of reporting protection. Enabled means the rule is evaluated; it does
 not certify that its allow/deny logic is safe.
 
+**What a rule can read.** An issue, deploy or revoke decision carries the request
+in `input.request`, beside `input.action`, `input.actor`, `input.profile`,
+`input.subject` (the identity's or certificate's ID) and `input.tenant_id`. Every
+way that asks the rule gives the same input. A fact that trstctl does not have is
+left out, so write a rule that requires something as "refuse unless it is there",
+as the examples below do.
+
+| `input.request.` | What it holds |
+| --- | --- |
+| `common_name`, `dns_names`, `ip_addresses`, `email_addresses`, `uris` | The names asked for: from the CSR, otherwise the identity's name. |
+| `lifetime_hours` | The lifetime the certificate would get, in whole hours, rounded up. |
+| `key.algorithm`, `key.bits` | `ECDSA`, `RSA` or `Ed25519`, and its size. |
+| `issuer.source`, `issuer.id`, `issuer.name` | The authority that would issue: `platform`, `private` or `external`. |
+| `owner.named` | Always present. `false` when nobody is named. |
+| `owner.id`, `owner.name`, `owner.kind`, `owner.team`, `owner.environment`, `owner.service`, `owner.application_id`, `owner.business_unit` | The owner record. `team` is the name of a team owner, otherwise the business unit. |
+| `tags` | The identity's `tags` attribute. |
+| `source` | `console`, `api`, or the enrollment protocol (`est`). |
+| `requester_roles` | The roles of whoever asks. |
+| `destination.connector`, `destination.target` | Where the certificate would be installed. |
+
+ACME, SCEP and CMP enrollment do not ask this rule; limit them with their
+certificate profile.
+
+No certificate over 90 days for names under a domain:
+
+```rego
+# example: lifetime
+package trstctl.policy
+
+default allow := false
+
+refused if {
+	input.action == "issue"
+	some name in input.request.dns_names
+	endswith(name, ".payments.example.com")
+	not short_enough
+}
+
+short_enough if input.request.lifetime_hours <= 90 * 24
+
+reason := "names under payments.example.com get at most 90 days" if refused
+
+allow if not refused
+```
+
+No request without an owner:
+
+```rego
+# example: owner
+package trstctl.policy
+
+default allow := false
+
+refused if {
+	input.action == "issue"
+	not input.request.owner.named == true
+}
+
+reason := "name an owner for this request" if refused
+
+allow if not refused
+```
+
+ECDSA keys only:
+
+```rego
+# example: ecdsa
+package trstctl.policy
+
+default allow := false
+
+refused if {
+	input.action == "issue"
+	not ecdsa
+}
+
+ecdsa if input.request.key.algorithm == "ECDSA"
+
+reason := "use an ECDSA key" if refused
+
+allow if not refused
+```
+
+One authority for production (replace the name with your CA's):
+
+```rego
+# example: production-ca
+package trstctl.policy
+
+default allow := false
+
+refused if {
+	input.action == "issue"
+	input.request.owner.environment == "production"
+	not production_ca
+}
+
+production_ca if input.request.issuer.name == "Production Issuing CA"
+
+reason := "production certificates come from Production Issuing CA" if refused
+
+allow if not refused
+```
+
+No wildcard names:
+
+```rego
+# example: wildcard
+package trstctl.policy
+
+default allow := false
+
+refused if {
+	input.action == "issue"
+	some name in array.concat([object.get(input.request, "common_name", "")], object.get(input.request, "dns_names", []))
+	startswith(name, "*.")
+}
+
+reason := "wildcard names are not allowed" if refused
+
+allow if not refused
+```
+
 **Certificate posture rules.** The same module may declare a
 `certificate_posture` set. The rogue-certificate listing
 (`GET /api/v1/revocation/rogue-certificates`) evaluates it once per inventory
@@ -1616,6 +1739,27 @@ What it does not do:
   is pinned at the signer gets a 409 when turning the mode on, and a
   single-operator approval is refused for it.
 
+### Changes of how the organization is governed
+
+Where a second person decides certificates (`require_approval`, or regulated
+governance), one decides these changes too. The request names what changes, asks
+for a `reason`, and both are recorded (`governance.change.authorized`) with the
+approval it spends. Send the same request again after the approval. A lone
+operator in single-operator mode approves their own with a reason.
+
+| Change | Second person |
+| --- | --- |
+| Activate or roll back a lifecycle rule | Yes |
+| Give a member, or a custom role that members hold, the right to decide requests or administer | Yes. While too few people could ever approve it, the grant goes through and its record says so |
+| Erase a person | Yes |
+| Release a report or archive legal hold (`?reason=`) | Yes |
+| Stop an audit feed, or send it to another address | Yes |
+| Change a certificate profile that requires approval | Yes, as before |
+| Privileged-access templates and standing approvals | As before; regulated governance refuses a self-approval |
+| Retention periods | Set only in the server's configuration |
+| Single-operator mode | Not available in regulated governance |
+| Turn local sign-in off or on | No: it is the way back when the identity provider fails, and needs a fresh administrator sign-in in the console |
+
 ### ABAC deny overlay
 
 Attribute-based access control (ABAC) narrows a permission RBAC already granted. It's
@@ -2235,6 +2379,14 @@ active-legal-hold evidence, later writes, a tenant-bound fingerprint, and explic
 recovery/verification instructions. Retention review resolves the effective tenant
 policy and returns the current cutoffs and eligible counts. Neither preview appends an
 event, projects a row, reserves an idempotency key, or calls an outside system.
+A person is one subject with several names: the account name, mail addresses, the
+identity provider's subject and former names. Export and erasure take any of them,
+find the others in the members, sign-ins, owners and membership history, and cover
+them all. The review lists each name and where it was found in `person.names`; send
+`normalized_request` back to erase exactly those. A name that somebody else has too
+is listed in `person.shared` and left alone. A one-word display name is not searched
+for, because it cannot be told from an ordinary word.
+
 `POST /api/v1/privacy/subject-erasures` records a tenant-scoped subject erasure, emits
 `privacy.subject.erased`, and projects pseudonymized or cleared personal data while
 keeping audit evidence verifiable. The erase request must carry the review's

@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -78,7 +79,7 @@ describe("audit module scope (S-B4)", () => {
     apiMock.auditEvents.mockResolvedValue([
       { id: "e1", sequence: 1, tenant_id: "t1", type: "secret.rotate", time: new Date().toISOString(), hash: "abc123def456" },
     ]);
-    apiMock.exportAudit.mockResolvedValue({ format: "jws", bundle: "sealed" });
+    apiMock.exportAudit.mockResolvedValue(asServed({ format: "jws", bundle: "sealed" }));
     apiMock.downloadAuditExport.mockResolvedValue("trstctl-audit.ndjson");
   });
 
@@ -170,7 +171,7 @@ describe("audit module scope (S-B4)", () => {
     const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
     apiMock.exportAudit.mockImplementation(async ({ limit, after }: { limit: number | "all"; after?: number }) => {
       if (limit === "all" || limit > 200) throw new ApiError(413, JSON.stringify({ code: "audit_export_too_large", detail: "too large" }));
-      return after === 0 ? signed(range(1, 200), "head-one") : signed(range(201, 260), "head-two");
+      return after === 0 ? asServed(signed(range(1, 200), "head-one")) : asServed(signed(range(201, 260), "head-two"));
     });
     const user = userEvent.setup();
     renderAt("/audit?about=payroll.example.test");

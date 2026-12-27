@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
+import { receivedText } from "@/lib/receivedText";
 import { useState } from "react";
 import { Download, ShieldCheck } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -98,7 +99,7 @@ function StageLine({ label, stages, tone }: { label: string; stages: Stage[]; to
 }
 
 function saveRecord(signed: CertificateAssuranceRecord, certificateId: string) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(signed, null, 2) + "\n"], { type: "application/json" }));
+  const url = URL.createObjectURL(new Blob([receivedText(signed)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
   link.download = `assurance-record-${certificateId}.json`;

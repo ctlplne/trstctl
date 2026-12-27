@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -61,7 +62,7 @@ describe("AUD-51 self-contained audit downloads", () => {
   beforeEach(() => {
     apiMock.me.mockReset().mockResolvedValue({ subject: "auditor", tenant_id: "t1", email: "auditor@example.test" });
     apiMock.auditWindow.mockReset().mockResolvedValue({ events: [] });
-    apiMock.exportAudit.mockReset().mockResolvedValue(envelope);
+    apiMock.exportAudit.mockReset().mockResolvedValue(asServed(envelope));
   });
 
   it("shows the external timestamp and saves the complete canonical envelope", async () => {
@@ -93,7 +94,7 @@ describe("AUD-51 self-contained audit downloads", () => {
       bundle: "header." + "A".repeat(56000) + ".signature",
       anchor: { kind: "", chain_head: envelope.chain_head, anchored_at: "0001-01-01T00:00:00Z", detail: "No authority configured — local signing only." },
     };
-    apiMock.exportAudit.mockResolvedValue(unanchored);
+    apiMock.exportAudit.mockResolvedValue(asServed(unanchored));
     apiMock.auditWindow.mockResolvedValue({ events: [{ sequence: 74, type: "ca.crl.published", tenant_id: "t1", time: "2026-12-17T00:00:00Z" }] });
     renderAudit();
     await user.click(await screen.findByText("Signatures and evidence export"));
@@ -122,7 +123,7 @@ describe("AUD-51 self-contained audit downloads", () => {
     ["a conflicting submillisecond time", { ...envelope.anchor, anchored_at: "2026-08-12T11:30:00.000001Z" }],
   ])("does not present a timestamp for %s as proof for this bundle", async (_, anchor) => {
     const user = userEvent.setup();
-    apiMock.exportAudit.mockResolvedValue({ ...envelope, anchor });
+    apiMock.exportAudit.mockResolvedValue(asServed({ ...envelope, anchor }));
     renderAudit();
     await user.click(await screen.findByText("Signatures and evidence export"));
     await user.click(await screen.findByRole("button", { name: "Export evidence" }));

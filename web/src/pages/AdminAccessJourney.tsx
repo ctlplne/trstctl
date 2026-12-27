@@ -261,6 +261,7 @@ function AccessWorkspace() {
   const [memberSubject, setMemberSubject] = useState("");
   const [memberDisplayName, setMemberDisplayName] = useState("");
   const [memberEmail, setMemberEmail] = useState("");
+  const [memberReason, setMemberReason] = useState("");
   const [memberRoles, setMemberRoles] = useState<string[]>(["operator"]);
   const tokenSubject = user?.subject ?? "";
   const [tokenScopes, setTokenScopes] = useState("access:read");
@@ -630,6 +631,7 @@ function AccessWorkspace() {
         roles: memberRoles,
         // A contact or role edit does not convert a local membership into a manual grant.
         source: editingMember?.source === "local" ? ("local" as const) : ("manual" as const),
+        ...(memberReason.trim() ? { reason: memberReason.trim() } : {}),
       };
       await api.upsertMember(subject, body, memberKey.keyFor({ subject, body }));
       memberKey.finish();
@@ -638,6 +640,7 @@ function AccessWorkspace() {
       setMemberSubject("");
       setMemberDisplayName("");
       setMemberEmail("");
+      setMemberReason("");
       setAddPersonOpen(false);
       setEditingMember(null);
     } catch (err) {
@@ -1639,6 +1642,9 @@ function AccessWorkspace() {
             </FormField>
             <FormField label={translateNow("source.email.969ccbd3cf")}>
               <Input type="email" value={memberEmail} onChange={(event) => setMemberEmail(event.target.value)} />
+            </FormField>
+            <FormField label={t("governance.role.reason")}>
+              <Input value={memberReason} onChange={(event) => setMemberReason(event.target.value)} />
             </FormField>
             <fieldset className="grid gap-2 rounded-control border border-border p-3">
               <legend className="px-1 text-sm font-medium text-foreground">{translateNow("source.roles.c253370554")}</legend>

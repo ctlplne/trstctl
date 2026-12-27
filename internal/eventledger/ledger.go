@@ -253,6 +253,7 @@ const (
 	EventMCPToolAuthorized                  = "mcp.tool.authorized"
 	EventPKIEngineRequestAuthorized         = "pki.engine.request_authorized"
 	EventPersonalKeysSet                    = "tenant.personal_keys.set"
+	EventGovernanceChangeAuthorized         = "governance.change.authorized"
 	EventApprovalRequested                  = "approval.requested"
 	EventApprovalDecisionRecorded           = "approval.decision.recorded"
 	EventApprovalStatusChanged              = "approval.request.status_changed"
@@ -522,6 +523,9 @@ var ledger = []FeatureEvent{
 
 	// F67 — a second person's approval of one certificate from the secret store.
 	{"F67", "Dynamic PKI secrets", "authorize_request", "issuePKISecret", []string{EventPKIEngineRequestAuthorized}},
+
+	// F28 — a change of how the tenant is governed records why and what changes.
+	{"F28", "Policy engine", "decide_governance_change", "activatePolicyVersion", []string{EventGovernanceChangeAuthorized}},
 
 	// F79 — Privacy operations (subject erasure, retention enforcement).
 	{"F79", "Privacy subject erasure", "erase_subject", "erasePrivacySubject", []string{

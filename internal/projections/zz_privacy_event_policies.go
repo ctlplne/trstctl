@@ -1560,6 +1560,11 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	addSSHKRLAdoptionPrivacyPolicies(policies)
 	addHostFilePrivacyPolicies(policies)
 	addUncertainDeliveryPrivacyPolicies(policies)
+	policies[privacyEventPolicyKey{EventGovernanceChangeAuthorized, 1}] = privacyRules(
+		privacyRule("/change", events.PrivacyFieldOpaqueExact), privacyRule("/resource_id", events.PrivacyFieldSubjectToken),
+		privacyRule("/reason", events.PrivacyFieldSubjectToken), privacyRule("/statement/*", events.PrivacyFieldSubjectToken),
+		privacyRule("/command_digest", events.PrivacyFieldOpaqueExact), privacyRule("/request_id", events.PrivacyFieldOpaqueExact),
+		privacyRule("/intent_digest", events.PrivacyFieldOpaqueExact))
 	policies[privacyEventPolicyKey{EventMCPToolAuthorized, 1}] = privacyRules(privacyRule("/request_id", events.PrivacyFieldOpaqueExact), privacyRule("/intent_digest", events.PrivacyFieldOpaqueExact))
 	policies[privacyEventPolicyKey{EventPKIEngineRequestAuthorized, 1}] = privacyRules(privacyRule("/request_id", events.PrivacyFieldOpaqueExact), privacyRule("/intent_digest", events.PrivacyFieldOpaqueExact))
 	addServiceDependentPrivacyPolicies(policies)
@@ -2239,6 +2244,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	addUncertainDeliveryPrivacyShapes(shapes)
 	shapes[privacyEventPolicyKey{EventMCPToolAuthorized, 1}] = privacyPayloadShape[MCPToolAuthorized]()
 	shapes[privacyEventPolicyKey{EventPKIEngineRequestAuthorized, 1}] = privacyPayloadShape[PKIEngineRequestAuthorized]()
+	shapes[privacyEventPolicyKey{EventGovernanceChangeAuthorized, 1}] = privacyPayloadShape[GovernanceChangeAuthorized]()
 	addServiceDependentPrivacyShapes(shapes)
 	addWindowsLocalAccountPrivacyShapes(shapes)
 	addWindowsLocalRotationPrivacyShapes(shapes)

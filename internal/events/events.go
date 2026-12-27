@@ -1721,6 +1721,49 @@ func (l *Log) LastSequence(ctx context.Context) (uint64, error) {
 	return info.State.LastSeq, nil
 }
 
+// SequenceSince returns a sequence before which no event is as young as at, or one more than
+// the last sequence when all of them are older. It halves the log, whose events are in the
+// order they were written, so that a question about the last days does not read the years
+// before them. Clocks of replicas may differ a little: ask for a somewhat earlier time.
+func (l *Log) SequenceSince(ctx context.Context, at time.Time) (uint64, error) {
+	var since uint64
+	err := l.withHistoryRead(ctx, func(readCtx context.Context) error {
+		_, stream, head, err := l.resolveReplayStream(readCtx)
+		if err != nil {
+			return err
+		}
+		low, high := uint64(1), head+1
+		for low < high {
+			middle := low + (high-low)/2
+			next, older := middle, false
+			// A sequence that is gone says nothing: the next one that is there does.
+			for ; next < high; next++ {
+				raw, err := stream.GetMsg(readCtx, next)
+				if errors.Is(err, jetstream.ErrMsgNotFound) {
+					continue
+				}
+				if err != nil {
+					return fmt.Errorf("events: get seq %d: %w", next, err)
+				}
+				event, err := l.decodeStored(raw.Data, raw.Sequence)
+				if err != nil {
+					return err
+				}
+				older = event.Time.Before(at)
+				break
+			}
+			if older {
+				low = next + 1
+			} else {
+				high = middle
+			}
+		}
+		since = low
+		return nil
+	})
+	return since, err
+}
+
 // decodeStored converts a stored JetStream message at seq into an Event, applying
 // the legacy/zero schema-version normalization (SCHEMA-001).
 func decodeStored(data []byte, seq uint64) (Event, error) {

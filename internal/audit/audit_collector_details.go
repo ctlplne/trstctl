@@ -29,7 +29,7 @@ func (s *Service) CollectorDetails(ctx context.Context, tenantID string, records
 	}
 	source := *s
 	source.checkpoints = nil // Only the exact already-queued source may be resolved.
-	view, err := source.SearchReadableView(ctx, Query{TenantID: tenantID, AfterSequence: records[0].Sequence - 1, AsOfSequence: records[len(records)-1].Sequence, ExcludeTypePrefixes: []string{"audit.feed."}})
+	view, err := source.SearchReadableView(ctx, Query{TenantID: tenantID, AfterSequence: records[0].Sequence - 1, AsOfSequence: records[len(records)-1].Sequence, ExcludeTypePrefixes: FeedProgressTypePrefixes()})
 	if err != nil {
 		return nil, err
 	}
@@ -90,4 +90,11 @@ func withoutSealedRecordData(data json.RawMessage) (json.RawMessage, error) {
 		return data, nil
 	}
 	return withoutSealedValues(data)
+}
+
+// FeedProgressTypePrefixes are the records that delivering a feed writes. A feed leaves them
+// out, or each delivery would make the next one. The records of who set up or changed a feed
+// are sent like any other.
+func FeedProgressTypePrefixes() []string {
+	return []string{"audit.feed.batch.", "audit.feed.schedule."}
 }

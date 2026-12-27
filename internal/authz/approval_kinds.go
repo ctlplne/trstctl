@@ -22,6 +22,9 @@ const (
 	ApprovalSSHKRL             ApprovalKind = "ssh_krl"
 	ApprovalUncertainDelivery  ApprovalKind = "uncertain_deliveries"
 	ApprovalAssistantToolCalls ApprovalKind = "assistant_tool_calls"
+	ApprovalPolicyRules        ApprovalKind = "policy_rules"
+	ApprovalPrivacyErasure     ApprovalKind = "privacy_erasure"
+	ApprovalEvidenceControls   ApprovalKind = "evidence_controls"
 )
 
 // approvalKindEntry is the right that decides one kind, and what to call the kind to a person.
@@ -45,6 +48,9 @@ var approvalKindTable = []approvalKindEntry{
 	{ApprovalSSHKRL, SSHKRLAdopt, "SSH revocation lists"},
 	{ApprovalUncertainDelivery, Wildcard, "uncertain deliveries"},
 	{ApprovalAssistantToolCalls, Wildcard, "assistant tool calls"},
+	{ApprovalPolicyRules, PolicyWrite, "policy rule changes"},
+	{ApprovalPrivacyErasure, PrivacyWrite, "erasures of a person"},
+	{ApprovalEvidenceControls, Wildcard, "legal holds and the audit feed"},
 }
 
 func (k ApprovalKind) entry() (approvalKindEntry, bool) {
@@ -90,6 +96,12 @@ type ApprovalOperation struct {
 // reviewers for different operations (for example code signing), so always look up the
 // exact resource and action pair, never the two enums separately.
 var approvalOperations = []ApprovalOperation{
+	// Changes of how the tenant is governed (see the API's governed changes).
+	{"policy_version", []string{"activate", "rollback"}, ApprovalPolicyRules},
+	{"member_role", []string{"assign"}, ApprovalAccessChanges},
+	{"privacy_subject", []string{"erase"}, ApprovalPrivacyErasure},
+	{"legal_hold", []string{"release"}, ApprovalEvidenceControls},
+	{"audit_feed", []string{"redirect"}, ApprovalEvidenceControls},
 	{"identity", []string{"issue", "rotate", "revoke", "sign"}, ApprovalCertificates},
 	// The certificate profile of an identity decides which of its changes are reviewed.
 	{"identity_profile", []string{"change"}, ApprovalCertificates},

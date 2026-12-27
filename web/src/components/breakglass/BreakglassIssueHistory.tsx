@@ -1,3 +1,4 @@
+import { receivedText } from "@/lib/receivedText";
 import { useEffect, useState } from "react";
 
 import { ErrorState } from "@/components/StatePrimitives";
@@ -82,7 +83,7 @@ export function BreakglassIssueHistory({ latestCeremonyID }: { latestCeremonyID:
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
-                onClick={() => downloadText(`breakglass-${detail.data!.ceremony_id}.json`, JSON.stringify(detail.data!.bundle, null, 2), "application/json")}
+                onClick={() => downloadText(`breakglass-${detail.data!.ceremony_id}.json`, receivedText(detail.data, "bundle"), "application/json")}
               >
                 {t("breakglass.history.downloadBundle")}
               </Button>

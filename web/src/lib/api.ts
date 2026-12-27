@@ -12,6 +12,7 @@ import { lifecycleCommandKey } from "@/lib/lifecycleCommand";
 // `npm run gen:api`; `npm run build` runs `gen:api --check` first and fails on drift.
 import { bootstrapApi, type BootstrapApi } from "./bootstrapApi";
 import { createPreviewAwareApi, mutate, mutateForAuthenticatedBrowserTenant, newIdempotencyKey, req } from "./apiTransport";
+import { reqReceived } from "./receivedText";
 export {
   ApiError,
   ReauthenticationRequiredError,
@@ -901,6 +902,9 @@ import type {
   ControlPlaneKeygen,
   ControlPlaneKeygenInput,
   TenantLocalSigninPolicy,
+  Governance,
+  PolicyTry,
+  PolicyTryRequest,
   SingleOperator,
   SingleOperatorInput,
   TenantSetupChecklist,
@@ -1102,6 +1106,7 @@ export type {
 export type { AccessActivityFilter } from "./agentAccessApi";
 export type { CryptoReadiness, CryptoReadinessAction, CryptoReadinessExport, CryptoReadinessRow, CryptoDependent } from "./api-types.gen";
 export type { CertificateAssuranceRecord, AssuranceRecord } from "./api-types.gen";
+export type { Governance, PolicyTry, PolicyTryRequest, NHIReviewItemRequest } from "./api-types.gen";
 export type { KMIPClient, KMIPClientEnrollment, KMIPClientList, KMIPClientRegisterRequest } from "./api-types.gen";
 export type { GraphAccessGrant, GraphAccessLink } from "./api-types.gen";
 export type { DecoySecret, DecoySecretList, DecoySecretRegisterRequest } from "./api-types.gen";
@@ -2508,8 +2513,8 @@ function enrollmentTokenRequest(input?: EnrollmentTokenRequest): EnrollmentToken
 
 /** postRead sends a read-only POST. These endpoints accept structured bodies but do
  * not mutate state, so they deliberately do not carry Idempotency-Key. */
-function postRead<T>(path: string, body?: unknown): Promise<T> {
-  return req<T>(path, {
+function postRead<T>(path: string, body?: unknown, send: <U>(path: string, init?: RequestInit) => Promise<U> = req): Promise<T> {
+  return send<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -3120,7 +3125,7 @@ export interface Api {
   complianceReportRun(id: string): Promise<ComplianceReportRun>;
   requeueComplianceReportRun(id: string): Promise<ComplianceReportRun>;
   placeComplianceReportLegalHold(id: string, body: { reason: string }): Promise<ComplianceReportRun>;
-  releaseComplianceReportLegalHold(id: string): Promise<ComplianceReportRun>;
+  releaseComplianceReportLegalHold(id: string, reason?: string): Promise<ComplianceReportRun>;
   downloadScheduledReport(id: string): Promise<string>;
   policyVersions(): Promise<PolicyVersionList>;
   createPolicyVersion(input: PolicyVersionRequest): Promise<PolicyVersion>;
@@ -3450,6 +3455,8 @@ export interface Api {
   revokeBrokerAgentIdentity(id: string, input: BrokerAgentIdentityRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
   generateNHIReviewCampaign: typeof accessReview.generateNHIReviewCampaign;
   nhiReviewResult: typeof accessReview.nhiReviewResult;
+  governance(): Promise<Governance>;
+  tryPolicyOnPastRequests(input: PolicyTryRequest): Promise<PolicyTry>;
   workloadAttesterTrustSources(): Promise<WorkloadAttesterTrustSourceList>;
   createWorkloadAttesterTrustSource(input: WorkloadAttesterTrustSourceRequest): Promise<WorkloadAttesterTrustSource>;
   testWorkloadAttesterTrustSource(id: string, input: WorkloadAttesterTrustSourceTestRequest): Promise<WorkloadAttesterTrustSourceTestResult>;
@@ -3733,7 +3740,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   // the last restore drill established. Both, because they answer different
   // questions: verification says the bytes still match, a drill says they
   // reproduce state.
-  drPosture: () => req<DRPosture>("/api/v1/platform/dr-posture"),
+  drPosture: () => reqReceived<DRPosture>("/api/v1/platform/dr-posture"),
   restoreNotice: () => req<RestoreNotice>("/api/v1/platform/restore-notice"),
   acknowledgeRestoreNotice: (idempotencyKey) => mutate<RestoreNotice>("POST", "/api/v1/platform/restore-notice/acknowledge", {}, idempotencyKey),
   // A246-L1: the upgrade preflight against this deployment's database.
@@ -3758,7 +3765,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   closeMisuseIncident: (id, input, idempotencyKey = newIdempotencyKey()) =>
     mutate<MisuseIncident>("POST", `/api/v1/misuse/incidents/${encodeURIComponent(id)}/close`, input, idempotencyKey),
   cryptoReadiness: () => req<CryptoReadiness>("/api/v1/graph/crypto-readiness"),
-  cryptoReadinessExport: () => req<CryptoReadinessExport>("/api/v1/graph/crypto-readiness/export"),
+  cryptoReadinessExport: () => reqReceived<CryptoReadinessExport>("/api/v1/graph/crypto-readiness/export"),
   ownershipConflicts: (page) => req<OwnershipConflictList>("/api/v1/owners/ownership-conflicts" + pageQueryString(page)),
   importOwnership: (csv, idempotencyKey) =>
     req<OwnershipImportResult>("/api/v1/owners/import", {
@@ -3785,6 +3792,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   tenantLocalSignin: () => req<TenantLocalSigninPolicy>("/api/v1/tenant/local-signin"),
   setTenantLocalSignin: (enabled, idempotencyKey) => mutate<TenantLocalSigninPolicy>("PUT", "/api/v1/tenant/local-signin", { enabled }, idempotencyKey),
   singleOperator: () => req<SingleOperator>("/api/v1/tenant/single-operator"),
+  governance: () => req<Governance>("/api/v1/tenant/governance"),
+  tryPolicyOnPastRequests: (input) => postRead<PolicyTry>("/api/v1/policy/try-past", input),
   putSingleOperator: (input, idempotencyKey) => mutate<SingleOperator>("PUT", "/api/v1/tenant/single-operator", input, idempotencyKey),
   uncertainDeliveries: () => req<UncertainDeliveryList>("/api/v1/uncertain-deliveries?limit=100"),
   releaseUncertainDelivery: (ref, input, idempotencyKey) =>
@@ -3959,8 +3968,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   getCertificateByFingerprint: (sha256) => req<Certificate>(`/api/v1/certificates/by-fingerprint?sha256=${encodeURIComponent(sha256)}`),
   ...certificateImports,
   recoverCertificateDER: certificateBytes.recoverCertificateDER,
-  certificateKeyAttestation: (id) => req<CertificateKeyAttestation>(`/api/v1/certificates/${encodeURIComponent(id)}/key-attestation`),
-  certificateAssuranceRecord: (id) => req<CertificateAssuranceRecord>(`/api/v1/certificates/${encodeURIComponent(id)}/assurance-record`),
+  certificateKeyAttestation: (id) => reqReceived<CertificateKeyAttestation>(`/api/v1/certificates/${encodeURIComponent(id)}/key-attestation`),
+  certificateAssuranceRecord: (id) => reqReceived<CertificateAssuranceRecord>(`/api/v1/certificates/${encodeURIComponent(id)}/assurance-record`),
   ingestCertificate: (input) => mutate<Certificate>("POST", "/api/v1/certificates", input),
   owners: (init) => wholeList<Owner>("/api/v1/owners", init),
   createOwner: (input, idempotencyKey, expectedPrincipal) => mutate<Owner>("POST", "/api/v1/owners", input, idempotencyKey, expectedPrincipal),
@@ -4062,7 +4071,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   identityDeploymentEvidence: (id) => req<IdentityDeploymentEvidence>(`/api/v1/identities/${encodeURIComponent(id)}/deployment-evidence`),
   identityApplication: (id, signal) => req<IdentityApplicationView>(`/api/v1/identities/${encodeURIComponent(id)}/application`, { signal }),
   exportApplicationCBOM: (id, version) =>
-    req<CBOMCycloneDXExport>(`/api/v1/identities/${encodeURIComponent(id)}/application/cbom` + (version ? "?spec_version=" + encodeURIComponent(version) : "")),
+    reqReceived<CBOMCycloneDXExport>(
+      `/api/v1/identities/${encodeURIComponent(id)}/application/cbom` + (version ? "?spec_version=" + encodeURIComponent(version) : ""),
+    ),
   verifyApplicationBackends: (id, input, key) =>
     mutate<ApplicationRecheckReceipt>("POST", `/api/v1/identities/${encodeURIComponent(id)}/application/backends/verify`, input, key),
   reviewApplicationBackends: (id, input, key) =>
@@ -4287,18 +4298,19 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   removeFleetReissuanceAnchors: (id, input) =>
     mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/remove-anchors`, input),
   followFleetReissuanceRun: (id) => req<FleetReissuanceRun>(`/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}?estate=false`),
-  exportFleetReissuanceEvidence: (id) => req<FleetReissuanceEvidence>(`/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/evidence`),
+  exportFleetReissuanceEvidence: (id) => reqReceived<FleetReissuanceEvidence>(`/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/evidence`),
   previewBreakglassIssue: (input) => postRead<BreakglassIssuePlanPreview>("/api/v1/breakglass/issue-ceremonies/preview", input),
   startBreakglassIssueCeremony: (input) => mutate<BreakglassCeremony>("POST", "/api/v1/breakglass/issue-ceremonies", input),
   breakglassIssue: (input) => mutate<BreakglassIssueResponse>("POST", "/api/v1/breakglass/issue", input),
   breakglassIssues: (options) => req<BreakglassIssueReceiptList>(`/api/v1/breakglass/issues${pageQueryString(options)}`),
-  getBreakglassIssue: (ceremonyId) => req<BreakglassIssueReceipt>(`/api/v1/breakglass/issues/${encodeURIComponent(ceremonyId)}`),
+  getBreakglassIssue: (ceremonyId) => reqReceived<BreakglassIssueReceipt>(`/api/v1/breakglass/issues/${encodeURIComponent(ceremonyId)}`),
   startBreakglassRotationCeremony: (input) => mutate<BreakglassCeremony>("POST", "/api/v1/breakglass/rotation-ceremonies", input),
   rotateBreakglass: (input) => mutate<BreakglassRotation>("POST", "/api/v1/breakglass/rotate", input),
   startBreakglassCrossSignCeremony: (input) => mutate<BreakglassCeremony>("POST", "/api/v1/breakglass/cross-sign-ceremonies", input),
   crossSignBreakglass: (input) => mutate<BreakglassCrossSign>("POST", "/api/v1/breakglass/cross-sign", input),
   breakglassAuthorityReceipts: (options) => req<BreakglassAuthorityReceiptList>(`/api/v1/breakglass/authority-receipts${pageQueryString(options)}`),
-  getBreakglassAuthorityReceipt: (ceremonyId) => req<BreakglassAuthorityReceipt>(`/api/v1/breakglass/authority-receipts/${encodeURIComponent(ceremonyId)}`),
+  getBreakglassAuthorityReceipt: (ceremonyId) =>
+    reqReceived<BreakglassAuthorityReceipt>(`/api/v1/breakglass/authority-receipts/${encodeURIComponent(ceremonyId)}`),
   breakglassReconcile: (input) => mutate<BreakglassReconcileResponse>("POST", "/api/v1/breakglass/reconcile", input),
   previewCode: (input) => postRead<CodeSigningPreview>("/api/v1/code-signing/preview", input),
   previewCodeKeyless: (input) => postRead<CodeSigningPreview>("/api/v1/code-signing/keyless/preview", input),
@@ -4424,7 +4436,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   erasePrivacySubject: (input) => mutate<PrivacySubjectErasure>("POST", "/api/v1/privacy/subject-erasures", input),
   previewPrivacySubjectErasure: (input) => postRead<PrivacySubjectErasurePreview>("/api/v1/privacy/subject-erasures/preview", input),
   privacySubjectErasures: (options) => req<PrivacySubjectErasureList>(`/api/v1/privacy/subject-erasures${pageQueryString(options)}`),
-  exportPrivacySubject: (input) => postRead<PrivacySubjectExport>("/api/v1/privacy/subject-exports", input),
+  exportPrivacySubject: (input) => postRead<PrivacySubjectExport>("/api/v1/privacy/subject-exports", input, reqReceived),
   enforcePrivacyRetention: () => mutate<PrivacyRetentionRun>("POST", "/api/v1/privacy/retention-runs"),
   previewPrivacyRetention: () => postRead<PrivacyRetentionPreview>("/api/v1/privacy/retention-runs/preview"),
   privacyRetentionRuns: (options) => req<PrivacyRetentionRunList>(`/api/v1/privacy/retention-runs${pageQueryString(options)}`),
@@ -4437,7 +4449,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   auditWindow: (options, signal) => req<AuditWindow>(`/api/v1/audit/events${auditQueryString(options)}`, { signal: auditReadSignal(signal) }),
   auditArchives: () => req<AuditArchiveSegmentList>("/api/v1/audit/archives"),
   downloadAuditArchive: (id) => req<AuditArchiveDownload>(`/api/v1/audit/archives/${encodeURIComponent(id)}`),
-  exportAudit: (options, signal) => req<AuditBundle>(`/api/v1/audit/export${auditQueryString(options)}`, { signal: auditReadSignal(signal) }),
+  exportAudit: (options, signal) => reqReceived<AuditBundle>(`/api/v1/audit/export${auditQueryString(options)}`, { signal: auditReadSignal(signal) }),
   auditFeeds: () => req<AuditFeedList>("/api/v1/audit/feeds"),
   auditAnchors: () => req<AuditAnchoringStatus>("/api/v1/audit/anchors"),
   tsaCertificates: () => req<TSACertificateList>("/api/v1/protocols/tsa/certificates"),
@@ -4448,7 +4460,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   previewAuditFeed: (id, input) => postRead<AuditFeedPreview>(`/api/v1/audit/feeds/${encodeURIComponent(id)}/preview`, input),
   putAuditFeed: (id, input) => mutate<AuditFeed>("PUT", `/api/v1/audit/feeds/${encodeURIComponent(id)}`, input),
   downloadAuditExport: (options, format, signal) => downloadAuditExportImpl(options, format, signal),
-  complianceEvidencePack: (framework) => req<ComplianceEvidencePack>(`/api/v1/compliance/evidence-packs/${encodeURIComponent(framework)}`),
+  complianceEvidencePack: (framework) => reqReceived<ComplianceEvidencePack>(`/api/v1/compliance/evidence-packs/${encodeURIComponent(framework)}`),
   complianceInventoryReport: () => req<ComplianceInventoryReport>("/api/v1/compliance/inventory-report"),
   nhiComplianceReport: () => req<NHIComplianceReport>("/api/v1/compliance/nhi-report"),
   complianceReportSchedules: (options) => req<ComplianceReportScheduleList>(`/api/v1/compliance/report-schedules${pageQueryString(options)}`),
@@ -4462,7 +4474,11 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   requeueComplianceReportRun: (id) => mutate<ComplianceReportRun>("POST", `/api/v1/compliance/report-runs/${encodeURIComponent(id)}/requeue`),
   placeComplianceReportLegalHold: (id, body) =>
     mutate<ComplianceReportRun>("POST", `/api/v1/compliance/report-runs/${encodeURIComponent(id)}/legal-hold`, body),
-  releaseComplianceReportLegalHold: (id) => mutate<ComplianceReportRun>("DELETE", `/api/v1/compliance/report-runs/${encodeURIComponent(id)}/legal-hold`),
+  releaseComplianceReportLegalHold: (id, reason) =>
+    mutate<ComplianceReportRun>(
+      "DELETE",
+      `/api/v1/compliance/report-runs/${encodeURIComponent(id)}/legal-hold${reason ? `?reason=${encodeURIComponent(reason)}` : ""}`,
+    ),
   downloadScheduledReport: (id) => downloadSameOriginFile(`/api/v1/compliance/report-runs/${encodeURIComponent(id)}/artifact`, `trstctl-report-${id}.json`),
   policyVersions: () => req<PolicyVersionList>("/api/v1/policy/versions"),
   createPolicyVersion: (input) => mutate<PolicyVersion>("POST", "/api/v1/policy/versions", input),
@@ -4910,12 +4926,12 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       body: document,
     }),
   getApplicationEstate: (applicationID, signal, reviewID) =>
-    req<ApplicationEstate>(
+    reqReceived<ApplicationEstate>(
       "/api/v1/cbom/application?application_id=" + encodeURIComponent(applicationID) + (reviewID ? "&review_id=" + encodeURIComponent(reviewID) : ""),
       { signal },
     ),
   exportApplicationCoverage: (applicationID, reviewID, signal, version) =>
-    req<CBOMCycloneDXExport>(
+    reqReceived<CBOMCycloneDXExport>(
       "/api/v1/cbom/application/export?application_id=" +
         encodeURIComponent(applicationID) +
         "&review_id=" +
@@ -4936,13 +4952,14 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     ),
   // Send the original JSON. Re-encoding in the browser would silently collapse repeated fields.
   compareApplicationEstate: (catalogJSON, signal) =>
-    req<ApplicationEstate>("/api/v1/cbom/application/compare", {
+    reqReceived<ApplicationEstate>("/api/v1/cbom/application/compare", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: catalogJSON,
       signal,
     }),
-  exportCBOMCycloneDX: (version) => req<CBOMCycloneDXExport>("/api/v1/cbom/export/cyclonedx" + (version ? "?spec_version=" + encodeURIComponent(version) : "")),
+  exportCBOMCycloneDX: (version) =>
+    reqReceived<CBOMCycloneDXExport>("/api/v1/cbom/export/cyclonedx" + (version ? "?spec_version=" + encodeURIComponent(version) : "")),
   previewCBOMScan: (input) => postRead<CBOMScanPreview>("/api/v1/cbom/scans/preview", input),
   startCBOMScan: (input) => mutate<CBOMScan>("POST", "/api/v1/cbom/scans", input),
   pqcCampaigns: (options) => req<PQCMigrationCampaignList>(`/api/v1/pqc/campaigns${pageQueryString(options)}`),
@@ -4956,7 +4973,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   closePQCCampaign: (id, input) => mutate<PQCMigrationCampaign>("POST", `/api/v1/pqc/campaigns/${encodeURIComponent(id)}/close`, input),
   pqcCampaignEvidence: (id) => req<PQCMigrationCampaignClosure>(`/api/v1/pqc/campaigns/${encodeURIComponent(id)}/evidence`),
   pqcPilots: (options) => req<PQCPilotList>(`/api/v1/pqc/pilots${pageQueryString(options)}`),
-  pqcPilot: (id) => req<PQCPilot>(`/api/v1/pqc/pilots/${encodeURIComponent(id)}`),
+  pqcPilot: (id) => reqReceived<PQCPilot>(`/api/v1/pqc/pilots/${encodeURIComponent(id)}`),
   startPQCPilot: (input) => mutate<PQCPilot>("POST", "/api/v1/pqc/pilots", input),
   planPQCMigration: (input) => postRead<PQCMigrationPlan>("/api/v1/pqc/migrations/plan", input),
   startPQCMigration: (input) => mutate<PQCMigrationRun>("POST", "/api/v1/pqc/migrations", input),

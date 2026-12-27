@@ -87,6 +87,7 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
   },
   activate: {
     pam: ["approvals.design.action.activate", "approvals.design.consequence.activate"],
+    policy_version: ["approvals.design.action.activateRule", "approvals.design.consequence.activateRule"],
   },
   execute: {
     mcp_tool: ["approvals.design.action.mcpReview", "approvals.design.consequence.mcpReview"],
@@ -117,7 +118,20 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
   },
   release: {
     uncertain_delivery: ["approvals.design.action.release", "approvals.design.consequence.release"],
+    legal_hold: ["approvals.design.action.releaseHold", "approvals.design.consequence.releaseHold"],
     broker_agent: ["approvals.design.action.releaseAgent", "approvals.design.consequence.releaseAgent"],
+  },
+  rollback: {
+    policy_version: ["approvals.design.action.rollbackRule", "approvals.design.consequence.rollbackRule"],
+  },
+  assign: {
+    member_role: ["approvals.design.action.assignRole", "approvals.design.consequence.assignRole"],
+  },
+  erase: {
+    privacy_subject: ["approvals.design.action.erasePerson", "approvals.design.consequence.erasePerson"],
+  },
+  redirect: {
+    audit_feed: ["approvals.design.action.redirectFeed", "approvals.design.consequence.redirectFeed"],
   },
   register: {
     broker_agent: ["approvals.design.action.registerAgent", "approvals.design.consequence.registerAgent"],

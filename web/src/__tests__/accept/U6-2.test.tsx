@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -31,7 +32,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue([{ id: "e1", sequence: 41, tenant_id: "t1", time: "2026-06-20T10:00:00Z", type: "identity.issued", hash: "abc123def456" }]);
   apiMock.auditFeeds.mockReset().mockResolvedValue({ items: [] });
-  apiMock.exportAudit.mockReset().mockResolvedValue({ format: "json", bundle: "BASE64BUNDLE" });
+  apiMock.exportAudit.mockReset().mockResolvedValue(asServed({ format: "json", bundle: "BASE64BUNDLE" }));
 });
 
 describe("U6-2 audit explorer uplift", () => {

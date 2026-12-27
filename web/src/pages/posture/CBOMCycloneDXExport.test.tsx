@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -21,19 +22,21 @@ const readBlob = (blob: Blob) =>
 describe("CycloneDX CBOM export", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMock.exportCBOMCycloneDX.mockResolvedValue({
-      spec_version: "1.6",
-      components: 3,
-      bom: {
-        bomFormat: "CycloneDX",
-        specVersion: "1.6",
-        components: [],
-        signature: { algorithm: "RS256", keyId: "audit-export", publicKey: { kty: "RSA", n: "AQAB", e: "AQAB" }, value: "c2ln" },
-      },
-      bom_sha256: "sha256:ab",
-      signed_bom: "header.payload.signature",
-      public_jwks: { keys: [] },
-    });
+    apiMock.exportCBOMCycloneDX.mockResolvedValue(
+      asServed({
+        spec_version: "1.6",
+        components: 3,
+        bom: {
+          bomFormat: "CycloneDX",
+          specVersion: "1.6",
+          components: [],
+          signature: { algorithm: "RS256", keyId: "audit-export", publicKey: { kty: "RSA", n: "AQAB", e: "AQAB" }, value: "c2ln" },
+        },
+        bom_sha256: "sha256:ab",
+        signed_bom: "header.payload.signature",
+        public_jwks: { keys: [] },
+      }),
+    );
   });
 
   it("requires both the response and the signed document to match the selected version", async () => {
@@ -56,13 +59,13 @@ describe("CycloneDX CBOM export", () => {
       { ...response, spec_version: "1.6" },
       { ...response, bom: { ...response.bom, specVersion: "1.6" } },
     ]) {
-      apiMock.exportCBOMCycloneDX.mockResolvedValueOnce(wrong);
+      apiMock.exportCBOMCycloneDX.mockResolvedValueOnce(asServed(wrong));
       await user.click(button);
       expect(apiMock.exportCBOMCycloneDX).toHaveBeenCalledWith("1.7");
       expect(await screen.findByRole("status")).toHaveTextContent(/does not match/);
       expect(save).not.toHaveBeenCalled();
     }
-    apiMock.exportCBOMCycloneDX.mockResolvedValueOnce(response);
+    apiMock.exportCBOMCycloneDX.mockResolvedValueOnce(asServed(response));
     await user.click(button);
     expect(await screen.findByRole("status")).toHaveTextContent(/Saved a CBOM/);
     expect(save).toHaveBeenCalledTimes(1);
@@ -100,14 +103,16 @@ describe("CycloneDX CBOM export", () => {
     const user = userEvent.setup();
     Object.assign(URL, { createObjectURL: vi.fn(() => "blob:cbom"), revokeObjectURL: vi.fn() });
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    apiMock.exportCBOMCycloneDX.mockResolvedValueOnce({
-      spec_version: "1.6",
-      components: 1,
-      bom: { bomFormat: "CycloneDX", specVersion: "1.6", components: [] },
-      bom_sha256: "sha256:ab",
-      signed_bom: "header.payload.signature",
-      public_jwks: { keys: [] },
-    });
+    apiMock.exportCBOMCycloneDX.mockResolvedValueOnce(
+      asServed({
+        spec_version: "1.6",
+        components: 1,
+        bom: { bomFormat: "CycloneDX", specVersion: "1.6", components: [] },
+        bom_sha256: "sha256:ab",
+        signed_bom: "header.payload.signature",
+        public_jwks: { keys: [] },
+      }),
+    );
     render(<CBOMCycloneDXExport />);
     await user.click(screen.getByRole("button", { name: "Download CycloneDX CBOM" }));
     const status = await screen.findByRole("status");

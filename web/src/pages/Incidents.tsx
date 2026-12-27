@@ -1,3 +1,4 @@
+import { receivedText } from "@/lib/receivedText";
 import { useCan } from "@/components/rbac";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { plainCapability } from "@/lib/plainValues";
@@ -62,7 +63,7 @@ function downloadFleetEvidence(evidence: FleetReissuanceEvidence, requestedRunID
   if (evidence.run_id !== requestedRunID || evidence.evidence_bundle_format !== "jws" || !evidence.evidence_bundle) {
     throw new Error("The exported evidence does not match this signed fleet run.");
   }
-  const blob = new Blob([JSON.stringify(evidence, null, 2) + "\n"], { type: "application/json" });
+  const blob = new Blob([receivedText(evidence)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   try {

@@ -948,6 +948,7 @@
     "type": "string",
     "required": true,
     "enum": [
+     "people_and_keys",
      "graph_reachers",
      "stale_owner_attestation",
      "pam_accounts"
@@ -2067,6 +2068,11 @@
      "syslog",
      "elastic"
     ]
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "description": "Why the feed stops or goes to another address, where a second person decides that"
    },
    {
     "name": "token_ref",
@@ -8152,6 +8158,21 @@
    }
   ]
  },
+ "POST /api/v1/policy/try-past": {
+  "schema": "PolicyTryRequest",
+  "fields": [
+   {
+    "name": "days",
+    "type": "integer",
+    "description": "How far back to look"
+   },
+   {
+    "name": "module",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/policy/versions": {
   "schema": "PolicyVersionRequest",
   "fields": [
@@ -8508,6 +8529,11 @@
   "schema": "PrivacySubjectErasureRequest",
   "fields": [
    {
+    "name": "names",
+    "type": "array of string",
+    "description": "The names of the person that the erasure covers: account name, mail address, identity provider subject, former names"
+   },
+   {
     "name": "reason",
     "type": "string"
    },
@@ -8526,6 +8552,11 @@
  "POST /api/v1/privacy/subject-erasures/preview": {
   "schema": "PrivacySubjectErasureRequest",
   "fields": [
+   {
+    "name": "names",
+    "type": "array of string",
+    "description": "The names of the person that the erasure covers: account name, mail address, identity provider subject, former names"
+   },
    {
     "name": "reason",
     "type": "string"
@@ -11689,6 +11720,11 @@
     "type": "string"
    },
    {
+    "name": "reason",
+    "type": "string",
+    "description": "Why the roles change"
+   },
+   {
     "name": "roles",
     "type": "array of string",
     "required": true
@@ -11748,6 +11784,11 @@
     "type": "array of string",
     "required": true,
     "description": "one or more permissions you hold, from the custom role vocabulary"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "description": "Why, where a second person decides a change that lets the holders of the role decide requests or administer"
    }
   ]
  },
@@ -12124,6 +12165,11 @@
      "syslog",
      "elastic"
     ]
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "description": "Why the feed stops or goes to another address, where a second person decides that"
    },
    {
     "name": "token_ref",

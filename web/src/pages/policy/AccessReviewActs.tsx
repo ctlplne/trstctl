@@ -1,3 +1,4 @@
+import { receivedText } from "@/lib/receivedText";
 import { type FormEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -12,7 +13,7 @@ import { apiProblemMessage } from "@/lib/apiProblem";
 // instead of a hand-typed list, a revoke decision revokes the credential once
 // and its item closes only on evidence, and a keep decision renews the owner's
 // attestation with a next review date.
-type Source = "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
+type Source = "people_and_keys" | "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
 
 export function AccessReviewGenerate({ onGenerated }: { onGenerated: (campaignId: string) => void }) {
   const { t } = useTranslation();
@@ -81,6 +82,7 @@ export function AccessReviewGenerate({ onGenerated }: { onGenerated: (campaignId
       <Field label={t("policy.nhiReview.generate.source")} className="lg:col-span-2">
         {(control) => (
           <Select {...control} value={form.source} onChange={(event) => change({ source: event.target.value as Source })}>
+            <option value="people_and_keys">{t("policy.nhiReview.generate.sourcePeople")}</option>
             <option value="graph_reachers">{t("policy.nhiReview.generate.sourceGraph")}</option>
             <option value="stale_owner_attestation">{t("policy.nhiReview.generate.sourceStale")}</option>
             <option value="pam_accounts">{t("policy.nhiReview.generate.sourcePAM")}</option>
@@ -101,6 +103,8 @@ export function AccessReviewGenerate({ onGenerated }: { onGenerated: (campaignId
             />
           )}
         </Field>
+      ) : form.source === "people_and_keys" ? (
+        <p className="text-muted-foreground lg:col-span-4">{t("policy.nhiReview.generate.peopleHelp")}</p>
       ) : form.source === "pam_accounts" ? (
         <p className="text-muted-foreground lg:col-span-4">{t("policy.nhiReview.generate.pamHelp")}</p>
       ) : (
@@ -339,7 +343,7 @@ export function AccessReviewSignedResult({ campaignId, completed }: { campaignId
     setMessage(null);
     try {
       const signed = await api.nhiReviewResult(campaignId);
-      const blob = new Blob([JSON.stringify(signed, null, 2)], { type: "application/json" });
+      const blob = new Blob([receivedText(signed)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;

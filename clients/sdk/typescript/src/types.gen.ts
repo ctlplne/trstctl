@@ -10007,6 +10007,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/policy/try-past": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say which past certificate requests a candidate rule would have decided otherwise, without storing anything */
+        post: operations["tryPolicyOnPastRequests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/policy/versions": {
         parameters: {
             query?: never;
@@ -13617,6 +13634,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenant/governance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read how this installation is governed: regulated or standard, how many approvals a request needs, and who can give them */
+        get: operations["getGovernance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenant/key-generation": {
         parameters: {
             query?: never;
@@ -17014,7 +17048,7 @@ export interface components {
         };
         Approval: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -17028,7 +17062,7 @@ export interface components {
         };
         ApprovalDecision: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -17603,6 +17637,8 @@ export interface components {
             private_egress_cidrs?: string[];
             /** @enum {string} */
             provider: "splunk-hec" | "sentinel" | "syslog" | "elastic";
+            /** @description Why the feed stops or goes to another address, where a second person decides that. */
+            reason?: string;
             token_ref: string;
         };
         AuditReadableEvent: {
@@ -24002,6 +24038,21 @@ export interface components {
             reason?: string;
             rollback_ref?: string;
         };
+        Governance: {
+            /** @description How many people besides the requester approve a request. */
+            approvals_required: number;
+            kinds: {
+                deciders: string[];
+                /** @description Whether enough people can decide this kind when one of them asks. */
+                enough: boolean;
+                kind: string;
+                title: string;
+            }[];
+            /** @enum {string} */
+            mode: "regulated" | "standard";
+            /** @description Whether issuing and revoking certificates, and governance changes, need another person. */
+            second_person: boolean;
+        };
         GraphAccessGrant: {
             /** @description people who approved it */
             approvers: components["schemas"]["GraphAccessLink"][];
@@ -25148,6 +25199,10 @@ export interface components {
             issuance_failure_detail?: string;
             /** @description On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued. */
             issuance_status?: string;
+            /** @description How many of them have approved. */
+            issue_approvals?: number;
+            /** @description How many people besides the requester must approve the signing of an approved request. Absent when signing needs no decision of its own. */
+            issue_approvals_required?: number;
             issued_at?: string;
             issued_by?: string;
             issuer?: components["schemas"]["IssuanceRequestIssuer"];
@@ -26882,6 +26937,8 @@ export interface components {
         MemberRequest: {
             display_name?: string;
             email?: string;
+            /** @description Why the roles change. Required where a second person decides the grant of a role that decides requests or administers. */
+            reason?: string;
             roles: string[];
             /** @description Required when source is scim: an operator-verified binding whose selected userName or externalId exactly equals the member subject; SCIM cannot adopt a local member itself. */
             scim_identity?: {
@@ -27694,7 +27751,7 @@ export interface components {
             /** @description the tenant's only operator names themself the reviewer, while single-operator mode holds (refused under regulated governance) */
             single_operator?: boolean;
             /** @enum {string} */
-            source: "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
+            source: "people_and_keys" | "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
             /** @description graph_reachers: the graph node whose reachers to review */
             target?: string;
         };
@@ -31055,7 +31112,7 @@ export interface components {
         };
         PendingApprovalRequest: {
             /** @enum {string} */
-            action: "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "release" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             /** @description What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown. */
             asked?: {
@@ -31086,7 +31143,7 @@ export interface components {
             required_approvals: number;
             resource_id: string;
             /** @enum {string} */
-            resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
+            resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
             resource_name: string;
             /** @enum {string} */
             status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
@@ -31182,6 +31239,38 @@ export interface components {
             op: string;
             parent_id?: number;
             query_id: number;
+        };
+        PolicyTry: {
+            changed: {
+                action: string;
+                actor?: string;
+                /** Format: date-time */
+                at: string;
+                missing: string[];
+                names: string[];
+                reason?: string;
+                subject?: string;
+                was_allowed: boolean;
+                would_allow: boolean;
+            }[];
+            evaluated: number;
+            /** Format: date-time */
+            from: string;
+            /** @description Requests for which some fact was not recorded. */
+            incomplete: number;
+            module_sha256: string;
+            /** @description Decisions recorded without their input, which no rule can read again. */
+            not_evaluated: number;
+            now_allowed: number;
+            now_refused: number;
+            /** Format: date-time */
+            through: string;
+            truncated: boolean;
+        };
+        PolicyTryRequest: {
+            /** @description How far back to look. 30 when not given, at most 366. */
+            days?: number;
+            module: string;
         };
         PolicyVersion: {
             /** Format: date-time */
@@ -31365,6 +31454,8 @@ export interface components {
             next_cursor?: string;
         };
         PrivacySubjectErasure: {
+            /** @description References of the person's further names, erased with the first. */
+            also_erased?: string[];
             counts: Record<string, never>;
             /** Format: date-time */
             erased_at: string;
@@ -31390,6 +31481,21 @@ export interface components {
             execute_writes: string[];
             normalized_request: components["schemas"]["PrivacySubjectErasureRequest"];
             operation: string;
+            person: {
+                /** @description Every name the records give this person. */
+                names: {
+                    found_in: string[];
+                    /** @enum {string} */
+                    kind: "account" | "email" | "display_name" | "identity_provider_subject";
+                    value: string;
+                }[];
+                /** @description Names of this person that somebody else has too. An erasure leaves them alone. */
+                shared: {
+                    held_by: string[];
+                    kind: string;
+                    value: string;
+                }[];
+            };
             prerequisites: string[];
             preview_external_effects: string[];
             preview_writes: string[];
@@ -31404,6 +31510,8 @@ export interface components {
             warnings: string[];
         };
         PrivacySubjectErasureRequest: {
+            /** @description The names of the person that the erasure covers: account name, mail address, identity provider subject, former names. The review finds them and echoes them in normalized_request; send that list back. A review without it finds every name. */
+            names?: string[];
             reason?: string;
             /** @description request_fingerprint of the review this erasure was read from. Required by the erase route; the review echoes it in normalized_request. */
             reviewed_fingerprint?: string;
@@ -31424,6 +31532,21 @@ export interface components {
                 table: string;
             }[];
             owners?: Record<string, never>[];
+            person?: {
+                /** @description Every name the records give this person. */
+                names: {
+                    found_in: string[];
+                    /** @enum {string} */
+                    kind: "account" | "email" | "display_name" | "identity_provider_subject";
+                    value: string;
+                }[];
+                /** @description Names of this person that somebody else has too. An erasure leaves them alone. */
+                shared: {
+                    held_by: string[];
+                    kind: string;
+                    value: string;
+                }[];
+            };
             ssh_keys?: Record<string, never>[];
             subject: string;
             subject_ref: string;
@@ -34604,7 +34727,7 @@ export interface components {
             /** @description For each kind of request, whether the caller may approve their own request of that kind alone now, and who else can decide it. */
             kinds: {
                 /** @enum {string} */
-                kind: "certificates" | "code_signing" | "profiles" | "ca_ceremonies" | "secrets" | "managed_keys" | "privileged_access" | "access_changes" | "access_bundles" | "access_reviews" | "ssh_krl" | "uncertain_deliveries" | "assistant_tool_calls";
+                kind: "certificates" | "code_signing" | "profiles" | "ca_ceremonies" | "secrets" | "managed_keys" | "privileged_access" | "access_changes" | "access_bundles" | "access_reviews" | "ssh_krl" | "uncertain_deliveries" | "assistant_tool_calls" | "policy_rules" | "privacy_erasure" | "evidence_controls";
                 /** @description True when the mode is on and applies, the caller holds the right that decides this kind, and nobody else does. */
                 may_approve_alone: boolean;
                 /** @description The approval queue's resource and action pairs, such as identity/issue, that belong to this kind. Empty for a kind that has its own screen. */
@@ -35164,6 +35287,8 @@ export interface components {
             description?: string;
             /** @description one or more permissions you hold, from the custom role vocabulary */
             permissions: string[];
+            /** @description Why, where a second person decides a change that lets the holders of the role decide requests or administer. */
+            reason?: string;
         };
         TenantKeyDomainMigrateRequest: {
             wrapper_id: string;
@@ -44801,7 +44926,10 @@ export interface operations {
     };
     releaseArchiveLegalHold: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description why the hold is released; required where a second person decides it */
+                reason?: string;
+            };
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
@@ -50489,7 +50617,10 @@ export interface operations {
     };
     releaseComplianceReportLegalHold: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description why the hold is released; required where a second person decides it */
+                reason?: string;
+            };
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;
@@ -65738,6 +65869,48 @@ export interface operations {
             };
         };
     };
+    tryPolicyOnPastRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyTryRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyTry"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPolicyVersions: {
         parameters: {
             query?: never;
@@ -76511,6 +76684,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SwitchingWave"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getGovernance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Governance"];
                 };
             };
             /** @description client error */

@@ -1,3 +1,4 @@
+import { receivedText } from "@/lib/receivedText";
 import { useEffect, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
@@ -208,9 +209,9 @@ function AuthorityProcedure({ kind, onCompleted }: { kind: AuthorityKind; onComp
 }
 
 function downloadPublicResult(receipt: BreakglassAuthorityReceipt) {
-  const result = receipt.rotation ?? receipt.cross_sign;
+  const result = receipt.rotation ? "rotation" : receipt.cross_sign ? "cross_sign" : null;
   if (!result) return;
-  const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }));
+  const url = URL.createObjectURL(new Blob([receivedText(receipt, result)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
   link.download = `breakglass-authority-${receipt.ceremony_id}.json`;

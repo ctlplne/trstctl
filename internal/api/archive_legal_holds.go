@@ -172,6 +172,9 @@ func (a *API) releaseArchiveLegalHold(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		if err := a.decideHoldRelease(ctx, tenantID, r, id, "archive hold "+id); err != nil {
+			return 0, nil, err
+		}
 		hold, err := a.orch.ReleaseArchiveLegalHold(ctx, tenantID, id)
 		if err != nil {
 			return 0, nil, mapArchiveLegalHoldError(err)

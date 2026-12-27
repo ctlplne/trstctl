@@ -1,3 +1,4 @@
+import { receivedText } from "@/lib/receivedText";
 import { useState } from "react";
 import { CycloneDXVersionField, type CycloneDXVersion } from "@/components/CycloneDXVersionField";
 import { matchesCycloneDXVersion } from "@/lib/cyclonedxVersion";
@@ -46,9 +47,9 @@ export function CBOMCycloneDXExport() {
         return;
       }
       if (kind === "bom") {
-        save("trstctl-cbom.cdx.json", JSON.stringify(exported.bom, null, 2));
+        save("trstctl-cbom.cdx.json", receivedText(exported, "bom"));
       } else {
-        save("trstctl-cbom-signed-export.json", JSON.stringify(exported, null, 2));
+        save("trstctl-cbom-signed-export.json", receivedText(exported));
       }
       const signature = embeddedSignature(exported.bom);
       const saved = t("posture.cbom.cyclonedx.saved", { components: exported.components });

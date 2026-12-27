@@ -29,6 +29,7 @@ const singleOperatorGuidance = "Single-operator mode lets the only operator of t
 func (a *API) singleOperatorRoutes() []route {
 	return []route{
 		{method: "GET", path: "/api/v1/tenant/single-operator", opID: "getSingleOperator", summary: "Read whether the only operator of this tenant may approve their own requests", handler: a.getSingleOperator, resSchema: "SingleOperator", successCode: "200", perm: authz.AccessRead},
+		{method: "GET", path: "/api/v1/tenant/governance", opID: "getGovernance", summary: "Read how this installation is governed: regulated or standard, how many approvals a request needs, and who can give them", handler: a.getGovernance, resSchema: "Governance", successCode: "200", perm: authz.AccessRead},
 		{method: "PUT", path: "/api/v1/tenant/single-operator", opID: "putSingleOperator", summary: "Allow or stop allowing the only operator of this tenant to approve their own requests (administrator only)", handler: a.putSingleOperator, reqSchema: "SingleOperatorInput", resSchema: "SingleOperator", successCode: "200", mutation: true, perm: authz.Wildcard},
 	}
 }

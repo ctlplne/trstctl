@@ -132,6 +132,11 @@ func (a *API) revokeReviewedCredentialWithKey(ctx context.Context, tenantID, cam
 	reason := nhiReviewRevokeReason(campaignID, item)
 	kind, id, _ := strings.Cut(item.NHIID, ":")
 	switch kind {
+	case "member":
+		return a.removeReviewedPerson(ctx, tenantID, id, reason, key)
+	case "member-role":
+		role, subject, _ := strings.Cut(id, ":")
+		return a.removeReviewedRole(ctx, tenantID, role, subject)
 	case "pam":
 		if a.pam == nil {
 			return store.NHIReviewRevocationManual, "PAM is not served here; revoke the session where it is served"
@@ -409,6 +414,11 @@ func (a *API) nhiReviewTargetState(ctx context.Context, tenantID, nhiID string, 
 		return " at " + t.UTC().Format(time.RFC3339)
 	}
 	switch kind {
+	case "member":
+		return a.reviewedMemberState(ctx, tenantID, "", id)
+	case "member-role":
+		role, subject, _ := strings.Cut(id, ":")
+		return a.reviewedMemberState(ctx, tenantID, role, subject)
 	case "pam":
 		if a.pam == nil {
 			return "", "", nil

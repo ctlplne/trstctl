@@ -40,7 +40,7 @@ func (s *Server) RunAuditFeedSchedulerOnce(ctx context.Context) (int, error) {
 		for _, feed := range feeds {
 			records, seed, err := s.audit.SearchWithSeed(ctx, audit.Query{
 				TenantID: tenantID, AfterSequence: feed.LastDeliveredSequence,
-				ExcludeTypePrefixes: []string{"audit.feed."}, Limit: feed.BatchSize,
+				ExcludeTypePrefixes: audit.FeedProgressTypePrefixes(), Limit: feed.BatchSize,
 			})
 			if err != nil {
 				if firstErr == nil {

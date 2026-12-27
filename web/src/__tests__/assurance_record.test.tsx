@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -49,7 +50,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("A179 certificate assurance record", () => {
   it("builds the signed record on request, names what was independently observed, and saves it", async () => {
-    apiMock.certificateAssuranceRecord.mockResolvedValue(signed);
+    apiMock.certificateAssuranceRecord.mockResolvedValue(asServed(signed));
     const createObjectURL = vi.fn(() => "blob:record");
     Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
     let saved = "";
@@ -79,19 +80,21 @@ describe("A179 certificate assurance record", () => {
       hash: `hash-${sequence}`,
       at: signed.record.generated_at,
     });
-    apiMock.certificateAssuranceRecord.mockResolvedValue({
-      ...signed,
-      record: {
-        ...signed.record,
-        audit: [
-          event(18, "identity.issued"),
-          event(19, "certificate.recorded"),
-          event(0, "identity.renewing"),
-          event(24, "discovery.started"),
-          event(26, "identity.renewing"),
-        ],
-      },
-    });
+    apiMock.certificateAssuranceRecord.mockResolvedValue(
+      asServed({
+        ...signed,
+        record: {
+          ...signed.record,
+          audit: [
+            event(18, "identity.issued"),
+            event(19, "certificate.recorded"),
+            event(0, "identity.renewing"),
+            event(24, "discovery.started"),
+            event(26, "identity.renewing"),
+          ],
+        },
+      }),
+    );
     render(
       <MemoryRouter>
         <RbacProvider permissions={canAudit ? ["certs:read", "audit:read"] : ["certs:read"]}>

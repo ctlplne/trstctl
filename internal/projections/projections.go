@@ -6622,6 +6622,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventMCPToolAuthorized:                        {1: true},
 	EventPKIEngineRequestAuthorized:               {1: true},
 	EventPersonalKeysSet:                          {1: true},
+	EventGovernanceChangeAuthorized:               {1: true},
 	"cmdb.certificate_export.requested":           {1: true},
 	"cmdb.certificate_export.verified":            {1: true},
 	audit.EventTypeArchived:                       {audit.ArchivedEventSchemaVersion: true, audit.ArchivedEventRefSchemaVersion: true},
@@ -7365,6 +7366,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	}
 	if e.Type == EventPKIEngineRequestAuthorized {
 		return p.applyPKIEngineRequestAuthorizedTx(ctx, tx, e)
+	}
+	if e.Type == EventGovernanceChangeAuthorized {
+		return p.applyGovernanceChangeAuthorizedTx(ctx, tx, e)
 	}
 	if e.Type == EventMCPToolAuthorized {
 		return p.applyMCPToolAuthorizedTx(ctx, tx, e)

@@ -43,6 +43,9 @@ pipelines on a test installation first.
   person alone uses single-operator mode. An access key so old that it records no maker counts for nobody:
   make new ones for people who approve from a script. See
   [who counts as a person](../features/policy-and-governance.md#who-counts-as-a-person).
+- **Changes of how you are governed wait for a second person** where two people decide about
+  certificates: policy rules, roles that decide or administer, erasures, legal holds and the audit
+  feed. Such a call answers with the request that it opened.
 - **A new certificate rule can wait for a second person** where two people decide and it allows more than the existing
   rules; a script that creates rules has to handle the `202` answer.
 - **A signing request that ended answers a new code** (`approval_withdrawn`, `approval_expired`, `approval_ended`) instead of

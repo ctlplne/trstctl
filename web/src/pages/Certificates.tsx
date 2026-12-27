@@ -1,3 +1,4 @@
+import { receivedText } from "@/lib/receivedText";
 import { onlyTrstctlCertificates } from "@/lib/kubernetesProvenance";
 import { readPages } from "@/lib/readPages";
 import { useLinkedSearch } from "@/lib/linkedSearch";
@@ -943,7 +944,7 @@ function CertificateWorkspace() {
   async function downloadKeyAttestation(id: string) {
     try {
       const evidence = await api.certificateKeyAttestation(id);
-      const url = URL.createObjectURL(new Blob([JSON.stringify(evidence, null, 2)], { type: "application/json" }));
+      const url = URL.createObjectURL(new Blob([receivedText(evidence)], { type: "application/json" }));
       const anchor = document.createElement("a");
       anchor.href = url;
       anchor.download = `key-attestation-${id}.json`;

@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -910,13 +911,15 @@ describe("operational console surface", () => {
         data: { resource_id: "cert-1" },
       },
     ]);
-    apiMock.exportAudit.mockResolvedValue({
-      schema_version: 1,
-      format: "jws",
-      bundle: "sealed.bundle",
-      chain_head: "head-1",
-      anchor: { kind: "", chain_head: "head-1", anchored_at: "0001-01-01T00:00:00Z", detail: "TSA not configured" },
-    });
+    apiMock.exportAudit.mockResolvedValue(
+      asServed({
+        schema_version: 1,
+        format: "jws",
+        bundle: "sealed.bundle",
+        chain_head: "head-1",
+        anchor: { kind: "", chain_head: "head-1", anchored_at: "0001-01-01T00:00:00Z", detail: "TSA not configured" },
+      }),
+    );
     const user = userEvent.setup();
     renderAt("/audit");
 
@@ -939,13 +942,15 @@ describe("operational console surface", () => {
     apiMock.auditEvents
       .mockResolvedValueOnce([])
       .mockResolvedValue([{ sequence: 4, id: "evt-4", type: "certificate.recorded", tenant_id: "t1", time: "2026-06-17T11:00:00Z" }]);
-    apiMock.exportAudit.mockResolvedValue({
-      schema_version: 1,
-      format: "jws",
-      bundle: "filtered",
-      chain_head: "head",
-      anchor: { kind: "", chain_head: "head", anchored_at: "0001-01-01T00:00:00Z", detail: "TSA not configured" },
-    });
+    apiMock.exportAudit.mockResolvedValue(
+      asServed({
+        schema_version: 1,
+        format: "jws",
+        bundle: "filtered",
+        chain_head: "head",
+        anchor: { kind: "", chain_head: "head", anchored_at: "0001-01-01T00:00:00Z", detail: "TSA not configured" },
+      }),
+    );
     const user = userEvent.setup();
     renderAt("/audit?feature_id=F1&action=certificate.recorded&as_of=10&q=app&limit=12");
     expect(await screen.findByText("No audit events match these filters")).toBeInTheDocument();

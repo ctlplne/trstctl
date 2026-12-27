@@ -14,11 +14,12 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-// A column whose name says that it holds a person, or free text about one, must be in the
+// A column whose name says that it holds a person, their mail address or display name, or free
+// text about one, must be in the
 // registry of the erasure (internal/store/privacy_person_columns.go), be named by the privacy
 // catalog or by the store's other erasure code, or be a reviewed exception with its reason. A new
 // column of that kind fails here until it is in one of them.
-var personColumnName = regexp.MustCompile(`(_by|^subject|_subject|reason|(^|_)actor|^requester|^approver)$`)
+var personColumnName = regexp.MustCompile(`(_by|^subject|_subject|reason|(^|_)actor|^requester|^approver|email|display_name|user_name)$`)
 
 // catalogColumns reads the "table.column/column; table.column" locations of the privacy catalog
 // into the set "table.column".

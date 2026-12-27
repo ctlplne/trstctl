@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
+import { receivedText } from "@/lib/receivedText";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { translateNow } from "@/i18n/I18nProvider";
@@ -135,7 +136,7 @@ export function CryptoReadinessPanel() {
 }
 
 function downloadReadiness(evidence: CryptoReadinessExport, format: "csv" | "ndjson" | "json") {
-  const content = format === "csv" ? evidence.csv : format === "ndjson" ? evidence.ndjson : JSON.stringify(evidence, null, 2) + "\n";
+  const content = format === "csv" ? evidence.csv : format === "ndjson" ? evidence.ndjson : receivedText(evidence);
   const mediaType = format === "csv" ? "text/csv" : format === "ndjson" ? "application/x-ndjson" : "application/json";
   const url = URL.createObjectURL(new Blob([content], { type: `${mediaType};charset=utf-8` }));
   const anchor = document.createElement("a");

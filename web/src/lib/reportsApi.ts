@@ -44,8 +44,10 @@ export const archiveLegalHolds = (signal?: AbortSignal, cursor?: string) =>
 export const placeArchiveLegalHold = (request: ArchiveLegalHoldRequest, idempotencyKey?: string) =>
   mutate<ArchiveLegalHold>("POST", "/api/v1/archives/legal-holds", request, idempotencyKey);
 
-export const releaseArchiveLegalHold = (id: string, idempotencyKey?: string) =>
-  mutate<ArchiveLegalHold>("DELETE", `/api/v1/archives/legal-holds/${encodeURIComponent(id)}`, undefined, idempotencyKey);
+const withReason = (path: string, reason?: string) => (reason?.trim() ? `${path}?reason=${encodeURIComponent(reason.trim())}` : path);
+
+export const releaseArchiveLegalHold = (id: string, idempotencyKey?: string, reason?: string) =>
+  mutate<ArchiveLegalHold>("DELETE", withReason(`/api/v1/archives/legal-holds/${encodeURIComponent(id)}`, reason), undefined, idempotencyKey);
 
 /** Makes an enabled schedule due now; the report worker makes the signed run on its next pass. */
 export const runReportScheduleNow = (id: string, idempotencyKey?: string) =>

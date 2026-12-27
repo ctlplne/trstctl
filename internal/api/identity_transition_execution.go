@@ -247,7 +247,11 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 		}
 		resourceAttrs["transition.to"] = req.To
 	}
-	authority, err := gate.checkWithApproval(ctx, principal, tenantID, id, state, resourceAttrs, &ApprovalIntent{
+	gateCtx := ctx
+	if csrPEM != "" {
+		gateCtx = contextWithCSR(ctx, []byte(csrPEM))
+	}
+	authority, err := gate.checkWithApproval(gateCtx, principal, tenantID, id, state, resourceAttrs, &ApprovalIntent{
 		ResourceKind: "identity", ResourceID: id, ResourceName: identity.Name,
 		FromState: identity.Status, ToState: req.To, TargetVersion: targetVersion,
 		Reason: req.Reason, EvidenceRefs: evidenceRefs,

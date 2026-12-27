@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -76,6 +77,8 @@ func (a *API) generateNHIReviewCampaign(w http.ResponseWriter, r *http.Request) 
 			start, err = nhiReviewFromReachers(g, strings.TrimSpace(req.Target))
 			c := graph.Coverage()
 			coverage = &c
+		case "people_and_keys":
+			start, err = a.nhiReviewFromPeople(ctx, tenantID, strings.TrimSpace(req.ReviewerSubject), time.Now().UTC())
 		case "stale_owner_attestation":
 			start, err = a.nhiReviewFromStaleOwners(ctx, tenantID, g, req.OlderThanDays, time.Now().UTC())
 		case "pam_accounts":
@@ -88,7 +91,7 @@ func (a *API) generateNHIReviewCampaign(w http.ResponseWriter, r *http.Request) 
 			}
 			start, err = src.GeneratePAMCertification(ctx, tenantID)
 		default:
-			return 0, nil, errStatus(http.StatusBadRequest, "source must be graph_reachers, stale_owner_attestation or pam_accounts")
+			return 0, nil, errStatus(http.StatusBadRequest, "source must be people_and_keys, graph_reachers, stale_owner_attestation or pam_accounts")
 		}
 		if err != nil {
 			return 0, nil, err
@@ -264,12 +267,28 @@ type CertificationResult struct {
 }
 
 // PAMCertificationService builds certification campaigns from brokered
-// accounts and signs completed campaigns' results; the served broker
-// implements it.
+// accounts; the served broker implements it.
 type PAMCertificationService interface {
 	GeneratePAMCertification(ctx context.Context, tenantID string) (orchestrator.NHIReviewCampaignStartRequest, error)
+}
+
+// AccessReviewResultService signs completed access reviews' results. Every
+// review has a result, whether or not the privileged-access broker is enabled.
+type AccessReviewResultService interface {
 	CertificationResult(ctx context.Context, tenantID, campaignID string) (CertificationResult, error)
 }
+
+// WithAccessReviewResults wires the signed results of completed access reviews.
+func WithAccessReviewResults(svc AccessReviewResultService) Option {
+	return func(c *config) { c.reviewResults = svc }
+}
+
+var (
+	// ErrReviewResultUnsigned means no audit signing key is there to sign with.
+	ErrReviewResultUnsigned = errors.New("a signed result needs the audit signing key, which is not configured")
+	// ErrReviewNotCompleted means an item still waits for its decision.
+	ErrReviewNotCompleted = errors.New("the review is not completed")
+)
 
 func (a *API) nhiReviewResultRoutes() []route {
 	return []route{
@@ -280,9 +299,8 @@ func (a *API) nhiReviewResultRoutes() []route {
 }
 
 func (a *API) getNHIReviewResult(w http.ResponseWriter, r *http.Request) {
-	src, ok := a.pam.(PAMCertificationService)
-	if a.pam == nil || !ok {
-		a.writePAMError(w, ErrPAMUnavailable)
+	if a.reviewResults == nil {
+		a.writeError(w, errStatusFrom(http.StatusServiceUnavailable, ErrReviewResultUnsigned))
 		return
 	}
 	tenantID, ok := a.tenant(r)
@@ -290,8 +308,15 @@ func (a *API) getNHIReviewResult(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	out, err := src.CertificationResult(r.Context(), tenantID, strings.TrimSpace(r.PathValue("id")))
-	if err != nil {
+	out, err := a.reviewResults.CertificationResult(r.Context(), tenantID, strings.TrimSpace(r.PathValue("id")))
+	switch {
+	case errors.Is(err, ErrReviewResultUnsigned):
+		a.writeError(w, errStatusFrom(http.StatusServiceUnavailable, err))
+		return
+	case errors.Is(err, ErrReviewNotCompleted):
+		a.writeError(w, errStatusFrom(http.StatusConflict, err))
+		return
+	case err != nil:
 		a.writeError(w, err)
 		return
 	}

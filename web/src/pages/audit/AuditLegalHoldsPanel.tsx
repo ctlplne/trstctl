@@ -60,6 +60,7 @@ export function AuditLegalHoldsPanel() {
     retry: false,
   });
   const [review, setReview] = useState<Values | null>(null);
+  const [releaseReason, setReleaseReason] = useState("");
   const [releasing, setReleasing] = useState<ArchiveLegalHold | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -322,6 +323,10 @@ export function AuditLegalHoldsPanel() {
         <div id="audit-hold-release-body" className="grid gap-2">
           <p>{t("audit.holds.release.body", { object: releasing?.object ?? "" })}</p>
           <p className="text-muted-foreground">{t("audit.holds.release.after")}</p>
+          <label className="grid gap-1">
+            <span>{t("governance.confirm.reason")}</span>
+            <Input value={releaseReason} onChange={(event) => setReleaseReason(event.target.value)} />
+          </label>
         </div>
         {error ? <ErrorState title={t("audit.holds.actionFailed")}>{error}</ErrorState> : null}
         <div className="flex flex-wrap gap-2">
@@ -332,9 +337,12 @@ export function AuditLegalHoldsPanel() {
             onClick={() =>
               releasing &&
               void act(
-                () => releaseArchiveLegalHold(releasing.id, attemptKey),
+                () => releaseArchiveLegalHold(releasing.id, attemptKey, releaseReason),
                 t("audit.holds.released", { object: releasing.object }),
-                () => setReleasing(null),
+                () => {
+                  setReleasing(null);
+                  setReleaseReason("");
+                },
               )
             }
           >

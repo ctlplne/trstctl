@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as auth from "@/auth/AuthProvider";
 import userEvent from "@testing-library/user-event";
@@ -1841,7 +1842,7 @@ describe("Certificate Lifecycle cockpit", () => {
     const evidence = { certificate_id: "device-bound-cert", format: "tpm-webauthn", credential: "e30=", binding: "e30=" };
     apiMock.certificatePage.mockResolvedValue({ items: [certificate] });
     apiMock.getCertificate.mockResolvedValue(certificate);
-    apiMock.certificateKeyAttestation.mockResolvedValue(evidence);
+    apiMock.certificateKeyAttestation.mockResolvedValue(asServed(evidence));
     const createObjectURL = vi.fn(() => "blob:key-attestation");
     const revokeObjectURL = vi.fn();
     Object.assign(URL, { createObjectURL, revokeObjectURL });

@@ -93,6 +93,7 @@ export function AuditFeedPanel() {
   const feeds = useApiQuery(["audit-feeds"], () => (available ? api.auditFeeds() : Promise.resolve({ items: [] })), { enabled: canRead && available });
   const [busy, setBusy] = useState<"review" | "save" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [changeReason, setChangeReason] = useState("");
   const [operationError, setOperationError] = useState<string | null>(null);
   const [reviewed, setReviewed] = useState<{ plan: AuditFeedPreview; requestKey: string } | null>(null);
   const schema = useMemo(() => buildSchema(t), [t]);
@@ -120,7 +121,7 @@ export function AuditFeedPanel() {
     setNotice(null);
     setOperationError(null);
     try {
-      await api.putAuditFeed(values.id, request);
+      await api.putAuditFeed(values.id, changeReason.trim() ? { ...request, reason: changeReason.trim() } : request);
       form.reset(emptyValues());
       setReviewed(null);
       setNotice(t("audit.feeds.saved"));
@@ -372,6 +373,14 @@ export function AuditFeedPanel() {
               {t("audit.feeds.reviewChanged")}
             </p>
           ) : null}
+          <label className="grid gap-1 text-sm">
+            <span>{t("governance.feed.reason")}</span>
+            <input
+              className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
+              value={changeReason}
+              onChange={(event) => setChangeReason(event.target.value)}
+            />
+          </label>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void review()}>
               {busy === "review" ? t("audit.feeds.reviewing") : t("audit.feeds.review")}

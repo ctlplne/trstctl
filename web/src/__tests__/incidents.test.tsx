@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -518,14 +519,16 @@ function seedIncidentResponseMocks() {
     evidence_bundle_format: "jws",
     evidence_bundle: "fleet.audit.bundle",
   });
-  apiMock.exportFleetReissuanceEvidence.mockReset().mockResolvedValue({
-    run_id: fleetRun.id,
-    evidence_bundle_format: "jws",
-    evidence_bundle: "fleet.audit.bundle",
-    rollback_refs: fleetRun.rollback_refs,
-    failed_targets: fleetRun.failed_targets,
-    exported_at: fleetRun.updated_at,
-  });
+  apiMock.exportFleetReissuanceEvidence.mockReset().mockResolvedValue(
+    asServed({
+      run_id: fleetRun.id,
+      evidence_bundle_format: "jws",
+      evidence_bundle: "fleet.audit.bundle",
+      rollback_refs: fleetRun.rollback_refs,
+      failed_targets: fleetRun.failed_targets,
+      exported_at: fleetRun.updated_at,
+    }),
+  );
   apiMock.createServiceNowTicket.mockReset().mockResolvedValue({
     id: "55555555-5555-5555-5555-555555555555",
     tenant_id: "tenant-1",
@@ -920,13 +923,15 @@ describe("incident response served execution surface", () => {
         reader.readAsText(exported!);
       });
       expect(JSON.parse(exportedText)).toMatchObject({ run_id: fleetRun.id, evidence_bundle: "fleet.audit.bundle" });
-      apiMock.exportFleetReissuanceEvidence.mockResolvedValueOnce({
-        run_id: "another-run",
-        evidence_bundle_format: "jws",
-        evidence_bundle: "different.audit.bundle",
-        rollback_refs: [],
-        exported_at: fleetRun.updated_at,
-      });
+      apiMock.exportFleetReissuanceEvidence.mockResolvedValueOnce(
+        asServed({
+          run_id: "another-run",
+          evidence_bundle_format: "jws",
+          evidence_bundle: "different.audit.bundle",
+          rollback_refs: [],
+          exported_at: fleetRun.updated_at,
+        }),
+      );
       await user.click(screen.getByRole("button", { name: "Export fleet run 66666666 evidence" }));
       expect(await screen.findByText(/does not match this signed fleet run/)).toBeInTheDocument();
       expect(DownloadURL.createObjectURL).toHaveBeenCalledTimes(1);

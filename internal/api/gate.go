@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/bulkhead"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/store"
@@ -370,6 +372,35 @@ func (g MutationGate) checkWithApprovalScope(ctx context.Context, p authz.Princi
 	return g.checkWithApprovalScopeAttrs(ctx, p, tenantID, identityID, to, resource, intent, target, nil)
 }
 
+// policyRequestContext says who asks and through which way (input.request.requester_roles and
+// .source). Every check of this gate passes through it.
+func policyRequestContext(ctx context.Context, p authz.Principal, resource map[string]string) context.Context {
+	facts := policy.RequestFrom(ctx)
+	facts.Requester = principalRoles(p)
+	if facts.Source == "" {
+		facts.Source = resource["protocol"]
+	}
+	if facts.Source == "" {
+		facts.Source, _ = ctx.Value(requestSourceKey).(string)
+	}
+	return policy.WithRequest(ctx, facts)
+}
+
+// contextWithCSR puts the names and key of the CSR in a call into the policy input. A CSR that
+// does not parse says nothing; the command that signs it refuses it.
+func contextWithCSR(ctx context.Context, csr []byte) context.Context {
+	if block, _ := pem.Decode(csr); block != nil {
+		csr = block.Bytes
+	}
+	info, err := crypto.InspectCSR(csr)
+	if err != nil {
+		return ctx
+	}
+	facts := policy.RequestFrom(ctx)
+	facts.SetCSR(info)
+	return policy.WithRequest(ctx, facts)
+}
+
 // separationRefusal is the RA separation check: certs:issue is required to issue and
 // certs:revoke (which certs:issue includes) to revoke. The requester scope (certs:request) is
 // deliberately insufficient — a requester cannot self-issue (SEC-002, RED-004).
@@ -424,6 +455,7 @@ func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.P
 	// (3) Policy default-deny. The engine is fail-closed, audited (AN-2), and
 	// bulkheaded (AN-7) internally; we translate its outcome to allow/deny here.
 	if g.Policy != nil {
+		ctx = policyRequestContext(ctx, p, resource)
 		in := policy.Input{
 			Action:   action,
 			TenantID: tenantID,

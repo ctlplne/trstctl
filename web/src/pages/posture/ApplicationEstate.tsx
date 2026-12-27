@@ -1,3 +1,4 @@
+import { receivedText } from "@/lib/receivedText";
 import { useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { CycloneDXVersionField, type CycloneDXVersion } from "@/components/CycloneDXVersionField";
@@ -77,7 +78,7 @@ function stateLabel(state: string) {
 }
 
 function download(result: ApplicationEstate | CBOMCycloneDXExport) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }));
+  const url = URL.createObjectURL(new Blob([receivedText(result)], { type: "application/json" }));
   try {
     const a = document.createElement("a");
     a.href = url;

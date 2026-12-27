@@ -48,6 +48,9 @@ type memberRequest struct {
 	Roles        []string            `json:"roles"`
 	Source       string              `json:"source"`
 	SCIMIdentity *store.SCIMIdentity `json:"scim_identity,omitempty"`
+	// Reason says why the roles change. Required where a second person decides the grant of
+	// a role that decides requests or administers.
+	Reason string `json:"reason,omitempty"`
 }
 
 type memberResponse struct {
@@ -358,6 +361,19 @@ func (a *API) upsertMember(w http.ResponseWriter, r *http.Request) {
 		}
 		principal, err := requestAuthzPrincipal(ctx)
 		if err != nil {
+			return 0, nil, err
+		}
+		var held []string
+		if a.store != nil {
+			existing, gerr := a.store.GetTenantMember(ctx, tenantID, subject)
+			if gerr != nil && !store.IsNotFound(gerr) {
+				return 0, nil, gerr
+			}
+			if gerr == nil && existing.Status == "active" {
+				held = existing.Roles
+			}
+		}
+		if err := a.decideRoleGrant(ctx, tenantID, principal.Subject, idempotencyKey, subject, held, req.Roles, req.Reason); err != nil {
 			return 0, nil, err
 		}
 		member, err := a.orch.UpsertTenantMemberWithAdmission(ctx, tenantID, store.TenantMember{

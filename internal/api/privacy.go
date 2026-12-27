@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -28,6 +30,9 @@ type privacySubjectErasureRequest struct {
 	// caller read (C0116). The erase route refuses a request without it, or
 	// one whose matched records changed since that review.
 	ReviewedFingerprint string `json:"reviewed_fingerprint,omitempty"`
+	// Names are the names of the person that the caller confirmed. The review finds them;
+	// the erasure covers each of them.
+	Names []string `json:"names,omitempty"`
 }
 
 // privacySubjectExportRequest names the data subject to export (PRIVACY-004
@@ -35,6 +40,12 @@ type privacySubjectErasureRequest struct {
 // the subject's records across the privacy catalog.
 type privacySubjectExportRequest struct {
 	Subject string `json:"subject"`
+}
+
+// privacySubjectExportResponse is the export over every name of the person.
+type privacySubjectExportResponse struct {
+	store.PrivacySubjectExport
+	Person privacy.Person `json:"person"`
 }
 
 type privacyArchiveErasureAttestationRequest struct {
@@ -54,9 +65,14 @@ type privacySubjectErasureResponse struct {
 	Selectors      store.PrivacyErasureSelectors `json:"selectors"`
 	Counts         map[string]int                `json:"counts"`
 	ErasedAt       time.Time                     `json:"erased_at"`
+	// AlsoErased holds the references of the person's further names, erased with the first.
+	AlsoErased []string `json:"also_erased,omitempty"`
 }
 
 type privacySubjectErasurePreviewResponse struct {
+	// Person lists every name the records give this person, and the names that somebody
+	// else has too, which the erasure leaves alone.
+	Person                 privacy.Person               `json:"person"`
 	Capability             string                       `json:"capability"`
 	Operation              string                       `json:"operation"`
 	Ready                  bool                         `json:"ready"`
@@ -275,14 +291,20 @@ func isErasureApprovalRecord(data string) bool {
 		ResourceKind string   `json:"resource_kind"`
 		EvidenceRefs []string `json:"evidence_refs"`
 	}
-	return json.Unmarshal([]byte(data), &request) == nil && request.ResourceKind == store.MCPApprovalKind &&
-		slices.Contains(request.EvidenceRefs, "operation:erasePrivacySubject")
+	if json.Unmarshal([]byte(data), &request) != nil {
+		return false
+	}
+	// The assistant's review of an erasure, and the erasure's own two-person request.
+	return request.ResourceKind == "privacy_subject" ||
+		request.ResourceKind == store.MCPApprovalKind && slices.Contains(request.EvidenceRefs, "operation:erasePrivacySubject")
 }
 
 // privacySubjectErasureReview is what one erasure review saw: the matched
 // records, the archive evidence and the fingerprint over both.
 type privacySubjectErasureReview struct {
 	export           store.PrivacySubjectExport
+	person           privacy.Person
+	names            []string
 	attestations     []store.PrivacyArchiveErasureAttestation
 	activeLegalHolds int
 	fingerprint      string
@@ -294,11 +316,15 @@ type privacySubjectErasureReview struct {
 // caller reviewed.
 func (a *API) reviewPrivacySubjectErasure(ctx context.Context, tenantID string, normalized privacySubjectErasureRequest) (privacySubjectErasureReview, error) {
 	normalized.ReviewedFingerprint = ""
-	export, err := a.store.SelectPrivacySubjectExport(ctx, tenantID, normalized.Subject)
+	person, names, err := a.resolvePrivacyPerson(ctx, tenantID, normalized.Subject, normalized.Names)
 	if err != nil {
 		return privacySubjectErasureReview{}, err
 	}
-	export = withoutErasureApprovals(export)
+	normalized.Names = names
+	export, err := a.exportPrivacyPerson(ctx, tenantID, names)
+	if err != nil {
+		return privacySubjectErasureReview{}, err
+	}
 	attestations, err := a.listAllPrivacyArchiveAttestations(ctx, tenantID, export.SubjectRef)
 	if err != nil {
 		return privacySubjectErasureReview{}, err
@@ -327,7 +353,7 @@ func (a *API) reviewPrivacySubjectErasure(ctx context.Context, tenantID string, 
 		return privacySubjectErasureReview{}, err
 	}
 	return privacySubjectErasureReview{
-		export: export, attestations: attestations, activeLegalHolds: activeLegalHolds,
+		export: export, person: person, names: names, attestations: attestations, activeLegalHolds: activeLegalHolds,
 		fingerprint: crypto.SHA256Hex(fingerprintBody),
 	}, nil
 }
@@ -361,6 +387,7 @@ func (a *API) previewPrivacySubjectErasure(w http.ResponseWriter, r *http.Reques
 	// The echoed request carries the fingerprint, so posting it unchanged to
 	// the erase route binds the erasure to this review.
 	normalized.ReviewedFingerprint = review.fingerprint
+	normalized.Names = review.names
 	warnings := []string{"Completed direct-data erasure is irreversible. Export any evidence you are allowed to retain before execution."}
 	if len(attestations) == 0 {
 		warnings = append(warnings, "No backup or signed-audit-archive disposition is recorded for this subject. Direct operational erasure can proceed, but archive removal must be evidenced separately.")
@@ -368,8 +395,11 @@ func (a *API) previewPrivacySubjectErasure(w http.ResponseWriter, r *http.Reques
 	if activeLegalHolds > 0 {
 		warnings = append(warnings, "An active archive legal hold preserves the held artifact. This direct operational erasure does not remove or override that hold.")
 	}
+	if len(review.person.Shared) > 0 {
+		warnings = append(warnings, "Somebody else has one of these names too. The erasure leaves a shared name alone; erase it by itself if it belongs to nobody else.")
+	}
 	a.writeJSON(w, http.StatusOK, privacySubjectErasurePreviewResponse{
-		Capability: "F79", Operation: "erase_subject", Ready: true, EffectFree: true,
+		Person: review.person, Capability: "F79", Operation: "erase_subject", Ready: true, EffectFree: true,
 		RequestFingerprint: review.fingerprint, RequiredPermission: string(authz.PrivacyWrite),
 		NormalizedRequest: normalized, SubjectRef: export.SubjectRef, Counts: export.Counts,
 		TotalRecords: privacySubjectExportCountTotal(export.Counts), ArchiveAttestations: len(attestations), ActiveLegalHolds: activeLegalHolds,
@@ -522,8 +552,21 @@ func (a *API) erasePrivacySubject(w http.ResponseWriter, r *http.Request) {
 		if caller, callerErr := requestAuthzPrincipal(ctx); callerErr != nil || !caller.Can(authz.AccessWrite, authz.Scope{TenantID: tenantID}) {
 			return 0, nil, errStatus(http.StatusForbidden, "subject erasure also needs access:write, because it offboards the subject and revokes their tokens")
 		}
-		if err := a.requireErasureLeavesAnAdministrator(ctx, tenantID, req.Subject); err != nil {
-			return 0, nil, err
+		// The caller's review names every name of the person; a request without them is
+		// one for this subject alone.
+		names := []string{req.Subject}
+		for _, name := range req.Names {
+			if !privacy.ValidSubjectSelector(name) {
+				return 0, nil, errStatus(http.StatusBadRequest, "each name must identify a specific person or principal")
+			}
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+		for _, name := range names {
+			if err := a.requireErasureLeavesAnAdministrator(ctx, tenantID, name); err != nil {
+				return 0, nil, err
+			}
 		}
 		release, admitted := a.privacyErasures.admit(tenantID, idempotencyKey)
 		if !admitted {
@@ -532,27 +575,52 @@ func (a *API) erasePrivacySubject(w http.ResponseWriter, r *http.Request) {
 		defer release()
 		// C0116: a new erasure runs only over the records its caller
 		// reviewed. The check runs after recovery, so a retry of an erasure
-		// that already ran is not measured against the records it erased.
-		erasure, err := a.orch.ErasePrivacySubjectReviewed(
-			ctx, tenantID, req.Subject, req.Reason, idempotencyKey, binding,
-			func(reviewCtx context.Context) error {
-				if req.ReviewedFingerprint == "" {
-					return errStatus(http.StatusBadRequest, errPrivacyErasureNotReviewed)
-				}
-				review, err := a.reviewPrivacySubjectErasure(reviewCtx, tenantID, req)
-				if err != nil {
-					return err
-				}
-				if !privacyReviewMatches(review, req.ReviewedFingerprint) {
-					return errStatus(http.StatusConflict, errPrivacyErasureChanged)
-				}
-				return nil
-			},
-		)
-		if err != nil {
-			return 0, nil, err
+		// that already ran is not measured against the records it erased. It
+		// covers every name, so only the first erasure makes it.
+		reviewed := func(reviewCtx context.Context) error {
+			if req.ReviewedFingerprint == "" {
+				return errStatus(http.StatusBadRequest, errPrivacyErasureNotReviewed)
+			}
+			// A request without names erases one name, so it matches only a review of one.
+			asked := req
+			if asked.Names == nil {
+				asked.Names = []string{}
+			}
+			review, err := a.reviewPrivacySubjectErasure(reviewCtx, tenantID, asked)
+			if err != nil {
+				return err
+			}
+			if !privacyReviewMatches(review, req.ReviewedFingerprint) {
+				return errStatus(http.StatusConflict, errPrivacyErasureChanged)
+			}
+			return nil
 		}
-		return http.StatusCreated, toPrivacySubjectErasureResponse(erasure), nil
+		if err := a.decideErasure(ctx, tenantID, idempotencyKey, req, names, reviewed); err != nil {
+			// Nothing was erased, so the same key sends the request again after the approval.
+			return 0, nil, orchestrator.RefusedInput(err)
+		}
+		var response privacySubjectErasureResponse
+		for i, name := range names {
+			key, check := idempotencyKey, reviewed
+			if i > 0 {
+				key, check = idempotencyKey+"/name/"+strconv.Itoa(i), func(context.Context) error { return nil }
+			}
+			erasure, err := a.orch.ErasePrivacySubjectReviewed(ctx, tenantID, name, req.Reason, key, binding, check)
+			if err != nil {
+				return 0, nil, err
+			}
+			if i == 0 {
+				response = toPrivacySubjectErasureResponse(erasure)
+				continue
+			}
+			response.AlsoErased = append(response.AlsoErased, erasure.SubjectRef)
+			counts := maps.Clone(response.Counts)
+			for category, n := range erasure.Counts {
+				counts[category] += n
+			}
+			response.Counts = counts
+		}
+		return http.StatusCreated, response, nil
 	})
 }
 
@@ -769,7 +837,12 @@ func (a *API) exportPrivacySubject(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "subject must identify a specific person or principal"))
 		return
 	}
-	export, err := a.store.SelectPrivacySubjectExport(r.Context(), tenantID, req.Subject)
+	person, names, err := a.resolvePrivacyPerson(r.Context(), tenantID, req.Subject, nil)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	export, err := a.exportPrivacyPerson(r.Context(), tenantID, names)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -786,7 +859,7 @@ func (a *API) exportPrivacySubject(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, emptyListsInPrivacyExport(export))
+	a.writeJSON(w, http.StatusOK, privacySubjectExportResponse{PrivacySubjectExport: emptyListsInPrivacyExport(export), Person: person})
 }
 
 // emptyListsInPrivacyExport turns every record list the subject has no rows
@@ -907,4 +980,22 @@ func decodeStringCursor(cursor string) (string, error) {
 		return "", errors.New("empty cursor")
 	}
 	return string(b), nil
+}
+
+// decideErasure records, and where a second person decides first asks for, one erasure. It
+// asks only for a request that its review still matches.
+func (a *API) decideErasure(ctx context.Context, tenantID, command string, req privacySubjectErasureRequest, names []string, reviewed func(context.Context) error) error {
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	if a.governsChanges() {
+		if err := reviewed(ctx); err != nil {
+			return err
+		}
+	}
+	// Each name stands alone as a line, so that the erasure rewrites it in this record too.
+	statement := append([]string{"Records and history that hold these names are rewritten. This cannot be undone."}, names...)
+	return a.decideGovernanceChange(ctx, tenantID, principal.Subject, command, governedChange{
+		Change: "privacy.erase", ResourceKind: "privacy_subject", Action: "erase",
+		ResourceID: privacy.SubjectRef(tenantID, req.Subject), Name: req.Subject, From: req.ReviewedFingerprint, Reason: req.Reason,
+		Statement: statement,
+	})
 }

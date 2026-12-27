@@ -29236,6 +29236,18 @@ export const messages = {
   "policy.nhiReview.generate.name": { defaultMessage: "Campaign name", description: "Q1: generated review name field." },
   "policy.nhiReview.generate.source": { defaultMessage: "Build from", description: "Q1: what the generated review lists." },
   "policy.nhiReview.generate.sourceGraph": { defaultMessage: "Who can reach a resource (access graph)", description: "Q1: graph source option." },
+  "policy.nhiReview.generate.sourcePeople": { defaultMessage: "People, roles and access keys", description: "Review source: everybody." },
+  "policy.nhiReview.generate.peopleHelp": {
+    defaultMessage:
+      "Lists every member with their roles and last sign-in, and every access key with its scopes, owner, age and last use. Revoke removes the person, takes the role away or ends the key. Your own access is left for another reviewer.",
+    description: "Review source help.",
+  },
+  "policy.nhiReview.picker.search": { defaultMessage: "Find people, access keys and identities", description: "Search field of the campaign form." },
+  "policy.nhiReview.picker.matches": { defaultMessage: "Matches", description: "List of search results." },
+  "policy.nhiReview.picker.add": { defaultMessage: "Add {name} ({kind})", description: "Put one match into the campaign." },
+  "policy.nhiReview.picker.none": { defaultMessage: "Nothing matches.", description: "Empty search." },
+  "policy.nhiReview.picker.chosen": { defaultMessage: "In this campaign", description: "List of chosen items." },
+  "policy.nhiReview.picker.remove": { defaultMessage: "Remove {name}", description: "Take one item out of the campaign." },
   "policy.nhiReview.generate.sourceStale": { defaultMessage: "Owners with a stale attestation", description: "Q1: stale owner source option." },
   "policy.nhiReview.generate.sourcePAM": { defaultMessage: "Privileged accounts and their approvers", description: "Access reviews (A276): a review source." },
   "policy.nhiReview.generate.pamHelp": {
@@ -44618,10 +44630,6 @@ export const messages = {
     defaultMessage: "Enterprise support tier table",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
   },
-  "source.entitlement.0d8f0b2d3a": {
-    defaultMessage: "Entitlement",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Policy.tsx.",
-  },
   "source.environment.filter.3495eee74d": {
     defaultMessage: "Environment filter",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Certificates.tsx.",
@@ -44652,10 +44660,6 @@ export const messages = {
   },
   "source.evidence.pack.dbd6e1203e": {
     defaultMessage: "evidence pack",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Policy.tsx.",
-  },
-  "source.evidence.refs.edfa905c2f": {
-    defaultMessage: "Evidence refs",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Policy.tsx.",
   },
   "source.evidence.surfaces.6acbb05a44": {
@@ -45404,10 +45408,6 @@ export const messages = {
   },
   "source.nhi.access.review.unavailable.7f4d6bdefd": {
     defaultMessage: "NHI access review unavailable",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Policy.tsx.",
-  },
-  "source.nhi.id.52919bf0d5": {
-    defaultMessage: "NHI id",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Policy.tsx.",
   },
   "source.no.access.review.campaigns.5e5e0fbd56": {
@@ -52796,6 +52796,86 @@ export const messages = {
   "privacy.review.reviewedAt": { defaultMessage: "Reviewed at", description: "Label for the server time of a privacy review." },
   "privacy.review.cutoffs": { defaultMessage: "Effective cutoffs", description: "Heading for exact tenant retention cutoffs." },
   "privacy.review.prerequisites": { defaultMessage: "Prerequisites", description: "Heading for privacy-action prerequisites." },
+  "audit.export.downloadKey": {
+    defaultMessage: "Download the verification key (audit.jwks.json)",
+    description: "Fetch the public key that checks a signed export.",
+  },
+  "audit.export.keyFailed": { defaultMessage: "The key could not be downloaded. Sign in again and retry.", description: "Key download error." },
+  "governance.heading": { defaultMessage: "How requests are decided", description: "Governance summary region." },
+  "governance.regulated": { defaultMessage: "Regulated installation", description: "Governance mode." },
+  "governance.standard": { defaultMessage: "Standard installation", description: "Governance mode." },
+  "governance.needs": {
+    defaultMessage: "A request needs {count, plural, one {# approval} other {# approvals}} from people other than whoever asks.",
+    description: "Approvals needed.",
+  },
+  "governance.alone": { defaultMessage: "A request needs no second person.", description: "No approval needed." },
+  "governance.nobody": { defaultMessage: "nobody yet", description: "No decider." },
+  "governance.short": {
+    defaultMessage: "Too few people: add members until {count} can decide {kinds}. Until then those requests cannot be approved.",
+    description: "Not enough people.",
+  },
+  "governance.confirm.reason": { defaultMessage: "Why (recorded with the change)", description: "Reason field." },
+  "governance.confirm.cancel": { defaultMessage: "Cancel", description: "Close without changing." },
+  "governance.role.reason": { defaultMessage: "Why the roles change (recorded)", description: "Reason for a role change." },
+  "governance.rule.activateTitle": { defaultMessage: "Activate this rule?", description: "Confirmation heading." },
+  "governance.rule.rollbackTitle": { defaultMessage: "Go back to the earlier rule?", description: "Confirmation heading." },
+  "governance.rule.activates": { defaultMessage: "Rule {hash} becomes the active rule.", description: "What changes." },
+  "governance.rule.restores": { defaultMessage: "Rule {hash} stops and the one before it returns.", description: "What changes." },
+  "governance.rule.effect": { defaultMessage: "Every certificate request is then decided by it.", description: "What changes." },
+  "governance.rule.confirm": { defaultMessage: "Record and continue", description: "Confirm button." },
+  "governance.issue.progress": { defaultMessage: "{have} of {required} approvals to issue", description: "Signing approvals so far." },
+  "governance.issue.announce": {
+    defaultMessage: "Issuing is its own decision: it needs {required, plural, one {# approval} other {# approvals}} from other people.",
+    description: "Told before the request is approved.",
+  },
+  "governance.issue.ask": { defaultMessage: "Ask for the issuing approvals for {subject}", description: "Button that opens the signing approval." },
+  "governance.try.action": { defaultMessage: "Try on the last 30 days", description: "Try a rule on past requests." },
+  "governance.try.result": {
+    defaultMessage: "{evaluated} past requests: {refused} would now be refused, {allowed} now allowed. Nothing was stored.",
+    description: "Result of trying a rule.",
+  },
+  "governance.try.incomplete": {
+    defaultMessage: "{incomplete} lack some facts, which were not recorded then. {notEvaluated} earlier decisions recorded no input and were left out.",
+    description: "Limits of the result.",
+  },
+  "governance.try.refused": { defaultMessage: "{names}: now refused. {reason} Not recorded: {missing}", description: "One request the rule would refuse." },
+  "governance.try.allowed": { defaultMessage: "{names}: now allowed. Not recorded: {missing}", description: "One request the rule would allow." },
+  "governance.try.nothing": { defaultMessage: "nothing", description: "No missing facts." },
+  "governance.try.failed": { defaultMessage: "The rule could not be tried.", description: "Error." },
+  "approvals.design.action.activateRule": { defaultMessage: "Activate {resource}", description: "Approval of a governance change." },
+  "approvals.design.consequence.activateRule": {
+    defaultMessage: "Every certificate request is then decided by this rule.",
+    description: "What approving does.",
+  },
+  "approvals.design.action.rollbackRule": { defaultMessage: "Go back from {resource}", description: "Approval of a governance change." },
+  "approvals.design.consequence.rollbackRule": { defaultMessage: "The earlier rule decides certificate requests again.", description: "What approving does." },
+  "approvals.design.action.assignRole": {
+    defaultMessage: "Give {resource} a role that decides or administers",
+    description: "Approval of a governance change.",
+  },
+  "approvals.design.consequence.assignRole": { defaultMessage: "The person can then decide requests or administer.", description: "What approving does." },
+  "approvals.design.action.erasePerson": { defaultMessage: "Erase {resource}", description: "Approval of a governance change." },
+  "approvals.design.consequence.erasePerson": {
+    defaultMessage: "Their records and the history are rewritten. This cannot be undone.",
+    description: "What approving does.",
+  },
+  "approvals.design.action.releaseHold": { defaultMessage: "Release the legal hold on {resource}", description: "Approval of a governance change." },
+  "approvals.design.consequence.releaseHold": { defaultMessage: "Retention may then remove what was held.", description: "What approving does." },
+  "approvals.design.action.redirectFeed": { defaultMessage: "Stop or move the audit feed {resource}", description: "Approval of a governance change." },
+  "approvals.design.consequence.redirectFeed": {
+    defaultMessage: "The collector stops receiving records, or another address receives them.",
+    description: "What approving does.",
+  },
+  "governance.hold.releases": {
+    defaultMessage: "The legal hold is released. Retention may then remove the report.",
+    description: "What releasing a hold does.",
+  },
+  "governance.feed.reason": { defaultMessage: "Why the feed stops or moves (recorded)", description: "Reason for a feed change." },
+  "privacy.person.names": { defaultMessage: "Names of this person", description: "Every name an export or erasure covers, with where it was found." },
+  "privacy.person.shared": {
+    defaultMessage: "Left alone, because somebody else has them too",
+    description: "Names of the person that another person or team also has.",
+  },
   "privacy.review.effects": { defaultMessage: "What confirmation changes", description: "Heading for durable privacy execution effects." },
   "privacy.review.executeErasure": { defaultMessage: "Erase reviewed subject", description: "Execute the exact reviewed subject erasure." },
   "privacy.review.executeRetention": { defaultMessage: "Enforce reviewed retention", description: "Execute retention after exact review." },

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
+import { receivedText } from "@/lib/receivedText";
 import { StatusBadge } from "@/components/StatusBadge";
 import { CredentialChip } from "@/components/CredentialChip";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
@@ -59,7 +60,7 @@ export function DRPosturePanel({ posture, error, formatPolicy }: { posture: DRPo
       id: "evidence",
       header: translateNow("platform.dr.history.download"),
       cell: (drill) => (
-        <Button type="button" variant="outline" size="sm" disabled={!drill.signed_evidence} onClick={() => downloadDrillEvidence(drill)}>
+        <Button type="button" variant="outline" size="sm" disabled={!drill.signed_evidence} onClick={() => downloadDrillEvidence(drPosture!, drill)}>
           {translateNow("platform.dr.history.download")}
         </Button>
       ),
@@ -211,9 +212,10 @@ export function DRPosturePanel({ posture, error, formatPolicy }: { posture: DRPo
   );
 }
 
-function downloadDrillEvidence(drill: DRDrill) {
+function downloadDrillEvidence(posture: DRPosture, drill: DRDrill) {
   if (!drill.signed_evidence) return;
-  const blob = new Blob([JSON.stringify(drill.signed_evidence, null, 2) + "\n"], { type: "application/json" });
+  const listed = (posture.drill_history ?? []).indexOf(drill);
+  const blob = new Blob([receivedText(posture, "drill_history", listed, "signed_evidence")], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

@@ -207,7 +207,12 @@ statement; comparing heads across time (or across auditors) is what detects a
 split view. Hardware-notary checkpoints remain a separate roadmap control. The signed head names the last record of the export it was made
 for, so a head copied from another export is refused.
 
-The shipped workflow is `trstctl-cli audit verification-keys` while connected,
+An auditor does not need an access key of their own: signed in to the console with a role
+that reads the audit log (the built-in auditor role does), they open **Change history**,
+download the signed bundle and choose **Download the verification key (audit.jwks.json)**
+beside it.
+
+On the command line the workflow is `trstctl-cli audit verification-keys` while connected,
 followed by `trstctl-cli audit verify --artifact <saved-file> --audit-jwks
 <pinned.jwks.json> --tsa-root <pinned-root.pem> --max-anchor-delay <duration>` in
 the offline environment. The JWK flag is required for JWS and unnecessary for the

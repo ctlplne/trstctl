@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -932,7 +933,8 @@ func operationApprovalRequestFromEvent(event events.Event) (projections.Approval
 	if err := validateOperationApprovalBoundActor(event.Actor, event.TenantID, request.Requester); err != nil {
 		return projections.ApprovalRequested{}, fmt.Errorf("%w: approval request event actor differs", err)
 	}
-	privacyShaped := privacy.IsPlaceholder(request.Requester) || strings.HasPrefix(request.Requester, "retained:")
+	privacyShaped := privacy.IsPlaceholder(request.Requester) || strings.HasPrefix(request.Requester, "retained:") ||
+		namesSomebodyErased(request)
 	if !privacyShaped {
 		digest, err := operationApprovalIntentDigest(event.TenantID, request)
 		if err != nil {
@@ -943,6 +945,20 @@ func operationApprovalRequestFromEvent(event events.Event) (projections.Approval
 		}
 	}
 	return request, nil
+}
+
+// erasedName is the placeholder an erasure writes in place of a name.
+var erasedName = regexp.MustCompile(`erased:[0-9a-f]{12}`)
+
+// namesSomebodyErased reports whether an erasure has rewritten what the request is about: a
+// request to give somebody a role, or to erase them, names a person who is not its requester.
+func namesSomebodyErased(request projections.ApprovalRequested) bool {
+	for _, text := range append([]string{request.ResourceID, request.ResourceName, request.Reason, request.FromState, request.ToState}, request.EvidenceRefs...) {
+		if erasedName.MatchString(text) {
+			return true
+		}
+	}
+	return false
 }
 
 func canonicalApprovalIntent(in OperationApprovalIntent) OperationApprovalIntent {

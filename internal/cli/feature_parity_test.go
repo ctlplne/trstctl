@@ -533,9 +533,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// back, revoking what it replaced and removing the anchors of that CA make 1044. Reading
 	// every change of a provider's work session makes 1045. Asking a CA for a renewal window
 	// now makes 1046. Listing, putting back and handing over changed host files make 1049.
-	// Making and exchanging a code-signing key make 1051.
-	if len(out) != 1051 {
-		t.Fatalf("CLI commands = %d, want 1051", len(out))
+	// Making and exchanging a code-signing key make 1051. Trying a rule on past requests,
+	// reading how the installation is governed and verifying a saved review result make 1054.
+	if len(out) != 1054 {
+		t.Fatalf("CLI commands = %d, want 1054", len(out))
 	}
 	return out
 }

@@ -1,3 +1,4 @@
+import { receivedText } from "@/lib/receivedText";
 import { useCan } from "@/components/rbac";
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -157,7 +158,7 @@ export function PQCPilots() {
   async function copyReport(pilot: PQCPilot) {
     if (!pilot.signed_report) return;
     try {
-      await navigator.clipboard.writeText(JSON.stringify(pilot.signed_report, null, 2));
+      await navigator.clipboard.writeText(receivedText(pilot, "signed_report"));
       setNotice(t("posture.pqcPilot.reportCopied"));
     } catch (error) {
       setOperationError(error instanceof Error ? error.message : t("posture.pqcPilot.error"));

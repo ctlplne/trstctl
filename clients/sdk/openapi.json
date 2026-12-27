@@ -10373,6 +10373,12 @@
         "properties": {
           "action": {
             "enum": [
+              "activate",
+              "rollback",
+              "assign",
+              "erase",
+              "release",
+              "redirect",
               "issue",
               "rotate",
               "revoke",
@@ -10392,7 +10398,6 @@
               "exchange_key",
               "apply",
               "adopt",
-              "release",
               "execute",
               "register",
               "withdraw",
@@ -10411,7 +10416,6 @@
               "revoke_key",
               "tighten_policy",
               "replace_key",
-              "activate",
               "reconcile",
               "reveal",
               "import",
@@ -10471,6 +10475,12 @@
         "properties": {
           "action": {
             "enum": [
+              "activate",
+              "rollback",
+              "assign",
+              "erase",
+              "release",
+              "redirect",
               "issue",
               "rotate",
               "revoke",
@@ -10490,7 +10500,6 @@
               "exchange_key",
               "apply",
               "adopt",
-              "release",
               "execute",
               "register",
               "withdraw",
@@ -10509,7 +10518,6 @@
               "revoke_key",
               "tighten_policy",
               "replace_key",
-              "activate",
               "reconcile",
               "reveal",
               "import",
@@ -12531,6 +12539,10 @@
               "syslog",
               "elastic"
             ],
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the feed stops or goes to another address, where a second person decides that.",
             "type": "string"
           },
           "token_ref": {
@@ -34853,6 +34865,62 @@
         },
         "type": "object"
       },
+      "Governance": {
+        "properties": {
+          "approvals_required": {
+            "description": "How many people besides the requester approve a request.",
+            "type": "integer"
+          },
+          "kinds": {
+            "items": {
+              "properties": {
+                "deciders": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "enough": {
+                  "description": "Whether enough people can decide this kind when one of them asks.",
+                  "type": "boolean"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "title",
+                "deciders",
+                "enough"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "regulated",
+              "standard"
+            ],
+            "type": "string"
+          },
+          "second_person": {
+            "description": "Whether issuing and revoking certificates, and governance changes, need another person.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "second_person",
+          "approvals_required",
+          "kinds"
+        ],
+        "type": "object"
+      },
       "GraphAccessGrant": {
         "properties": {
           "approvers": {
@@ -38697,6 +38765,14 @@
           "issuance_status": {
             "description": "On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued.",
             "type": "string"
+          },
+          "issue_approvals": {
+            "description": "How many of them have approved.",
+            "type": "integer"
+          },
+          "issue_approvals_required": {
+            "description": "How many people besides the requester must approve the signing of an approved request. Absent when signing needs no decision of its own.",
+            "type": "integer"
           },
           "issued_at": {
             "type": "string"
@@ -44664,6 +44740,10 @@
           "email": {
             "type": "string"
           },
+          "reason": {
+            "description": "Why the roles change. Required where a second person decides the grant of a role that decides requests or administers.",
+            "type": "string"
+          },
           "roles": {
             "items": {
               "type": "string"
@@ -47658,6 +47738,7 @@
           },
           "source": {
             "enum": [
+              "people_and_keys",
               "graph_reachers",
               "stale_owner_attestation",
               "pam_accounts"
@@ -59508,6 +59589,12 @@
         "properties": {
           "action": {
             "enum": [
+              "activate",
+              "rollback",
+              "assign",
+              "erase",
+              "release",
+              "redirect",
               "issue",
               "rotate",
               "revoke",
@@ -59527,7 +59614,6 @@
               "exchange_key",
               "apply",
               "adopt",
-              "release",
               "execute",
               "register",
               "withdraw",
@@ -59546,7 +59632,6 @@
               "revoke_key",
               "tighten_policy",
               "replace_key",
-              "activate",
               "reconcile",
               "reveal",
               "import",
@@ -59633,6 +59718,11 @@
           },
           "resource_kind": {
             "enum": [
+              "policy_version",
+              "member_role",
+              "privacy_subject",
+              "legal_hold",
+              "audit_feed",
               "identity",
               "identity_profile",
               "ca_authority",
@@ -59707,6 +59797,9 @@
             "approve",
             "deny"
           ],
+          "audit_feed": [
+            "redirect"
+          ],
           "broker_agent": [
             "register",
             "change",
@@ -59744,6 +59837,9 @@
           "identity_profile": [
             "change"
           ],
+          "legal_hold": [
+            "release"
+          ],
           "managed_key": [
             "managedkey:rotate",
             "managedkey:revoke",
@@ -59757,6 +59853,9 @@
           ],
           "mdm_device": [
             "check_in"
+          ],
+          "member_role": [
+            "assign"
           ],
           "migration_run": [
             "start"
@@ -59783,8 +59882,15 @@
           "pki_engine": [
             "issue"
           ],
+          "policy_version": [
+            "activate",
+            "rollback"
+          ],
           "pqc_migration_run": [
             "start"
+          ],
+          "privacy_subject": [
+            "erase"
           ],
           "revocation_set": [
             "revoke_certificates",
@@ -60173,6 +60279,119 @@
         "required": [
           "op",
           "query_id"
+        ],
+        "type": "object"
+      },
+      "PolicyTry": {
+        "properties": {
+          "changed": {
+            "items": {
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "actor": {
+                  "type": "string"
+                },
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "missing": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "was_allowed": {
+                  "type": "boolean"
+                },
+                "would_allow": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "at",
+                "action",
+                "names",
+                "was_allowed",
+                "would_allow",
+                "missing"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "evaluated": {
+            "type": "integer"
+          },
+          "from": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "incomplete": {
+            "description": "Requests for which some fact was not recorded.",
+            "type": "integer"
+          },
+          "module_sha256": {
+            "type": "string"
+          },
+          "not_evaluated": {
+            "description": "Decisions recorded without their input, which no rule can read again.",
+            "type": "integer"
+          },
+          "now_allowed": {
+            "type": "integer"
+          },
+          "now_refused": {
+            "type": "integer"
+          },
+          "through": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "module_sha256",
+          "from",
+          "through",
+          "evaluated",
+          "now_refused",
+          "now_allowed",
+          "incomplete",
+          "not_evaluated",
+          "truncated",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "PolicyTryRequest": {
+        "properties": {
+          "days": {
+            "description": "How far back to look. 30 when not given, at most 366.",
+            "type": "integer"
+          },
+          "module": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "module"
         ],
         "type": "object"
       },
@@ -60844,6 +61063,13 @@
       },
       "PrivacySubjectErasure": {
         "properties": {
+          "also_erased": {
+            "description": "References of the person's further names, erased with the first.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "counts": {
             "type": "object"
           },
@@ -60933,6 +61159,73 @@
           "operation": {
             "type": "string"
           },
+          "person": {
+            "properties": {
+              "names": {
+                "description": "Every name the records give this person.",
+                "items": {
+                  "properties": {
+                    "found_in": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "kind": {
+                      "enum": [
+                        "account",
+                        "email",
+                        "display_name",
+                        "identity_provider_subject"
+                      ],
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "kind",
+                    "found_in"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "shared": {
+                "description": "Names of this person that somebody else has too. An erasure leaves them alone.",
+                "items": {
+                  "properties": {
+                    "held_by": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "kind",
+                    "held_by"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "names",
+              "shared"
+            ],
+            "type": "object"
+          },
           "prerequisites": {
             "items": {
               "type": "string"
@@ -60996,6 +61289,7 @@
           "request_fingerprint",
           "required_permission",
           "normalized_request",
+          "person",
           "subject_ref",
           "counts",
           "total_records",
@@ -61016,6 +61310,13 @@
       },
       "PrivacySubjectErasureRequest": {
         "properties": {
+          "names": {
+            "description": "The names of the person that the erasure covers: account name, mail address, identity provider subject, former names. The review finds them and echoes them in normalized_request; send that list back. A review without it finds every name.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "reason": {
             "type": "string"
           },
@@ -61095,6 +61396,73 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "person": {
+            "properties": {
+              "names": {
+                "description": "Every name the records give this person.",
+                "items": {
+                  "properties": {
+                    "found_in": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "kind": {
+                      "enum": [
+                        "account",
+                        "email",
+                        "display_name",
+                        "identity_provider_subject"
+                      ],
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "kind",
+                    "found_in"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "shared": {
+                "description": "Names of this person that somebody else has too. An erasure leaves them alone.",
+                "items": {
+                  "properties": {
+                    "held_by": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "kind",
+                    "held_by"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "names",
+              "shared"
+            ],
+            "type": "object"
           },
           "ssh_keys": {
             "items": {
@@ -72412,7 +72780,10 @@
                     "access_reviews",
                     "ssh_krl",
                     "uncertain_deliveries",
-                    "assistant_tool_calls"
+                    "assistant_tool_calls",
+                    "policy_rules",
+                    "privacy_erasure",
+                    "evidence_controls"
                   ],
                   "type": "string"
                 },
@@ -74386,6 +74757,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "reason": {
+            "description": "Why, where a second person decides a change that lets the holders of the role decide requests or administer.",
+            "type": "string"
           }
         },
         "required": [
@@ -91196,6 +91571,14 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "why the hold is released; required where a second person decides it",
+            "in": "query",
+            "name": "reason",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -99955,6 +100338,14 @@
             "required": true,
             "schema": {
               "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "why the hold is released; required where a second person decides it",
+            "in": "query",
+            "name": "reason",
+            "schema": {
               "type": "string"
             }
           }
@@ -123012,6 +123403,63 @@
         "x-trstctl-permission": "policy:write"
       }
     },
+    "/api/v1/policy/try-past": {
+      "post": {
+        "operationId": "tryPolicyOnPastRequests",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyTryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyTry"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Say which past certificate requests a candidate rule would have decided otherwise, without storing anything",
+        "x-trstctl-permission": "policy:write"
+      }
+    },
     "/api/v1/policy/versions": {
       "get": {
         "operationId": "listPolicyVersions",
@@ -138978,6 +139426,53 @@
         ],
         "summary": "Roll a renewal wave back once no issuance or renewal of it is in flight: withdraw its queued deploys, pause each identity's renewal on its target and return the rows to watch-only, with a receipt of what trstctl issued",
         "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/tenant/governance": {
+      "get": {
+        "operationId": "getGovernance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Governance"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read how this installation is governed: regulated or standard, how many approvals a request needs, and who can give them",
+        "x-trstctl-permission": "access:read"
       }
     },
     "/api/v1/tenant/key-generation": {

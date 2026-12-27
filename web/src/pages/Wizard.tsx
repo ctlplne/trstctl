@@ -1,3 +1,4 @@
+import { GovernanceSummary } from "@/components/GovernanceSummary";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Cable, CheckCircle2, Loader2, Network, RotateCcw, Server, ShieldCheck } from "lucide-react";
@@ -273,6 +274,7 @@ function WizardBody({ pollMs }: { pollMs: number }) {
         actions={importLink}
         technicalDetails={t("wizard.header.technicalDetails")}
       />
+      <GovernanceSummary />
 
       <StepShell
         steps={steps}

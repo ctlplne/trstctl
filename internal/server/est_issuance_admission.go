@@ -11,8 +11,10 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
+	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/protocols/est"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // The HTTP response deliberately hides profile and issuer details. Use
@@ -122,7 +124,15 @@ func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer,
 			}
 			principal = fresh.Principal
 		}
-		if err := s.protocolGate.CheckProtocolIssue(ctx, principal, tenantID, subject, issuerID,
+		asked := policy.RequestFrom(ctx)
+		asked.SetCSR(csrInfo)
+		asked.Issuer = &policy.IssuerFacts{Source: store.PlatformIssuerSource, ID: issuerID}
+		if route.external != "" {
+			asked.Issuer.Source = "external"
+		} else if route.managed != "" {
+			asked.Issuer.Source = "private"
+		}
+		if err := s.protocolGate.CheckProtocolIssue(policy.WithRequest(ctx, asked), principal, tenantID, subject, issuerID,
 			selectedProfile, requirement.RequiresApproval); err != nil {
 			return nil, err
 		}

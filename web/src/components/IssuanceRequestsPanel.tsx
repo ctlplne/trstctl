@@ -1,3 +1,4 @@
+import { OwnerName } from "@/components/OwnerName";
 import { useState, type FormEvent } from "react";
 import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { Link } from "react-router-dom";
@@ -13,10 +14,9 @@ import { optionalApiCall } from "@/lib/optionalApi";
 import { hasPermission } from "@/lib/access";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { approvalRequestsQueryKey } from "@/lib/approvalQueue";
-import { translateNow } from "@/i18n/I18nProvider";
+import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { Button } from "@/components/ui/button";
 import { TicketIntakeSchedulesPanel } from "@/components/issuance/TicketIntakeSchedulesPanel";
-import { Num } from "@/components/typography";
 import { externalSigningGuidance, vaultSigningGuidance } from "@/lib/vaultSigning";
 
 export function readIssuanceRequests(): Promise<IssuanceRequestList> {
@@ -209,8 +209,19 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                 <li key={item.id} {...more.itemProps(index)} className="min-w-0 border-b border-border pb-3 wrap-anywhere last:border-0">
                   <span className="font-mono text-xs">{item.subject}</span>{" "}
                   <span className="text-caption text-muted-foreground">
-                    {item.status === "expired" ? translateNow("source.issuance.requests.expired.i3req00003") : item.status}
+                    {item.status === "expired" ? (
+                      translateNow("source.issuance.requests.expired.i3req00003")
+                    ) : item.status === "approved" && awaitsIssueApprovals(item) ? (
+                      <T k="governance.issue.progress" values={{ have: item.issue_approvals ?? 0, required: item.issue_approvals_required ?? 0 }} />
+                    ) : (
+                      item.status
+                    )}
                   </span>
+                  {(item.status === "requested" || item.status === "approved") && awaitsIssueApprovals(item) ? (
+                    <p className="mt-1 text-caption text-muted-foreground">
+                      <T k="governance.issue.announce" values={{ required: item.issue_approvals_required ?? 0 }} />
+                    </p>
+                  ) : null}
                   {observed && observed !== "issued" ? (
                     <div className="my-2 space-y-1 border-s-2 border-border ps-3">
                       <p className="text-sm">
@@ -291,7 +302,7 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                   </span>
                   <span className="mt-1 block text-caption text-muted-foreground">
                     {translateNow("ticket.intake.named.requestOwner")}:{" "}
-                    {item.owner_id ? <Num>{item.owner_id}</Num> : translateNow("ticket.intake.named.unassigned")}
+                    {item.owner_id ? <OwnerName id={item.owner_id} /> : translateNow("ticket.intake.named.unassigned")}
                   </span>
                   {item.justification ? (
                     <span className="mt-1 block text-caption text-muted-foreground">
@@ -356,13 +367,15 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                         </p>
                       ) : null}
                       <Button type="button" size="sm" disabled={busyRequestID === item.id} onClick={() => void fulfill(item)}>
-                        {observed === "issued"
-                          ? translateNow("request.signing.confirm", { subject: item.subject })
-                          : recoveryMode === "repair"
-                            ? translateNow("request.recovery.afterRepair", { subject: item.subject })
-                            : recoveryMode === "retry"
-                              ? translateNow("request.recovery.retry", { subject: item.subject })
-                              : translateNow("source.issuance.requests.issue.i3req00022", { value1: item.subject })}
+                        {awaitsIssueApprovals(item)
+                          ? translateNow("governance.issue.ask", { subject: item.subject })
+                          : observed === "issued"
+                            ? translateNow("request.signing.confirm", { subject: item.subject })
+                            : recoveryMode === "repair"
+                              ? translateNow("request.recovery.afterRepair", { subject: item.subject })
+                              : recoveryMode === "retry"
+                                ? translateNow("request.recovery.retry", { subject: item.subject })
+                                : translateNow("source.issuance.requests.issue.i3req00022", { value1: item.subject })}
                       </Button>
                     </div>
                   ) : null}
@@ -416,6 +429,16 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
       ) : null}
     </Card>
   );
+}
+
+/** Signing an approved request is its own decision here, and it does not have its approvals yet. */
+function awaitsIssueApprovals(item: IssuanceRequest): boolean {
+  return (item.issue_approvals ?? 0) < (item.issue_approvals_required ?? 0);
+}
+
+function T({ k, values }: { k: "governance.issue.progress" | "governance.issue.announce"; values: Record<string, number> }) {
+  const { t } = useTranslation();
+  return <>{t(k, values)}</>;
 }
 
 function requesterMatchesCurrentPrincipal(requester: string, principal?: IssuanceRequestsPanelProps["currentPrincipal"]): boolean {

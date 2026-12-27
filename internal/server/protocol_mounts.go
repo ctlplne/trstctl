@@ -23,6 +23,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/audit"
+	"trstctl.com/trstctl/internal/auditanchor"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/config"
@@ -1541,8 +1542,7 @@ type auditTimestamper struct{ srv *Server }
 func (a auditTimestamper) Timestamp(ctx context.Context, hashedMessage []byte) (tsa.Token, error) {
 	if a.srv == nil || a.srv.protocols == nil || a.srv.protocols.tsa == nil {
 		return tsa.Token{}, fmt.Errorf(
-			"server: the timestamp authority is not served, so audit exports cannot be anchored; " +
-				"enable protocols.tsa to countersign audit chain heads")
+			"server: %w: enable protocols.tsa to countersign audit chain heads", auditanchor.ErrNoTimestamper)
 	}
 	return a.srv.protocols.tsa.Timestamp(ctx, hashedMessage)
 }

@@ -1,3 +1,4 @@
+import { ConfirmChange } from "@/components/ConfirmChange";
 import { Fragment, useState } from "react";
 import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
@@ -191,11 +192,12 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
   const [notice, setNotice] = useState<string | null>(null);
   const [holdFor, setHoldFor] = useState<string | null>(null);
   const [holdReason, setHoldReason] = useState("");
+  const [releaseFor, setReleaseFor] = useState<string | null>(null);
   const cursor = cursors[cursors.length - 1];
   const key = ["compliance-report-runs", schedule.id, cursor];
   const runs = useApiQuery(key, () => api.complianceReportRuns(schedule.id, { limit: 10, cursor: cursor || undefined }), { live: { intervalMs: 60_000 } });
 
-  async function act(id: string, action: "requeue" | "download" | "hold" | "release") {
+  async function act(id: string, action: "requeue" | "download" | "hold" | "release", reason = "") {
     setBusy(id);
     setNotice(null);
     try {
@@ -210,7 +212,7 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
         await queryClient.invalidateQueries({ queryKey: ["compliance-report-runs", schedule.id] });
         setNotice(t("policy.reporting.held"));
       } else if (action === "release") {
-        await api.releaseComplianceReportLegalHold(id);
+        await api.releaseComplianceReportLegalHold(id, reason);
         await queryClient.invalidateQueries({ queryKey: ["compliance-report-runs", schedule.id] });
         setNotice(t("policy.reporting.released"));
       } else {
@@ -350,7 +352,7 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
               </Button>
             )}
             {run.legal_hold && (
-              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void act(run.id, "release")}>
+              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setReleaseFor(run.id)}>
                 {t("policy.reporting.releaseHold")}
               </Button>
             )}
@@ -362,6 +364,19 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
           </div>
         </div>
       ))}
+      {releaseFor ? (
+        <ConfirmChange
+          title={t("policy.reporting.releaseHold")}
+          changes={[t("governance.hold.releases")]}
+          confirm={t("governance.rule.confirm")}
+          onClose={() => setReleaseFor(null)}
+          onConfirm={(reason) => {
+            const id = releaseFor;
+            setReleaseFor(null);
+            void act(id, "release", reason);
+          }}
+        />
+      ) : null}
       <div className="mt-2 flex gap-2">
         {cursors.length > 1 && (
           <Button type="button" variant="outline" onClick={() => setCursors(cursors.slice(0, -1))}>

@@ -86,16 +86,21 @@ type issuanceRequestResponse struct {
 	Origin                   string                         `json:"origin,omitempty"`
 	TicketRef                string                         `json:"ticket_ref,omitempty"`
 	Status                   string                         `json:"status"`
-	DecidedBy                string                         `json:"decided_by,omitempty"`
-	SoleOperator             bool                           `json:"sole_operator,omitempty"`
-	DecisionReason           string                         `json:"decision_reason,omitempty"`
-	DecidedAt                string                         `json:"decided_at,omitempty"`
-	IdentityID               string                         `json:"identity_id,omitempty"`
-	CertificateID            string                         `json:"certificate_id,omitempty"`
-	IssuedBy                 string                         `json:"issued_by,omitempty"`
-	IssuedAt                 string                         `json:"issued_at,omitempty"`
-	ExpiresAt                string                         `json:"expires_at"`
-	CreatedAt                string                         `json:"created_at"`
+	// IssueApprovalsRequired is how many people besides the requester must approve the
+	// signing of an approved request; absent when signing needs no decision of its own.
+	// IssueApprovals is how many have.
+	IssueApprovalsRequired int    `json:"issue_approvals_required,omitempty"`
+	IssueApprovals         int    `json:"issue_approvals,omitempty"`
+	DecidedBy              string `json:"decided_by,omitempty"`
+	SoleOperator           bool   `json:"sole_operator,omitempty"`
+	DecisionReason         string `json:"decision_reason,omitempty"`
+	DecidedAt              string `json:"decided_at,omitempty"`
+	IdentityID             string `json:"identity_id,omitempty"`
+	CertificateID          string `json:"certificate_id,omitempty"`
+	IssuedBy               string `json:"issued_by,omitempty"`
+	IssuedAt               string `json:"issued_at,omitempty"`
+	ExpiresAt              string `json:"expires_at"`
+	CreatedAt              string `json:"created_at"`
 }
 
 type issuanceRequestPreparationResponse struct {
@@ -589,6 +594,9 @@ func (a *API) listIssuanceRequests(w http.ResponseWriter, r *http.Request) {
 // Approval belongs to the reviewer. Fulfillment belongs to the worker. Read
 // both without mutating, preparing a request or disclosing a signing key.
 func (a *API) observeApprovedIssuance(ctx context.Context, tenantID string, items []issuanceRequestResponse) error {
+	if err := a.observeIssueApprovals(ctx, tenantID, items); err != nil {
+		return err
+	}
 	keys := make(map[string]string)
 	for _, row := range items {
 		if row.Status != issuancerequest.StateApproved || row.IdentityID == "" {
@@ -950,4 +958,41 @@ func lifetimeText(ttl time.Duration) string {
 		return strconv.Itoa(int(ttl/time.Hour)) + "h"
 	}
 	return ttl.String()
+}
+
+// observeIssueApprovals says, for each open request, how many approvals its signing
+// needs and has, so that nobody is offered a certificate that cannot be issued yet.
+func (a *API) observeIssueApprovals(ctx context.Context, tenantID string, items []issuanceRequestResponse) error {
+	for i, row := range items {
+		if row.Status != issuancerequest.StateApproved && row.Status != issuancerequest.StateRequested {
+			continue
+		}
+		governed := a.gate.RequireApproval
+		if !governed && row.Profile != "" && a.orch != nil {
+			requirement, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, row.Profile)
+			var inactive *orchestrator.ProfileNotActiveError
+			if err != nil && !errors.As(err, &inactive) {
+				return err
+			}
+			governed = requirement.RequiresApproval
+		}
+		if !governed {
+			continue
+		}
+		items[i].IssueApprovalsRequired = a.requiredApprovals()
+		if row.IdentityID == "" || a.store == nil {
+			continue
+		}
+		approval, err := a.store.LatestOperationApprovalForResource(ctx, tenantID, "identity", row.IdentityID, "issue")
+		if errors.Is(err, store.ErrApprovalRequestNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if approval.Status == store.ApprovalStatusPending || approval.Status == store.ApprovalStatusApproved {
+			items[i].IssueApprovalsRequired, items[i].IssueApprovals = approval.RequiredApprovals, approval.ApprovalCount
+		}
+	}
+	return nil
 }

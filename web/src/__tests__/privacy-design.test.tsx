@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -173,13 +174,13 @@ describe("Route 036 evidence-privacy hierarchy", () => {
     });
     apiMock.exportPrivacySubject.mockImplementationOnce(async () => {
       await pending;
-      return {
+      return asServed({
         subject: "first",
         subject_ref: "ref-first",
         tenant_id: "tenant-qa",
         generated_at: "2026-10-01T07:43:00Z",
         counts: { tenant_members: 1 },
-      };
+      });
     });
     renderPrivacy();
     await user.click(await screen.findByText("Subject rights", { exact: true }));
@@ -201,15 +202,17 @@ describe("Route 036 evidence-privacy hierarchy", () => {
 
   it("states the direct erasure boundary and offers a portable export in the selected time zone", async () => {
     const user = userEvent.setup();
-    apiMock.exportPrivacySubject.mockResolvedValue({
-      subject: "qa-viewer",
-      subject_ref: "subject-ref-qa-viewer",
-      tenant_id: "tenant-qa",
-      generated_at: "2026-10-01T07:43:00Z",
-      counts: { tenant_members: 1, api_tokens: 1 },
-      tenant_members: [{ subject: "qa-viewer", status: "offboarded" }],
-      api_tokens: [{ subject: "qa-viewer", scopes: ["access:read"] }],
-    });
+    apiMock.exportPrivacySubject.mockResolvedValue(
+      asServed({
+        subject: "qa-viewer",
+        subject_ref: "subject-ref-qa-viewer",
+        tenant_id: "tenant-qa",
+        generated_at: "2026-10-01T07:43:00Z",
+        counts: { tenant_members: 1, api_tokens: 1 },
+        tenant_members: [{ subject: "qa-viewer", status: "offboarded" }],
+        api_tokens: [{ subject: "qa-viewer", scopes: ["access:read"] }],
+      }),
+    );
     renderPrivacy("America/New_York");
     await user.click(await screen.findByText("Subject rights", { exact: true }));
     expect(screen.getByText(/direct operational data.*archive evidence separately/i)).toBeInTheDocument();

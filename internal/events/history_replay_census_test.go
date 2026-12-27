@@ -59,6 +59,7 @@ var replayFromStart = func() map[string]string {
 			internal/projections/snapshot_protection.go:snapshotProtection
 			internal/server/ca_signed_intermediates.go:signedBeforeCertificatesWereKept`,
 		"Reads one tenant's whole history of its own, which its answer is made of.": `
+			internal/api/privacy_person.go:personRecords
 			internal/api/compliance_scheduled.go:replayScheduledAuditSummary
 			internal/decommission/retirement/coordinator.go:snapshot
 			internal/decommission/retirement/outbox.go:replayEvidence

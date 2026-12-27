@@ -1,4 +1,5 @@
-import { mutate, req } from "./apiTransport";
+import { mutate } from "./apiTransport";
+import { reqReceived } from "./receivedText";
 import type { CertificationResult, NHIReviewGenerateRequest, NHIReviewGenerateResponse } from "./api-types.gen";
 
 // Q1: start an access review built from what trstctl records: the credentials
@@ -8,4 +9,4 @@ export const generateNHIReviewCampaign = (input: NHIReviewGenerateRequest, idemp
   mutate<NHIReviewGenerateResponse>("POST", "/api/v1/access/reviews/generate", input, idempotencyKey);
 
 // A276: a completed campaign's result, signed with the audit key.
-export const nhiReviewResult = (campaignId: string) => req<CertificationResult>(`/api/v1/access/reviews/${encodeURIComponent(campaignId)}/result`);
+export const nhiReviewResult = (campaignId: string) => reqReceived<CertificationResult>(`/api/v1/access/reviews/${encodeURIComponent(campaignId)}/result`);

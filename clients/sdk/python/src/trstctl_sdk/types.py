@@ -3010,6 +3010,7 @@ AuditFeedRequest = TypedDict(
         'name': str,
         'private_egress_cidrs': list[str],
         'provider': str,
+        'reason': str,
         'token_ref': str,
     },
     total=False,
@@ -9152,6 +9153,17 @@ FleetReissuanceTakeBackRequest = TypedDict(
     total=False,
 )
 
+Governance = TypedDict(
+    'Governance',
+    {
+        'approvals_required': int,
+        'kinds': list[dict[str, Any]],
+        'mode': str,
+        'second_person': bool,
+    },
+    total=False,
+)
+
 GraphAccessGrant = TypedDict(
     'GraphAccessGrant',
     {
@@ -9998,6 +10010,8 @@ IssuanceRequest = TypedDict(
         'issuance_failure_code': str,
         'issuance_failure_detail': str,
         'issuance_status': str,
+        'issue_approvals': int,
+        'issue_approvals_required': int,
         'issued_at': str,
         'issued_by': str,
         'issuer': dict[str, Any],
@@ -11801,6 +11815,7 @@ MemberRequest = TypedDict(
     {
         'display_name': str,
         'email': str,
+        'reason': str,
         'roles': list[str],
         'scim_identity': dict[str, Any],
         'source': str,
@@ -16441,6 +16456,32 @@ PolicyDryRunTrace = TypedDict(
     total=False,
 )
 
+PolicyTry = TypedDict(
+    'PolicyTry',
+    {
+        'changed': list[dict[str, Any]],
+        'evaluated': int,
+        'from': str,
+        'incomplete': int,
+        'module_sha256': str,
+        'not_evaluated': int,
+        'now_allowed': int,
+        'now_refused': int,
+        'through': str,
+        'truncated': bool,
+    },
+    total=False,
+)
+
+PolicyTryRequest = TypedDict(
+    'PolicyTryRequest',
+    {
+        'days': int,
+        'module': str,
+    },
+    total=False,
+)
+
 PolicyVersion = TypedDict(
     'PolicyVersion',
     {
@@ -16661,6 +16702,7 @@ PrivacyRetentionRunList = TypedDict(
 PrivacySubjectErasure = TypedDict(
     'PrivacySubjectErasure',
     {
+        'also_erased': list[str],
         'counts': dict[str, Any],
         'erased_at': str,
         'reason': str,
@@ -16693,6 +16735,7 @@ PrivacySubjectErasurePreview = TypedDict(
         'execute_writes': list[str],
         'normalized_request': dict[str, Any],
         'operation': str,
+        'person': dict[str, Any],
         'prerequisites': list[str],
         'preview_external_effects': list[str],
         'preview_writes': list[str],
@@ -16712,6 +16755,7 @@ PrivacySubjectErasurePreview = TypedDict(
 PrivacySubjectErasureRequest = TypedDict(
     'PrivacySubjectErasureRequest',
     {
+        'names': list[str],
         'reason': str,
         'reviewed_fingerprint': str,
         'subject': str,
@@ -16731,6 +16775,7 @@ PrivacySubjectExport = TypedDict(
         'identities': list[dict[str, Any]],
         'mentions': list[dict[str, Any]],
         'owners': list[dict[str, Any]],
+        'person': dict[str, Any],
         'ssh_keys': list[dict[str, Any]],
         'subject': str,
         'subject_ref': str,
@@ -20419,6 +20464,7 @@ TenantCustomRoleRequest = TypedDict(
     {
         'description': str,
         'permissions': list[str],
+        'reason': str,
     },
     total=False,
 )

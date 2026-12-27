@@ -400,6 +400,11 @@ func WithRegulatedGovernance(regulated bool) Option {
 	return func(c *config) { c.regulatedGovernance = regulated }
 }
 
+// WithApprovalsRequired reports how many people besides the requester decide a request.
+func WithApprovalsRequired(required int) Option {
+	return func(c *config) { c.approvalsRequired = required }
+}
+
 // WithFIPSRequired reports the assertion that already passed the startup POST.
 // The editions route still rechecks the live module on each request.
 func WithFIPSRequired(required bool) Option {
