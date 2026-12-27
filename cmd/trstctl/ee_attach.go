@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -90,6 +91,9 @@ func eeLocalCommand(ctx context.Context, args []string, getenv func(string) stri
 	return true, eeprovider.RunGrantCommand(ctx, cfg.Postgres.DSN, cfg.NATS, args[1:], stdout, stderr,
 		eeprovider.GrantCommandOptions{RequireDirectory: cfg.Provider.SCIM.Enabled})
 }
+
+// eeMigrationSources are the paid planes' own tables.
+func eeMigrationSources() []fs.FS { return []fs.FS{eeprovider.MigrationsFS()} }
 
 // attachEEProjectionOptions is the one-shot recovery twin of attachEE's
 // projection wiring. It is passed only from the tagged composition root; core
@@ -317,7 +321,14 @@ func attachEEProviderAPI(
 	if deps.RestoreDrill != nil {
 		deps.RestoreDrill = server.RestoreDrillRunnerWithMigrations(cfg, extraMigrationSources(), attachEEProjectionOptions)
 	}
+	// Names recorded for customers are read with a current and with a lapsed license alike,
+	// so that a renewal never stops because of the license.
+	names := eeprovider.NewDNSNames(deps.Store, authorityMutations, lic, cfg.CA.TenantDNSNamespaces, server.IssuingCAID())
+	if deps.Store != nil {
+		deps.RecordedNames = names
+	}
 	providerConfig := eeprovider.Config{
+		Names:                    names,
 		License:                  lic,
 		Store:                    eeprovider.NewPGStore(deps.Store).WithAgentHeartbeat(deps.AgentHeartbeatInterval),
 		Audit:                    eeprovider.NewEventLogAuditSink(deps.Log),

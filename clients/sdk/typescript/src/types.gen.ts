@@ -13772,6 +13772,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenant/dns-names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the DNS names that the built-in issuing CA may certify for this tenant, and the names asked for */
+        get: operations["getTenantDNSNames"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenant/dns-names/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the managed-service provider to permit one more DNS name (administrator only) */
+        post: operations["requestDNSName"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenant/governance": {
         parameters: {
             query?: never;
@@ -21730,6 +21764,9 @@ export interface components {
                 recorded_only: number;
                 verified_deliveries: number;
             };
+        };
+        DNSNameInput: {
+            name: string;
         };
         DRArtifactFailure: {
             detail: string;
@@ -35626,6 +35663,22 @@ export interface components {
             permissions: string[];
             /** @description Why, where a second person decides a change that lets the holders of the role decide requests or administer. */
             reason?: string;
+        };
+        TenantDNSNames: {
+            /** @description Whether a provider keeps this tenant and can be asked for more names. */
+            can_request: boolean;
+            /** @description Names set in the settings file. They cannot be changed here. */
+            fixed_names: string[];
+            /** @description Whether the built-in issuing CA signs only assigned names. */
+            limited: boolean;
+            /** @description Names recorded while the product ran. */
+            names: string[];
+            /** @description Names the tenant asked its provider for. */
+            requested: {
+                /** Format: date-time */
+                at: string;
+                name: string;
+            }[];
         };
         TenantKeyDomainMigrateRequest: {
             wrapper_id: string;
@@ -77446,6 +77499,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SwitchingWave"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTenantDNSNames: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantDNSNames"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    requestDNSName: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DNSNameInput"];
+            };
+        };
+        responses: {
+            /** @description success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantDNSNames"];
                 };
             };
             /** @description client error */

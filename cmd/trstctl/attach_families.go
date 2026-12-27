@@ -687,12 +687,12 @@ func attachConfig(cfg *config.Config) config.Config {
 // extraMigrationSources returns the core families' migration bundles. They
 // apply through the feature-neutral core store seam in every build.
 func extraMigrationSources() []fs.FS {
-	return []fs.FS{
+	return append([]fs.FS{
 		successionstore.MigrationsFS(),
 		agentstore.MigrationsFS(),
 		reconcileplanremediation.MigrationsFS(),
 		decommissionstore.MigrationsFS(),
-	}
+	}, eeMigrationSources()...)
 }
 
 // appendAPIFactory composes API-option factories so core and commercial

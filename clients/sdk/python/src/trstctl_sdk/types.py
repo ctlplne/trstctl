@@ -6646,6 +6646,14 @@ CustomerAssuranceReport = TypedDict(
     total=False,
 )
 
+DNSNameInput = TypedDict(
+    'DNSNameInput',
+    {
+        'name': str,
+    },
+    total=False,
+)
+
 DRArtifactFailure = TypedDict(
     'DRArtifactFailure',
     {
@@ -20627,6 +20635,18 @@ TenantCustomRoleRequest = TypedDict(
         'description': str,
         'permissions': list[str],
         'reason': str,
+    },
+    total=False,
+)
+
+TenantDNSNames = TypedDict(
+    'TenantDNSNames',
+    {
+        'can_request': bool,
+        'fixed_names': list[str],
+        'limited': bool,
+        'names': list[str],
+        'requested': list[dict[str, Any]],
     },
     total=False,
 )

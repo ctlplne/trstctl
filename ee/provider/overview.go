@@ -74,6 +74,8 @@ type CustomerOverview struct {
 	Condition *api.TenantCondition `json:"condition,omitempty"`
 	// WaitingStep is the step of the offboarding that waits and is tried again.
 	WaitingStep string `json:"waiting_step,omitempty"`
+	// NamesRequested counts the DNS names the customer asked for.
+	NamesRequested int `json:"names_requested,omitempty"`
 }
 
 // OverviewQuery filters and orders the overview.
@@ -161,8 +163,16 @@ func (s *Service) overviewLine(ctx context.Context, reader ConditionReader, acto
 		return line
 	}
 	line.Condition = &condition
+	if s.names != nil {
+		waiting, _, err := s.names.Requests(ctx, tenant.ID)
+		if err != nil {
+			line.State = OverviewUnavailable
+			return line
+		}
+		line.NamesRequested = len(waiting)
+	}
 	switch {
-	case condition.Severity() > 0:
+	case condition.Severity() > 0 || line.NamesRequested > 0:
 		line.State = OverviewAttention
 	case condition.Certificates == 0:
 		line.State = OverviewNoCertificates
@@ -217,7 +227,7 @@ func sortOverview(lines []CustomerOverview, by string) {
 }
 
 var overviewColumns = []string{"customer", "slug", "service", "state", "certificates", "ended", "ending_7_days", "ending_30_days",
-	"sites_serving_ended", "revocation_lists_failed", "renewals_failed", "renewals_waiting", "agents_off", "approvals_waiting", "last_contact", "waiting_step"}
+	"sites_serving_ended", "revocation_lists_failed", "renewals_failed", "renewals_waiting", "agents_off", "approvals_waiting", "names_requested", "last_contact", "waiting_step"}
 
 // writeOverviewCSV writes the lines for a spreadsheet. A cell that a
 // spreadsheet would read as a formula starts with an apostrophe.
@@ -236,7 +246,7 @@ func writeOverviewCSV(w io.Writer, lines []CustomerOverview) error {
 		row := []string{text(line.Name), text(line.Slug), string(line.Status), line.State}
 		if c := line.Condition; c != nil {
 			for _, n := range []int{c.Certificates, c.CertificatesEnded, c.Ending7Days, c.Ending30Days, c.SitesServingEnded, c.RevocationListsFailed,
-				c.RenewalsFailed, c.RenewalsWaiting, c.AgentsOff, c.ApprovalsWaiting} {
+				c.RenewalsFailed, c.RenewalsWaiting, c.AgentsOff, c.ApprovalsWaiting, line.NamesRequested} {
 				row = append(row, strconv.Itoa(n))
 			}
 			last := ""

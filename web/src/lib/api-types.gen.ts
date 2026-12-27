@@ -4772,6 +4772,10 @@ export interface CustomerAssuranceReport {
   verification: { changed_credentials: number; changed_credentials_truncated?: boolean; endpoint_observations: number; endpoints_checked_in_period: number; endpoints_matching: number; endpoints_mismatched: number; endpoints_unreachable: number; independently_verified: number; not_verified: number; note?: string; recorded_only: number; verified_deliveries: number };
 }
 
+export interface DNSNameInput {
+  name: string;
+}
+
 export interface DRArtifactFailure {
   detail: string;
   name: string;
@@ -14859,6 +14863,14 @@ export interface TenantCustomRoleRequest {
   description?: string;
   permissions: string[];
   reason?: string;
+}
+
+export interface TenantDNSNames {
+  can_request: boolean;
+  fixed_names: string[];
+  limited: boolean;
+  names: string[];
+  requested: { at: string; name: string }[];
 }
 
 export interface TenantKeyDomainMigrateRequest {

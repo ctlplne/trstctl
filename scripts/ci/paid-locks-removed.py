@@ -249,6 +249,17 @@ def route_feature(route: str) -> str:
     return "provider_plane"
 
 
+def says_no(text: str) -> bool:
+    """An answer that offers nothing: a status that says the license or the Enterprise code
+    is missing, or the empty list of a customer's own records, which it may always read."""
+    flat = re.sub(r"\s", "", text.replace('\\"', '"')).lower()
+    if any(word in flat for word in ("unlicensed", '"licensed":false')):
+        return True
+    if '"ready":false' in flat and "license" in flat:
+        return True
+    return '"items":[]' in flat or '"support_tiers":[]' in flat
+
+
 def try_routes(report: Report, token: str) -> None:
     routes = ee_only_routes()
     if len(routes) < 20:
@@ -265,7 +276,7 @@ def try_routes(report: Report, token: str) -> None:
         status, text = request(method, path, token, body)
         if status == 0:
             report.failures.append(f"{feature}: no answer to {method} {path}")
-        elif 200 <= status < 300:
+        elif 200 <= status < 300 and not says_no(text):
             report.works(feature, f"{method} {path} answered {status}")
         elif status in (400, 422) and "invalid JSON body" in text:
             report.failures.append(f"{feature}: {method} {path} proves nothing, the input was refused: {text[:200]}")
@@ -308,7 +319,7 @@ def try_assistant(report: Report, token: str) -> None:
         for word, feature in TOOL_WORDS.items():
             if word in name.lower():
                 status, text = request("POST", f"/api/v1/mcp/tools/{name}", token, {})
-                if 200 <= status < 300 and "unlicensed" not in text:
+                if 200 <= status < 300 and not says_no(text):
                     report.works(feature, f"assistant tool {name} answered {status}")
                 else:
                     report.refused += 1

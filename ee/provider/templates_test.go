@@ -64,7 +64,7 @@ func isolatedProviderSource(t *testing.T) (*corestore.Store, *serving.LocalSourc
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.Migrate(ctx); err != nil {
+	if err := st.WithExtraMigrations(MigrationsFS()).Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	nats := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}

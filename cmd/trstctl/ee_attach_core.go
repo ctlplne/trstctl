@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
@@ -45,3 +46,6 @@ func attachEEProjectionOptions(
 	}
 	return agentRootRecoveryProjectionOptions(st), nil
 }
+
+// eeMigrationSources is the core-only twin: no paid tables.
+func eeMigrationSources() []fs.FS { return nil }

@@ -119,10 +119,8 @@ type SecretsBackend struct {
 	// code that every other issuance uses. Without it an organization that has
 	// certificate rules gets no PKI secret.
 	PKIRules PKIRuleEngine
-	// TenantDNSNamespaces are deployment-owned platform-CA name grants. The
-	// secrets PKI provider checks these before signing; tenant-written profiles
-	// cannot widen them.
-	TenantDNSNamespaces tenantnames.Grants
+	// DNSNames says which names the platform CA may certify for each tenant.
+	DNSNames tenantnames.Book
 	// AuthSecret is the HMAC key the served machine-login token method verifies
 	// against (authmethod.TokenMethod). When empty, the login route reports the method
 	// is not configured unless MachineAuthMethods contributes another method. It is

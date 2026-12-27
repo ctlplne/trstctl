@@ -308,7 +308,11 @@ func (s *Server) checkCMPPlatformNames(ctx context.Context, tenantID string, pos
 	if err != nil || count == 0 {
 		return
 	}
-	if (count > 1 || len(s.tenantDNSNamespaces) != 0) && len(s.tenantDNSNamespaces[tenantID]) == 0 {
+	names, err := s.dnsNames.For(ctx, tenantID)
+	if err != nil {
+		return
+	}
+	if (count > 1 || names.Shared) && !names.Assigned() {
 		posture.ProfileIssue = api.CMPProfileNamespace
 		return
 	}

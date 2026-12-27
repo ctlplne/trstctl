@@ -206,9 +206,9 @@ kubeconfig
 !internal/kmip/asymmetric_test.go
 !internal/kmip/kmip_test.go
 !internal/kmip/pykmip_client_test.go
-!internal/kms/pkcs11/pkcs11_test.go
-!internal/kms/pkcs11/softhsm_container_test.go
-!internal/kms/pkcs11/softhsm_real_test.go
+!ee/kms/pkcs11/pkcs11_test.go
+!ee/kms/pkcs11/softhsm_container_test.go
+!ee/kms/pkcs11/softhsm_real_test.go
 !internal/mdm/challenge/intune_challenge_test.go
 !internal/notify/dispatch_test.go
 !internal/operator/reconcile_test.go

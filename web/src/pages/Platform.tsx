@@ -32,6 +32,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { optionalApiCall } from "@/lib/optionalApi";
 import { PaidPanel } from "@/edition/PaidPanel";
 import { TenantProviderPermissionsPanel } from "@/components/TenantProviderPermissionsPanel";
+import { TenantDNSNamesPanel } from "@/components/TenantDNSNamesPanel";
 import { ProviderAccessConsentPanel } from "@/components/ProviderAccessConsentPanel";
 import { LocalSigninPolicyPanel } from "@/components/LocalSigninPolicyPanel";
 import { SingleOperatorPanel } from "@/components/SingleOperatorPanel";
@@ -450,6 +451,7 @@ export function AdminSystem() {
             <UsageEvidencePanel />
             <ProviderAccessConsentPanel />
             <TenantProviderPermissionsPanel />
+            <TenantDNSNamesPanel />
             <SingleOperatorPanel />
             {user && <LocalSigninPolicyPanel key={JSON.stringify([user.tenant_id, user.subject])} tenant={user.tenant_id} subject={user.subject} />}
             <ControlPlaneKeygenPanel />

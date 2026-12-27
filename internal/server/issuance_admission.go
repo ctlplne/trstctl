@@ -151,7 +151,7 @@ func (s *Server) builtInCANameAdmission(ctx context.Context, tenantID string, id
 			return err
 		}
 	}
-	return s.builtInCANames(tenantID, names)
+	return s.builtInCANames(ctx, tenantID, names)
 }
 
 func issuanceAdmission(ctx context.Context, st *store.Store, defaultProfile, tenantID string, binding *store.OperationApprovalIssuanceBinding, csr *admissionRequest) error {

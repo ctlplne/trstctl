@@ -44,10 +44,18 @@ This is the order. Each step links to the detail further down.
 4. **Sign in** at `/provider` with your second factor.
 5. **Create the customer** in **Provision a customer**. A short name uses letters, digits,
    hyphens, dots and underscores.
-6. **Give the customer its names and its people.** Add the customer's DNS names under
-   `ca.tenant_dns_namespaces` and the sign-in mapping of its administrators under
-   `auth.oidc.tenant_mappings`, then restart. These two settings are not yet changed from the
-   console.
+6. **Give the customer its names.** Say which domains the built-in CA may certify for this
+   customer. The names below each one are included. The change holds at once, on every replica,
+   with no restart. With a provider operator's token and `name.json` holding `{"name": "acme.example"}`:
+
+   ```sh
+   trstctl-cli provider customers dns-names permit <customer ID> -f name.json
+   trstctl-cli provider customers dns-names list <customer ID>
+   ```
+
+   Then give it its sign-in: add the mapping of its administrators under
+   `auth.oidc.tenant_mappings` and restart. The sign-in of a customer is not yet changed from
+   the console.
 7. **Make the customer's first credential** on the host, while nobody there holds the workspace:
 
    ```sh
@@ -64,6 +72,14 @@ After that, day by day:
 
 - **Overview** in the Provider console shows what has ended, failed or waits in every customer:
   `trstctl-cli provider customers overview`.
+- **A customer's DNS names.** Two customers never hold the same name, or one name below the
+  other. The customer sees its names under **Platform**, where an administrator asks you for one
+  more; the request shows in the overview (`names_requested`) and in the customer's list of
+  names. To decline it or take a name away, use
+  `trstctl-cli provider customers dns-names withdraw <customer ID> <name> --force`. Nothing is
+  revoked. The answer lists the certificates that hold the name: they stay valid until they end
+  and are not renewed. Names in `ca.tenant_dns_namespaces` still count, and are changed only in
+  the settings file.
 - **Emergency access** needs a second operator, and the customer's consent where it asks for it.
   The customer is told by its channels, on Home and under Approvals.
 - **A leaver.** Under **An operator left**, or

@@ -11106,6 +11106,16 @@
    }
   ]
  },
+ "POST /api/v1/tenant/dns-names/requests": {
+  "schema": "DNSNameInput",
+  "fields": [
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/transit/decrypt": {
   "schema": "TransitDecryptRequest",
   "fields": [

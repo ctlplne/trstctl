@@ -32,13 +32,13 @@ func TestClaimedWorkspaceIsTheInstallationsOwn(t *testing.T) {
 		t.Fatalf("naming the workspace registered %d more", after-before)
 	}
 	// A second workspace beside it would leave the built-in CA without names for either.
-	err = admitHostTenant(t.Context(), unclaimed.h.store, nil, false)
+	err = admitHostTenant(t.Context(), unclaimed.h.store, tenantnames.Book{}, false)
 	if !errors.Is(err, api.ErrUnassignedTenantNames) || !strings.Contains(err.Error(), "use --claimed instead of --tenant") {
 		t.Fatalf("a second workspace on a new installation = %v, want it refused with the way to the first", err)
 	}
 	for name, admitted := range map[string]error{
-		"with the operator's word":  admitHostTenant(t.Context(), unclaimed.h.store, nil, true),
-		"with names for a customer": admitHostTenant(t.Context(), unclaimed.h.store, tenantnames.Grants{first: {"example.test"}}, false),
+		"with the operator's word":  admitHostTenant(t.Context(), unclaimed.h.store, tenantnames.Book{}, true),
+		"with names for a customer": admitHostTenant(t.Context(), unclaimed.h.store, tenantnames.Book{File: tenantnames.Grants{first: {"example.test"}}}, false),
 	} {
 		if admitted != nil {
 			t.Errorf("a second workspace %s = %v", name, admitted)
@@ -57,7 +57,7 @@ func TestClaimedWorkspaceIsTheInstallationsOwn(t *testing.T) {
 	if err != nil || got != tenant {
 		t.Fatalf("claimed install = %q %v, want %q", got, err, tenant)
 	}
-	if err := admitHostTenant(t.Context(), claimed.h.store, nil, false); err != nil {
+	if err := admitHostTenant(t.Context(), claimed.h.store, tenantnames.Book{}, false); err != nil {
 		t.Fatalf("a second workspace beside a claimed one without certificates = %v", err)
 	}
 }

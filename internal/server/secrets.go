@@ -315,7 +315,7 @@ func (s *Server) buildSecretsBackend(d Deps) api.SecretsBackend {
 				CertificatePolicyOIDs: append([]string(nil), bound.CertificatePolicyOIDs...),
 			}
 		},
-		TenantDNSNamespaces: d.TenantDNSNamespaces,
+		DNSNames: platformNames(d.TenantDNSNamespaces, d.RecordedNames),
 		// Resolve the issuing CA lazily (the control plane provisions it AFTER the API
 		// is constructed): the dynamic PKI secret reaches s.caSigner/s.caCertDER once
 		// they are set, and reports issuance unavailable (fail closed) until then or if

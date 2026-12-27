@@ -1379,11 +1379,15 @@ func (s *secretsService) pkiProvider(ctx context.Context, tenantID string, caCer
 		if err != nil || count == 0 {
 			return false, "tenant registry unavailable"
 		}
-		if count == 1 && len(s.be.TenantDNSNamespaces) == 0 {
+		names, err := s.be.DNSNames.For(ctx, tenantID)
+		if err != nil {
+			return false, "tenant DNS names unavailable"
+		}
+		if count == 1 && !names.Shared {
 			return true, ""
 		}
-		if !s.be.TenantDNSNamespaces.Allows(tenantID, name) {
-			return false, "outside the deployment-owned tenant DNS namespace"
+		if !names.Allows(name) {
+			return false, "outside the DNS names assigned to this organization"
 		}
 		return true, ""
 	}

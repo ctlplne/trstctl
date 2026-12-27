@@ -1673,6 +1673,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   says so.
 - An access review can list everybody: members, their roles and every access key. Taking back in
   the review removes the person, the role or the key.
+- **A provider gives a customer its DNS names without a restart**: `trstctl-cli provider customers
+  dns-names` permits a name for the built-in CA and takes one away, on every replica at once.
+  Taking one away revokes nothing and says which certificates hold it. The customer sees its names
+  under **Platform** and asks for more there. Names in the settings file go on counting.
 
 ### Secrets and connectors
 

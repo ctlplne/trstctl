@@ -87,7 +87,7 @@ func openProviderStore(t *testing.T) *corestore.Store {
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
-	if err := s.Migrate(ctx); err != nil {
+	if err := s.WithExtraMigrations(MigrationsFS()).Migrate(ctx); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 	if _, err := s.SystemPool().Exec(ctx,

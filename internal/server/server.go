@@ -387,6 +387,7 @@ type Deps struct {
 	CACertFile                           string             // authoritative persisted issuing-CA cert path; reused across restarts so the CA is stable (R3.2)
 	CAPublicCertFile                     string             // optional certificate-only mirror for clients outside the private data volume
 	TenantDNSNamespaces                  tenantnames.Grants // deployment-owned DNS names the platform CA may certify for each tenant
+	RecordedNames                        tenantnames.Source // names recorded at run time beside them; nil without a source
 	LeafProfile                          crypto.LeafProfile // served-leaf RFC 5280/BR profile: CDP/AIA/policy + constraints (PKIGOV-001/002)
 	HierarchyRevocationBaseURL           string
 	PublicationBaseURL                   string   // explicit origin for the built-in issuing CA only
@@ -1114,7 +1115,7 @@ type Server struct {
 	// the served path mints. The zero value preserves the legacy leaf shape (plus an
 	// always-present Subject Key Identifier).
 	leafProfile               crypto.LeafProfile
-	tenantDNSNamespaces       tenantnames.Grants
+	dnsNames                  tenantnames.Book
 	licensedLeafSigner        LicensedLeafSigner
 	preparedSubjectLeafSigner PreparedSubjectLeafSigner
 	licensedCSRInspector      LicensedCSRInspector
@@ -1552,7 +1553,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		obHandler:                 d.OutboxHandler,
 		caKeyRetirementState:      d.CAKeyRetirementState,
 		leafProfile:               d.LeafProfile,
-		tenantDNSNamespaces:       d.TenantDNSNamespaces,
+		dnsNames:                  platformNames(d.TenantDNSNamespaces, d.RecordedNames),
 		licensedLeafSigner:        d.LicensedLeafSigner,
 		preparedSubjectLeafSigner: d.PreparedSubjectLeafSigner,
 		licensedCSRInspector:      d.LicensedCSRInspector,
@@ -2288,7 +2289,7 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 	defaults = append(defaults, api.WithPlatformCACertificate(func() []byte { return s.caCertDER }))
 	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID), api.WithDefaultProfileName(d.DefaultProfile), api.WithRevocationNotices(d.RevocationNotices), api.WithWorkloadIdentities(s))
 	defaults = append(defaults, api.WithTenantAdmission(func(ctx context.Context, allowUnassignedNames bool) error {
-		return admitSecondTenant(ctx, d.Store, d.TenantDNSNamespaces, allowUnassignedNames)
+		return admitSecondTenant(ctx, d.Store, platformNames(d.TenantDNSNamespaces, d.RecordedNames), allowUnassignedNames)
 	}))
 	defaults = append(defaults, api.WithComplianceReportArchive(d.AuditArchiveDir), api.WithComplianceReportObjectStore(d.ArchiveObjectStore))
 	defaults = append(defaults, api.WithFirstIssuanceRetry(s), eventProtectionAPIOption(d, orch), s.auditArchiveAPIOption(d, orch), secretScanHooksAPIOption(d), secretScanHookCloneCredentialsAPIOption(d), api.WithSecretRepoPrivateEgressCeiling(d.SecretRepoPrivateEgressCIDRs), api.WithTenantPrivateEgressCeiling(d.TenantPrivateEgressCIDRs))
@@ -2375,6 +2376,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 	return []api.Option{
 		api.WithTenantServiceCheck(d.TenantServiceCheck),
 		api.WithProviderWorkGate(d.ProviderWorkGate),
+		api.WithPlatformNames(platformNames(d.TenantDNSNamespaces, d.RecordedNames), d.RecordedNames),
 		// J2: the DR posture surface reports on this directory. An empty value
 		// is meaningful — the API then serves "not configured" rather than
 		// reporting a path nobody chose as a missing backup.

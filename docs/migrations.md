@@ -784,6 +784,11 @@ a revocation opens one, so that revocations from before the upgrade open none, n
 model is rebuilt. Migration 0718 adds `breakglass_offline_receipts`: emergency certificates of a
 disconnected signer that were reconciled. All of it fills from the event history.
 
+Migration 940001 adds `provider_dns_names`, a table of the Provider plane: the DNS names that a
+provider recorded for a customer, the names it asked for, and the names taken away. It fills from
+the event history. Release 0.7.5 does not know the three events and leaves the names out: after
+going back, the built-in issuing CA signs only the names of the settings file.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

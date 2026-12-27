@@ -54,6 +54,14 @@ type providerOperatorAuthorityPayload struct {
 	Audit               provider.AuditEvent        `json:"audit"`
 }
 
+// A recorded DNS name is a domain; the audit block names who changed it.
+type providerDNSNameAuthorityPayload struct {
+	DNSName        *provider.DNSNameChange `json:"dns_name,omitempty"`
+	EffectiveAt    time.Time               `json:"effective_at,omitempty"`
+	RequestBinding string                  `json:"request_binding,omitempty"`
+	Audit          provider.AuditEvent     `json:"audit"`
+}
+
 type providerRoleAuthorityPayload struct {
 	Role           *provider.ProviderRole `json:"role,omitempty"`
 	EffectiveAt    time.Time              `json:"effective_at,omitempty"`
@@ -346,6 +354,9 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		entry(provider.AuditProviderActionRefused, 1, providerPolicy[providerTenantAuthorityPayload]()),
 		entry(provider.AuditProviderTenantRead, 1, providerPolicy[providerTenantAuthorityPayload]()),
 		entry(provider.AuditProviderWorkOpened, 1, providerPolicy[providerTenantAuthorityPayload]()),
+		entry(provider.EventDNSNamePermitted, 1, providerPolicy[providerDNSNameAuthorityPayload](licensedPrivacyRule("/dns_name/name", events.PrivacyFieldOpaqueExact))),
+		entry(provider.EventDNSNameRequested, 1, providerPolicy[providerDNSNameAuthorityPayload](licensedPrivacyRule("/dns_name/name", events.PrivacyFieldOpaqueExact))),
+		entry(provider.EventDNSNameWithdrawn, 1, providerPolicy[providerDNSNameAuthorityPayload](licensedPrivacyRule("/dns_name/name", events.PrivacyFieldOpaqueExact))),
 		entry(provider.AuditBreakGlassEnded, 1, providerPolicy[providerTenantAuthorityPayload]()),
 		entry(provider.AuditBreakGlassRequested, 1, breakGlassPolicy),
 		entry(provider.AuditBreakGlassConsented, 1, breakGlassPolicy),

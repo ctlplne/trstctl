@@ -7947,6 +7947,15 @@ func componentSchemas() map[string]*Schema {
 		"work_roles":           {Type: "array", Items: str(), Description: "Replaces the roles the provider's staff may work with; an empty list allows none."},
 		"max_host_token_hours": {Type: "integer", Description: "0 keeps the default of 24 hours; up to 8760."},
 	})
+	dnsNameRequest := object(map[string]*Schema{"name": str(), "at": timestamp()}, "name", "at")
+	tenantDNSNames := object(map[string]*Schema{
+		"fixed_names": {Type: "array", Items: str(), Description: "Names set in the settings file. They cannot be changed here."},
+		"names":       {Type: "array", Items: str(), Description: "Names recorded while the product ran."},
+		"requested":   {Type: "array", Items: dnsNameRequest, Description: "Names the tenant asked its provider for."},
+		"limited":     {Type: "boolean", Description: "Whether the built-in issuing CA signs only assigned names."},
+		"can_request": {Type: "boolean", Description: "Whether a provider keeps this tenant and can be asked for more names."},
+	}, "fixed_names", "names", "requested", "limited", "can_request")
+	dnsNameInput := object(map[string]*Schema{"name": str()}, "name")
 	uncertainDelivery := object(map[string]*Schema{
 		"ref":                       {Type: "integer", Format: "int64", Description: "The tenant's own reference for this delivery, the value the release route takes. It is not a deployment-wide row number."},
 		"destination":               str(),
@@ -11057,6 +11066,8 @@ func componentSchemas() map[string]*Schema {
 		"ACMECAAPolicy":                    acmeCAAPolicy,
 		"ACMECAAPolicyInput":               acmeCAAPolicyInput,
 		"SingleOperator":                   singleOperator,
+		"TenantDNSNames":                   tenantDNSNames,
+		"DNSNameInput":                     dnsNameInput,
 		"Governance": object(map[string]*Schema{
 			"mode":               {Type: "string", Enum: []string{"regulated", "standard"}},
 			"second_person":      {Type: "boolean", Description: "Whether issuing and revoking certificates, and governance changes, need another person."},

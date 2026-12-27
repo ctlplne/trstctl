@@ -43,11 +43,16 @@ func (s *Server) admitPlatformCSR(ctx context.Context, der []byte) error {
 	if err != nil {
 		return err
 	}
-	if count == 1 && len(s.tenantDNSNamespaces) == 0 {
-		return nil // one-tenant evaluation retains its existing CSR contract
-	}
 	if count == 0 {
 		return errors.New("server: platform CA requires a registered tenant")
+	}
+	tenantID := platformIssuanceTenant(ctx)
+	shared, err := s.builtInCAShared(ctx)
+	if err != nil {
+		return err
+	}
+	if !shared {
+		return nil // one-tenant evaluation retains its existing CSR contract
 	}
 	for _, raw := range info.URIs {
 		scheme, _, _ := strings.Cut(raw, ":")
@@ -55,7 +60,6 @@ func (s *Server) admitPlatformCSR(ctx context.Context, der []byte) error {
 			return orchestrator.BuiltInCANamesRefused("tenants share it, so it signs no SPIFFE workload identity; use the tenant's SPIFFE issuer")
 		}
 	}
-	tenantID := platformIssuanceTenant(ctx)
 	if tenantID == "" {
 		return errors.New("server: shared platform CA issuance requires a tenant-bound command")
 	}
@@ -63,7 +67,7 @@ func (s *Server) admitPlatformCSR(ctx context.Context, der []byte) error {
 	if info.CommonName != "" {
 		names = append([]string{info.CommonName}, names...)
 	}
-	if err := s.builtInCANames(tenantID, names); err != nil {
+	if err := s.builtInCANames(ctx, tenantID, names); err != nil {
 		return err
 	}
 	if len(info.IPAddresses)+len(info.EmailAddresses)+len(info.SmtpUTF8Mailboxes)+len(info.URIs) > 0 {
@@ -72,19 +76,29 @@ func (s *Server) admitPlatformCSR(ctx context.Context, der []byte) error {
 	return nil
 }
 
-// builtInCANames refuses the names the operator has not assigned to the tenant.
-func (s *Server) builtInCANames(tenantID string, names []string) error {
-	if len(s.tenantDNSNamespaces[tenantID]) == 0 {
-		return orchestrator.BuiltInCANamesRefused("more than one tenant shares it, and the deployment operator has assigned no DNS names to this tenant " +
-			"(ca.tenant_dns_namespaces). Ask for them, or issue from a private or an external CA")
+// builtInCANames refuses the names that are not assigned to the tenant.
+func (s *Server) builtInCANames(ctx context.Context, tenantID string, names []string) error {
+	assigned, err := s.dnsNames.For(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if !assigned.Assigned() && len(assigned.Withdrawn) == 0 {
+		return orchestrator.BuiltInCANamesRefused("more than one tenant shares it, and no DNS names are assigned to this organization. " +
+			"Ask your provider or the deployment operator (ca.tenant_dns_namespaces) for them, or issue from a private or an external CA")
 	}
 	if len(names) == 0 {
 		return orchestrator.BuiltInCANamesRefused("tenants share it, so the request needs a DNS name")
 	}
 	for _, name := range names {
-		if !s.tenantDNSNamespaces.Allows(tenantID, name) {
-			return orchestrator.BuiltInCANamesRefused(fmt.Sprintf("%q is outside the DNS names the deployment operator assigned to this tenant (ca.tenant_dns_namespaces)", name))
+		if assigned.Allows(name) {
+			continue
 		}
+		if was := assigned.TakenAway(name); was != "" {
+			return orchestrator.BuiltInCANamesRefused(fmt.Sprintf("%q is below %q, which was taken away from the DNS names of this organization, "+
+				"so nothing more is issued or renewed for it. Ask your provider to permit it again", name, was))
+		}
+		return orchestrator.BuiltInCANamesRefused(fmt.Sprintf("%q is outside the DNS names assigned to this organization "+
+			"(by your provider or in ca.tenant_dns_namespaces)", name))
 	}
 	return nil
 }
@@ -92,8 +106,9 @@ func (s *Server) builtInCANames(tenantID string, names []string) error {
 // builtInCAShared reports whether the built-in issuing CA signs only assigned names: with
 // more than one tenant, or as soon as any name is assigned.
 func (s *Server) builtInCAShared(ctx context.Context) (bool, error) {
-	if len(s.tenantDNSNamespaces) != 0 {
-		return true, nil
+	assigned, err := s.dnsNames.Assigned(ctx)
+	if err != nil || assigned {
+		return assigned, err
 	}
 	count, err := s.store.TenantCountUpToTwo(ctx)
 	return count > 1, err

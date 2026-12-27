@@ -14410,6 +14410,16 @@ export const messages = {
     defaultMessage: "Configure an identity provider and restart the service before turning off local sign-in.",
     description: "Tenant local administrator sign-in settings.",
   },
+  "tenantNames.heading": { defaultMessage: "Your DNS names", description: "Tenant view of permitted DNS names." },
+  "tenantNames.what": {
+    defaultMessage: "The built-in CA signs certificates only for these names and the names below them.",
+    description: "Tenant view of permitted DNS names.",
+  },
+  "tenantNames.none": { defaultMessage: "You have no names yet.", description: "Tenant view of permitted DNS names." },
+  "tenantNames.waiting": { defaultMessage: "waiting for your provider", description: "Tenant view of permitted DNS names." },
+  "tenantNames.name": { defaultMessage: "Domain name", description: "Tenant view of permitted DNS names." },
+  "tenantNames.ask": { defaultMessage: "Ask your provider", description: "Tenant view of permitted DNS names." },
+  "tenantNames.failed": { defaultMessage: "The request could not be sent. Try again.", description: "Tenant view of permitted DNS names." },
   "tenantProvider.heading": { defaultMessage: "Managed provider permissions", description: "Tenant control of managed provider operations." },
   "tenantProvider.description": {
     defaultMessage:

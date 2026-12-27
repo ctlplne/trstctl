@@ -290,7 +290,7 @@ func (s *Server) takeBackOne(ctx context.Context, tenantID string, candidate tak
 		item.Outcome, item.CertificateID = api.TakeBackAlreadyKnown, known.ID
 		return item, nil
 	}
-	if item.Proof, item.Detail = s.takeBackProof(tenantID, candidate, info, ca, recorded, shared); item.Proof == "" {
+	if item.Proof, item.Detail = s.takeBackProof(ctx, tenantID, candidate, info, ca, recorded, shared); item.Proof == "" {
 		return item, nil
 	}
 	// An imported copy keeps its inventory row and becomes a certificate of this CA.
@@ -321,7 +321,7 @@ func (s *Server) takeBackOne(ctx context.Context, tenantID string, candidate tak
 // takeBackProof says why the certificate is the organization's, or why nothing shows it.
 // The organizations share the issuing CA, so its signature alone does not say whose a
 // certificate is. The names are judged as issuance judges them.
-func (s *Server) takeBackProof(tenantID string, candidate takeBackCandidate, info certinfo.Info, ca signingCA, recorded, shared bool) (proof, refusal string) {
+func (s *Server) takeBackProof(ctx context.Context, tenantID string, candidate takeBackCandidate, info certinfo.Info, ca signingCA, recorded, shared bool) (proof, refusal string) {
 	switch {
 	case !ca.builtIn:
 		return proofOwnCA, ""
@@ -337,12 +337,12 @@ func (s *Server) takeBackProof(tenantID string, candidate takeBackCandidate, inf
 		names = append([]string{info.CommonName}, names...)
 	}
 	others := len(info.IPAddresses) + len(info.EmailAddresses) + len(info.SmtpUTF8Mailboxes) + len(info.URIs)
-	if others == 0 && s.builtInCANames(tenantID, names) == nil {
+	if others == 0 && s.builtInCANames(ctx, tenantID, names) == nil {
 		return proofDNSNames, ""
 	}
 	return "", "the organizations of this installation share the issuing CA, and nothing shows that this certificate is yours: " +
 		"not all of its names are DNS names assigned to your organization. Send a signed audit export of your organization from " +
-		"before the loss, or ask the deployment operator to assign the names under ca.tenant_dns_namespaces and send it again"
+		"before the loss, or ask your provider or the deployment operator (ca.tenant_dns_namespaces) to assign the names and send it again"
 }
 
 func (s *Server) appendTakenBack(ctx context.Context, tenantID string, fact projections.CACertificateTakenBack) error {

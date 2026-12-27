@@ -18,9 +18,12 @@ import (
 // any assignment the registration itself ended every issuance and renewal of the tenant
 // that was already there, and nobody was told. A tenant without a live certificate of that
 // CA has nothing to lose, and allow is the operator's word that this is intended.
-func admitSecondTenant(ctx context.Context, st *store.Store, assigned tenantnames.Grants, allow bool) error {
-	if allow || len(assigned) != 0 {
+func admitSecondTenant(ctx context.Context, st *store.Store, assigned tenantnames.Book, allow bool) error {
+	if allow {
 		return nil
+	}
+	if any, err := assigned.Assigned(ctx); err != nil || any {
+		return err
 	}
 	first, count, err := st.SoleTenantID(ctx)
 	if err != nil || count != 1 {
@@ -39,8 +42,11 @@ func admitSecondTenant(ctx context.Context, st *store.Store, assigned tenantname
 // admitHostTenant is admitSecondTenant for a new workspace named on the host. The first start
 // registered one already, and until somebody claims it, whoever names another most likely wants
 // a first token without a browser. That would end with a CA that signs for neither.
-func admitHostTenant(ctx context.Context, st *store.Store, assigned tenantnames.Grants, allow bool) error {
-	if err := admitSecondTenant(ctx, st, assigned, allow); err != nil || allow || len(assigned) != 0 {
+func admitHostTenant(ctx context.Context, st *store.Store, assigned tenantnames.Book, allow bool) error {
+	if err := admitSecondTenant(ctx, st, assigned, allow); err != nil || allow {
+		return err
+	}
+	if any, err := assigned.Assigned(ctx); err != nil || any {
 		return err
 	}
 	first, count, err := st.SoleTenantID(ctx)

@@ -27,6 +27,7 @@ import (
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/orchestrator"
 	corestore "trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 // NewHandler returns the licensed Provider/MSP HTTP surface.
@@ -220,6 +221,10 @@ func validProviderSessionCSRF(r *http.Request) bool {
 func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil || h.svc.license.Mode(license.FeatureProviderPlane) == license.ModeOff {
 		http.NotFound(w, r)
+		return
+	}
+	if tenantID, name, ok := customerNameRoute(r.URL.EscapedPath()); ok {
+		h.serveCustomerNames(w, r, tenantID, name)
 		return
 	}
 	switch {
@@ -1574,6 +1579,12 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		status, code = http.StatusForbidden, "read_only"
 	case errors.Is(err, ErrTenantSnapshotUnavailable):
 		status, code = http.StatusServiceUnavailable, "customer_health_unavailable"
+	case errors.Is(err, tenantnames.ErrTaken):
+		status, code = http.StatusConflict, "dns_name_taken"
+	case errors.Is(err, errDNSNameFixed):
+		status, code = http.StatusConflict, "dns_name_fixed"
+	case errors.Is(err, errDNSNameUnknown):
+		status, code = http.StatusNotFound, "dns_name_unknown"
 	case errors.Is(err, ErrTenantStateConflict):
 		status, code = http.StatusConflict, "customer_state_conflict"
 	case errors.Is(err, ErrOperatorIdentityAmbiguous):

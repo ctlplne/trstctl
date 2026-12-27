@@ -100,7 +100,7 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 		} else {
 			newTenant, err = registerOrVerifyBootstrapTenant(ctx, s.log, s.store, s.orch.RegisterTenant, tenantID, command.TenantName,
 				func(ctx context.Context) error {
-					return admitHostTenant(ctx, s.store, s.tenantDNSNamespaces, req.AllowUnassignedNames)
+					return admitHostTenant(ctx, s.store, s.dnsNames, req.AllowUnassignedNames)
 				})
 		}
 		if err != nil {

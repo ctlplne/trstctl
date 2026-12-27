@@ -24,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secrets"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 // TokenCreateOptions parameterizes the local bootstrap/recovery command that
@@ -345,7 +346,7 @@ func runTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 		}
 	} else if newTenant, err = registerOrVerifyBootstrapTenant(ctx, log, st, svc.RegisterTenant, command.TenantID, command.TenantName,
 		func(ctx context.Context) error {
-			return admitHostTenant(ctx, st, cfg.CA.TenantDNSNamespaces, command.AllowUnassignedNames)
+			return admitHostTenant(ctx, st, tenantnames.Book{File: cfg.CA.TenantDNSNamespaces}, command.AllowUnassignedNames)
 		}); err != nil {
 		return "", nil, err
 	}

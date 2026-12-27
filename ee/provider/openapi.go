@@ -25,6 +25,9 @@ var providerOperations = []providerOperation{
 	{"POST", "/provider/v1/auth/logout", "logoutProviderSession", "End the Provider browser session", "204", "", "", false, false, false},
 	{"POST", "/provider/v1/tenants", "provisionProviderTenant", "Provision one delegated customer", "201", "ProviderProvisionRequest", "ProviderTenant", false, false, false},
 	{"GET", "/provider/v1/tenants", "listProviderTenants", "List only delegated customers", "200", "", "ProviderTenantList", false, false, false},
+	{"GET", "/provider/v1/tenants/{id}/dns-names", "listProviderTenantDNSNames", "List the DNS names the built-in issuing CA may certify for a customer, and the names it asked for", "200", "", "ProviderDNSNames", false, false, false},
+	{"POST", "/provider/v1/tenants/{id}/dns-names", "permitProviderTenantDNSName", "Permit one DNS name, and the names below it, for a customer", "200", "ProviderDNSNameRequest", "ProviderDNSNames", false, false, false},
+	{"DELETE", "/provider/v1/tenants/{id}/dns-names/{name}", "withdrawProviderTenantDNSName", "Take a DNS name away, or decline a request for it; nothing is revoked, and the certificates that hold it are listed", "200", "", "ProviderDNSNameWithdrawal", false, false, false},
 	{"POST", "/provider/v1/tenants/{id}/work-sessions", "openProviderWorkSession", "Open a limited work session in a customer's workspace, with a role the customer allows", "201", "ProviderWorkRequest", "ProviderWorkSession", false, false, false},
 	{"POST", "/provider/v1/tenants/{id}/work-sessions/{work}/enter", "enterProviderWorkSession", "Sign this browser into the customer's console for an open work session", "204", "", "", false, false, false},
 	{"GET", "/provider/v1/directory/readiness", "getProviderDirectoryReadiness", "List who holds grants without a matching directory account", "200", "", "ProviderDirectoryReadiness", false, false, false},
@@ -112,6 +115,10 @@ func providerOpenAPIDocument(saml, scim bool) map[string]any {
 		if strings.Contains(route.path, "{work}") {
 			params = append(params, map[string]any{"name": "work", "in": "path", "required": true,
 				"description": "The ID of the work session.", "schema": map[string]any{"type": "string", "format": "uuid"}})
+		}
+		if strings.Contains(route.path, "{name}") {
+			params = append(params, map[string]any{"name": "name", "in": "path", "required": true,
+				"description": "The DNS name.", "schema": map[string]any{"type": "string"}})
 		}
 		if strings.Contains(route.path, "{ref}") {
 			params = append(params, map[string]any{"name": "ref", "in": "path", "required": true,
@@ -232,6 +239,14 @@ func providerOpenAPISchemas() map[string]any {
 		return out
 	}
 	array := func(item map[string]any) map[string]any { return map[string]any{"type": "array", "items": item} }
+	dnsName := object(map[string]any{"name": str, "state": map[string]any{"type": "string", "enum": []string{"held", "requested"}}, "set_at": time}, "name", "state", "set_at")
+	dnsFields := func() map[string]any {
+		return map[string]any{"fixed_names": array(str), "names": array(dnsName), "requested": array(dnsName)}
+	}
+	dnsNames := object(dnsFields(), "fixed_names", "names", "requested")
+	withdrawn := dnsFields()
+	withdrawn["certificates"] = array(object(map[string]any{"id": str, "subject": str, "dns_names": array(str), "not_after": time}, "id", "subject", "dns_names", "not_after"))
+	dnsWithdrawal := object(withdrawn, "fixed_names", "names", "requested", "certificates")
 	brand := object(map[string]any{
 		"tenant_id": str, "product_name": str, "logo_data_uri": str, "login_message": str,
 		"email_from_name": str, "email_footer": str, "custom_domain": str,
@@ -306,7 +321,7 @@ func providerOpenAPISchemas() map[string]any {
 			"host_tokens_kept": array(object(map[string]any{"id": str, "subject": str, "made_by": str}, "id", "subject")),
 		}, "customer_id", "customer_name", "grants_revoked", "work_sessions_ended", "tokens_revoked", "host_tokens_kept"))}, "operator_id", "customers"),
 		"ProviderOverview":          object(map[string]any{"customers": array(providerSchemaRef("ProviderCustomerOverview"))}, "customers"),
-		"ProviderCustomerOverview":  object(map[string]any{"tenant_id": str, "slug": str, "name": str, "status": str, "state": str, "condition": providerSchemaRef("ProviderCustomerCondition"), "waiting_step": str}, "tenant_id", "slug", "name", "status", "state"),
+		"ProviderCustomerOverview":  object(map[string]any{"tenant_id": str, "slug": str, "name": str, "status": str, "state": str, "condition": providerSchemaRef("ProviderCustomerCondition"), "names_requested": integer, "waiting_step": str}, "tenant_id", "slug", "name", "status", "state"),
 		"ProviderCustomerCondition": object(map[string]any{"certificates": integer, "certificates_ended": integer, "ending_7_days": integer, "ending_30_days": integer, "ending_7_days_renewing": integer, "ending_30_days_renewing": integer, "sites_serving_ended": integer, "renewals_failed": integer, "renewals_waiting": integer, "revocation_lists_failed": integer, "agents_off": integer, "approvals_waiting": integer, "last_contact": time}),
 		"ProviderErasureReceipt":    object(map[string]any{"receipt": object(map[string]any{"tenant_id": str, "request_event_id": str, "requested_by": str, "requested_at": time, "erased_at": time, "records_by_kind": map[string]any{"type": "object", "additionalProperties": integer}, "total": integer}, "tenant_id", "erased_at", "records_by_kind", "total"), "signature": object(map[string]any{"alg": str, "key_id": str, "jws": str}, "alg", "key_id", "jws")}, "receipt", "signature"),
 		"ProviderTenantHealth":      object(map[string]any{"tenant_id": str, "health": str, "active_certificates": integer, "workspace_initialized": boolean}, "tenant_id", "health", "active_certificates"),
@@ -369,6 +384,9 @@ func providerOpenAPISchemas() map[string]any {
 		"ProviderPSATickets": object(map[string]any{
 			"tickets": map[string]any{"type": "array", "items": providerSchemaRef("ProviderPSATicket")},
 		}, "tickets"),
+		"ProviderDNSNames":            dnsNames,
+		"ProviderDNSNameWithdrawal":   dnsWithdrawal,
+		"ProviderDNSNameRequest":      object(map[string]any{"name": str}, "name"),
 		"ProviderBrand":               brand,
 		"ProviderBrandRequest":        brandRequest,
 		"ProviderIsolationDrill":      object(map[string]any{"passed": boolean, "ran_at": time, "checks": array(providerSchemaRef("ProviderIsolationCheck"))}, "passed", "checks", "ran_at"),

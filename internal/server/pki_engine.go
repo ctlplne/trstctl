@@ -78,7 +78,7 @@ func (e servedPKIEngine) JudgePKIRequest(ctx context.Context, tenantID string, r
 			return api.PKIRuleJudgement{}, err
 		}
 		if shared {
-			if err := e.server.builtInCANames(tenantID, names); err != nil {
+			if err := e.server.builtInCANames(ctx, tenantID, names); err != nil {
 				return api.PKIRuleJudgement{}, pkiEngineRefusal(err)
 			}
 		}

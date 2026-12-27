@@ -20559,6 +20559,8 @@
                 "putSingleOperator",
                 "getGovernance",
                 "getProviderPermissions",
+                "getTenantDNSNames",
+                "requestDNSName",
                 "putProviderPermissions",
                 "endProviderWork",
                 "listProviderWorkChanges",
@@ -20659,6 +20661,11 @@
                 "tenant provider-work end",
                 "tenant provider-work changes",
                 "provider customers work-open",
+                "provider customers dns-names list",
+                "provider customers dns-names permit",
+                "provider customers dns-names withdraw",
+                "tenant dns-names list",
+                "tenant dns-names request",
                 "provider operators directory-check",
                 "provider operators leave",
                 "uncertain-deliveries list",
@@ -23121,7 +23128,7 @@
                         "ee/federation/federation.go",
                         "internal/server/run.go",
                         "internal/events/events.go",
-                        "internal/store/federation.go"
+                        "ee/federation/checkpoints.go"
                     ],
                     "commands": [
                         "make test"

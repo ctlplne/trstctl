@@ -166,8 +166,9 @@ func TestProviderOpenAPIIncludesConfiguredIdentityRoutes(t *testing.T) {
 	// The overview of every customer and a customer's erasure receipt: 54 / 66.
 	// Opening and entering a work session: 56 / 68. The directory check: 57 / 69. The leaver action: 58 / 70.
 	// The identity provider's back-channel sign-out: 59 / 71.
-	if len(paths) != 59 || operationCount != 71 {
-		t.Fatalf("configured Provider/SCIM contract = %d paths / %d operations, want 59 / 71", len(paths), operationCount)
+	// A customer's DNS names (list, permit, withdraw): 61 / 74.
+	if len(paths) != 61 || operationCount != 74 {
+		t.Fatalf("configured Provider/SCIM contract = %d paths / %d operations, want 61 / 74", len(paths), operationCount)
 	}
 	components := doc["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)

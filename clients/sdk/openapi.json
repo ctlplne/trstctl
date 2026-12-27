@@ -26224,6 +26224,17 @@
         ],
         "type": "object"
       },
+      "DNSNameInput": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "DRArtifactFailure": {
         "properties": {
           "detail": {
@@ -75402,6 +75413,60 @@
         },
         "required": [
           "permissions"
+        ],
+        "type": "object"
+      },
+      "TenantDNSNames": {
+        "properties": {
+          "can_request": {
+            "description": "Whether a provider keeps this tenant and can be asked for more names.",
+            "type": "boolean"
+          },
+          "fixed_names": {
+            "description": "Names set in the settings file. They cannot be changed here.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limited": {
+            "description": "Whether the built-in issuing CA signs only assigned names.",
+            "type": "boolean"
+          },
+          "names": {
+            "description": "Names recorded while the product ran.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "requested": {
+            "description": "Names the tenant asked its provider for.",
+            "items": {
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "fixed_names",
+          "names",
+          "requested",
+          "limited",
+          "can_request"
         ],
         "type": "object"
       },
@@ -140674,6 +140739,121 @@
         ],
         "summary": "Roll a renewal wave back once no issuance or renewal of it is in flight: withdraw its queued deploys, pause each identity's renewal on its target and return the rows to watch-only, with a receipt of what trstctl issued",
         "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/tenant/dns-names": {
+      "get": {
+        "operationId": "getTenantDNSNames",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantDNSNames"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the DNS names that the built-in issuing CA may certify for this tenant, and the names asked for",
+        "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/tenant/dns-names/requests": {
+      "post": {
+        "operationId": "requestDNSName",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DNSNameInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantDNSNames"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Ask the managed-service provider to permit one more DNS name (administrator only)",
+        "x-trstctl-permission": "provider-permissions:write"
       }
     },
     "/api/v1/tenant/governance": {

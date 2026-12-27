@@ -40,6 +40,7 @@ import (
 	"trstctl.com/trstctl/internal/reportarchive"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenancy"
+	"trstctl.com/trstctl/internal/tenantnames"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
 
@@ -72,6 +73,8 @@ type API struct {
 	subjectCSRInspector func([]byte) (crypto.CSRInfo, error)
 	tenantServiceCheck  tenancy.ServiceCheck
 	providerWorkGate    ProviderWorkGate
+	platformNames       tenantnames.Book
+	recordedNames       tenantnames.Source
 	store               *store.Store
 	// driftRoots are operator-approved local trees for served drift discovery.
 	driftRoots []string
@@ -544,6 +547,9 @@ type config struct {
 	ownershipAttestationCadence time.Duration
 	ownershipLapseStopsRenewal  bool
 	consoleOrigin               string
+	// platformNames and recordedNames describe the names of the built-in issuing CA (see dns_names.go).
+	platformNames tenantnames.Book
+	recordedNames tenantnames.Source
 }
 
 // WithAuth wires browser login methods and the session bridge used by the web
@@ -742,6 +748,8 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		subjectCSRInspector:       cfg.subjectCSRInspector,
 		tenantServiceCheck:        cfg.tenantServiceCheck,
 		providerWorkGate:          cfg.providerWorkGate,
+		platformNames:             cfg.platformNames,
+		recordedNames:             cfg.recordedNames,
 		store:                     st,
 		driftRoots:                append([]string(nil), cfg.driftRoots...),
 		log:                       cfg.eventLog,
