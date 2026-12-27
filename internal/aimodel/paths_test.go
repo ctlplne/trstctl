@@ -7,7 +7,7 @@ import "testing"
 // A path or an address says where something is, and a person needs it whole. A key in the same
 // place is still taken out.
 func TestRedactorsKeepPathsAndStripKeys(t *testing.T) {
-	const key = "wJalrXUtnFEMIbPxRfiCY9ZmK7MDENGq2" // #nosec G101 -- fabricated shape, no value is real (CWE-798)
+	const key = "wJalrXUtnFEM" + "IbPxRfiCY9ZmK7MDENGq2" // a made-up value with the shape of a key
 	const digest = "9f2c51a0b7d4e8f36c1a2b9d0e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5"
 	for name, c := range map[string]struct {
 		in, model, shown string

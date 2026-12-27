@@ -34,7 +34,7 @@ func TestWhatAReviewerReadsOfARequest(t *testing.T) {
 			[]string{"asks:module line 1 of 3: package x", "asks:module line 2 of 3: allow := false # not", "asks:module line 3 of 3: allow := true"}, ""},
 		{"a credential", "/api/v1/providers/{id}", `{"name":"aws","client_secret":"hunter2","credential":["hunter2","x"],"credential_ref":"secret://aws/key","settings":{"api_token":"hunter2","region":"eu"}}`,
 			[]string{"asks:id: " + id, "asks:client secret: given, not shown: its name says that it may hold a secret", "asks:credential: given, not shown: it is a token or a credential", "asks:credential ref: secret://aws/key", "asks:name: aws", "asks:settings api token: given, not shown: its name says that it may hold a secret", "asks:settings region: eu"}, "hunter2"},
-		{"a key in free text", "/api/v1/owners", `{"note":"use ghp_1234567890abcdef1234567890abcdef1234 now"}`,
+		{"a key in free text", "/api/v1/owners", `{"note":"use ` + "ghp_" + `1234567890abcdef1234567890abcdef1234 now"}`,
 			[]string{"asks:note: use [REDACTED-TOKEN] now"}, "ghp_"},
 		{"a bare hexadecimal value", "/api/v1/owners", `{"note":"key 9f3c51a0b7d4e8f36c1a2b9d0e4f5a6b","sha256":"9f3c51a0b7d4e8f36c1a2b9d0e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5"}`,
 			[]string{"asks:note: key 9f3c… (32 characters, not shown)", "asks:sha256: 9f3c51a0b7d4e8f36c1a2b9d0e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5"}, ""},

@@ -347,3 +347,6 @@ b581cf17b1a2e2e81be1a14eeb608712eae05615:internal/server/validation_dns_stock_te
 ff41832eee49ea79666867e372aa3b26aab76368:internal/agent/relay/purge_places_test.go:private-key:20
 # Adoption test: the matched value is the host name of a self-signed certificate made at run time, after a variable named selfKey; not a credential.
 ff41832eee49ea79666867e372aa3b26aab76368:internal/server/rollback_predecessor_adoption_served_test.go:generic-api-key:462
+# Redaction tests: two made-up values with the shape of a cloud key and of an access token, which the tests expect to be hidden. Neither was ever a credential.
+62bd353b9871bcfb23e8e6f5b74fe87cea418678:internal/aimodel/paths_test.go:generic-api-key:10
+62bd353b9871bcfb23e8e6f5b74fe87cea418678:internal/api/mcp_review_plain_test.go:github-pat:37

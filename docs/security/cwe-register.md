@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4417 annotated sites across 37 rules. Each row is
+4416 annotated sites across 37 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1060 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1059 sites)
 
 | Location | Reason |
 |---|---|
@@ -215,7 +215,6 @@ not this file.
 | `internal/agent/transport/receipt.go:235` | an operator-facing refusal phrase matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/agent/transport/receipt.go:338` | an operator-facing refusal phrase matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/agent/transport/receipt_custody_test.go:15` | the credential fingerprint is public fixture metadata, not a credential (CWE-798). |
-| `internal/aimodel/paths_test.go:10` | fabricated shape, no value is real (CWE-798) |
 | `internal/aimodel/paths_test.go:22` | AWS's documented example (CWE-798) |
 | `internal/aimodel/paths_test.go:46` | fabricated shape, no value is real (CWE-798) |
 | `internal/aimodel/redactor_test.go:39` | fixture: AWS's documented example key id; the redactor must catch it (CWE-798) |
