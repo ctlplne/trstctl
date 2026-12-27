@@ -233,6 +233,7 @@ func TestOutboxConnectorSaturationDoesNotStarveOtherFamilies(t *testing.T) {
 		bulkhead.Config{Name: bulkhead.SubsystemOutboxDiscovery, Workers: 1, Queue: 4},
 		bulkhead.Config{Name: bulkhead.SubsystemOutboxCloudMachine, Workers: 1, Queue: 4},
 		bulkhead.Config{Name: bulkhead.SubsystemOutboxExternalCA, Workers: 1, Queue: 4},
+		bulkhead.Config{Name: bulkhead.SubsystemOutboxExternalCAIssue, Workers: 1, Queue: 4},
 		bulkhead.Config{Name: bulkhead.SubsystemOutboxConnectors, Workers: 2, Queue: 0},
 		bulkhead.Config{Name: bulkhead.SubsystemOutboxSecrets, Workers: 1, Queue: 4},
 		bulkhead.Config{Name: bulkhead.SubsystemOutboxSecretSync, Workers: 1, Queue: 4},
@@ -521,7 +522,7 @@ func waitForOutboxStatus(t *testing.T, outbox *orchestrator.Outbox, tenantID str
 
 func TestOutboxDispatchFamiliesAreDisjointAndComplete(t *testing.T) {
 	cases := map[string]string{
-		"external-ca.issue":               bulkhead.SubsystemOutboxExternalCA,
+		"external-ca.issue":               bulkhead.SubsystemOutboxExternalCAIssue,
 		"connector.deploy":                bulkhead.SubsystemOutboxConnectors,
 		"connector.right_size":            bulkhead.SubsystemOutboxConnectors,
 		"dynsecret.issue":                 bulkhead.SubsystemOutboxSecrets,
@@ -573,7 +574,7 @@ func TestOutboxDrainHonorsConfiguredFamilyWorkerLimit(t *testing.T) {
 	}
 	set := bulkhead.NewSet(
 		bulkhead.Config{Name: bulkhead.SubsystemOutbox, Workers: 2, Queue: 8},
-		bulkhead.Config{Name: bulkhead.SubsystemOutboxExternalCA, Workers: 1, Queue: 8},
+		bulkhead.Config{Name: bulkhead.SubsystemOutboxExternalCAIssue, Workers: 1, Queue: 8},
 	)
 	started := make(chan string, 3)
 	release := make(chan struct{})

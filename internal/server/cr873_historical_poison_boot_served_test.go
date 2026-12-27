@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,8 +99,8 @@ func TestCR873HistoricalNULDoesNotBlockServedBootForHealthyTenant(t *testing.T) 
 	healthyToken := seedServedAPIToken(t, ctx, st, healthy, "healthy-reader", []string{string(authz.OwnersRead)})
 	ts := httptest.NewServer(app.Handler())
 	t.Cleanup(ts.Close)
-	if code, body := doBearer(t, ts, http.MethodGet, "/api/v1/owners", poisonedToken, "", nil); code != http.StatusForbidden {
-		t.Errorf("poisoned tenant owners read = %d, want 403; body=%s", code, body)
+	if code, body := doBearer(t, ts, http.MethodGet, "/api/v1/owners", poisonedToken, "", nil); code != http.StatusServiceUnavailable || !strings.Contains(string(body), "organization_stopped") {
+		t.Errorf("poisoned tenant owners read = %d, want 503 organization_stopped; body=%s", code, body)
 	}
 	if code, body := doBearer(t, ts, http.MethodGet, "/api/v1/owners", healthyToken, "", nil); code != http.StatusOK {
 		t.Errorf("healthy tenant owners read = %d, want 200; body=%s", code, body)

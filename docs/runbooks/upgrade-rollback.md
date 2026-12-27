@@ -47,6 +47,9 @@ pipelines on a test installation first.
   the agent with mode `0600`. A file that the agent cannot give back is not replaced, and the
   delivery says what to do. A file with a private key loses access for others.
 - **A setting that cannot be read ends the program with status 78**, not 1 or 2.
+- **Orders at external CAs have a limit of their own.** `TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA_WORKERS`
+  now covers only the other calls to a CA. If you had set it, set
+  `TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA_ISSUE_WORKERS` too.
 - **Requests with an unknown field are refused** (`400`, with the field's name). They were
   accepted, and the field had no effect.
 - **The change history and its exports no longer show sealed values.** Fields such as
