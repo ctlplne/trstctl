@@ -55,6 +55,9 @@ UNLOCK = (
 # Actions of paid features whose route Core also declares. (feature, method,
 # path, body). The bodies are valid, so a refusal is not a mere input error.
 ACTIONS = (
+    # ee/enterpriseauth puts these two addresses together, so the search below does not see them.
+    ("enterprise_sso", "GET", "/auth/kerberos/login", None),
+    ("enterprise_sso", "GET", "/auth/ntlm/login", None),
     ("byok", "GET", "/api/v1/managed-keys", None),
     ("byok", "POST", "/api/v1/managed-keys", {"provider": "aws", "algorithm": "ECDSA-P256"}),
     ("byok", "POST", "/api/v1/managed-keys/preview", {"provider": "aws", "algorithm": "ECDSA-P256"}),
@@ -254,7 +257,7 @@ def ee_only_routes() -> list[str]:
     for source in (ROOT / "ee").rglob("*.go"):
         if source.name.endswith("_test.go"):
             continue
-        for route in re.findall(r'"(?:[A-Z]+ )?(/(?:api|provider|scim|auth)/[A-Za-z0-9_./{}-]*)"', source.read_text()):
+        for route in re.findall(r'"(?:[A-Z]+ )?(/(?:api|provider|scim|auth)/[A-Za-z0-9_./{}-]+)"', source.read_text()):
             if re.sub(r"\{[^}]*\}", "{}", route.rstrip("/")) not in known:
                 found.add(route)
     return sorted(found)
