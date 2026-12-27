@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -27,7 +26,6 @@ import (
 	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	acmesrv "trstctl.com/trstctl/internal/protocols/acme"
-	"trstctl.com/trstctl/internal/store"
 )
 
 // A primary and a secondary name server whose copy lags, a caching resolver, a
