@@ -1252,6 +1252,11 @@ type Protocols struct {
 	// empty refuses direct user certificates. The eval profile defaults it to
 	// DefaultEvalSSHUserPrincipal.
 	SSHUserPrincipals []string `json:"ssh_user_principals,omitempty"`
+	// SSHUserCertificateRules says who may ask the direct route for which of
+	// SSHUserPrincipals, and for how long. With no rule, anyone who holds
+	// certs:issue may ask for any listed name for up to 24 hours. With rules, a
+	// request has to fit one of them.
+	SSHUserCertificateRules []SSHUserCertificateRule `json:"ssh_user_certificate_rules,omitempty"`
 	// SSHHostPrincipals is the operator-approved exact set of host identities
 	// this CA may certify. Empty disables host certificates. Pattern syntax is
 	// refused even if the operator accidentally lists it.
@@ -1270,6 +1275,19 @@ type Protocols struct {
 	// certificates. Served SCEP always wires this validator; without anchors the
 	// validator fails closed rather than accepting unauthenticated CSRs.
 	SCEPIntuneChallenge SCEPIntuneChallenge `json:"scep_intune_challenge,omitempty"`
+}
+
+// SSHUserCertificateRule lets the people or keys it names ask for some login
+// names on the direct SSH user certificate route.
+type SSHUserCertificateRule struct {
+	// Subjects are exact caller names; Roles are role names. A caller that
+	// matches either one falls under the rule.
+	Subjects []string `json:"subjects,omitempty"`
+	Roles    []string `json:"roles,omitempty"`
+	// Principals are the login names, each also in ssh_user_principals.
+	Principals []string `json:"principals"`
+	// MaxTTL is the longest lifetime, such as 1h; empty leaves the 24 hours of the route.
+	MaxTTL string `json:"max_ttl,omitempty"`
 }
 
 const (
@@ -5152,6 +5170,7 @@ func applyProtocolsEnv(getenv func(string) string, p *Protocols) {
 	setBool(getenv, "TRSTCTL_PROTOCOLS_SSH_ENABLED", &p.SSH.Enabled)
 	setString(getenv, "TRSTCTL_PROTOCOLS_SSH_TENANT_ID", &p.SSH.TenantID)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS", &p.SSHUserPrincipals)
+	setSSHUserCertificateRules(getenv, "TRSTCTL_PROTOCOLS_SSH_USER_CERTIFICATE_RULES", &p.SSHUserCertificateRules)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS", &p.SSHHostPrincipals)
 	setString(getenv, "TRSTCTL_PROTOCOLS_SSH_KRL_RESET_KEYS_FILE", &p.SSHKRLResetKeysFile)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_SSH_ATTESTED_PRINCIPAL_CLAIMS", &p.SSHAttestedPrincipalClaims)
@@ -6630,6 +6649,7 @@ func validateServedSurfaces(c *Config) []error {
 		errs = append(errs, effectiveProtocols.ValidateTenantBindings("")...)
 	}
 	errs = append(errs, validateSSHUserPrincipals(c.Protocols.SSHUserPrincipals)...)
+	errs = append(errs, validateSSHUserCertificateRules(c.Protocols.SSHUserCertificateRules, c.Protocols.SSHUserPrincipals)...)
 	if c.AttestedIssuance.Enabled && strings.TrimSpace(c.AttestedIssuance.TrustDomain) == "" {
 		errs = append(errs, errors.New("attested_issuance.enabled needs attested_issuance.trust_domain (TRSTCTL_ATTESTED_ISSUANCE_TRUST_DOMAIN), "+
 			"the SPIFFE trust domain of the identities it issues"))
@@ -8165,6 +8185,46 @@ func validateExchangeAllTenants(s SPIFFEProtocol) []error {
 	for i, t := range s.ExchangeTenants {
 		if suffix != "" && strings.HasSuffix(t.TrustDomain, "."+suffix) {
 			errs = append(errs, fmt.Errorf("protocols.spiffe.exchange_tenants[%d].trust_domain %q falls under tenant_trust_domain_suffix", i, t.TrustDomain))
+		}
+	}
+	return errs
+}
+
+// setSSHUserCertificateRules reads the rules from their JSON form. A value that
+// does not parse becomes one empty rule, which validation refuses.
+func setSSHUserCertificateRules(getenv func(string) string, key string, dst *[]SSHUserCertificateRule) {
+	raw := strings.TrimSpace(getenv(key))
+	if raw == "" {
+		return
+	}
+	var rules []SSHUserCertificateRule
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&rules); err != nil {
+		rules = []SSHUserCertificateRule{{}}
+	}
+	*dst = rules
+}
+
+func validateSSHUserCertificateRules(rules []SSHUserCertificateRule, principals []string) []error {
+	var errs []error
+	for i, rule := range rules {
+		at := fmt.Sprintf("protocols.ssh_user_certificate_rules[%d]", i)
+		if len(rule.Subjects) == 0 && len(rule.Roles) == 0 {
+			errs = append(errs, fmt.Errorf("%s names nobody: set subjects or roles (the value is a JSON list of objects with subjects, roles, principals and max_ttl)", at))
+		}
+		if len(rule.Principals) == 0 {
+			errs = append(errs, fmt.Errorf("%s.principals lists no login name", at))
+		}
+		for _, principal := range rule.Principals {
+			if !slices.Contains(principals, principal) {
+				errs = append(errs, fmt.Errorf("%s names %q, which protocols.ssh_user_principals does not list", at, principal))
+			}
+		}
+		if rule.MaxTTL != "" {
+			if ttl, err := time.ParseDuration(rule.MaxTTL); err != nil || ttl < time.Second || ttl > 24*time.Hour {
+				errs = append(errs, fmt.Errorf("%s.max_ttl %q must be a duration up to 24h, such as 1h", at, rule.MaxTTL))
+			}
 		}
 	}
 	return errs

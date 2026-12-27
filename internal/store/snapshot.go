@@ -467,7 +467,8 @@ import (
 // them, the plain words and the certificate request that a person reads beside an approval
 // request, which certificates a person imported, and which trust source each agent ID is bound to.
 // Version 177 keeps who was taken out of the writers of a secrets project, and by whom. An
-// earlier snapshot would let the remover approve alone again.
+// earlier snapshot would let the remover approve alone again. It also keeps what an organization
+// decided about the access keys that its people make for themselves.
 const SnapshotFormatVersion = 177
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
@@ -662,7 +663,10 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	"local_passkey_accounts", "local_passkeys", "local_passkey_revocations", "administrator_invitations",
 	// Format 167: the people who signed in through a provider; same pairing with
 	// ReadModelTables.
-	"sso_people"}
+	"sso_people",
+	// Format 177: the organization's rule for personal access keys; same pairing
+	// with ReadModelTables.
+	"tenant_personal_keys"}
 
 // joinReadModel renders the read-model table list for a TRUNCATE, matching the set
 // the rebuild path empties so a snapshot restore starts from the same clean slate.
@@ -1052,6 +1056,7 @@ SELECT jsonb_build_object(
 ) || jsonb_build_object(
   -- The fourth object is full (49 tables and the snapshot set, 100
   -- arguments): N1-L2 starts a fifth.
+  'tenant_personal_keys', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_personal_keys t),
   'issuer_moves', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM issuer_moves t),
   'external_ca_order_notes', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM external_ca_order_notes t),
   'external_ca_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM external_ca_checks t),

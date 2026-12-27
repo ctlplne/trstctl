@@ -14,6 +14,7 @@ export const scopeMeaningKeys: Record<string, MessageKey> = {
   "certs:request": "admin.access.scope.certs:request",
   "certs:issue": "admin.access.scope.certs:issue",
   "certs:revoke": "admin.access.scope.certs:revoke",
+  "certs:attest": "admin.access.scope.certs:attest",
   "audit:read": "admin.access.scope.audit:read",
   "audit:write": "admin.access.scope.audit:write",
   "audit:archive.read": "admin.access.scope.audit:archive.read",
@@ -76,6 +77,9 @@ export const scopeMeaningKeys: Record<string, MessageKey> = {
 };
 
 /** Scopes that a custom role may carry and no built-in role does, so the role list cannot name them. */
+/** Rights that the server works out by itself for one route. No key or role can hold them. */
+export const computedScopes = ["mcp:tools", "approvals:review", "secrets:members.manage", "secrets:session.self", "access:keys.own"];
+
 export const customRoleOnlyScopes = ["audit:read", "audit:archive.read", "ssh:krl.adopt"];
 
 /** The scopes that exist: every one that a role carries or may carry, which is how the server knows them. */

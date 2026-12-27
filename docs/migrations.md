@@ -727,6 +727,9 @@ refers to its session. No row changes.
 Migration 0706 adds `secret_project_removed_writers`: who took whom out of the writers of a
 restricted secrets environment. For 30 days that person goes on counting as a second one.
 
+Migration 0707 adds `tenant_personal_keys`: whether the people of an organization may make access
+keys for themselves, and how long such a key may last. Without a row they may, for 30 days.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

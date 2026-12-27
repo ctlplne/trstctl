@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/protocol"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 	"trstctl.com/trstctl/internal/tenancy"
@@ -93,6 +94,12 @@ type BootstrapEnroller interface {
 // the tenant in that verified leaf rather than trusting the CSR.
 type RenewalEnroller interface {
 	EnrollRenewal(ctx context.Context, peerCertsDER [][]byte, csrDER []byte) ([]byte, error)
+}
+
+// RenewalStanding refuses a certificate that may not renew, before an earlier
+// answer to it is replayed.
+type RenewalStanding interface {
+	CheckRenewal(ctx context.Context, peerCertsDER [][]byte) error
 }
 
 // WithAgentEnroller wires the authority that backs POST /enroll/bootstrap — the
@@ -283,35 +290,47 @@ func (a *API) enrollRenewal(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
 	}
+	// A revoked certificate is refused with its reason before any earlier
+	// answer is replayed to it.
+	if standing, ok := a.agentEnroller.(RenewalStanding); ok {
+		if err := standing.CheckRenewal(r.Context(), peerCertsDER); err != nil {
+			a.writeRenewalError(w, err)
+			return
+		}
+	}
 	signRenewal := func(ctx context.Context) ([]byte, error) {
 		return renewal.EnrollRenewal(ctx, peerCertsDER, csrDER)
 	}
 	var chain []byte
 	if a.idem != nil {
-		// C0296: one presented certificate yields one successor. The slot is the
-		// agent and serial it presented, the same slot the agent channel uses; the
-		// binding is the exact CSR, so a byte-identical retry replays the chain and
-		// a different CSR cannot mint a second one.
-		chain, err = a.idem.DoBound(r.Context(), tenantID, "agent-renew:"+info.CommonName+":"+info.Serial, crypto.SHA256Hex(csrDER), signRenewal)
+		// C0296: the slot is the agent and serial it presented, the same slot the
+		// agent channel uses; the binding is the exact CSR. A byte-identical retry
+		// replays the chain, and a new key takes one of the few further renewals.
+		chain, err = a.idem.DoSuccessor(r.Context(), tenantID, "agent-renew:"+info.CommonName+":"+info.Serial, crypto.SHA256Hex(csrDER), signRenewal)
 	} else {
 		chain, err = signRenewal(r.Context())
 	}
 	if err != nil {
-		if errors.Is(err, ErrAgentRenewalRefused) {
-			a.writeError(w, errStatus(http.StatusForbidden, agentRenewalRefusalDetail(err)))
-			return
-		}
-		if errors.Is(err, ErrUnauthenticatedAgentRenewal) {
-			a.writeError(w, errStatus(http.StatusUnauthorized, "agent renewal requires a valid verified client certificate for the current tenant registration; enroll again with a new authorized bootstrap token if this identity is no longer valid"))
-			return
-		}
-		a.writeError(w, err)
+		a.writeRenewalError(w, err)
 		return
 	}
 	a.writeJSON(w, http.StatusOK, enrollBootstrapResponse{
 		Certificate: string(chain),
 		CABundle:    string(a.agentEnroller.CABundlePEM()),
 	})
+}
+
+func (a *API) writeRenewalError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrAgentRenewalRefused):
+		a.writeError(w, errStatus(http.StatusForbidden, agentRenewalRefusalDetail(err)))
+	case errors.Is(err, ErrUnauthenticatedAgentRenewal):
+		a.writeError(w, errStatus(http.StatusUnauthorized, "agent renewal requires a valid verified client certificate for the current tenant registration; enroll again with a new authorized bootstrap token if this identity is no longer valid"))
+	case errors.Is(err, orchestrator.ErrRenewalLimit):
+		a.writeError(w, errStatusFrom(http.StatusConflict, err))
+	default:
+		a.writeError(w, err)
+	}
 }
 
 func (a *API) negotiateAgentProtocol(w http.ResponseWriter, r *http.Request) bool {

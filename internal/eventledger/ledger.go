@@ -249,6 +249,8 @@ const (
 	EventTenantKeyDomainRotationCompleted   = "tenant.key_domain.rotation_completed"
 	EventTenantKeyDomainRotationFailed      = "tenant.key_domain.rotation_failed"
 	EventMCPToolAuthorized                  = "mcp.tool.authorized"
+	EventPKIEngineRequestAuthorized         = "pki.engine.request_authorized"
+	EventPersonalKeysSet                    = "tenant.personal_keys.set"
 	EventApprovalRequested                  = "approval.requested"
 	EventApprovalDecisionRecorded           = "approval.decision.recorded"
 	EventApprovalStatusChanged              = "approval.request.status_changed"
@@ -509,6 +511,12 @@ var ledger = []FeatureEvent{
 	// F78 — spending permission to attempt one exact tool call is distinct
 	// from the target operation's own record of completion.
 	{"F78", "MCP server", "authorize_tool", "callMCPTool", []string{EventMCPToolAuthorized}},
+
+	// F8 — an organization's rule for the access keys its people make.
+	{"F8", "RBAC", "set_personal_keys", "setPersonalAccessKeys", []string{EventPersonalKeysSet}},
+
+	// F67 — a second person's approval of one certificate from the secret store.
+	{"F67", "Dynamic PKI secrets", "authorize_request", "issuePKISecret", []string{EventPKIEngineRequestAuthorized}},
 
 	// F79 — Privacy operations (subject erasure, retention enforcement).
 	{"F79", "Privacy subject erasure", "erase_subject", "erasePrivacySubject", []string{

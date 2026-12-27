@@ -500,7 +500,7 @@ func (a *API) getSSHStatus(w http.ResponseWriter, r *http.Request) {
 // sshStatusFor leaves the names that a certificate may carry to callers who may issue one.
 func sshStatusFor(ctx context.Context, tenantID string, status SSHStatus) SSHStatus {
 	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
-	if !principal.Can(authz.CertsIssue, authz.Scope{TenantID: tenantID}) {
+	if !principal.Can(authz.CertsAttest, authz.Scope{TenantID: tenantID}) {
 		status.HostPrincipals, status.UserPrincipals = nil, nil
 	}
 	return status
@@ -519,6 +519,10 @@ func (a *API) previewSSHCertificate(w http.ResponseWriter, r *http.Request) {
 	var req SSHCertificateRequest
 	if err := decodeJSON(r, &req); err != nil {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
+		return
+	}
+	if err := CheckSSHUserRules(r.Context(), a.sshUserRules, req); err != nil {
+		a.writeError(w, err)
 		return
 	}
 	preview, err := a.sshWorkflow.PreviewSSHCertificate(r.Context(), tenantID, req)
@@ -542,6 +546,9 @@ func (a *API) issueSSHCertificate(w http.ResponseWriter, r *http.Request) {
 		var req SSHCertificateRequest
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		if err := CheckSSHUserRules(ctx, a.sshUserRules, req); err != nil {
+			return 0, nil, err
 		}
 		out, err := a.sshWorkflow.IssueSSHCertificate(ctx, tenantID, idempotencyKey, req)
 		return http.StatusCreated, out, err

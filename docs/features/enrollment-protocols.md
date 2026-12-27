@@ -661,10 +661,16 @@ run the identical safe check again before retrying the same CMP transaction.
 The smallest devices can't run a Go agent, so trstctl ships two pieces: a
 control-plane enrollment authority issuing single-use bootstrap tokens and signing the
 device's first [mTLS](../glossary.md) certificate (the device keeps its own private
-key, sending only a CSR), and a POSIX C client (`est_client.c`) needing only libc and
-`openssl` — small enough for constrained hardware, compiled and run against a real EST
-server by the test suite. A bootstrap token is checked-and-deleted atomically, so it
-works exactly once.
+key, sending only a CSR), and a small C client (`est_client.c`) that needs libc and
+OpenSSL. It enrolls with the token over TLS with a pinned CA, renews with its own
+certificate and also speaks EST for certificates with host names; how to build and run
+it is in [`clients/embedded/README.md`](https://github.com/ctlplne/trstctl/blob/main/clients/embedded/README.md).
+A bootstrap token is checked-and-deleted atomically, so it works exactly once.
+
+A renewal that lost its answer is asked again: the same request gets the same
+certificate, and a new key gets a new one. One certificate renews at most five times
+(a sixth is refused with `409`), and a revoked certificate is refused with `403` and the
+reason.
 
 **Status:** the running control plane mounts **`POST /enroll/bootstrap`** on the
 control-plane HTTPS listener and, when `agent_channel.enabled`, serves
@@ -675,6 +681,9 @@ identity, rejects missing or expired peer certificates, and signs a fresh CSR wi
 ever receiving the device's private key. The steady-state agent channel is also served
 when `agent_channel.enabled`, so larger agents can renew over mTLS gRPC while embedded
 clients use the HTTP renewal surface.
+
+The renewal address has a certificate from the agent CA, not from the server's HTTPS
+certificate: trust the `ca_bundle` that the bootstrap answer returned.
 
 #### Enroll one machine from the console
 

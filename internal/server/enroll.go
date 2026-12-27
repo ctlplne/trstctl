@@ -62,6 +62,18 @@ func (e enrollAuthority) EnrollBootstrap(ctx context.Context, token []byte, csrD
 	return chain, err
 }
 
+// CheckRenewal is the refusal of a revoked certificate and an offboarded agent.
+func (e enrollAuthority) CheckRenewal(ctx context.Context, peerCertsDER [][]byte) error {
+	if len(peerCertsDER) == 0 || len(peerCertsDER[0]) == 0 || e.peerCheck == nil {
+		return nil // EnrollRenewal refuses both
+	}
+	info, err := mtls.PeerCertInfoFromDER(peerCertsDER[0])
+	if err != nil {
+		return fmt.Errorf("%w", api.ErrUnauthenticatedAgentRenewal)
+	}
+	return e.peerCheck(ctx, info)
+}
+
 func (e enrollAuthority) EnrollRenewal(ctx context.Context, peerCertsDER [][]byte, csrDER []byte) ([]byte, error) {
 	if len(peerCertsDER) == 0 || len(peerCertsDER[0]) == 0 {
 		return nil, fmt.Errorf("%w", api.ErrUnauthenticatedAgentRenewal)

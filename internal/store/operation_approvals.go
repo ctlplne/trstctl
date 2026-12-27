@@ -20,8 +20,10 @@ import (
 
 const (
 	// Independent tenant administrator review for a consequential MCP operation.
-	MCPApprovalKind   = "mcp_tool"
-	MCPApprovalAction = "execute"
+	MCPApprovalKind = "mcp_tool"
+	// PKIEngineApprovalKind is a certificate request of the secret store's PKI engine.
+	PKIEngineApprovalKind = "pki_engine"
+	MCPApprovalAction     = "execute"
 
 	// PAMPersonalMethod is the interactive proof reserved for a human request.
 	PAMPersonalMethod = "browser_session"
@@ -1022,6 +1024,7 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 			          OR (r.resource_kind = 'ca_authority' AND r.action = 'issue')
 			          OR (r.resource_kind = 'revocation_set' AND r.action IN ('revoke_certificates', 'revoke_identities', 'hand_over_identities'))
 			          OR (r.resource_kind = 'ephemeral' AND r.action = 'issue')
+			          OR (r.resource_kind = 'pki_engine' AND r.action = 'issue')
 			          OR (r.resource_kind = 'code_signing' AND r.action = 'sign')
 			          OR (r.resource_kind IN ('migration_run', 'pqc_migration_run') AND r.action = 'start')
 			          OR (r.resource_kind = 'ssh_trust_rollout' AND r.action = 'apply')

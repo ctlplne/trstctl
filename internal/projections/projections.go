@@ -6587,6 +6587,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSSHKRLAdoptionAuthorized:                 {1: true},
 	EventOutboxUncertainDeliveryReleased:          {1: true},
 	EventMCPToolAuthorized:                        {1: true},
+	EventPKIEngineRequestAuthorized:               {1: true},
+	EventPersonalKeysSet:                          {1: true},
 	"cmdb.certificate_export.requested":           {1: true},
 	"cmdb.certificate_export.verified":            {1: true},
 	audit.EventTypeArchived:                       {audit.ArchivedEventSchemaVersion: true, audit.ArchivedEventRefSchemaVersion: true},
@@ -7323,6 +7325,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applySSHKRLAdoptionTx(ctx, tx, e); handled {
 		return err
 	}
+	if e.Type == EventPKIEngineRequestAuthorized {
+		return p.applyPKIEngineRequestAuthorizedTx(ctx, tx, e)
+	}
 	if e.Type == EventMCPToolAuthorized {
 		return p.applyMCPToolAuthorizedTx(ctx, tx, e)
 	}
@@ -7580,6 +7585,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.ApplyOwnershipConflictResolvedTx(ctx, tx, e.TenantID, pl.ID, pl.ResolvedBy, pl.Resolution, pl.ResolvedAt)
+	case EventPersonalKeysSet:
+		return p.applyPersonalKeysSetTx(ctx, tx, e)
 	case EventControlPlaneKeygenSet:
 		var pl ControlPlaneKeygenSet
 		if err := decode(e, &pl); err != nil {

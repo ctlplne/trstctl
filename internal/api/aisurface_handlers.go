@@ -1039,7 +1039,9 @@ func mcpExclusion(rt route) string {
 		return "decides which workload may have an agent's identity: a person registers, releases and withdraws agents, never an assistant"
 	case rt.opID == "testWorkloadAttesterTrustSource":
 		return "takes a workload's proof, which is a credential: a person tests a trust source"
-	case rt.mutation && rt.perm == authz.CertsIssue:
+	case rt.perm == authz.OwnKeys && rt.method != http.MethodGet:
+		return "makes or ends a person's own access keys: a person does that, never an assistant"
+	case rt.mutation && (rt.perm == authz.CertsIssue || rt.perm == authz.CertsAttest):
 		return "privileged certificate mutation outside the lifecycle gate: MCP certificate writes use issue_certificate and rotate_certificate"
 	case rt.perm == authz.SecretsSessionSelf:
 		return "ends the credential presenting the request: a tool call never ends the session it runs under"

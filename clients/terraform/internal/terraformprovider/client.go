@@ -111,6 +111,7 @@ type SecretValue struct {
 }
 
 type PKISecret struct {
+	ID          string `json:"certificate_id"`
 	Serial      string `json:"serial"`
 	CommonName  string `json:"common_name"`
 	Certificate string `json:"certificate"`
@@ -263,13 +264,46 @@ func (c *Client) GetProfileVersion(ctx context.Context, name string, version int
 	return out, err
 }
 
-func (c *Client) IssuePKISecret(ctx context.Context, commonName string, ttlSeconds int64, idempotencyKey string) (PKISecret, error) {
+// PKIRequest asks for one certificate. With CSRPEM the key stays with the
+// caller; without it the control plane makes and returns the key.
+type PKIRequest struct {
+	CommonName, CSRPEM, Role string
+	TTLSeconds               int64
+}
+
+func (c *Client) IssuePKISecret(ctx context.Context, req PKIRequest, idempotencyKey string) (PKISecret, error) {
+	body := map[string]any{"ttl_seconds": req.TTLSeconds}
+	if req.CSRPEM != "" {
+		body["csr_pem"] = req.CSRPEM
+	} else {
+		body["common_name"] = req.CommonName
+	}
+	if req.Role != "" {
+		body["role"] = req.Role
+	}
 	var out PKISecret
-	err := c.do(ctx, routeIssuePKISecretMethod, routeIssuePKISecretPath, map[string]any{
-		"common_name": commonName,
-		"ttl_seconds": ttlSeconds,
-	}, idempotencyKey, &out)
+	err := c.do(ctx, routeIssuePKISecretMethod, routeIssuePKISecretPath, body, idempotencyKey, &out)
 	return out, err
+}
+
+// CertificateState is what a refresh needs to know of an issued certificate.
+type CertificateState struct {
+	Status   string     `json:"status"`
+	NotAfter *time.Time `json:"not_after"`
+}
+
+func (c *Client) GetCertificateState(ctx context.Context, id string) (CertificateState, error) {
+	var out CertificateState
+	err := c.do(ctx, routeGetCertificateMethod, strings.ReplaceAll(routeGetCertificatePath, "{id}", url.PathEscape(id)), nil, "", &out)
+	return out, err
+}
+
+// AssignCertificateOwner makes one owner answer for one certificate.
+func (c *Client) AssignCertificateOwner(ctx context.Context, certificateID, ownerID, idempotencyKey string) error {
+	return c.do(ctx, routeAssignOwnershipMethod, routeAssignOwnershipPath, map[string]any{
+		"owner_id": ownerID, "inventory_ids": []string{"certificate/" + certificateID},
+		"reason": "issued by Terraform", "certificate_only": true,
+	}, idempotencyKey, nil)
 }
 
 func (c *Client) CreateSecret(ctx context.Context, name, value, idempotencyKey string) (SecretMeta, error) {

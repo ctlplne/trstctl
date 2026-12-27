@@ -296,7 +296,15 @@ func RunUpgradePreflight(ctx context.Context, cfg *config.Config, extraMigration
 		// Only here: the served verdict names no path of the server.
 		state.Detail = unreadableBackup(cfg.Backup.Directory, unreadable)
 	}
-	return EvaluateUpgradePreflight(plan, state, now), nil
+	verdict := EvaluateUpgradePreflight(plan, state, now)
+	if plan.SchemaVersion >= issuanceProfileSchema {
+		notices, err := pkiEngineNotices(ctx, st, now)
+		if err != nil {
+			return UpgradePreflight{}, fmt.Errorf("read the PKI engine's recent use: %w", err)
+		}
+		verdict.Warnings = append(verdict.Warnings, notices...)
+	}
+	return verdict, nil
 }
 
 // WriteJSON writes the verdict as JSON for a pipeline (A246-L1): the same

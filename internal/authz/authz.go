@@ -133,6 +133,10 @@ const (
 	// to review approvals, so a response integration can hold revocation alone
 	// (N0083). CertsIssue includes it.
 	CertsRevoke Permission = "certs:revoke"
+	// CertsAttest asks for a certificate by proving a workload identity, and
+	// nothing else: the attested X.509 and SSH routes take it. A job that holds
+	// it alone gets nothing without its proof. CertsIssue includes it.
+	CertsAttest Permission = "certs:attest"
 
 	// Managed-key (BYOK/HSM) lifecycle permissions (CRYPTO-005 / EXC-CRYPTO-01).
 	// KeysRead lists managed keys; KeysWrite drives the remote-custody lifecycle
@@ -174,6 +178,12 @@ const (
 	// (a CSI volume's session holds only secrets:read and ends itself when the
 	// pod's volume goes). Never grantable and never in a role.
 	SecretsSessionSelf Permission = "secrets:session.self"
+
+	// OwnKeys is a computed route-admission predicate: every principal holds it
+	// within its own tenant. Its routes make, list and revoke the access keys of
+	// the person who calls them, with no more than that person's own rights, so
+	// it gives no authority. Never grantable and never in a role.
+	OwnKeys Permission = "access:keys.own"
 
 	// MCPTools admits an authenticated tenant member to the tool dispatcher.
 	// It confers no domain permissions and cannot be assigned to a role.
@@ -229,7 +239,7 @@ func allResourcePermissions() []Permission {
 		IncidentsRead, IncidentsWrite, IncidentsGameDay, PrivateEgress, CapabilitiesRead, ChangesWrite,
 		AccessRead, AccessWrite, AccessApprove, AccessTargetsWrite, AccessRoleAssign, AccessBundleRun,
 		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, ProviderPermissionsWrite,
-		ProfilesRead, ProfilesWrite, CertsRequest, CertsIssue, CertsRevoke,
+		ProfilesRead, ProfilesWrite, CertsRequest, CertsIssue, CertsRevoke, CertsAttest,
 		SecretsRead, SecretsWrite, DecoyEventsReport, DecoysRead, DecoysWrite,
 		KeysRead, KeysWrite, KeysApprove, KeysSign, OperationsPlatformRead,
 	}
@@ -283,7 +293,7 @@ type Role struct {
 // Allows reports whether the role grants the permission (Wildcard grants all).
 // A broader permission includes the narrower one split out of it, so roles
 // granted before the split keep what they could do: AccessWrite includes
-// AccessSessionsOpen, KeysWrite includes KeysSign, CertsIssue includes CertsRevoke, SecretsRead includes
+// AccessSessionsOpen, KeysWrite includes KeysSign, CertsIssue includes CertsRevoke and CertsAttest, SecretsRead includes
 // DecoysRead and SecretsWrite includes DecoysWrite (N0083).
 func (r Role) Allows(p Permission) bool {
 	for _, have := range r.Permissions {
@@ -299,7 +309,7 @@ func includes(have, p Permission) bool {
 	case AccessWrite:
 		return p == AccessSessionsOpen
 	case CertsIssue:
-		return p == CertsRevoke
+		return p == CertsRevoke || p == CertsAttest
 	case SecretsRead:
 		return p == DecoysRead
 	case SecretsWrite:
@@ -517,7 +527,7 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 	}
 	// The two computed admissions below do not look at the target, so a limited token
 	// gets no part of them.
-	if p.TokenLimit.IsSet() && (perm == MCPTools || perm == SecretsSessionSelf) {
+	if p.TokenLimit.IsSet() && (perm == MCPTools || perm == SecretsSessionSelf || perm == OwnKeys) {
 		return false
 	}
 	if perm == MCPTools {
@@ -542,7 +552,7 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 	if perm == SecretsMembersManage {
 		return p.Can(AccessWrite, target) || p.Can(SecretsWrite, target)
 	}
-	if perm == SecretsSessionSelf {
+	if perm == SecretsSessionSelf || perm == OwnKeys {
 		return true
 	}
 	for _, g := range p.Grants {
@@ -558,7 +568,7 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 // route admission does not send it through ABAC, and its handlers evaluate
 // ABAC against the real permission the caller acts under.
 func IsComputed(perm Permission) bool {
-	return perm == MCPTools || perm == ApprovalsReview || perm == SecretsMembersManage || perm == SecretsSessionSelf
+	return perm == MCPTools || perm == ApprovalsReview || perm == SecretsMembersManage || perm == SecretsSessionSelf || perm == OwnKeys
 }
 
 // Registry is the catalog of role definitions — the built-in roles plus any

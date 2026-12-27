@@ -1123,6 +1123,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access/own-api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the access keys that you made for yourself or that act as you */
+        get: operations["listOwnAPIKeys"];
+        put?: never;
+        /** Make an access key for yourself, with no more than your own rights */
+        post: operations["createOwnAPIKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/own-api-keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke one of your own access keys */
+        delete: operations["revokeOwnAPIKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/personal-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read whether people make their own access keys, and for how long */
+        get: operations["getPersonalAccessKeys"];
+        /** Switch personal access keys on or off and limit how long they last */
+        put: operations["setPersonalAccessKeys"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/access/profile": {
         parameters: {
             query?: never;
@@ -15002,6 +15055,8 @@ export interface components {
             authority_id?: string;
             /** Format: date-time */
             created_at: string;
+            /** @description What of the scopes the key can use now; present only when the roles of its person give less. */
+            effective_scopes?: string[];
             /** @description Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header. */
             ends_soon: boolean;
             /** Format: date-time */
@@ -19876,6 +19931,11 @@ export interface components {
                     detail?: string;
                     effects: string[];
                     expected_digest: string;
+                    fields?: {
+                        current: string;
+                        field: string;
+                        planned: string;
+                    }[];
                     grants: string[];
                     identities: string[];
                     key: string;
@@ -19923,6 +19983,11 @@ export interface components {
                 detail?: string;
                 effects: string[];
                 expected_digest: string;
+                fields?: {
+                    current: string;
+                    field: string;
+                    planned: string;
+                }[];
                 grants: string[];
                 identities: string[];
                 key: string;
@@ -24605,6 +24670,11 @@ export interface components {
             writable_scope: string;
         };
         IssuanceRequest: {
+            /**
+             * Format: uuid
+             * @description On a read of one issued request, the certificate that it got.
+             */
+            certificate_id?: string;
             created_at: string;
             csr_identifiers?: components["schemas"]["IssuanceRequestCSRIdentifiers"];
             csr_supplied?: boolean;
@@ -28019,6 +28089,14 @@ export interface components {
             guidance: string;
             items: components["schemas"]["OutboxReconciliationConflict"][];
         };
+        OwnAPIKeyRequest: {
+            /**
+             * Format: date-time
+             * @description Left out, the key lasts as long as the organization allows.
+             */
+            expires_at?: string;
+            scopes: string[];
+        };
         Owner: {
             /**
              * @description Whether the responsible person accepted; returned in owner lists.
@@ -30226,8 +30304,11 @@ export interface components {
             /** Format: uuid */
             certificate_id: string;
             common_name: string;
+            issuing_ca?: string;
             private_key?: string;
+            role?: string;
             serial: string;
+            warnings?: string[];
         };
         /** @description one PEM CERTIFICATE block: the public leaf of a historical PKI-secret mint; at most 64 KiB */
         PKISecretLeafPEM: string;
@@ -30248,6 +30329,7 @@ export interface components {
             remediation?: string;
         };
         PKISecretPreview: {
+            approval_required?: boolean;
             blockers: string[];
             ca_certificate_sha256?: string;
             capability: string;
@@ -30273,11 +30355,14 @@ export interface components {
             required_permission: string;
             /** @description All permissions checked for both preview and issuance. */
             required_permissions: string[];
+            role?: string;
+            role_version?: number;
             secret_data_handling: string;
             subject_key_algorithm: string;
             subject_key_bits: number;
             vault_path: string;
             verification_steps: string[];
+            warnings?: string[];
         };
         PKISecretRequest: {
             /** @description Deprecated server-side-keygen mode: trstctl generates and returns the subject key, and records issuance.server_side_keygen before doing so. */
@@ -30286,6 +30371,8 @@ export interface components {
             csr_pem?: string;
             /** @description Optional server-keyed fingerprint returned by preview. When supplied, execution fails closed if the reviewed tenant, principal, CA, custody input, profile, or TTL changed. */
             preview_fingerprint?: string;
+            /** @description The certificate rule to issue under. An organization that has certificate rules is held to one; left out, the default rule or the only rule applies. */
+            role?: string;
             ttl_seconds?: number;
         } & (unknown | unknown);
         PQCMigrationCampaign: {
@@ -30525,12 +30612,17 @@ export interface components {
             required_approvals: number;
             resource_id: string;
             /** @enum {string} */
-            resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
+            resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
             resource_name: string;
             /** @enum {string} */
             status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
             target_version: string;
             to_state?: string;
+        };
+        PersonalKeySetting: {
+            enabled: boolean;
+            /** @description Longest life of a personal key, 1 to 366 days; 30 unless the organization says otherwise. */
+            max_lifetime_days?: number;
         };
         PlatformAirGap: {
             buyer_evidence_receipts: string[];
@@ -39093,6 +39185,222 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OIDCMappingStatus"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listOwnAPIKeys: {
+        parameters: {
+            query?: {
+                /** @description maximum items per page (1-100, default 20) */
+                limit?: number;
+                /** @description opaque token cursor from a prior page */
+                cursor?: string;
+                /** @description return tokens for one subject */
+                subject?: string;
+                /** @description include revoked API tokens */
+                include_revoked?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APITokenList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createOwnAPIKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnAPIKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APITokenCreateResponse"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeOwnAPIKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPersonalAccessKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalKeySetting"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setPersonalAccessKeys: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalKeySetting"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalKeySetting"];
                 };
             };
             /** @description client error */

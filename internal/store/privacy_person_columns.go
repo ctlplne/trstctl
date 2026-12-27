@@ -151,6 +151,7 @@ var privacyPersonNameColumns = []string{
 	"switching_waves.rolled_back_by",
 	"tenant_acme_caa_policy.set_by",
 	"tenant_control_plane_keygen.set_by",
+	"tenant_personal_keys.set_by",
 	"tenant_key_domains.last_transition_actor",
 	"tenant_provider_permissions.set_by",
 	"tenant_single_operator.set_by",

@@ -528,9 +528,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// the delegation build command make 1026. Handing sites over and listing the handed-over
 	// ones make 1028. Opening and ending a provider's work session, the directory check and the
 	// leaver make 1032. Taking certificates back, revoking a serial of a private CA and
-	// refusing a proposed rule make 1035. Taking a handed-over site back makes 1036.
-	if len(out) != 1036 {
-		t.Fatalf("CLI commands = %d, want 1036", len(out))
+	// refusing a proposed rule make 1035. Taking a handed-over site back makes 1036. A person's
+	// own access keys and the rule for them make 1041.
+	if len(out) != 1041 {
+		t.Fatalf("CLI commands = %d, want 1041", len(out))
 	}
 	return out
 }

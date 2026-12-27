@@ -157,6 +157,8 @@ import type {
   APITokenCreateRequest,
   APITokenCreateResponse,
   APITokenList,
+  OwnAPIKeyRequest,
+  PersonalKeySetting,
   Approval as GenApproval,
   ApprovalDecision as GenApprovalDecision,
   ApprovalRequestList as GenApprovalRequestList,
@@ -1502,6 +1504,8 @@ export type {
   APITokenCreateRequest,
   APITokenCreateResponse,
   APITokenList,
+  OwnAPIKeyRequest,
+  PersonalKeySetting,
   AuditAnchoringStatus,
   AuditArchiveDownload,
   AuditArchiveSegment,
@@ -3057,6 +3061,11 @@ export interface Api {
   retryNHIReviewRevocation(campaignId: string, itemId: string, input: NHIReviewRevocationRetryRequest, idempotencyKey?: string): Promise<NHIReviewCampaign>;
   apiTokens(options?: { limit?: number; cursor?: string; subject?: string; includeRevoked?: boolean }): Promise<APITokenList>;
   createAPIToken(input: APITokenCreateRequest, idempotencyKey?: string): Promise<APITokenCreateResponse>;
+  ownAPIKeys(): Promise<APITokenList>;
+  createOwnAPIKey(input: OwnAPIKeyRequest, idempotencyKey?: string): Promise<APITokenCreateResponse>;
+  revokeOwnAPIKey(id: string): Promise<void>;
+  personalKeys(): Promise<PersonalKeySetting>;
+  setPersonalKeys(input: PersonalKeySetting, idempotencyKey?: string): Promise<PersonalKeySetting>;
   brokerAgents(cursor?: string): Promise<BrokerAgentList>;
   registerBrokerAgent(agentID: string, input: BrokerAgentRegistrationRequest, idempotencyKey: string): Promise<BrokerAgentResult>;
   releaseBrokerAgent(agentID: string, reason: string, idempotencyKey: string): Promise<BrokerAgentResult>;
@@ -4373,6 +4382,11 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   apiTokens: (options) => req<APITokenList>(`/api/v1/access/api-tokens${apiTokensQueryString(options)}`),
   updateOwnProfile: (input, idempotencyKey) => mutate<Member>("PUT", "/api/v1/access/profile", input, idempotencyKey),
   createAPIToken: (input, idempotencyKey) => mutate<APITokenCreateResponse>("POST", "/api/v1/access/api-tokens", input, idempotencyKey),
+  ownAPIKeys: () => req<APITokenList>("/api/v1/access/own-api-keys"),
+  createOwnAPIKey: (input, idempotencyKey) => mutate<APITokenCreateResponse>("POST", "/api/v1/access/own-api-keys", input, idempotencyKey),
+  revokeOwnAPIKey: (id) => mutate<void>("DELETE", `/api/v1/access/own-api-keys/${encodeURIComponent(id)}`),
+  personalKeys: () => req<PersonalKeySetting>("/api/v1/access/personal-keys"),
+  setPersonalKeys: (input, idempotencyKey) => mutate<PersonalKeySetting>("PUT", "/api/v1/access/personal-keys", input, idempotencyKey),
   brokerAgents: (cursor) => req<BrokerAgentList>(`/api/v1/broker/agents${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
   registerBrokerAgent: (agentID, input, idempotencyKey) =>
     mutate<BrokerAgentResult>("PUT", `/api/v1/broker/agents/${encodeURIComponent(agentID)}`, input, idempotencyKey),

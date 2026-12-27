@@ -15,6 +15,7 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
     identity: ["approvals.design.action.issue", "approvals.design.consequence.issue"],
     ca_authority: ["approvals.design.action.issue", "approvals.design.consequence.issue"],
     ephemeral: ["approvals.design.action.issue", "approvals.design.consequence.issue"],
+    pki_engine: ["approvals.design.action.issue", "approvals.design.consequence.issue"],
   },
   create: {
     secret: ["approvals.design.action.createSecret", "approvals.design.consequence.createSecret"],

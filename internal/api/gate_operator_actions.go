@@ -20,10 +20,33 @@ import (
 // approval request could advertise authority the dispatcher must reject.
 func (a *API) issuanceProfileRequirement(ctx context.Context, tenantID, identityID, servedProfile string) (orchestrator.ProfileApprovalRequirement, error) {
 	req, err := a.orch.ProfileApprovalRequirement(ctx, tenantID, identityID)
-	if err != nil || req.ProfileName != "" || servedProfile == "" {
+	if err != nil || req.ProfileName != "" {
 		return req, err
 	}
+	if servedProfile == "" {
+		if servedProfile, err = a.ruleOfFirstIssuance(ctx, tenantID, identityID); err != nil || servedProfile == "" {
+			return req, err
+		}
+	}
 	return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, servedProfile)
+}
+
+// ruleOfFirstIssuance is the rule of a certificate that names none and that no default rule
+// covers: the organization's only rule, so that leaving the name out is no way past it. An
+// identity that has its certificate goes on as it was issued, so that no renewal stops when
+// an organization makes its first rule.
+func (a *API) ruleOfFirstIssuance(ctx context.Context, tenantID, identityID string) (string, error) {
+	identity, err := a.store.GetIdentity(ctx, tenantID, identityID)
+	if err != nil || identity.Status != string(orchestrator.StateRequested) ||
+		(identity.Kind != store.KindX509Certificate && identity.Kind != "x509") {
+		return "", err
+	}
+	rule, err := a.ruleForUnnamedRequest(ctx, tenantID, "")
+	var several *apiError
+	if errors.As(err, &several) {
+		return "", errStatus(several.status, "this organization has several certificate rules and "+identity.Name+" names none; choose one on its page or with 'trstctl-cli identities profile "+identityID+"', then issue again")
+	}
+	return rule, err
 }
 
 // revocationGate adds profile review without replacing deployment policy

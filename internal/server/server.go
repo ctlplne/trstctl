@@ -2378,6 +2378,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithApplicationTickets(s.applicationTickets),
 		api.WithCMDBCertificateExports(s.cmdbExports),
 		api.WithSSHWorkflow(s),
+		api.WithSSHUserCertificateRules(d.Protocols.SSHUserCertificateRules),
 		api.WithSSHTrustFleet(sshTrustFleetSurface(d, s.orch)),
 		s.slackAPIOption(),
 		api.WithADCSDecisions(s),

@@ -415,6 +415,8 @@ var TenantScopedTables = []string{
 	"provider_access_consents",
 	// Owner decision 2026-10-24: the tenant's control-plane key generation decision.
 	"tenant_control_plane_keygen",
+	// The organization's rule for personal access keys.
+	"tenant_personal_keys",
 	// M0084: the tenant's CAA issuer setting.
 	"tenant_acme_caa_policy",
 	// The tenant's single-operator setting.

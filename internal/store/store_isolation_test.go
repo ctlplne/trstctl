@@ -263,6 +263,10 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// Startup separately asks one deployment-wide boolean about legacy
 		// rollback ordering; that query exposes no tenant IDs or receipt data.
 		"internal/store/connector_lifecycle.go": 2,
+		// The upgrade preflight and first start name the organizations whose
+		// clients need a certificate rule for the PKI engine: public
+		// certificate names and rule names, read for the deployment operator.
+		"internal/store/pki_engine_use.go": 1,
 		// Event-derived stop maintenance enumerates at most 100 tenant IDs.
 		// The scheduler then re-enters each tenant's RLS context to validate
 		// immutable transitions and cancel only that tenant's idle work.

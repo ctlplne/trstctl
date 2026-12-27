@@ -28,6 +28,7 @@ type MinimalAuthzDecision struct {
 var minimalAuthzPermissions = map[string]bool{
 	"access:approve":             true,
 	"access:bundle.run":          true,
+	"access:keys.own":            true,
 	"access:read":                true,
 	"access:role.assign":         true,
 	"access:sessions.open":       true,
@@ -47,6 +48,7 @@ var minimalAuthzPermissions = map[string]bool{
 	"audit:read":                 true,
 	"audit:write":                true,
 	"capabilities:read":          true,
+	"certs:attest":               true,
 	"certs:issue":                true,
 	"certs:read":                 true,
 	"certs:request":              true,

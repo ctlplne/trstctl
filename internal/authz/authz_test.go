@@ -362,6 +362,7 @@ func TestMachineBuiltinRolesPinned(t *testing.T) {
 			authz.ProfilesWrite,
 			authz.CertsRequest,
 			authz.CertsIssue,
+			authz.CertsAttest,
 			authz.CertsRevoke,
 			authz.SecretsRead,
 			authz.SecretsWrite,

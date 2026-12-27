@@ -240,6 +240,11 @@ func (a *API) issueExternalCA(w http.ResponseWriter, r *http.Request) {
 		if !ok || principal.Subject == "" {
 			return 0, nil, errStatus(http.StatusUnauthorized, "an authenticated issuer is required")
 		}
+		rule, err := a.ruleForUnnamedRequest(ctx, tenantID, request.ProfileName)
+		if err != nil {
+			return 0, nil, err
+		}
+		request.ProfileName = rule
 		if err := a.checkExternalCAOwner(ctx, tenantID, request.OwnerID); err != nil {
 			return 0, nil, err
 		}

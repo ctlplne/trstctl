@@ -109,6 +109,10 @@ func (a *API) vaultEngineConfig(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(r.URL.Path, "/config") || strings.Contains(r.URL.Path, "/config/") {
 		kind = "config"
 	}
+	if kind == "roles" && a.resolveVaultMount(r, "pki") == nil {
+		a.vaultPKIRoles(w, r, tenantID, name)
+		return
+	}
 	engine := ""
 	var providers []dynamicSecretConfiguredProvider
 	if a.secrets != nil {

@@ -178,34 +178,73 @@ mutation stays in the operator-confirmed agent path.
    mint a second certificate. Use the direct user type only for an already-authorized
    provisioning workflow; use the attested path below for just-in-time access.
 
-5. Issue a short-lived user certificate tied to a verified identity, not handed to
-   anyone who asks. The attested issuer runs an attestation check first and only then
-   derives the certificate's principals from the verified result, defaulting to a short
-   TTL. The authenticated `certs:issue` operator is recorded as issuer and must
-   differ from the verified subject; this step does not ask a second person to
-   approve. Every issuance is an immutable `ssh.attested_cert.issued` event. See [SSH](../features/ssh.md).
+5. Issue a short-lived user certificate to a job that proves who it is. No key is
+   stored for the job: it signs in with its own platform token and gets a session
+   that can ask for a certificate with a proof, and nothing else.
 
-   Create a mode-0600 `ssh-attested-user.json` with the projected token,
-   requester public key, intended principals, and session constraints using
-   the [private-file example](../features/ssh.md#use-it). Keep the proof out of
-   process arguments and shell environment.
+   Turn attested issuance on and name the login method (then restart):
 
-   ```sh
-   export TRSTCTL_IDEMPOTENCY_KEY="ssh-jit-deployer-$(date -u +%Y%m%dT%H%M%SZ)"
-   trstctl-cli ssh preview-attested-user -f ssh-attested-user.json
-
-   # After reviewing the exact effect-free plan, execute the same body.
-   trstctl-cli ssh issue-attested-user -f ssh-attested-user.json
+   ```yaml
+   attested_issuance:
+     enabled: true
+     trust_domain: example.org
+   protocols:
+     ssh:
+       enabled: true
+       tenant_id: "11111111-1111-1111-1111-111111111111"
+     ssh_user_principals: ["deploy"]
+     ssh_attested_principal_claims: ["k8s_sat:sa"]
+   secrets:
+     enable_api: true
+     machine_auth:
+       - name: kubernetes
+         tenant_id: 11111111-1111-1111-1111-111111111111
+         issuer: https://kubernetes.default.svc
+         audience: trstctl
+         jwks_file: /etc/trstctl/k8s-sa-jwks.json
+         allowed_service_accounts: ["ci/deploy"]
+         scopes: ["certs:attest"]
    ```
 
-   -> the user connects normally and `sshd` validates the certificate against
-   the trusted CA with no stored key. Access expires on its own, the
-   certificate's principals come from the verified attestation (the caller
-   cannot request extras), and the private key stays with the user — never in
-   trstctl. The attestation-gated issuer is served through the SSH workflow
-   API, CLI, and UI. If the response is lost, rerun the unchanged issue command
-   with the same `TRSTCTL_IDEMPOTENCY_KEY`; a changed command is refused rather
-   than replaying unrelated certificate output.
+   Add a `k8s_sat` trust source for the same issuer (see
+   [SSH](../features/ssh.md#use-it)). Then the job logs in with its projected token
+   and asks for its certificate. Keep the token and the session out of process
+   arguments:
+
+   ```sh
+   umask 077
+   python3 - <<'PY'
+   import base64, json, pathlib, ssl, urllib.request, uuid
+   url, tenant = "https://trstctl.example.com:8443", "11111111-1111-1111-1111-111111111111"
+   context = ssl.create_default_context(cafile="/etc/trstctl/control-plane-ca.pem")
+   def post(path, body, headers):
+       headers |= {"Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4()),
+                   "X-Tenant-ID": tenant}
+       request = urllib.request.Request(url + path, json.dumps(body).encode(), headers)
+       return json.load(urllib.request.urlopen(request, context=context))
+   proof = pathlib.Path("/var/run/secrets/trstctl/token").read_text().strip()
+   session = post("/api/v1/secrets/login", {"method": "kubernetes", "credential": proof}, {})
+   cert = post("/api/v1/ssh/attested-user-certs", {
+       "method": "k8s_sat",
+       "payload_base64": base64.b64encode(proof.encode()).decode(),
+       "public_key": (pathlib.Path.home() / ".ssh/id_ed25519.pub").read_text().strip(),
+       "principals": ["deploy"], "ttl_seconds": 600,
+   }, {"Authorization": "Bearer " + session["token"]})
+   (pathlib.Path.home() / ".ssh/id_ed25519-cert.pub").write_text(cert["certificate"].strip() + "\n")
+   PY
+   ssh deploy@edge-1.internal
+   ```
+
+   -> the job connects and `sshd` validates the certificate against the trusted CA.
+   Access expires on its own, the login names come from the verified proof, and the
+   private key never leaves the job. Every issuance is an immutable
+   `ssh.attested_cert.issued` event. A person can do the same with
+   `trstctl-cli ssh preview-attested-user` and `ssh issue-attested-user`.
+
+   The direct route (`ssh issue`) asks for no proof. It stays for provisioning by
+   people who hold `certs:issue`; `protocols.ssh_user_certificate_rules` limits who
+   may ask it for which login names and for how long (see [SSH](../features/ssh.md)).
+   Do not give a job `certs:issue`.
 
 6. Pull a certificate back before it expires. Revoking it puts its serial on the SSH
    CA's key-revocation list, served in OpenSSH binary format at `/ssh/krl`, which a

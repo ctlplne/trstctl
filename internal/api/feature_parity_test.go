@@ -461,9 +461,10 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// The four Workload API identity routes make 948. Handing sites over and listing the
 	// handed-over ones make 950, ending a provider's work session 951. Taking certificates
 	// back, revoking a serial of a private CA and refusing a proposed rule make 954. Taking a
-	// handed-over site back makes 955.
-	if len(out) != 955 {
-		t.Fatalf("OpenAPI operationIds = %d, want 955", len(out))
+	// handed-over site back makes 955. A person's own access keys and the organization's rule
+	// for them make 960.
+	if len(out) != 960 {
+		t.Fatalf("OpenAPI operationIds = %d, want 960", len(out))
 	}
 	return out
 }

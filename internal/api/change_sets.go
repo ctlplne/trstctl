@@ -100,6 +100,8 @@ type ChangePlanItem struct {
 	Approvals      []string `json:"approvals"`
 	Effects        []string `json:"effects"`
 	Verification   string   `json:"verification"`
+	// Fields says, for an update, which fields differ and both values.
+	Fields []ChangeField `json:"fields,omitempty"`
 }
 
 // ChangePlan is a reviewed change set's plan.
@@ -776,6 +778,11 @@ func (a *API) planChangeSet(ctx context.Context, principal authz.Principal, tena
 				return ChangePlan{}, nil, err
 			}
 			item.Verification = fmt.Sprintf("after applying, %s %s reads back with digest %s", item.Kind, item.Key, item.ExpectedDigest)
+			if item.Action == ChangeUpdate && st.restore != nil {
+				var now ChangeSet
+				st.restore(current, &now)
+				item.Fields = changedFields(cs, now)
+			}
 		} else {
 			item.Verification = fmt.Sprintf("%s %s already reads back with digest %s; applying leaves it alone", item.Kind, item.Key, item.ExpectedDigest)
 		}
@@ -928,7 +935,8 @@ func changeSetSchemas() map[string]*Schema {
 		"agent_roles": list(agentRoles), "secret_projects": list(secretProject)}, "name")
 	notRestored := object(map[string]*Schema{"kind": str(), "key": str(), "object_id": str(), "reason": str()}, "kind", "key", "reason")
 	item := object(map[string]*Schema{"kind": str(), "key": str(), "object_id": str(), "action": {Type: "string", Enum: []string{ChangeCreate, ChangeUpdate, ChangeUnchanged}},
-		"expected_digest": str(), "actual_digest": str(), "detail": str(), "identities": list(str()), "credentials": list(str()), "grants": list(str()),
+		"expected_digest": str(), "actual_digest": str(), "detail": str(),
+		"fields": list(object(map[string]*Schema{"field": str(), "current": str(), "planned": str()}, "field", "current", "planned")), "identities": list(str()), "credentials": list(str()), "grants": list(str()),
 		"destinations": list(str()), "approvals": list(str()), "effects": list(str()), "verification": str()},
 		"kind", "key", "action", "expected_digest", "identities", "credentials", "grants", "destinations", "approvals", "effects", "verification")
 	result := object(map[string]*Schema{"kind": str(), "key": str(), "object_id": str(), "outcome": str(), "approval_request_id": str(), "verified": boolean(), "error": str()},

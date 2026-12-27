@@ -35,6 +35,8 @@ func TestTerraformProviderRoutesStayGeneratedFromOpenAPI(t *testing.T) {
 		"createProfile":     "post " + routeCreateProfilePath,
 		"getProfileVersion": "get " + routeGetProfileVersionPath,
 		"issuePKISecret":    "post " + routeIssuePKISecretPath,
+		"getCertificate":    "get " + routeGetCertificatePath,
+		"assignOwnership":   "post " + routeAssignOwnershipPath,
 		"createSecret":      "post " + routeCreateSecretPath,
 		"getSecret":         "get " + routeGetSecretPath,
 		"rotateSecret":      "put " + routeRotateSecretPath,

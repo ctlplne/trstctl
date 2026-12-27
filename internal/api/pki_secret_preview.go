@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/pkisecret"
+	"trstctl.com/trstctl/internal/policy"
 )
 
 type pkiSecretPrerequisite struct {
@@ -33,6 +35,10 @@ type pkiSecretPreviewResponse struct {
 	RequestedTTLSeconds    int                     `json:"requested_ttl_seconds"`
 	EffectiveTTLSeconds    int64                   `json:"effective_ttl_seconds"`
 	Profile                string                  `json:"profile"`
+	Role                   string                  `json:"role,omitempty"`
+	RoleVersion            int                     `json:"role_version,omitempty"`
+	ApprovalRequired       bool                    `json:"approval_required"`
+	Warnings               []string                `json:"warnings,omitempty"`
 	CACertificateSHA256    string                  `json:"ca_certificate_sha256,omitempty"`
 	CSRSHA256              string                  `json:"csr_sha256,omitempty"`
 	SubjectKeyAlgorithm    string                  `json:"subject_key_algorithm"`
@@ -140,6 +146,7 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 	}
 	req.CommonName = strings.TrimSpace(req.CommonName)
 	req.CSRPEM = strings.TrimSpace(req.CSRPEM)
+	req.Role = strings.TrimSpace(req.Role)
 	req.PreviewFingerprint = ""
 	if req.TTLSeconds < 0 {
 		a.writeError(w, errStatus(http.StatusBadRequest, "ttl_seconds cannot be negative"))
@@ -170,16 +177,32 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 	}
 	caCertDER, caSigner := a.secrets.resolveCA()
 	provider := a.secrets.pkiProvider(r.Context(), tenantID, caCertDER, caSigner, a.compromisedKeyGuard(tenantID))
-	plan, err := pkiSecretIssuancePlan(provider, req, csrDER)
+	role, err := a.pkiRoleFor(r.Context(), tenantID, req.Role)
 	if err != nil {
-		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
+		a.writeError(w, err)
 		return
+	}
+	plan, err := a.pkiSecretPlan(r.Context(), tenantID, role, provider, req, csrDER)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	var warnings []string
+	roleName, roleVersion, approvalRequired, policyRefusal := "", 0, false, ""
+	if role == nil {
+		warnings = []string{noCertificateRuleNote}
+	} else {
+		roleName, roleVersion = role.name, role.version
+		approvalRequired = a.gate.RequireApproval || role.requiresApproval
+		policyRefusal = a.previewPKIPolicy(r.Context(), tenantID, principal, role, req.CommonName)
+		warnings = pkiLifetimeNote(role, pkiSecondsTTL(req.TTLSeconds), plan.EffectiveTTL)
 	}
 
 	prerequisites := []pkiSecretPrerequisite{
 		{ID: "secrets_api", Ready: true, Detail: "The tenant-scoped native secrets API is enabled."},
 		{ID: "issuing_ca", Ready: caSigner != nil && len(caCertDER) > 0, Detail: "An issuing CA certificate and signer must be connected.", Remediation: "Configure or restore the issuing CA, then preview again."},
 		{ID: "custody_input", Ready: true, Detail: "Exactly one custody mode is selected and its subject/key input passed profile validation."},
+		{ID: "policy", Ready: policyRefusal == "", Detail: "The policy engine must allow this issuance.", Remediation: policyRefusal},
 		{ID: "revocation_tracking", Ready: a.secrets.be.RevocationSink != nil, Detail: "Issued serials must be recorded on the tenant revocation pipeline.", Remediation: "Restore the revocation sink before issuing."},
 	}
 	if req.CSRPEM == "" {
@@ -212,6 +235,7 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 		Capability: "F67", Operation: "issue_certificate", Ready: len(blockers) == 0, EffectFree: true,
 		CustodyMode: pkiSecretCustodyMode(req), CommonName: plan.CommonName, DNSNames: plan.DNSNames,
 		RequestedTTLSeconds: req.TTLSeconds, EffectiveTTLSeconds: int64(plan.EffectiveTTL.Seconds()), Profile: plan.Profile,
+		Role: roleName, RoleVersion: roleVersion, ApprovalRequired: approvalRequired, Warnings: warnings,
 		CACertificateSHA256: caDigest, CSRSHA256: csrDigest, SubjectKeyAlgorithm: plan.KeyAlgorithm, SubjectKeyBits: plan.KeyBits,
 		RequiredPermission: string(authz.SecretsWrite), RequiredPermissions: []string{string(authz.SecretsWrite), string(authz.CertsIssue)},
 		RequestFingerprint: fingerprint, VaultPath: pkiSecretVaultPath(req),
@@ -233,4 +257,24 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 		CLIArgv:      []string{"trstctl-cli", "secrets", "pki", "-f", requestFile},
 		DataHandling: "Preview parses only public CSR/subject data in transient memory. It never generates, receives, returns, logs, persists, signs with, or sends a subject private key; legacy execution returns a generated key once and is explicitly deprecated.",
 	})
+}
+
+// previewPKIPolicy says why the policy would refuse, without recording a decision.
+func (a *API) previewPKIPolicy(ctx context.Context, tenantID, principal string, role *pkiRole, commonName string) string {
+	engine, ok := a.gate.Policy.(interface {
+		Preview(context.Context, policy.Input) (policy.Decision, error)
+	})
+	if !ok {
+		return ""
+	}
+	decision, err := engine.Preview(ctx, policy.Input{Action: policy.ActionIssue, TenantID: tenantID, Profile: role.name, Subject: commonName, Actor: principal})
+	switch {
+	case err != nil:
+		return "The policy could not be evaluated, so the request would be refused."
+	case !decision.Allow && decision.Reason != "":
+		return "The policy refuses it: " + decision.Reason
+	case !decision.Allow:
+		return "The policy refuses it."
+	}
+	return ""
 }

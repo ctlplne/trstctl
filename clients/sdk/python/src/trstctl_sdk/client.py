@@ -337,13 +337,28 @@ class TrstctlClient:
             query={"request_key": request_key},
         )
 
-    def issue_pki_secret(self, common_name: str, *, ttl_seconds: int = 3600, idempotency_key: Optional[str] = None) -> Any:
-        return self.request(
-            "POST",
-            "/api/v1/secrets/pki",
-            body={"common_name": common_name, "ttl_seconds": ttl_seconds},
-            idempotency_key=idempotency_key,
-        )
+    def issue_pki_secret(
+        self,
+        common_name: str = "",
+        *,
+        csr_pem: str = "",
+        role: str = "",
+        ttl_seconds: int = 3600,
+        idempotency_key: Optional[str] = None,
+    ) -> Any:
+        """Get a short-lived certificate. Send csr_pem so that the key stays with you.
+
+        common_name alone asks the control plane to make the key, which is deprecated and
+        refused unless key generation there is on. role names the certificate rule.
+        """
+        body: dict = {"ttl_seconds": ttl_seconds}
+        if csr_pem:
+            body["csr_pem"] = csr_pem
+        else:
+            body["common_name"] = common_name
+        if role:
+            body["role"] = role
+        return self.request("POST", "/api/v1/secrets/pki", body=body, idempotency_key=idempotency_key)
 
     def revoke_certificates(self, certificate_ids: Sequence[str], reason: str, *, idempotency_key: Optional[str] = None) -> Any:
         """Revoke certificates by inventory ID with an RFC 5280 reason such as "superseded"."""

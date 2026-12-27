@@ -18,7 +18,6 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
-	"trstctl.com/trstctl/internal/dynsecret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -951,6 +950,7 @@ type vaultPKIIssueData struct {
 	SerialNumber string          `json:"serial_number"`
 	Certificate  secretJSONBytes `json:"certificate"`
 	PrivateKey   secretJSONBytes `json:"private_key,omitempty"`
+	IssuingCA    string          `json:"issuing_ca,omitempty"`
 }
 
 type vaultPKIIssueResponse struct {
@@ -1008,7 +1008,10 @@ func (a *API) vaultPKIIssue(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}
-		provider := a.secrets.pkiProvider(ctx, tenantID, caCertDER, caSigner, a.compromisedKeyGuard(tenantID))
+		role, err := a.pkiRoleFor(ctx, tenantID, r.PathValue("role"))
+		if err != nil {
+			return 0, nil, err
+		}
 		// This route generates the key in the control plane, so the tenant's
 		// switch governs it like the native common-name mode.
 		if err := a.refuseControlPlaneKeygen(ctx, tenantID, orchestrator.VaultPKIKeygenReplacement); err != nil {
@@ -1017,28 +1020,53 @@ func (a *API) vaultPKIIssue(w http.ResponseWriter, r *http.Request) {
 		if err := a.recordPKIServerSideKeygen(ctx, tenantID, req.CommonName, "vault_pki_issue"); err != nil {
 			return 0, nil, errStatusFrom(http.StatusServiceUnavailable, err)
 		}
-		cred, err := provider.Generate(ctx, dynsecret.GenerateRequest{
-			Role: req.CommonName,
-			TTL:  ttl,
-		})
-		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, err)
-		}
-		certPEM, keyPEM := splitCertKeyPEM(cred.Secret)
-		secret.Wipe(cred.Secret)
-		resp := vaultPKIIssueResponse{
-			RequestID:     vaultCompatRequestID,
-			LeaseDuration: int(ttl.Seconds()),
-			Data: vaultPKIIssueData{
-				SerialNumber: cred.BackendRef,
-				Certificate:  secretJSONBytes(certPEM),
-				PrivateKey:   secretJSONBytes(keyPEM),
-			},
-			Warnings: nil,
-		}
-		a.auditSecret(ctx, "pkisecret.issued", tenantID, req.CommonName, 0)
-		return http.StatusOK, resp, nil
+		return a.vaultPKIResult(ctx, tenantID, role, pkiSignRequest{
+			commonName: req.CommonName, ttl: vaultRoleTTL(req.TTL, req.TTLSeconds, ttl), planned: ttl, idempotencyKey: idempotencyKey,
+		}, caCertDER, caSigner)
 	}, false)
+}
+
+// vaultRoleTTL is the lifetime a rule is asked for: none when the caller named
+// none, so that the rule's own default applies, as a Vault role's does.
+func vaultRoleTTL(raw string, seconds int, parsed time.Duration) time.Duration {
+	if raw == "" && seconds <= 0 {
+		return 0
+	}
+	return parsed
+}
+
+// vaultPKIResult signs and answers in the shape of a Vault client.
+func (a *API) vaultPKIResult(ctx context.Context, tenantID string, role *pkiRole, req pkiSignRequest, caCertDER []byte, caSigner crypto.DigestSigner) (int, any, error) {
+	provider := a.secrets.pkiProvider(ctx, tenantID, caCertDER, caSigner, a.compromisedKeyGuard(tenantID))
+	issued, err := a.signPKISecret(ctx, tenantID, role, provider, req)
+	if err != nil {
+		return 0, nil, vaultPKIRefusalStatus(err)
+	}
+	var warnings any
+	if len(issued.warnings) > 0 {
+		warnings = issued.warnings
+	}
+	a.auditSecret(ctx, "pkisecret.issued", tenantID, req.commonName, 0)
+	return http.StatusOK, vaultPKIIssueResponse{
+		RequestID:     vaultCompatRequestID,
+		LeaseDuration: int(issued.lifetime.Seconds()),
+		Data: vaultPKIIssueData{
+			SerialNumber: issued.serial,
+			Certificate:  secretJSONBytes(issued.certPEM),
+			PrivateKey:   secretJSONBytes(issued.keyPEM),
+			IssuingCA:    string(issued.chainPEM),
+		},
+		Warnings: warnings,
+	}, nil
+}
+
+// vaultPKIRefusalStatus answers a refusal of the request as Vault does, with 400.
+func vaultPKIRefusalStatus(err error) error {
+	var refusal *PKIRuleRefusal
+	if errors.As(err, &refusal) {
+		return errStatusFrom(http.StatusBadRequest, refusal)
+	}
+	return err
 }
 
 type vaultPKISignRequest struct {
@@ -1091,24 +1119,13 @@ func (a *API) vaultPKISign(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}
-		provider := a.secrets.pkiProvider(ctx, tenantID, caCertDER, caSigner, a.compromisedKeyGuard(tenantID))
-		cred, err := provider.GenerateFromCSR(ctx, csrDER, ttl)
+		role, err := a.pkiRoleFor(ctx, tenantID, r.PathValue("role"))
 		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, err)
+			return 0, nil, err
 		}
-		certPEM, _ := splitCertKeyPEM(cred.Secret)
-		secret.Wipe(cred.Secret)
-		resp := vaultPKIIssueResponse{
-			RequestID:     vaultCompatRequestID,
-			LeaseDuration: int(ttl.Seconds()),
-			Data: vaultPKIIssueData{
-				SerialNumber: cred.BackendRef,
-				Certificate:  secretJSONBytes(certPEM),
-			},
-			Warnings: nil,
-		}
-		a.auditSecret(ctx, "pkisecret.issued", tenantID, commonName, 0)
-		return http.StatusOK, resp, nil
+		return a.vaultPKIResult(ctx, tenantID, role, pkiSignRequest{
+			commonName: commonName, csrDER: csrDER, ttl: vaultRoleTTL(req.TTL, req.TTLSeconds, ttl), planned: ttl, idempotencyKey: idempotencyKey,
+		}, caCertDER, caSigner)
 	}, false)
 }
 

@@ -250,6 +250,8 @@ var projectionEventConstants = map[string]string{
 	projections.EventTenantKeyDomainRotationCompleted:         "EventTenantKeyDomainRotationCompleted",
 	projections.EventTenantKeyDomainRotationFailed:            "EventTenantKeyDomainRotationFailed",
 	projections.EventMCPToolAuthorized:                        "EventMCPToolAuthorized",
+	projections.EventPKIEngineRequestAuthorized:               "EventPKIEngineRequestAuthorized",
+	projections.EventPersonalKeysSet:                          "EventPersonalKeysSet",
 	projections.EventApprovalRequested:                        "EventApprovalRequested",
 	projections.EventApprovalDecisionRecorded:                 "EventApprovalDecisionRecorded",
 	projections.EventApprovalStatusChanged:                    "EventApprovalStatusChanged",

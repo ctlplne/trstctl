@@ -2041,7 +2041,12 @@
                 "listDiscoveryFindings",
                 "listAPITokens",
                 "createAPIToken",
-                "revokeAPIToken"
+                "revokeAPIToken",
+                "listOwnAPIKeys",
+                "createOwnAPIKey",
+                "revokeOwnAPIKey",
+                "getPersonalAccessKeys",
+                "setPersonalAccessKeys"
             ],
             "api_na": "",
             "cli_surface": [
@@ -2055,7 +2060,12 @@
                 "discovery findings list",
                 "access tokens list",
                 "access tokens create",
-                "access tokens revoke"
+                "access tokens revoke",
+                "access my-keys list",
+                "access my-keys create",
+                "access my-keys revoke",
+                "access my-keys rule",
+                "access my-keys set-rule"
             ],
             "cli_na": "",
             "facet_evidence": {

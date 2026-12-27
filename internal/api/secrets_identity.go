@@ -28,6 +28,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/dynsecret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -268,6 +269,8 @@ type pkiSecretRequest struct {
 	// private key never enters the control plane (AUD-24/B1).
 	CSRPEM     string `json:"csr_pem,omitempty"`
 	TTLSeconds int    `json:"ttl_seconds"`
+	// Role names the certificate rule. An organization with rules is held to one.
+	Role string `json:"role,omitempty"`
 	// PreviewFingerprint optionally binds execution to the exact server-owned,
 	// effect-free plan the caller reviewed. API/CLI callers may omit it for
 	// backward compatibility; the console always supplies it.
@@ -283,6 +286,9 @@ type pkiSecretResponse struct {
 	CommonName    string          `json:"common_name"`
 	Certificate   secretJSONBytes `json:"certificate"`           // leaf cert PEM
 	PrivateKey    secretJSONBytes `json:"private_key,omitempty"` // legacy leaf private key PEM (PKCS#8)
+	Role          string          `json:"role,omitempty"`        // the certificate rule that applied
+	IssuingCA     string          `json:"issuing_ca,omitempty"`  // the chain of a CA other than the platform's
+	Warnings      []string        `json:"warnings,omitempty"`
 }
 
 // issuePKISecret issues a short-lived certificate + key as a dynamic secret (F67),
@@ -340,10 +346,14 @@ func (a *API) issuePKISecret(w http.ResponseWriter, r *http.Request) {
 	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutateWithRecorder(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
+		role, err := a.pkiRoleFor(ctx, tenantID, req.Role)
+		if err != nil {
+			return 0, nil, err
+		}
 		provider := a.secrets.pkiProvider(ctx, tenantID, caCertDER, caSigner, a.compromisedKeyGuard(tenantID))
-		plan, planErr := pkiSecretIssuancePlan(provider, req, csrDER)
+		plan, planErr := a.pkiSecretPlan(ctx, tenantID, role, provider, req, csrDER)
 		if planErr != nil {
-			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, planErr)
+			return 0, nil, planErr
 		}
 		if req.PreviewFingerprint != "" {
 			want, fingerprintErr := a.pkiSecretPreviewFingerprint(tenantID, principal, req, plan, caCertDER, csrDER)
@@ -354,13 +364,7 @@ func (a *API) issuePKISecret(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errStatus(http.StatusConflict, "reviewed PKI issuance plan is stale; preview the current request again")
 			}
 		}
-		var (
-			cred dynsecret.Credential
-			err  error
-		)
-		if req.CSRPEM != "" {
-			cred, err = provider.GenerateFromCSR(ctx, csrDER, plan.EffectiveTTL)
-		} else {
+		if req.CSRPEM == "" {
 			// The tenant's switch decides first: refused, nothing is recorded or
 			// generated (owner decision 2026-10-24).
 			if err := a.refuseControlPlaneKeygen(ctx, tenantID, orchestrator.PKICommonNameKeygenReplacement); err != nil {
@@ -371,35 +375,122 @@ func (a *API) issuePKISecret(w http.ResponseWriter, r *http.Request) {
 			if evidenceErr := a.recordPKIServerSideKeygen(ctx, tenantID, req.CommonName, "native_pki_secret"); evidenceErr != nil {
 				return 0, nil, errStatusFrom(http.StatusServiceUnavailable, evidenceErr)
 			}
-			cred, err = provider.Generate(ctx, dynsecret.GenerateRequest{Role: req.CommonName, TTL: plan.EffectiveTTL})
 		}
+		issued, err := a.signPKISecret(ctx, tenantID, role, provider, pkiSignRequest{
+			commonName: req.CommonName, csrDER: csrDER, ttl: pkiSecondsTTL(req.TTLSeconds),
+			planned: plan.EffectiveTTL, idempotencyKey: idempotencyKey,
+		})
 		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, err)
+			return 0, nil, err
 		}
-		certPEM, keyPEM := splitCertKeyPEM(cred.Secret)
-		public, err := certinfo.Inspect(certPEM)
+		inventory, err := a.secrets.be.Store.GetCertificateByFingerprint(ctx, tenantID, issued.info.SHA256Fingerprint)
 		if err != nil {
-			secret.Wipe(cred.Secret)
-			return 0, nil, fmt.Errorf("api: inspect issued PKI certificate: %w", err)
-		}
-		inventory, err := a.secrets.be.Store.GetCertificateByFingerprint(ctx, tenantID, public.SHA256Fingerprint)
-		if err != nil {
-			secret.Wipe(cred.Secret)
+			secret.Wipe(issued.keyPEM)
 			return 0, nil, fmt.Errorf("api: issued PKI certificate has no exact inventory readback: %w", err)
 		}
-		if inventory.Serial != cred.BackendRef || inventory.IssuanceEventID == "" {
-			secret.Wipe(cred.Secret)
+		if inventory.Serial != issued.serial || (role == nil && inventory.IssuanceEventID == "") {
+			secret.Wipe(issued.keyPEM)
 			return 0, nil, errors.New("api: issued PKI certificate inventory differs from issuance evidence")
 		}
 		resp := pkiSecretResponse{
 			CertificateID: inventory.ID,
-			Serial:        cred.BackendRef, CommonName: req.CommonName,
-			Certificate: secretJSONBytes(certPEM), PrivateKey: secretJSONBytes(keyPEM),
+			Serial:        issued.serial, CommonName: req.CommonName,
+			Certificate: secretJSONBytes(issued.certPEM), PrivateKey: secretJSONBytes(issued.keyPEM),
+			IssuingCA: string(issued.chainPEM), Warnings: issued.warnings,
 		}
-		secret.Wipe(cred.Secret) // cert/key PEM bytes now live only in resp until JSON encoding finishes
+		if role != nil {
+			resp.Role = role.name
+		}
 		a.auditSecret(ctx, "pkisecret.issued", tenantID, req.CommonName, 0)
 		return http.StatusCreated, resp, nil
 	}, false)
+}
+
+// pkiSecretPlan says what execution would issue and refuses what it would refuse.
+func (a *API) pkiSecretPlan(ctx context.Context, tenantID string, role *pkiRole, provider *pkisecret.PKIProvider, req pkiSecretRequest, csrDER []byte) (pkisecret.IssuancePlan, error) {
+	if role == nil {
+		plan, err := pkiSecretIssuancePlan(provider, req, csrDER)
+		if err != nil {
+			return plan, errStatusFrom(http.StatusUnprocessableEntity, err)
+		}
+		return plan, nil
+	}
+	judged, err := a.judgePKIRole(ctx, tenantID, pkiRuleRequestFor(role, req.CommonName, csrDER, pkiSecondsTTL(req.TTLSeconds), ""))
+	if err != nil {
+		return pkisecret.IssuancePlan{}, pkiRuleError(http.StatusUnprocessableEntity, err)
+	}
+	return pkisecret.IssuancePlan{
+		Profile: role.name, CommonName: req.CommonName, DNSNames: append([]string{}, judged.DNSNames...),
+		EffectiveTTL: judged.TTL, KeyAlgorithm: judged.KeyAlgorithm, KeyBits: judged.KeyBits,
+	}, nil
+}
+
+// pkiSignRequest is one signature of the engine. Without a CSR the control plane
+// generates the subject key.
+type pkiSignRequest struct {
+	commonName     string
+	csrDER         []byte
+	ttl            time.Duration // what the caller asked for
+	planned        time.Duration // what the built-in limits allow
+	idempotencyKey string
+}
+
+type pkiIssued struct {
+	serial                    string
+	certPEM, keyPEM, chainPEM []byte
+	info                      certinfo.Info
+	lifetime                  time.Duration
+	warnings                  []string
+}
+
+// signPKISecret issues under the rule, or under the built-in limits when the
+// organization has no rule. The caller wipes keyPEM.
+func (a *API) signPKISecret(ctx context.Context, tenantID string, role *pkiRole, provider *pkisecret.PKIProvider, req pkiSignRequest) (pkiIssued, error) {
+	if role == nil {
+		var cred dynsecret.Credential
+		var err error
+		if len(req.csrDER) > 0 {
+			cred, err = provider.GenerateFromCSR(ctx, req.csrDER, req.planned)
+		} else {
+			cred, err = provider.Generate(ctx, dynsecret.GenerateRequest{Role: req.commonName, TTL: req.planned})
+		}
+		if err != nil {
+			return pkiIssued{}, errStatusFrom(http.StatusUnprocessableEntity, err)
+		}
+		defer secret.Wipe(cred.Secret)
+		certPEM, keyPEM := splitCertKeyPEM(cred.Secret)
+		info, err := certinfo.Inspect(certPEM)
+		if err != nil {
+			secret.Wipe(keyPEM)
+			return pkiIssued{}, fmt.Errorf("api: inspect issued PKI certificate: %w", err)
+		}
+		return pkiIssued{serial: cred.BackendRef, certPEM: certPEM, keyPEM: keyPEM, info: info,
+			lifetime: req.planned, warnings: []string{noCertificateRuleNote}}, nil
+	}
+	csrDER := req.csrDER
+	var keyPEM []byte
+	if len(csrDER) == 0 {
+		var err error
+		if csrDER, keyPEM, err = pkiSubjectCSR(req.commonName, pkiSubjectKey(role.spec)); err != nil {
+			return pkiIssued{}, err
+		}
+	}
+	request := pkiRuleRequestFor(role, req.commonName, csrDER, req.ttl, req.idempotencyKey)
+	if len(req.csrDER) == 0 {
+		request.KeyOrigin = custody.OriginControlPlane
+	}
+	leaf, judged, err := a.issuePKIUnderRule(ctx, tenantID, role, request)
+	if err != nil {
+		secret.Wipe(keyPEM)
+		return pkiIssued{}, pkiRuleError(http.StatusUnprocessableEntity, err)
+	}
+	certPEM, info, err := pkiLeaf(leaf.CertificateDER)
+	if err != nil {
+		secret.Wipe(keyPEM)
+		return pkiIssued{}, err
+	}
+	return pkiIssued{serial: info.SerialNumber, certPEM: certPEM, keyPEM: keyPEM, chainPEM: leaf.IssuerChainPEM,
+		info: info, lifetime: judged.TTL, warnings: pkiLifetimeNote(role, req.ttl, judged.TTL)}, nil
 }
 
 func pkiSecretRequestBinding(principal, method, escapedPath string, req pkiSecretRequest) (string, error) {

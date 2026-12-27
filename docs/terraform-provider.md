@@ -18,7 +18,7 @@ operation ids drift.
 | `trstctl_secret` | resource | An application secret. |
 | `trstctl_notification_channel` | resource | A notification destination, such as `slack` or `webhook`. |
 | `trstctl_access_role` | resource | A custom role made of permissions you hold. |
-| `trstctl_pki_certificate` | resource | A short-lived certificate and key for automation. |
+| `trstctl_pki_certificate` | resource | A short-lived certificate for automation, with a key made where Terraform runs. |
 | `trstctl_deployment_target` | resource | A destination: where trstctl installs a certificate, such as an NGINX file pair on a host with an agent. |
 | `trstctl_endpoint` | resource | A site: a name on a destination, with its owner, CA and profile. trstctl issues, installs and renews its certificate. |
 | `trstctl_discovery_segment` | resource | A named part of your network that scans name. |
@@ -156,7 +156,7 @@ The token needs only the scopes of the resources you manage:
 | `trstctl_secret` | `secrets:write`, `secrets:read` (a read returns the value) |
 | `trstctl_notification_channel` | `notifications:write`, `notifications:read`, and `secrets:read` when `credential_ref` names a secret |
 | `trstctl_access_role` | `access:write`, `access:read`, and every permission the role grants |
-| `trstctl_pki_certificate` | `certs:issue` |
+| `trstctl_pki_certificate` | `certs:issue`, `secrets:write`, `certs:read`, and `owners:write` with `owner_id` |
 | `trstctl_deployment_target`, its data source | `connectors:write`, `connectors:read` |
 | `trstctl_endpoint` | `connectors:write`, `certs:issue`, `identities:read`; with `on_destroy = "close"`, and when a certificate is replaced, also `identities:write` |
 | `trstctl_endpoint_certificate` data source | `identities:read` |
@@ -571,12 +571,15 @@ Terraform has its own limit for a run; keep `approval_wait` below the timeout of
 
 ## Short-lived PKI certificates
 
-`trstctl_pki_certificate` currently calls the deprecated `common_name` mode of
-`POST /api/v1/secrets/pki`. The response contains the issued leaf certificate and
-its matching private key, and the server records `issuance.server_side_keygen`
-before generating it. For requester-key custody, generate a CSR outside Terraform
-and call the route's `csr_pem` mode (or Vault/OpenBao `pki/sign`); that response
-contains no private key.
+`trstctl_pki_certificate` takes a signing request (`csr_pem`) for a key that you
+make where Terraform runs, and sends it to `POST /api/v1/secrets/pki`, so the control
+plane never has the key. `role` names the
+certificate rule, which decides names, lifetime and approval, and `owner_id` says
+who answers for the certificate. A certificate that was revoked or has ended shows
+as a difference and is issued again. `server_side_key = true` with `common_name`
+asks the control plane for the key instead; that is deprecated and needs
+server-side key generation to be on. An earlier configuration with only
+`common_name` needs one of the two before it can issue again.
 
 ```hcl
 variable "release_id" {
@@ -584,27 +587,32 @@ variable "release_id" {
   default = "release-1"
 }
 
+resource "tls_private_key" "deploy_hook" {
+  algorithm   = "ECDSA"
+  ecdsa_curve = "P256"
+}
+
+resource "tls_cert_request" "deploy_hook" {
+  private_key_pem = tls_private_key.deploy_hook.private_key_pem
+  dns_names       = ["deploy-hook.internal.example"]
+
+  subject {
+    common_name = "deploy-hook.internal.example"
+  }
+}
+
 resource "trstctl_pki_certificate" "deploy_hook" {
-  common_name   = "deploy-hook.internal.example"
+  csr_pem       = tls_cert_request.deploy_hook.cert_request_pem
   ttl_seconds   = 900
   reissue_nonce = var.release_id
 }
-
-output "deploy_hook_certificate" {
-  value = trstctl_pki_certificate.deploy_hook.certificate_pem
-}
-
-output "deploy_hook_private_key" {
-  value     = trstctl_pki_certificate.deploy_hook.private_key_pem
-  sensitive = true
-}
 ```
 
-Terraform stores resource attributes in state. The provider marks
-`private_key_pem` as sensitive, but the bytes still exist in the state backend. Use
-an encrypted remote backend with tight access controls, and prefer short TTLs.
+Terraform stores resource attributes in state, the key of `tls_private_key` or the
+sensitive `private_key_pem` of `server_side_key` among them. Use an encrypted remote
+backend with tight access controls, and prefer short TTLs.
 
-A tenant may refuse this mode with a `409`; an administrator turns control-plane key
+A tenant may refuse `server_side_key` with a `409`; an administrator turns control-plane key
 generation on for the tenant first (`PUT /api/v1/tenant/key-generation`, or Platform →
 Configuration in the console).
 

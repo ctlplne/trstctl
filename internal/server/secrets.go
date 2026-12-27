@@ -303,6 +303,7 @@ func (s *Server) buildSecretsBackend(d Deps) api.SecretsBackend {
 		AuthTokenScopes:    append([]string(nil), d.SecretsAuthTokenScopes...),
 		MachineAuthMethods: d.MachineAuthMethods,
 		CAID:               IssuingCAID(),
+		PKIRules:           servedPKIEngine{server: s},
 		// N0103: only where a relying party finds revocation and policy; the
 		// PKI-secret profile keeps its own names, usages and lifetime.
 		RevocationPointers: func(tenantID string) crypto.LeafProfile {

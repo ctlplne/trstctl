@@ -42,6 +42,7 @@ const { apiMock } = vi.hoisted(() => ({
     notifications: vi.fn(),
     createAPIToken: vi.fn(),
     revokeAPIToken: vi.fn(),
+    personalKeys: vi.fn(),
     logout: vi.fn(),
   },
 }));
@@ -130,6 +131,7 @@ function resizeViewport(width: number) {
 describe("app shell accessibility and theme", () => {
   beforeEach(() => {
     apiMock.notifications.mockResolvedValue({ items: [] });
+    apiMock.personalKeys.mockResolvedValue({ enabled: true, max_lifetime_days: 30 });
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
     apiMock.certificatePage.mockResolvedValue({
       items: [

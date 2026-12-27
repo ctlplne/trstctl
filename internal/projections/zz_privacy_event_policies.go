@@ -1114,11 +1114,13 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 			privacyRule("/proof_kind", opaque), privacyRule("/reason", clear),
 			privacyRule("/requested_at", opaque),
 		),
-		{EventIdentityCreated, 1}:                                    identityCreated,
-		{EventTenantMemberUpserted, 1}:                               tenantMember,
-		{EventProviderAccessPolicySet, 1}:                            providerAccessPolicy,
-		{EventProviderAccessConsented, 1}:                            providerAccessConsent,
-		{EventControlPlaneKeygenSet, 1}:                              controlPlaneKeygen,
+		{EventIdentityCreated, 1}:         identityCreated,
+		{EventTenantMemberUpserted, 1}:    tenantMember,
+		{EventProviderAccessPolicySet, 1}: providerAccessPolicy,
+		{EventProviderAccessConsented, 1}: providerAccessConsent,
+		{EventControlPlaneKeygenSet, 1}:   controlPlaneKeygen,
+		{EventPersonalKeysSet, 1}: privacyRules(privacyRule("/enabled", opaque), privacyRule("/max_lifetime_seconds", opaque),
+			privacyRule("/set_by", exact), privacyRule("/set_at", opaque)),
 		{EventACMECAAPolicySet, 1}:                                   acmeCAAPolicy,
 		{EventSingleOperatorSet, 1}:                                  singleOperator,
 		{EventProviderPermissionsSet, 1}:                             providerPermissions,
@@ -1555,6 +1557,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	addSSHKRLAdoptionPrivacyPolicies(policies)
 	addUncertainDeliveryPrivacyPolicies(policies)
 	policies[privacyEventPolicyKey{EventMCPToolAuthorized, 1}] = privacyRules(privacyRule("/request_id", events.PrivacyFieldOpaqueExact), privacyRule("/intent_digest", events.PrivacyFieldOpaqueExact))
+	policies[privacyEventPolicyKey{EventPKIEngineRequestAuthorized, 1}] = privacyRules(privacyRule("/request_id", events.PrivacyFieldOpaqueExact), privacyRule("/intent_digest", events.PrivacyFieldOpaqueExact))
 	addServiceDependentPrivacyPolicies(policies)
 	addWindowsLocalAccountPrivacyPolicies(policies)
 	addWindowsLocalRotationPrivacyPolicies(policies)
@@ -2043,6 +2046,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventProviderAccessPolicySet, 1}:                                                    privacyPayloadShape[ProviderAccessPolicySet](),
 		{EventProviderAccessConsented, 1}:                                                    privacyPayloadShape[ProviderAccessConsented](),
 		{EventControlPlaneKeygenSet, 1}:                                                      privacyPayloadShape[ControlPlaneKeygenSet](),
+		{EventPersonalKeysSet, 1}:                                                            privacyPayloadShape[PersonalKeysSet](),
 		{EventACMECAAPolicySet, 1}:                                                           privacyPayloadShape[ACMECAAPolicySet](),
 		{EventSingleOperatorSet, 1}:                                                          privacyPayloadShape[SingleOperatorSet](),
 		{EventProviderPermissionsSet, 1}:                                                     privacyPayloadShape[ProviderPermissionsSet](),
@@ -2227,6 +2231,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 	addSSHKRLAdoptionPrivacyShapes(shapes)
 	addUncertainDeliveryPrivacyShapes(shapes)
 	shapes[privacyEventPolicyKey{EventMCPToolAuthorized, 1}] = privacyPayloadShape[MCPToolAuthorized]()
+	shapes[privacyEventPolicyKey{EventPKIEngineRequestAuthorized, 1}] = privacyPayloadShape[PKIEngineRequestAuthorized]()
 	addServiceDependentPrivacyShapes(shapes)
 	addWindowsLocalAccountPrivacyShapes(shapes)
 	addWindowsLocalRotationPrivacyShapes(shapes)

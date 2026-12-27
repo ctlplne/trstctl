@@ -250,6 +250,7 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 		if err != nil {
 			return nil, fmt.Errorf("server: build SSH CA: %w", err)
 		}
+		sshCA.userRules = slices.Clone(cfg.SSHUserCertificateRules)
 		sshCA.resetKeysFile = strings.TrimSpace(cfg.SSHKRLResetKeysFile)
 		sp.ssh = sshCA
 		sp.names = append(sp.names, "ssh")

@@ -274,6 +274,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A signer socket is an absolute path that fits into 107 bytes, or `trstctl --check-config` and
   the start refuse it with the reason. The console's forms no longer send an example as a value: a new
   certificate rule permits any DNS name until you name the ones it is for.
+- **The secret store's PKI engine follows the certificate rules now.** The role that a client asks
+  for (`pki/sign/<role>`) is the certificate rule of that name. Where an organization has
+  certificate rules, a role without one is refused. The preflight and the first start name the
+  organizations whose clients used the engine; see [PKI engine
+  roles](docs/runbooks/upgrade-rollback.md#pki-engine-roles).
+- **Terraform:** `trstctl_pki_certificate` takes `csr_pem` for a key that you make yourself. Set
+  `server_side_key = true` to keep the old behavior. A revoked or ended certificate is now a
+  difference, and `owner_id` and `role` are new.
 
 ### Certificates and renewals
 
@@ -522,6 +530,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Handing sites over to somebody else asks what closing them asks: the right `certs:revoke`, your
   deny rules and policy, and a second person where two people decide. The owner and the deputy of
   each site are told, and a handed-over site can be **taken back** while its certificate is valid.
+- A first certificate that names no certificate rule falls under the only rule of the
+  organization, whatever way it is asked for: an identity, an endpoint binding, a managed or an
+  external CA. With several rules and no default one, one has to be named. Leaving the name out
+  was a way past every rule. Certificates that exist go on renewing as they were issued.
 
 ### Certificate authorities
 
@@ -1038,6 +1050,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   system's resolver before.
 - Publishing and removing a validation record no longer undo each other, and a value that another
   client adds to the same record set survives with Route 53 and Azure DNS.
+- A device that lost the answer to a renewal renews again, with the same request or with a new
+  key, at most five times for one certificate.
+- The client for small devices (`clients/embedded`) speaks TLS with a pinned CA, enrolls with a
+  one-time token or over EST, and renews with its own certificate.
 
 ### Kubernetes and workloads
 
@@ -1522,6 +1538,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   longer lets you approve alone.
 - Names of owners and agents in lists of handed-over sites and in the views of a move need
   `owners:read` and `agents:read`.
+- Every signed-in person can make, list and revoke access keys of their own, under **My access
+  keys** in the account menu, with no more than their own rights and for at most 30 days.
+  Administrators set the longest life or switch it off. A list of keys says what a key can really
+  do when the roles of its person give less.
+- A job can hold the scope `certs:attest`. It gets a certificate with a proof of identity, and
+  nothing without one.
 
 ### Secrets and connectors
 
@@ -1742,6 +1764,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A certification of many privileged accounts still lists the people who could open them. It holds
   up to 400 accounts and approver lists, and always at least 20 people.
 - Asking for a password before its approval answers with the approval's ID and digest.
+- `protocols.ssh_user_certificate_rules` says who may ask the direct SSH route for which login
+  names and for how long.
 
 ### Risk, compliance and audit
 
@@ -1822,6 +1846,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   retired after a preview.
 - The alert of an AWS decoy key says when, from where, which call, region, key and account, and
   what to do. A trail that cannot be read is an alert of its own, and the lookup goes on.
+- The plan of a change set shows each field that differs, with both values.
 
 ### Assistant interface (MCP)
 
@@ -2080,6 +2105,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   the site stays in service (the default) or is closed. The provider page has a full example.
 - The Terraform provider has a `trstctl_discovery_segment` resource.
 - Every request body with an unknown field is refused.
+- The Python SDK's `issue_pki_secret` takes `csr_pem`. An issued request names its certificate in
+  `certificate_id`.
 
 ### Operations (install, backup, restore, high availability, performance)
 

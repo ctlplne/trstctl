@@ -235,6 +235,7 @@ func vaultCompatSchemas() map[string]*Schema {
 			"serial_number": str(),
 			"certificate":   str(),
 			"private_key":   str(),
+			"issuing_ca":    str(),
 		}, "serial_number", "certificate", "private_key"),
 		"VaultPKISignRequest": object(map[string]*Schema{
 			"csr":         str(),
@@ -244,6 +245,7 @@ func vaultCompatSchemas() map[string]*Schema {
 		"VaultPKISignData": object(map[string]*Schema{
 			"serial_number": str(),
 			"certificate":   str(),
+			"issuing_ca":    str(),
 		}, "serial_number", "certificate"),
 		"VaultMountInfoResponse":       vaultCompatEnvelope("VaultMountInfo", anySchema),
 		"VaultTokenLookupSelfResponse": vaultCompatEnvelope("VaultTokenLookupSelf", anySchema),

@@ -17,6 +17,7 @@ var descriptions = map[Permission]string{
 	CertsRequest:             "ask for a certificate; somebody else approves it",
 	CertsIssue:               "issue certificates and approve requests",
 	CertsRevoke:              "revoke certificates, without issuing any",
+	CertsAttest:              "get a certificate by proving a workload identity, and only that way",
 	ProfilesRead:             "see certificate profiles",
 	ProfilesWrite:            "write certificate profiles",
 	AuditRead:                "read and export the audit trail",

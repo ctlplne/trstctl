@@ -24,6 +24,8 @@ var wanted = []route{
 	{Name: "CreateProfile", OpID: "createProfile"},
 	{Name: "GetProfileVersion", OpID: "getProfileVersion"},
 	{Name: "IssuePKISecret", OpID: "issuePKISecret"},
+	{Name: "GetCertificate", OpID: "getCertificate"},
+	{Name: "AssignOwnership", OpID: "assignOwnership"},
 	{Name: "CreateSecret", OpID: "createSecret"},
 	{Name: "GetSecret", OpID: "getSecret"},
 	{Name: "RotateSecret", OpID: "rotateSecret"},

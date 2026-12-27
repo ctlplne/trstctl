@@ -57,7 +57,7 @@ func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, 
 			return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, selectedProfile)
 		}
 		if req.ProfileName == "" {
-			req, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, a.gate.Profile)
+			req, err = a.issuanceProfileRequirement(ctx, tenantID, existing.ID, a.gate.Profile)
 			if err != nil {
 				return req, err
 			}
@@ -67,10 +67,14 @@ func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, 
 		}
 		return req, nil
 	}
-	if selectedProfile != "" {
-		return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, selectedProfile)
+	if selectedProfile == "" {
+		selectedProfile = a.gate.Profile
 	}
-	return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, a.gate.Profile)
+	selectedProfile, err := a.ruleForUnnamedRequest(ctx, tenantID, selectedProfile)
+	if err != nil {
+		return orchestrator.ProfileApprovalRequirement{}, err
+	}
+	return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, selectedProfile)
 }
 
 func (a *API) validateEndpointProfileMetadata(ctx context.Context, tenantID string, dnsNames []string, issuer endpointIssuerSummary, requirement orchestrator.ProfileApprovalRequirement, subjectAlgorithm ...string) error {

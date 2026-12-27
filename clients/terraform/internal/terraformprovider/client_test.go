@@ -66,7 +66,7 @@ func TestClientUsesServedOpenAPIRoutesAndHeaders(t *testing.T) {
 	if _, err := client.GetProfileVersion(t.Context(), "web", 1); err != nil {
 		t.Fatalf("GetProfileVersion: %v", err)
 	}
-	if _, err := client.IssuePKISecret(t.Context(), "svc.example.test", 3600, "idem-pki"); err != nil {
+	if _, err := client.IssuePKISecret(t.Context(), PKIRequest{CommonName: "svc.example.test", TTLSeconds: 3600}, "idem-pki"); err != nil {
 		t.Fatalf("IssuePKISecret: %v", err)
 	}
 	if _, err := client.CreateSecret(t.Context(), "apps/api/password", "fixture-value", "idem-secret-create"); err != nil {
@@ -164,7 +164,7 @@ func TestResourceApplyHelpersUseClientAndStableSeeds(t *testing.T) {
 
 	pkiRes := &pkiCertificateResource{client: client}
 	pkiPlan := pkiCertificateResourceModel{
-		CommonName: types.StringValue("svc.example.test"),
+		CommonName: types.StringValue("svc.example.test"), ServerSideKey: types.BoolValue(true),
 		TTLSeconds: types.Int64Value(600),
 	}
 	issued, pkiSeed, ttl, err := pkiRes.issue(t.Context(), pkiPlan, "create")

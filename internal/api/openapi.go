@@ -5519,7 +5519,8 @@ func componentSchemas() map[string]*Schema {
 	apiTokenEndsSoon := &Schema{Type: "boolean", Description: "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header."}
 	apiToken := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "made_on_host_by": {Type: "string", Description: "The operating-system user who ran the host command that made the token; empty for a token made any other way."}, "made_on_host": {Type: "string", Description: "The host name where that command ran."}, "origin": {Type: "string", Enum: []string{"api", "host_cli"}, Description: "Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one)."}, "scopes": {Type: "array", Items: str()},
-		"authority_id": {Type: "string", Description: "The one certificate authority that the token may issue from. Empty for a token without a limit."}, "profile_name": {Type: "string", Description: "The one certificate rule that the token issues under: a request that names no rule gets this one, and a request that names another is refused. Empty for a token without a limit."},
+		"effective_scopes": {Type: "array", Items: str(), Description: "What of the scopes the key can use now; present only when the roles of its person give less."},
+		"authority_id":     {Type: "string", Description: "The one certificate authority that the token may issue from. Empty for a token without a limit."}, "profile_name": {Type: "string", Description: "The one certificate rule that the token issues under: a request that names no rule gets this one, and a request that names another is refused. Empty for a token without a limit."},
 		"expires_at": timestamp(), "created_at": timestamp(), "revoked_at": timestamp(),
 		"ends_soon":  apiTokenEndsSoon,
 		"revoked_by": str(), "revocation_reason": str(),
@@ -7609,6 +7610,7 @@ func componentSchemas() map[string]*Schema {
 		"key_algorithm": str(), "key_bits": {Type: "integer", Description: "Public key size in bits, when known."}, "spki_sha256": str(), "csr_sha256": str(),
 	}, "common_name", "dns_names", "ip_addresses", "email_addresses", "uris", "requested_ekus", "key_algorithm", "spki_sha256", "csr_sha256")
 	issuanceRequestSchema := object(map[string]*Schema{
+		"certificate_id":          {Type: "string", Format: "uuid", Description: "On a read of one issued request, the certificate that it got."},
 		"issuance_status":         {Type: "string", Description: "On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued."},
 		"issuance_failure_code":   {Type: "string", Description: "Safe local category for the last observed failed attempt. Check the named issuer before considering a retry."},
 		"issuance_failure_detail": {Type: "string", Description: "The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes."},
@@ -9626,6 +9628,7 @@ func componentSchemas() map[string]*Schema {
 			Description: "Recommended requester-key mode: one self-signed PKCS#10 PEM request. trstctl signs it and never receives or returns the matching private key.",
 		},
 		"ttl_seconds": {Type: "integer"},
+		"role":        {Type: "string", Description: "The certificate rule to issue under. An organization that has certificate rules is held to one; left out, the default rule or the only rule applies."},
 		"preview_fingerprint": {
 			Type:        "string",
 			Description: "Optional server-keyed fingerprint returned by preview. When supplied, execution fails closed if the reviewed tenant, principal, CA, custody input, profile, or TTL changed.",
@@ -9639,6 +9642,7 @@ func componentSchemas() map[string]*Schema {
 		"capability": str(), "operation": str(), "ready": {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"custody_mode": str(), "common_name": str(), "dns_names": {Type: "array", Items: str()}, "requested_ttl_seconds": {Type: "integer"},
 		"effective_ttl_seconds": {Type: "integer"}, "profile": str(), "ca_certificate_sha256": str(),
+		"role": str(), "role_version": {Type: "integer"}, "approval_required": {Type: "boolean"}, "warnings": {Type: "array", Items: str()},
 		"csr_sha256": str(), "subject_key_algorithm": str(), "subject_key_bits": {Type: "integer"},
 		"required_permission":  {Type: "string", Description: "Primary route permission retained for existing callers. Use required_permissions for the full set."},
 		"required_permissions": {Type: "array", Items: str(), Description: "All permissions checked for both preview and issuance."},
@@ -9655,6 +9659,7 @@ func componentSchemas() map[string]*Schema {
 		"execute_writes", "execute_external_effects", "recovery_steps", "verification_steps", "cli_argv", "secret_data_handling")
 	pkiSecret := object(map[string]*Schema{
 		"certificate_id": uuid(), "serial": str(), "common_name": str(), "certificate": str(), "private_key": str(),
+		"role": str(), "issuing_ca": str(), "warnings": {Type: "array", Items: str()},
 	}, "certificate_id", "serial", "common_name", "certificate")
 	machineLoginReq := object(map[string]*Schema{
 		"method": str(), "credential": str(),
@@ -10334,6 +10339,8 @@ func componentSchemas() map[string]*Schema {
 		"APIToken":                              apiToken,
 		"APITokenList":                          list("APIToken"),
 		"APITokenCreateRequest":                 apiTokenCreateReq,
+		"OwnAPIKeyRequest":                      object(map[string]*Schema{"scopes": {Type: "array", Items: str()}, "expires_at": {Type: "string", Format: "date-time", Description: "Left out, the key lasts as long as the organization allows."}}, "scopes"),
+		"PersonalKeySetting":                    object(map[string]*Schema{"enabled": {Type: "boolean"}, "max_lifetime_days": {Type: "integer", Description: "Longest life of a personal key, 1 to 366 days; 30 unless the organization says otherwise."}}, "enabled"),
 		"APITokenCreateResponse":                apiTokenCreateResp,
 		"APITokenRevokeRequest":                 apiTokenRevokeReq,
 		"HoneyToken":                            honeyToken,

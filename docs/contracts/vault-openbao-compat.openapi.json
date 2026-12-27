@@ -618,6 +618,9 @@
           "certificate": {
             "type": "string"
           },
+          "issuing_ca": {
+            "type": "string"
+          },
           "private_key": {
             "type": "string"
           },
@@ -681,6 +684,9 @@
       "VaultPKISignData": {
         "properties": {
           "certificate": {
+            "type": "string"
+          },
+          "issuing_ca": {
             "type": "string"
           },
           "serial_number": {

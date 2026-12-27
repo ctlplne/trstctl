@@ -136,6 +136,9 @@ type apiTokenResponse struct {
 	// host_cli token.
 	Origin string   `json:"origin"`
 	Scopes []string `json:"scopes"`
+	// EffectiveScopes is what of Scopes the key can use now. It is present only
+	// when the roles of its person give less.
+	EffectiveScopes *[]string `json:"effective_scopes,omitempty"`
 	// AuthorityID and ProfileName are the one certificate authority and the one rule that the
 	// token is limited to. They are empty for a token without a limit.
 	AuthorityID string     `json:"authority_id,omitempty"`
@@ -514,20 +517,7 @@ func (a *API) listAPITokens(w http.ResponseWriter, r *http.Request) {
 	}
 	subject := r.URL.Query().Get("subject")
 	includeRevoked := r.URL.Query().Get("include_revoked") == "true"
-	tokens, err := a.store.ListAPITokensPage(r.Context(), tenantID, after, subject, includeRevoked, limit)
-	if err != nil {
-		a.writeError(w, err)
-		return
-	}
-	items := make([]apiTokenResponse, 0, len(tokens))
-	for _, tok := range tokens {
-		items = append(items, toAPITokenResponse(tok))
-	}
-	next := ""
-	if len(tokens) == limit {
-		next = encodeCursor(tokens[len(tokens)-1].ID)
-	}
-	a.writeJSON(w, http.StatusOK, apiTokenListResponse{Items: items, NextCursor: next})
+	a.writeAPITokenPage(w, r, tenantID, after, subject, includeRevoked, limit)
 }
 
 //trstctl:mutation

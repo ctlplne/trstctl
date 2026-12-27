@@ -56,14 +56,34 @@ contract and issues exactly one certificate behind an `Idempotency-Key`; a stabl
 returns the first result instead of signing again. The protocol routes
 `POST /ssh/issue/user`, `POST /ssh/issue/host` and `POST /ssh/revoke` run the same
 workflow under the same guard: they need an `Idempotency-Key`, ABAC deny rules and the
-per-tenant rate limit apply, issuance needs `certs:issue`, revocation needs `certs:write`,
-and errors come back as `application/problem+json`.
+per-tenant rate limit apply, direct issuance needs `certs:issue`, attested issuance needs
+only `certs:attest`, revocation needs `certs:write`, and errors come back as
+`application/problem+json`.
 
 Direct user certificates may carry only the login names listed in
 `protocols.ssh_user_principals` (`TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS`,
 comma-separated). Matching is exact, so `root` is allowed only if you list it. With the
 list empty, direct user certificates are refused with a message saying how to enable
 them. The eval profile defaults the user list to `eval-user`.
+
+A job that proves its identity needs no `certs:issue`. Give it `certs:attest` alone:
+that scope opens the attested routes and nothing else, so without its proof the job gets
+no certificate.
+
+`protocols.ssh_user_certificate_rules`
+(`TRSTCTL_PROTOCOLS_SSH_USER_CERTIFICATE_RULES`, a JSON list) says who may ask the direct
+route for which login names and for how long:
+
+```json
+[{"roles": ["operator"], "principals": ["deploy"], "max_ttl": "1h"},
+ {"subjects": ["provisioner"], "principals": ["oncall"], "max_ttl": "8h"}]
+```
+
+`subjects` are exact caller names and `roles` are role names; every name in `principals`
+also has to be in the list above. Once there is one rule, a direct user certificate needs
+a rule that names the caller for every login it asks for, within the rule's `max_ttl`.
+With no rule, whoever holds `certs:issue` may ask for any listed name for up to 24 hours,
+as before.
 
 A PAM SSH target registered through the API answers to the same list: its principals must all be listed there, when the target is registered and again when a session certificate is signed.
 
@@ -259,8 +279,9 @@ key is listed in `protocols.ssh_attested_principal_claims`
 `k8s_sat:sa` permits the verified Kubernetes service-account name to supply a
 login if that login is also approved. An empty claim-key list permits only an
 approved exact subject. Names such as a Kubernetes pod or a cloud instance name
-are never implicit login authority. The authenticated `certs:issue` caller is
-recorded as the issuer and must differ from the attested subject. This request
+are never implicit login authority. The authenticated caller, which needs
+`certs:attest` (`certs:issue` includes it), is recorded as the issuer and must
+differ from the attested subject. This request
 does not collect a second person's approval. It rejects unbound principals,
 supports OpenSSH `source-address` and `force-command` critical
 options, fails closed on attestation failure, defaults to a 15-minute TTL (capped by the

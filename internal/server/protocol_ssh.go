@@ -70,6 +70,9 @@ type sshProtocol struct {
 	// direct (non-attested) user certificate may carry. Empty refuses direct user
 	// certificates.
 	userPrincipals []string
+	// userRules is protocols.ssh_user_certificate_rules, which holds the raw
+	// user route as it holds the API's.
+	userRules []config.SSHUserCertificateRule
 	// hostPrincipals is protocols.ssh_host_principals: exact operator-approved
 	// host identities. Empty refuses host certificates on both served routes.
 	hostPrincipals []string
@@ -241,7 +244,7 @@ func (p *sshProtocol) issue(certificateType string) api.ProtocolMutationFunc {
 		if err := readSSHJSON(r, &req); err != nil {
 			return 0, nil, err
 		}
-		issued, err := p.workflow.IssueSSHCertificate(ctx, tenantID, r.Header.Get("Idempotency-Key"), api.SSHCertificateRequest{
+		request := api.SSHCertificateRequest{
 			CertificateType: certificateType,
 			PublicKey:       req.PublicKey,
 			KeyID:           req.KeyID,
@@ -249,7 +252,11 @@ func (p *sshProtocol) issue(certificateType string) api.ProtocolMutationFunc {
 			TTLSeconds:      req.TTLSeconds,
 			CriticalOptions: req.CriticalOptions,
 			Extensions:      req.Extensions,
-		})
+		}
+		if err := api.CheckSSHUserRules(ctx, p.userRules, request); err != nil {
+			return 0, nil, err
+		}
+		issued, err := p.workflow.IssueSSHCertificate(ctx, tenantID, r.Header.Get("Idempotency-Key"), request)
 		if err != nil {
 			return 0, nil, err
 		}

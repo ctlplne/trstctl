@@ -504,6 +504,15 @@ func openMigratedStore(ctx context.Context, cfg *config.Config, logger *slog.Log
 			}); err != nil {
 				return fmt.Errorf("migrate: %w; %s", err, failedUpgradeHint)
 			}
+			if len(pending) > 0 {
+				notices, err := pkiEngineNotices(admitted, st, time.Now())
+				if err != nil {
+					logger.Warn("could not read the PKI engine's recent use", "error", err.Error())
+				}
+				for _, notice := range notices {
+					logger.Warn("PKI engine clients after this upgrade", "code", notice.Code, "detail", notice.Detail)
+				}
+			}
 			if len(pending) > 0 || applied > 0 {
 				// The count covers the files of every feature, so it is not the version.
 				attrs := []any{"applied", applied}

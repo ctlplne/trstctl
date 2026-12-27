@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { customRoleOnlyScopes, existingScopes, scopeMeaningKeys, sortTypedScopes } from "@/lib/accessScopes";
+import { computedScopes, customRoleOnlyScopes, existingScopes, scopeMeaningKeys, sortTypedScopes } from "@/lib/accessScopes";
 
 // The scopes are named in the Go source of the server. A scope that the server knows and the console
 // does not describe would reach a person as a bare code, so this list is checked against the source.
-const computedOrReserved = new Set(["*", "approvals:review", "mcp:tools"]);
+const computedOrReserved = new Set(["*", ...computedScopes]);
 
 describe("access key scopes", () => {
   it("describes every scope that the server defines", () => {
@@ -25,6 +25,13 @@ describe("access key scopes", () => {
     const vocabulary = /AgentsJobReport\), ([^)]*)\)\r?\n/.exec(source)?.[1] ?? "";
     const values = vocabulary.split(",").map((name) => new RegExp(`\\b${name.trim()}\\s+Permission = "([^"]+)"`).exec(source)?.[1]);
     expect(values).toEqual(customRoleOnlyScopes);
+  });
+
+  it("names the same computed rights as the server", () => {
+    const source = readFileSync(path.resolve(__dirname, "../../../internal/authz/authz.go"), "utf8");
+    const names = /return (perm == MCPTools[^\n]*)/.exec(source)?.[1] ?? "";
+    const values = [...names.matchAll(/perm == (\w+)/g)].map((match) => new RegExp(`\\b${match[1]}\\s+Permission = "([^"]+)"`).exec(source)?.[1]);
+    expect(values).toEqual(computedScopes);
   });
 
   it("tells a scope that nobody holds from one that this person lacks", () => {

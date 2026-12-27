@@ -77,8 +77,9 @@ resource "trstctl_profile" "web" {
 }
 
 resource "trstctl_pki_certificate" "leaf" {
-  common_name = "svc.example.test"
-  ttl_seconds = 600
+  common_name     = "svc.example.test"
+  server_side_key = true
+  ttl_seconds     = 600
 }
 
 resource "trstctl_secret" "db" {

@@ -191,6 +191,7 @@ type API struct {
 	mdmCheckIns             MDMCheckInService
 	factoryBatches          FactoryBatchService
 	keyVaultDisable         KeyVaultDisableService
+	sshUserRules            []sshUserRule
 	pkiSecretLeafRecovery   PKISecretLeafRecoveryService
 	oidcIssuer              OIDCIssuerSource
 	tokenIntrospector       TokenIntrospector
@@ -333,7 +334,8 @@ type API struct {
 type Option func(*config)
 
 type config struct {
-	driftRoots []string
+	sshUserRules []sshUserRule
+	driftRoots   []string
 	// apiTokenMaxLifetime bounds served API tokens (F267); nil means the
 	// product default, 0 means unlimited.
 	apiTokenMaxLifetime *time.Duration
@@ -801,6 +803,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		oidcIssuer:                  cfg.oidcIssuer,
 		tokenIntrospector:           cfg.tokenIntrospector,
 		workloadJWTKeys:             cfg.workloadJWTKeys,
+		sshUserRules:                cfg.sshUserRules,
 		pkiSecretLeafRecovery:       cfg.pkiSecretLeafRecovery,
 		managedCALeafRecovery:       cfg.managedCALeafRecovery,
 		certificateTakeBack:         cfg.certificateTakeBack,
@@ -1611,13 +1614,13 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/workloads/attester-trust-sources/{id}/rotate", opID: "rotateWorkloadAttesterTrustSource", summary: "Rotate public trust material for a workload attester trust source", handler: a.rotateWorkloadAttesterTrustSource, pathParams: idPath, reqSchema: "WorkloadAttesterTrustSourceRotateRequest", resSchema: "WorkloadAttesterTrustSourceRotated", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "POST", path: "/api/v1/workloads/attester-trust-sources/{id}/revoke", opID: "revokeWorkloadAttesterTrustSource", summary: "Revoke a workload attester trust source", handler: a.revokeWorkloadAttesterTrustSource, pathParams: idPath, reqSchema: "WorkloadAttesterTrustSourceRevokeRequest", resSchema: "WorkloadAttesterTrustSourceRevoked", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "DELETE", path: "/api/v1/workloads/attester-trust-sources/{id}", opID: "deleteWorkloadAttesterTrustSource", summary: "Delete a workload attester trust source", handler: a.deleteWorkloadAttesterTrustSource, pathParams: idPath, successCode: "204", mutation: true, perm: authz.IssuersWrite},
-		{method: "POST", path: "/api/v1/workloads/attested-issuance/preview", opID: "previewAttestedSVID", summary: "Preview an exact attested workload certificate request without side effects", handler: a.previewAttestedSVID, reqSchema: "AttestedSVIDRequest", resSchema: "AttestedSVIDPreview", successCode: "200", perm: authz.CertsIssue},
+		{method: "POST", path: "/api/v1/workloads/attested-issuance/preview", opID: "previewAttestedSVID", summary: "Preview an exact attested workload certificate request without side effects", handler: a.previewAttestedSVID, reqSchema: "AttestedSVIDRequest", resSchema: "AttestedSVIDPreview", successCode: "200", perm: authz.CertsAttest},
 		// C0385: the same challenge, reachable with the permission each attested
 		// route already needs, so a caller needs nothing extra to quote for it.
-		{method: "POST", path: "/api/v1/workloads/attestation-challenges", opID: "issueAttestationChallenge", summary: "Get a short-lived challenge for a TPM quote, for attested SVID, brokered agent identity and SSH user certificate requests, without writing state", handler: a.issueAttestationChallenge, reqSchema: "AttestationChallengeRequest", resSchema: "AttestationChallenge", successCode: "200", perm: authz.CertsIssue},
+		{method: "POST", path: "/api/v1/workloads/attestation-challenges", opID: "issueAttestationChallenge", summary: "Get a short-lived challenge for a TPM quote, for attested SVID, brokered agent identity and SSH user certificate requests, without writing state", handler: a.issueAttestationChallenge, reqSchema: "AttestationChallengeRequest", resSchema: "AttestationChallenge", successCode: "200", perm: authz.CertsAttest},
 		{method: "POST", path: "/api/v1/ephemeral/attestation-challenges", opID: "issueEphemeralAttestationChallenge", summary: "Get a short-lived challenge for a TPM quote, for ephemeral credential requests, without writing state", handler: a.issueAttestationChallenge, reqSchema: "AttestationChallengeRequest", resSchema: "AttestationChallenge", successCode: "200", perm: authz.CertsRequest},
 		{method: "POST", path: "/api/v1/access/attestation-challenges", opID: "issueAccessAttestationChallenge", summary: "Get a short-lived challenge for a TPM quote, for privileged session requests, without writing state", handler: a.issueAttestationChallenge, reqSchema: "AttestationChallengeRequest", resSchema: "AttestationChallenge", successCode: "200", perm: authz.AccessSessionsOpen},
-		{method: "POST", path: "/api/v1/workloads/attested-issuance", opID: "issueAttestedSVID", summary: "Issue an X.509-SVID after workload attestation", handler: a.issueAttestedSVID, reqSchema: "AttestedSVIDRequest", resSchema: "AttestedSVID", successCode: "201", mutation: true, perm: authz.CertsIssue},
+		{method: "POST", path: "/api/v1/workloads/attested-issuance", opID: "issueAttestedSVID", summary: "Issue an X.509-SVID after workload attestation", handler: a.issueAttestedSVID, reqSchema: "AttestedSVIDRequest", resSchema: "AttestedSVID", successCode: "201", mutation: true, perm: authz.CertsAttest},
 		// B-2: discovered key locations and standing access grants that
 		// certificate rotation alone cannot remove.
 		{method: "GET", path: "/api/v1/ssh/fleet", opID: "getSSHFleet", summary: "List discovered SSH key locations and standing access grants", handler: a.getSSHFleet, resSchema: "SSHFleetInventory", successCode: "200", perm: authz.CertsRead},
@@ -1630,8 +1633,8 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/ssh/trust-rollouts", opID: "recordSSHTrustRollout", summary: "Record SSH trust rollout status from the agent-safe workflow", handler: a.recordSSHTrustRollout, reqSchema: "SSHTrustRolloutRequest", resSchema: "SSHTrustRollout", successCode: "201", mutation: true, perm: authz.AgentsWrite},
 		{method: "POST", path: "/api/v1/ssh/certificates/preview", opID: "previewSSHCertificate", summary: "Review an exact SSH host or user certificate request without writes, network calls, or signer calls", handler: a.previewSSHCertificate, reqSchema: "SSHCertificateRequest", resSchema: "SSHCertificatePreview", successCode: "200", perm: authz.CertsIssue},
 		{method: "POST", path: "/api/v1/ssh/certificates", opID: "issueSSHCertificate", summary: "Issue a reviewed SSH host or user certificate through the isolated signer", handler: a.issueSSHCertificate, reqSchema: "SSHCertificateRequest", resSchema: "SSHCertificate", successCode: "201", mutation: true, perm: authz.CertsIssue},
-		{method: "POST", path: "/api/v1/ssh/attested-user-certs/preview", opID: "previewAttestedSSHUserCert", summary: "Review an exact attestation-gated SSH user certificate request without side effects", handler: a.previewAttestedSSHUserCert, reqSchema: "SSHAttestedUserCertRequest", resSchema: "SSHAttestedUserCertPreview", successCode: "200", perm: authz.CertsIssue},
-		{method: "POST", path: "/api/v1/ssh/attested-user-certs", opID: "issueAttestedSSHUserCert", summary: "Issue an attestation-gated SSH user certificate", handler: a.issueAttestedSSHUserCert, reqSchema: "SSHAttestedUserCertRequest", resSchema: "SSHAttestedUserCert", successCode: "201", mutation: true, perm: authz.CertsIssue},
+		{method: "POST", path: "/api/v1/ssh/attested-user-certs/preview", opID: "previewAttestedSSHUserCert", summary: "Review an exact attestation-gated SSH user certificate request without side effects", handler: a.previewAttestedSSHUserCert, reqSchema: "SSHAttestedUserCertRequest", resSchema: "SSHAttestedUserCertPreview", successCode: "200", perm: authz.CertsAttest},
+		{method: "POST", path: "/api/v1/ssh/attested-user-certs", opID: "issueAttestedSSHUserCert", summary: "Issue an attestation-gated SSH user certificate", handler: a.issueAttestedSSHUserCert, reqSchema: "SSHAttestedUserCertRequest", resSchema: "SSHAttestedUserCert", successCode: "201", mutation: true, perm: authz.CertsAttest},
 		{method: "POST", path: "/api/v1/ssh/certificates/revoke", opID: "revokeSSHCertificate", summary: "Revoke an SSH certificate and publish KRL status", handler: a.revokeSSHCertificate, reqSchema: "SSHRevokeCertificateRequest", resSchema: "SSHStatus", successCode: "200", mutation: true, perm: authz.CertsWrite},
 		{method: "GET", path: "/api/v1/ssh/krl/receipts", opID: "getSSHKRLFleet", summary: "Compare the served KRL with the signed KRL receipt each enrolled host agent reports", handler: a.getSSHKRLFleet, resSchema: "SSHKRLFleet", successCode: "200", perm: authz.CertsRead},
 		{method: "POST", path: "/api/v1/ssh/krl/adoptions", opID: "adoptSSHKRL", summary: "Carry a predecessor control plane's binary KRL into this one so hosts can move to its list", handler: a.adoptSSHKRL, query: []param{
@@ -1843,6 +1846,11 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/access/members/{subject}/offboard", opID: "offboardMember", summary: "Offboard a tenant member and revoke their API tokens", handler: a.offboardMember, pathParams: memberSubjectPath, reqSchema: "OffboardMemberRequest", reqOptional: true, resSchema: "OffboardMemberResponse", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "GET", path: "/api/v1/access/api-tokens", opID: "listAPITokens", summary: "List API token metadata", handler: a.listAPITokens, query: apiTokenQuery, resSchema: "APITokenList", successCode: "200", perm: authz.AccessRead},
 		{method: "POST", path: "/api/v1/access/api-tokens", opID: "createAPIToken", summary: "Mint an attenuated tenant-scoped API token for your authenticated subject", handler: a.createAPIToken, reqSchema: "APITokenCreateRequest", resSchema: "APITokenCreateResponse", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.AccessWrite},
+		{method: "GET", path: "/api/v1/access/own-api-keys", opID: "listOwnAPIKeys", summary: "List the access keys that you made for yourself or that act as you", handler: a.listOwnAPIKeys, query: apiTokenQuery, resSchema: "APITokenList", successCode: "200", perm: authz.OwnKeys},
+		{method: "POST", path: "/api/v1/access/own-api-keys", opID: "createOwnAPIKey", summary: "Make an access key for yourself, with no more than your own rights", handler: a.createOwnAPIKey, reqSchema: "OwnAPIKeyRequest", resSchema: "APITokenCreateResponse", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.OwnKeys},
+		{method: "DELETE", path: "/api/v1/access/own-api-keys/{id}", opID: "revokeOwnAPIKey", summary: "Revoke one of your own access keys", handler: a.revokeOwnAPIKey, pathParams: idPath, successCode: "204", mutation: true, perm: authz.OwnKeys},
+		{method: "GET", path: "/api/v1/access/personal-keys", opID: "getPersonalAccessKeys", summary: "Read whether people make their own access keys, and for how long", handler: a.getPersonalKeySetting, resSchema: "PersonalKeySetting", successCode: "200", perm: authz.AccessRead},
+		{method: "PUT", path: "/api/v1/access/personal-keys", opID: "setPersonalAccessKeys", summary: "Switch personal access keys on or off and limit how long they last", handler: a.setPersonalKeySetting, reqSchema: "PersonalKeySetting", resSchema: "PersonalKeySetting", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "DELETE", path: "/api/v1/access/api-tokens/{id}", opID: "revokeAPIToken", summary: "Revoke an API token", handler: a.revokeAPIToken, pathParams: idPath, successCode: "204", mutation: true, perm: authz.AccessWrite},
 		{method: "GET", path: "/api/v1/access/sessions", opID: "listPAMSessions", summary: "List just-in-time privileged access sessions", handler: a.listPAMSessions, query: page, resSchema: "PAMSessionList", successCode: "200", sensitiveResponse: true, perm: authz.AccessRead},
 		{method: "GET", path: "/api/v1/access/targets", opID: "listPAMTargets", summary: "List tenant and operator privileged access targets", handler: a.listPAMTargets, resSchema: "PAMTargetList", successCode: "200", perm: authz.AccessRead},

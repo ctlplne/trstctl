@@ -115,6 +115,10 @@ type SecretsBackend struct {
 	RevocationSink pkisecret.RevocationSink
 	// CAID is the issuing CA id the revocation records are scoped under (AN-1).
 	CAID string
+	// PKIRules judges and signs a PKI request under a certificate rule, with the
+	// code that every other issuance uses. Without it an organization that has
+	// certificate rules gets no PKI secret.
+	PKIRules PKIRuleEngine
 	// TenantDNSNamespaces are deployment-owned platform-CA name grants. The
 	// secrets PKI provider checks these before signing; tenant-written profiles
 	// cannot widen them.

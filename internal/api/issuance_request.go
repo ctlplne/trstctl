@@ -91,6 +91,7 @@ type issuanceRequestResponse struct {
 	DecisionReason           string                         `json:"decision_reason,omitempty"`
 	DecidedAt                string                         `json:"decided_at,omitempty"`
 	IdentityID               string                         `json:"identity_id,omitempty"`
+	CertificateID            string                         `json:"certificate_id,omitempty"`
 	IssuedBy                 string                         `json:"issued_by,omitempty"`
 	IssuedAt                 string                         `json:"issued_at,omitempty"`
 	ExpiresAt                string                         `json:"expires_at"`
@@ -655,6 +656,17 @@ func (a *API) getIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 	if err := a.observeApprovedIssuance(r.Context(), tenantID, items); err != nil {
 		a.writeError(w, err)
 		return
+	}
+	if row.Status == issuancerequest.StateIssued && row.IdentityID != "" {
+		// An issued request names its certificate, so that whoever asked can fetch it.
+		result, err := a.store.GetIdentityIssuanceResult(r.Context(), tenantID, row.IdentityID, orchestrator.IssuanceRequestIssueIdempotencyKey(row.ID))
+		if err != nil && !store.IsNotFound(err) && !errors.Is(err, store.ErrIdempotencyConflict) {
+			a.writeError(w, err)
+			return
+		}
+		if err == nil && result.Certificate != nil {
+			items[0].CertificateID = result.Certificate.ID
+		}
 	}
 	a.writeJSON(w, http.StatusOK, items[0])
 }

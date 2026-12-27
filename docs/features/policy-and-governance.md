@@ -1345,6 +1345,14 @@ set does not remove objects; each names the route that does, such as
 gained, a name given where there was none, and any object whose earlier state holds a secret
 value, which a change set never carries.
 
+A plan lists, for every object it would update, each field that differs with its value now
+and its value after the apply (`fields`). A change set never holds a secret value, and an
+object whose current state holds one shows no values.
+
+A CA binding's `kind` is `x509_ca` or `ssh_ca`. A change set with a lifecycle `policy`
+needs the policy gate to be on (`ca.policy.enabled`, `TRSTCTL_CA_POLICY_ENABLED=true`,
+then restart); otherwise the plan is refused.
+
 **The other kinds (A248-L3).**
 
 - `policy` is the tenant's lifecycle policy module (`module`, optional `description`). Applying

@@ -33,7 +33,7 @@ func TestN0084ReplacedCertificateGetsANewIdempotencyKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := &pkiCertificateResource{client: client}
-	plan := pkiCertificateResourceModel{CommonName: types.StringValue("svc.example.test"), TTLSeconds: types.Int64Value(600)}
+	plan := pkiCertificateResourceModel{CommonName: types.StringValue("svc.example.test"), ServerSideKey: types.BoolValue(true), TTLSeconds: types.Int64Value(600)}
 	_, first, _, err := res.issue(t.Context(), plan, "create")
 	if err != nil {
 		t.Fatal(err)

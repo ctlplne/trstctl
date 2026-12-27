@@ -6,8 +6,8 @@ GitHub OIDC token; trstctl's `github_oidc` attestor verifies issuer, audience,
 expiry and the allowed repository owners against GitHub's JWKS, and only then
 signs. With a self-authenticating trust source the same verified token is also
 the credential: no API token exists in the pipeline. Where a tenant prefers an
-API token, it stays scoped to `certs:issue` — it cannot approve, configure, or
-revoke. Either way the private key is generated inside the runner and never
+API token, scope it to `certs:attest` alone — it cannot issue without the proof,
+approve, configure, or revoke. Either way the private key is generated inside the runner and never
 leaves it.
 
 ## Sample workflow
@@ -41,7 +41,7 @@ jobs:
 The `tenant` input names the trstctl tenant whose self-authenticating
 `github_oidc` trust source admits this owner or repository ID. To keep an API
 token instead, set `token: ${{ secrets.TRSTCTL_CI_TOKEN }}` (scoped to
-`certs:issue` only) and omit `tenant`; the Action refuses to run with neither.
+`certs:attest` only) and omit `tenant`; the Action refuses to run with neither.
 
 ## Server-side setup
 
@@ -60,10 +60,11 @@ token instead, set `token: ${{ secrets.TRSTCTL_CI_TOKEN }}` (scoped to
    carries as `payload_base64`. Issued certificates are attributed to
    `github:` plus the repository name (for example `github:acme/payments`) in the event log.
 2. Alternatively, leave `self_authenticating` off (or use a process-level
-   `attested_issuance` source), mint an API token scoped to `certs:issue`, and
+   `attested_issuance` source), mint an API token scoped to `certs:attest`, and
    store it as a repository or organization secret. The scope is the point:
    the OIDC attestation names the workflow, and the token authorizes nothing
-   but issuance.
+   but asking with a proof. A token scoped to `certs:issue` still works, and can
+   also issue on its own: replace it.
 
 ## What the attestation binds
 

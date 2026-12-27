@@ -99,6 +99,7 @@ var approvalOperations = []ApprovalOperation{
 	// A CA certificate signed for a key held outside trstctl: the CA's own work.
 	{"revocation_set", []string{"revoke_ca_certificates"}, ApprovalCACeremonies},
 	{"ephemeral", []string{"issue"}, ApprovalCertificates},
+	{"pki_engine", []string{"issue"}, ApprovalCertificates},
 	{"code_signing", []string{"sign"}, ApprovalCodeSigning},
 	// C0374: changes to the key's certificate belong to key reviewers.
 	{"code_signing", []string{"csr", "issue_certificate", "attach_certificate", "detach_certificate", "disable_key", "enable_key"}, ApprovalManagedKeys},

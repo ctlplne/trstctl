@@ -1035,7 +1035,10 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 	}
 	// The rule is the one the request names, else the token's, else the default rule of the
 	// installation. Every check below, the signing included, applies that rule.
-	profileName := a.effectiveLeafProfile(ctx, req.ProfileName)
+	profileName, err := a.ruleForUnnamedRequest(ctx, tenantID, a.effectiveLeafProfile(ctx, req.ProfileName))
+	if err != nil {
+		return CAIssuedLeaf{}, err
+	}
 	gate := a.gate
 	if name := profileName; name != "" && name != gate.Profile {
 		// Another profile sets the certificate's rules. It does not take away an approval that the

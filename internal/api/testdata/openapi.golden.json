@@ -3681,6 +3681,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "effective_scopes": {
+            "description": "What of the scopes the key can use now; present only when the roles of its person give less.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "ends_soon": {
             "description": "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header.",
             "type": "boolean"
@@ -20941,6 +20948,28 @@
                     "expected_digest": {
                       "type": "string"
                     },
+                    "fields": {
+                      "items": {
+                        "properties": {
+                          "current": {
+                            "type": "string"
+                          },
+                          "field": {
+                            "type": "string"
+                          },
+                          "planned": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "field",
+                          "current",
+                          "planned"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "grants": {
                       "items": {
                         "type": "string"
@@ -21145,6 +21174,28 @@
                 },
                 "expected_digest": {
                   "type": "string"
+                },
+                "fields": {
+                  "items": {
+                    "properties": {
+                      "current": {
+                        "type": "string"
+                      },
+                      "field": {
+                        "type": "string"
+                      },
+                      "planned": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "current",
+                      "planned"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 "grants": {
                   "items": {
@@ -37626,6 +37677,11 @@
       },
       "IssuanceRequest": {
         "properties": {
+          "certificate_id": {
+            "description": "On a read of one issued request, the certificate that it got.",
+            "format": "uuid",
+            "type": "string"
+          },
           "created_at": {
             "type": "string"
           },
@@ -49617,6 +49673,25 @@
         ],
         "type": "object"
       },
+      "OwnAPIKeyRequest": {
+        "properties": {
+          "expires_at": {
+            "description": "Left out, the key lasts as long as the organization allows.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "scopes"
+        ],
+        "type": "object"
+      },
       "Owner": {
         "properties": {
           "acceptance": {
@@ -57391,11 +57466,23 @@
           "common_name": {
             "type": "string"
           },
+          "issuing_ca": {
+            "type": "string"
+          },
           "private_key": {
+            "type": "string"
+          },
+          "role": {
             "type": "string"
           },
           "serial": {
             "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -57470,6 +57557,9 @@
       },
       "PKISecretPreview": {
         "properties": {
+          "approval_required": {
+            "type": "boolean"
+          },
           "blockers": {
             "items": {
               "type": "string"
@@ -57571,6 +57661,12 @@
             },
             "type": "array"
           },
+          "role": {
+            "type": "string"
+          },
+          "role_version": {
+            "type": "integer"
+          },
           "secret_data_handling": {
             "type": "string"
           },
@@ -57584,6 +57680,12 @@
             "type": "string"
           },
           "verification_steps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "warnings": {
             "items": {
               "type": "string"
             },
@@ -57644,6 +57746,10 @@
           },
           "preview_fingerprint": {
             "description": "Optional server-keyed fingerprint returned by preview. When supplied, execution fails closed if the reviewed tenant, principal, CA, custody input, profile, or TTL changed.",
+            "type": "string"
+          },
+          "role": {
+            "description": "The certificate rule to issue under. An organization that has certificate rules is held to one; left out, the default rule or the only rule applies.",
             "type": "string"
           },
           "ttl_seconds": {
@@ -58509,6 +58615,7 @@
               "ca_authority",
               "revocation_set",
               "ephemeral",
+              "pki_engine",
               "code_signing",
               "ssh_trust_rollout",
               "ssh_krl_adoption",
@@ -58648,6 +58755,9 @@
           "pam_service_reconcile": [
             "reconcile"
           ],
+          "pki_engine": [
+            "issue"
+          ],
           "pqc_migration_run": [
             "start"
           ],
@@ -58680,6 +58790,21 @@
             "release"
           ]
         }
+      },
+      "PersonalKeySetting": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "max_lifetime_days": {
+            "description": "Longest life of a personal key, 1 to 366 days; 30 unless the organization says otherwise.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
       },
       "PlatformAirGap": {
         "properties": {
@@ -82129,6 +82254,327 @@
         ],
         "summary": "Show served OIDC tenant and group mapping status",
         "x-trstctl-permission": "access:read"
+      }
+    },
+    "/api/v1/access/own-api-keys": {
+      "get": {
+        "operationId": "listOwnAPIKeys",
+        "parameters": [
+          {
+            "description": "maximum items per page (1-100, default 20)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "opaque token cursor from a prior page",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "return tokens for one subject",
+            "in": "query",
+            "name": "subject",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "include revoked API tokens",
+            "in": "query",
+            "name": "include_revoked",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APITokenList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the access keys that you made for yourself or that act as you",
+        "x-trstctl-permission": "access:keys.own"
+      },
+      "post": {
+        "operationId": "createOwnAPIKey",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnAPIKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APITokenCreateResponse"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Make an access key for yourself, with no more than your own rights",
+        "x-trstctl-permission": "access:keys.own",
+        "x-trstctl-sensitive-response": true
+      }
+    },
+    "/api/v1/access/own-api-keys/{id}": {
+      "delete": {
+        "operationId": "revokeOwnAPIKey",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Revoke one of your own access keys",
+        "x-trstctl-permission": "access:keys.own"
+      }
+    },
+    "/api/v1/access/personal-keys": {
+      "get": {
+        "operationId": "getPersonalAccessKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalKeySetting"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read whether people make their own access keys, and for how long",
+        "x-trstctl-permission": "access:read"
+      },
+      "put": {
+        "operationId": "setPersonalAccessKeys",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonalKeySetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalKeySetting"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Switch personal access keys on or off and limit how long they last",
+        "x-trstctl-permission": "access:write"
       }
     },
     "/api/v1/access/profile": {
@@ -134649,7 +135095,7 @@
           }
         ],
         "summary": "Issue an attestation-gated SSH user certificate",
-        "x-trstctl-permission": "certs:issue"
+        "x-trstctl-permission": "certs:attest"
       }
     },
     "/api/v1/ssh/attested-user-certs/preview": {
@@ -134706,7 +135152,7 @@
           }
         ],
         "summary": "Review an exact attestation-gated SSH user certificate request without side effects",
-        "x-trstctl-permission": "certs:issue"
+        "x-trstctl-permission": "certs:attest"
       }
     },
     "/api/v1/ssh/certificates": {
@@ -138401,7 +138847,7 @@
           }
         ],
         "summary": "Get a short-lived challenge for a TPM quote, for attested SVID, brokered agent identity and SSH user certificate requests, without writing state",
-        "x-trstctl-permission": "certs:issue"
+        "x-trstctl-permission": "certs:attest"
       }
     },
     "/api/v1/workloads/attested-issuance": {
@@ -138469,7 +138915,7 @@
           }
         ],
         "summary": "Issue an X.509-SVID after workload attestation",
-        "x-trstctl-permission": "certs:issue"
+        "x-trstctl-permission": "certs:attest"
       }
     },
     "/api/v1/workloads/attested-issuance/preview": {
@@ -138526,7 +138972,7 @@
           }
         ],
         "summary": "Preview an exact attested workload certificate request without side effects",
-        "x-trstctl-permission": "certs:issue"
+        "x-trstctl-permission": "certs:attest"
       }
     },
     "/api/v1/workloads/attester-trust-sources": {

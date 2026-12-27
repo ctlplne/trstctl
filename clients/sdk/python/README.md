@@ -15,6 +15,8 @@ contract as the Go and TypeScript SDKs:
 - OpenAPI-derived `TypedDict` aliases in `trstctl_sdk.types`.
 
 ```python
+import subprocess
+
 from trstctl_sdk import ProblemError, TrstctlClient
 
 # TRSTCTL_SERVER, TRSTCTL_TOKEN, optional TRSTCTL_TENANT, and TRSTCTL_CA_FILE — the CA
@@ -23,11 +25,12 @@ from trstctl_sdk import ProblemError, TrstctlClient
 client = TrstctlClient.from_env()
 
 try:
-    issued = client.issue_pki_secret(
-        "payments.service",
-        ttl_seconds=900,
-        idempotency_key="payments-pki-2026-06-25",
-    )
+    # The key is made here and stays here; only the signing request is sent.
+    subprocess.run(["openssl", "req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                    "-nodes", "-keyout", "payments.key", "-out", "payments.csr", "-subj", "/CN=payments.service",
+                    "-addext", "subjectAltName=DNS:payments.service"], check=True)
+    with open("payments.csr") as csr:
+        issued = client.issue_pki_secret(csr_pem=csr.read(), ttl_seconds=900)
     client.create_secret(
         "apps/payments/api-token",
         "initial-fixture-value",

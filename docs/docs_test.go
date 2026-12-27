@@ -2738,10 +2738,9 @@ func TestHistoricalParserCrashGuardrailsStayConcrete(t *testing.T) {
 
 	estClient := read(t, "../clients/embedded/csrc/est_client.c")
 	for _, want := range []string{
-		"char resp[65536]",
-		"const size_t RESP_CAP = sizeof resp - 1",
-		"if (total >= RESP_CAP)",
-		"if (read(fd, &extra, 1) > 0) truncated = 1",
+		"#define RESPONSE_CAP (64 * 1024 - 1)",
+		"static char csr[4096], request[12 * 1024], resp[RESPONSE_CAP + 1]",
+		"if (total >= RESPONSE_CAP && SSL_read(ssl, &extra, 1) > 0)",
 		"refusing to decode a truncated certificate chain",
 	} {
 		if !strings.Contains(estClient, want) {
@@ -2751,7 +2750,7 @@ func TestHistoricalParserCrashGuardrailsStayConcrete(t *testing.T) {
 	estTests := read(t, "../clients/embedded/est_client_test.go")
 	for _, want := range []string{
 		"TestEmbeddedESTClientRejectsOversizedResponse",
-		"TestEmbeddedESTClientRejectsShellInjectionWorkdir",
+		"TestEmbeddedESTClientRunsNoOtherProgram",
 		"TestEmbeddedESTClientBuildsWithSanitizersWhenAvailable",
 		"-fsanitize=address,undefined",
 	} {

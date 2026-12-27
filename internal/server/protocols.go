@@ -335,7 +335,7 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		if previous, ok := ctx.Value(acmeRenewsLeafKey{}).([]byte); ok {
 			recordCtx = withDeviceRenewal(ctx, tenantID, protocolName, issuerID, previous, csrDER)
 		}
-		if err := p.recordEnrollmentCertificate(recordCtx, tenantID, csrDER, store.Certificate{
+		record := store.Certificate{
 			CAID: issuerID, Subject: info.Subject, SANs: sansOf(info), Issuer: info.Issuer,
 			Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
 			KeyAlgorithm: info.KeyAlgorithm, NotBefore: &nb, NotAfter: &na,
@@ -349,7 +349,13 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 			// A244-L4: the enrollment path that issued it, which stays when a
 			// later observation changes the source.
 			EnrollmentProtocol: protocolName,
-		}); err != nil {
+		}
+		if fromPKIEngine(ctx) {
+			// The secret store's engine is a way to ask over the API, not an
+			// enrollment protocol, and its certificates are listed as issued, as before.
+			record.Source, record.EnrollmentProtocol = "issued", ""
+		}
+		if err := p.recordEnrollmentCertificate(recordCtx, tenantID, csrDER, record); err != nil {
 			return nil, err
 		}
 		// Emit a protocol-specific issuance event so the served protocol path is
@@ -636,7 +642,7 @@ func (p *protocolIssuer) enforceRoutedProfileUse(ctx context.Context, tenantID, 
 	// No enrollment adapter carries an approval bound to the exact request.
 	// Check the profile version used for signing on every issuer route, even
 	// when the profile changed after the device or account authenticated.
-	if prof.RequiresApproval {
+	if prof.RequiresApproval && !approvedPKIRule(ctx, rec.Name, rec.Version) {
 		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "exact approval intent required")
 		return crypto.LeafProfile{}, 0, appliedProfile{}, profile.ErrApprovalRequired
 	}
@@ -654,7 +660,7 @@ func (p *protocolIssuer) enforceRoutedProfileUse(ctx context.Context, tenantID, 
 		// under a suffix-constrained profile must be a plain hostname.
 		for _, name := range preq.DNSNames {
 			if !hostnameSyntaxOK(name) {
-				verr := fmt.Errorf("server: DNS name %q is not a valid hostname", name)
+				verr := profile.RefusedNames(fmt.Errorf("server: DNS name %q is not a valid hostname", name))
 				p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", verr.Error())
 				return crypto.LeafProfile{}, 0, appliedProfile{}, verr
 			}

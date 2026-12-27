@@ -1197,6 +1197,7 @@ APIToken = TypedDict(
     {
         'authority_id': str,
         'created_at': str,
+        'effective_scopes': list[str],
         'ends_soon': bool,
         'expires_at': str,
         'id': str,
@@ -9816,6 +9817,7 @@ IssuanceRegion = TypedDict(
 IssuanceRequest = TypedDict(
     'IssuanceRequest',
     {
+        'certificate_id': str,
         'created_at': str,
         'csr_identifiers': dict[str, Any],
         'csr_supplied': bool,
@@ -13379,6 +13381,15 @@ OutboxReconciliationConflictList = TypedDict(
     total=False,
 )
 
+OwnAPIKeyRequest = TypedDict(
+    'OwnAPIKeyRequest',
+    {
+        'expires_at': str,
+        'scopes': list[str],
+    },
+    total=False,
+)
+
 Owner = TypedDict(
     'Owner',
     {
@@ -15748,8 +15759,11 @@ PKISecret = TypedDict(
         'certificate': str,
         'certificate_id': str,
         'common_name': str,
+        'issuing_ca': str,
         'private_key': str,
+        'role': str,
         'serial': str,
+        'warnings': list[str],
     },
     total=False,
 )
@@ -15783,6 +15797,7 @@ PKISecretPrerequisite = TypedDict(
 PKISecretPreview = TypedDict(
     'PKISecretPreview',
     {
+        'approval_required': bool,
         'blockers': list[str],
         'ca_certificate_sha256': str,
         'capability': str,
@@ -15806,11 +15821,14 @@ PKISecretPreview = TypedDict(
         'requested_ttl_seconds': int,
         'required_permission': str,
         'required_permissions': list[str],
+        'role': str,
+        'role_version': int,
         'secret_data_handling': str,
         'subject_key_algorithm': str,
         'subject_key_bits': int,
         'vault_path': str,
         'verification_steps': list[str],
+        'warnings': list[str],
     },
     total=False,
 )
@@ -15821,6 +15839,7 @@ PKISecretRequest = TypedDict(
         'common_name': str,
         'csr_pem': str,
         'preview_fingerprint': str,
+        'role': str,
         'ttl_seconds': int,
     },
     total=False,
@@ -16108,6 +16127,15 @@ PendingApprovalRequest = TypedDict(
         'status': str,
         'target_version': str,
         'to_state': str,
+    },
+    total=False,
+)
+
+PersonalKeySetting = TypedDict(
+    'PersonalKeySetting',
+    {
+        'enabled': bool,
+        'max_lifetime_days': int,
     },
     total=False,
 )

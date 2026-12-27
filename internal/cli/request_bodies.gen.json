@@ -746,6 +746,21 @@
    }
   ]
  },
+ "POST /api/v1/access/own-api-keys": {
+  "schema": "OwnAPIKeyRequest",
+  "fields": [
+   {
+    "name": "expires_at",
+    "type": "string (date-time)",
+    "description": "Left out, the key lasts as long as the organization allows"
+   },
+   {
+    "name": "scopes",
+    "type": "array of string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/access/requests": {
   "schema": "AccessChangeRequestCreateRequest",
   "fields": [
@@ -9231,6 +9246,11 @@
     "description": "Optional server-keyed fingerprint returned by preview"
    },
    {
+    "name": "role",
+    "type": "string",
+    "description": "The certificate rule to issue under"
+   },
+   {
     "name": "ttl_seconds",
     "type": "integer"
    }
@@ -9253,6 +9273,11 @@
     "name": "preview_fingerprint",
     "type": "string",
     "description": "Optional server-keyed fingerprint returned by preview"
+   },
+   {
+    "name": "role",
+    "type": "string",
+    "description": "The certificate rule to issue under"
    },
    {
     "name": "ttl_seconds",
@@ -11485,6 +11510,21 @@
    {
     "name": "source",
     "type": "string"
+   }
+  ]
+ },
+ "PUT /api/v1/access/personal-keys": {
+  "schema": "PersonalKeySetting",
+  "fields": [
+   {
+    "name": "enabled",
+    "type": "boolean",
+    "required": true
+   },
+   {
+    "name": "max_lifetime_days",
+    "type": "integer",
+    "description": "Longest life of a personal key, 1 to 366 days; 30 unless the organization says otherwise"
    }
   ]
  },

@@ -861,6 +861,7 @@ export interface AIStatus {
 export interface APIToken {
   authority_id?: string;
   created_at: string;
+  effective_scopes?: string[];
   ends_soon: boolean;
   expires_at?: string;
   id: string;
@@ -3802,7 +3803,7 @@ export interface ChangeApplyRequest {
 export interface ChangeDraft {
   change_set: { agent_roles?: { agent_id: string; roles: string[] }[]; deployment_targets?: { config: unknown; connector: string; enabled?: boolean; key: string; name: string }[]; description?: string; issuers?: { chain?: string[]; internal?: boolean; key: string; kind: string; name: string; public_key?: string }[]; members?: { display_name?: string; email?: string; roles: string[]; subject: string }[]; name: string; notification_channels?: { channel_type: string; credential_ref?: string; enabled?: boolean; endpoint_url?: string; endpoint_url_sealed?: string; label?: string }[]; owners?: { application_id?: string; business_unit?: string; email?: string; environment?: string; escalation_chain?: string[]; key: string; kind: string; name: string; service?: string }[]; policy?: { description?: string; module: string }; profiles?: { name: string; spec: unknown }[]; report_schedules?: { dispatch?: { channels?: string[]; ticket?: { instance_url: string; provider: string; table: string; token_ref: string } }; enabled?: boolean; framework: string; interval_seconds: number; key: string; name: string; report_type: string }[]; secret_projects?: ({ environments: { name?: string; restricted?: boolean; slug: string }[]; members?: ({ environments?: string[]; role: "viewer" | "developer" | "admin" | "none"; subject: string })[]; name?: string; owner_id?: string; slug: string })[] };
   model: string;
-  plan?: { change_set_digest: string; changes: number; items: ({ action: "create" | "update" | "unchanged"; actual_digest?: string; approvals: string[]; credentials: string[]; destinations: string[]; detail?: string; effects: string[]; expected_digest: string; grants: string[]; identities: string[]; key: string; kind: string; object_id?: string; verification: string })[]; name: string; plan_digest: string };
+  plan?: { change_set_digest: string; changes: number; items: ({ action: "create" | "update" | "unchanged"; actual_digest?: string; approvals: string[]; credentials: string[]; destinations: string[]; detail?: string; effects: string[]; expected_digest: string; fields?: { current: string; field: string; planned: string }[]; grants: string[]; identities: string[]; key: string; kind: string; object_id?: string; verification: string })[]; name: string; plan_digest: string };
   refused?: string;
 }
 
@@ -3820,7 +3821,7 @@ export interface ChangeImpact {
 export interface ChangePlan {
   change_set_digest: string;
   changes: number;
-  items: ({ action: "create" | "update" | "unchanged"; actual_digest?: string; approvals: string[]; credentials: string[]; destinations: string[]; detail?: string; effects: string[]; expected_digest: string; grants: string[]; identities: string[]; key: string; kind: string; object_id?: string; verification: string })[];
+  items: ({ action: "create" | "update" | "unchanged"; actual_digest?: string; approvals: string[]; credentials: string[]; destinations: string[]; detail?: string; effects: string[]; expected_digest: string; fields?: { current: string; field: string; planned: string }[]; grants: string[]; identities: string[]; key: string; kind: string; object_id?: string; verification: string })[];
   name: string;
   plan_digest: string;
 }
@@ -7084,6 +7085,7 @@ export interface IssuanceRegion {
 }
 
 export interface IssuanceRequest {
+  certificate_id?: string;
   created_at: string;
   csr_identifiers?: IssuanceRequestCSRIdentifiers;
   csr_supplied?: boolean;
@@ -9697,6 +9699,11 @@ export interface OutboxReconciliationConflictList {
   items: OutboxReconciliationConflict[];
 }
 
+export interface OwnAPIKeyRequest {
+  expires_at?: string;
+  scopes: string[];
+}
+
 export interface Owner {
   acceptance?: "accepted" | "not_answered" | "declined" | "offboarded" | "not_asked";
   application_id?: string;
@@ -11340,8 +11347,11 @@ export interface PKISecret {
   certificate: string;
   certificate_id: string;
   common_name: string;
+  issuing_ca?: string;
   private_key?: string;
+  role?: string;
   serial: string;
+  warnings?: string[];
 }
 
 export type PKISecretLeafPEM = string;
@@ -11363,6 +11373,7 @@ export interface PKISecretPrerequisite {
 }
 
 export interface PKISecretPreview {
+  approval_required?: boolean;
   blockers: string[];
   ca_certificate_sha256?: string;
   capability: string;
@@ -11386,17 +11397,21 @@ export interface PKISecretPreview {
   requested_ttl_seconds: number;
   required_permission: string;
   required_permissions: string[];
+  role?: string;
+  role_version?: number;
   secret_data_handling: string;
   subject_key_algorithm: string;
   subject_key_bits: number;
   vault_path: string;
   verification_steps: string[];
+  warnings?: string[];
 }
 
 export interface PKISecretRequest {
   common_name?: string;
   csr_pem?: string;
   preview_fingerprint?: string;
+  role?: string;
   ttl_seconds?: number;
 }
 
@@ -11603,11 +11618,16 @@ export interface PendingApprovalRequest {
   requester_person?: string;
   required_approvals: number;
   resource_id: string;
-  resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
+  resource_kind: "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
   resource_name: string;
   status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
   target_version: string;
   to_state?: string;
+}
+
+export interface PersonalKeySetting {
+  enabled: boolean;
+  max_lifetime_days?: number;
 }
 
 export interface PlatformAirGap {

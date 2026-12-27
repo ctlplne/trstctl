@@ -10,6 +10,10 @@ const (
 	routeGetProfileVersionPath                  = "/api/v1/profiles/{name}/versions/{version}"
 	routeIssuePKISecretMethod                   = "POST"
 	routeIssuePKISecretPath                     = "/api/v1/secrets/pki"
+	routeGetCertificateMethod                   = "GET"
+	routeGetCertificatePath                     = "/api/v1/certificates/{id}"
+	routeAssignOwnershipMethod                  = "POST"
+	routeAssignOwnershipPath                    = "/api/v1/ownership/assignments"
 	routeCreateSecretMethod                     = "POST"
 	routeCreateSecretPath                       = "/api/v1/secrets/store"
 	routeGetSecretMethod                        = "GET"
@@ -111,6 +115,7 @@ const (
 )
 
 var terraformProviderOperationIDs = []string{
+	"assignOwnership",
 	"closeIdentities",
 	"createConnectorTarget",
 	"createDiscoverySchedule",
@@ -129,6 +134,7 @@ var terraformProviderOperationIDs = []string{
 	"deleteOwner",
 	"deleteSecret",
 	"deleteTenantCustomRole",
+	"getCertificate",
 	"getConnectorTarget",
 	"getConnectorTargetChangeImpact",
 	"getDiscoverySchedule",

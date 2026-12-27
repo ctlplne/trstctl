@@ -63,6 +63,7 @@ import { usePublicBrand } from "@/lib/usePublicBrand";
 // Fetch optional overlays only after the operator opens one. Mounting a lazy
 // component with open=false would still fetch it during initial navigation.
 const LocalPassphraseDialog = lazy(() => import("@/components/LocalPassphraseDialog").then((module) => ({ default: module.LocalPassphraseDialog })));
+const MyAccessKeysDialog = lazy(() => import("@/components/MyAccessKeysDialog").then((module) => ({ default: module.MyAccessKeysDialog })));
 const CommandPalette = lazy(() => import("@/components/CommandPalette").then((module) => ({ default: module.CommandPalette })));
 const ShortcutsHelp = lazy(() => import("@/components/ShortcutsHelp").then((module) => ({ default: module.ShortcutsHelp })));
 
@@ -516,6 +517,7 @@ export function AppShell() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [passphraseFor, setPassphraseFor] = useState<Me | null>(null);
+  const [ownKeysOpen, setOwnKeysOpen] = useState(false);
   const readable = useCan("capabilities:read");
   const localAccount =
     readable && !preview && user?.local_reauthentication && user.subject && user.tenant_id && hasPermission(user, "capabilities:read") ? user : null;
@@ -701,6 +703,18 @@ export function AppShell() {
                       {t("auth.change.heading")}
                     </Button>
                   )}
+                  {!preview && user.subject && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        setOwnKeysOpen(true);
+                      }}
+                    >
+                      {t("ownKeys.title")}
+                    </Button>
+                  )}
                   {user.passkey_enrollment === "available" && <LocalPasskeyAction purpose="register" />}
                   {user.passkey_enrollment === "server_name_required" && <p className="text-caption text-muted-foreground">{t("auth.passkey.nameRequired")}</p>}
                   <label className="grid gap-1 text-caption font-medium text-muted-foreground">
@@ -837,6 +851,11 @@ export function AppShell() {
       {localAccount && passphraseFor === localAccount && (
         <Suspense fallback={<OverlayLoading onCancel={() => setPassphraseFor(null)} returnFocusRef={accountButtonRef} />}>
           <LocalPassphraseDialog onClose={() => setPassphraseFor(null)} returnFocusRef={accountButtonRef} />
+        </Suspense>
+      )}
+      {ownKeysOpen && user && !preview && (
+        <Suspense fallback={<OverlayLoading onCancel={() => setOwnKeysOpen(false)} returnFocusRef={accountButtonRef} />}>
+          <MyAccessKeysDialog onClose={() => setOwnKeysOpen(false)} returnFocusRef={accountButtonRef} />
         </Suspense>
       )}
       {commandPaletteOpen && (

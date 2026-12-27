@@ -136,6 +136,14 @@ pipelines on a test installation first.
   or close a site first if it must not be.
 - **A move takes over a certificate file only when the host proves that it holds the old key.**
   Hosts with an agent of 0.7.5 or earlier wait for your confirmation.
+- **A first certificate that names no certificate rule falls under one.** With one rule in the
+  organization it is that one, with several the request is refused (`422`) until it names one, or
+  until `ca.default_profile` does. This holds for identities, endpoint bindings, and managed and
+  external CAs. Scripts that left the rule out got a certificate outside every rule. Certificates
+  that exist go on renewing as they were issued. For the secret store see
+  [PKI engine roles](#pki-engine-roles).
+- **The Terraform resource `trstctl_pki_certificate` asks for a signing request** (`csr_pem`), or for
+  `server_side_key = true`.
 - **A failed delivery to a cloud certificate store or an appliance is tried again by itself**, and
   the renewal reads `waiting` until it arrives. Earlier releases gave up after ten attempts within
   minutes and called the renewal `succeeded`. What was given up stays given up, and holds the
@@ -153,6 +161,36 @@ pipelines on a test installation first.
 - **Provider edition:** a customer is claimed by its first administrative sign-in.
 
 The [changelog](https://github.com/ctlplne/trstctl/blob/main/CHANGELOG.md) has the reason for each.
+
+### PKI engine roles
+
+The secret store's PKI engine (`POST /api/v1/secrets/pki`, `pki/sign/<role>` and
+`pki/issue/<role>`) now issues under the certificate rule named like the role: its
+names, lifetime, key, usages, issuing CA, default owner and approval apply. An
+organization that has no certificate rule goes on as before. An organization that
+has rules is refused for a role without one. `trstctl --upgrade-preflight` and the
+first start name the organizations and the certificates the engine issued in the
+last 90 days; earlier releases did not record the role, so check what your clients
+call. Make a rule for a role in three lines:
+
+```sh
+echo '{"name":"web","spec":{"allowed_dns_suffixes":["internal.example.com"],"allowed_ekus":["serverAuth"],"max_validity":"720h"}}' > rule.json
+trstctl-cli profiles create -f rule.json
+vault write pki/sign/web csr=@web.csr
+```
+
+Scripts that sent no role to `/api/v1/secrets/pki` get the default rule
+(`ca.default_profile`) or the only rule; with several rules, add `"role"`.
+
+### Attested jobs, device renewal and personal keys
+
+- A job that uses attested issuance needs only the new `certs:attest` scope. A key
+  with `certs:issue` still works there, and can also issue on its own: replace it.
+- A device renewal with a new key now succeeds, at most five times for one
+  certificate. It was refused before.
+- Every signed-in person can make their own access keys, for at most 30 days. An
+  administrator switches this off or changes the limit with
+  `trstctl-cli access my-keys set-rule`.
 
 ## GitHub OIDC trust pins
 

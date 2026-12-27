@@ -126,6 +126,15 @@ func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer,
 			selectedProfile, requirement.RequiresApproval); err != nil {
 			return nil, err
 		}
+		if len(clientLeafDER) > 0 && s.idem != nil {
+			// One certificate renews into only a few: the same request again
+			// is the same renewal, a new key takes the next.
+			digest := crypto.SHA256Hex(csrDER)
+			if _, err := s.idem.DoSuccessor(ctx, tenantID, "est-renew:"+crypto.SHA256Hex(clientLeafDER), digest,
+				func(context.Context) ([]byte, error) { return []byte(digest), nil }); err != nil {
+				return nil, err
+			}
+		}
 		if len(clientLeafDER) > 0 {
 			ctx = withDeviceRenewal(ctx, tenantID, "est", issuerID, clientLeafDER, csrDER)
 		}

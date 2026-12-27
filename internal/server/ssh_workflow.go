@@ -210,7 +210,7 @@ func (s *Server) IssueSSHCertificate(ctx context.Context, tenantID, idempotencyK
 		return api.SSHCertificate{}, sshWorkflowIssuanceError(err)
 	}
 	return api.SSHCertificate{
-		Certificate:          string(issued.Certificate),
+		Certificate:          strings.TrimRight(string(issued.Certificate), "\n"),
 		CertificateType:      plan.certificateType,
 		Serial:               issued.Serial,
 		KeyID:                issued.KeyID,
@@ -543,7 +543,8 @@ func (s *Server) normalizeAttestedSSHUserCert(ctx context.Context, tenantID stri
 	}
 	plan := normalizedAttestedSSHUserCert{sp: sp, criticalOptions: map[string]string{}, requestedTTLSeconds: req.TTLSeconds}
 	if s.attestedIssuance == nil {
-		return normalizedAttestedSSHUserCert{}, fmt.Errorf("%w: attestors are not configured", api.ErrSSHWorkflowUnavailable)
+		return normalizedAttestedSSHUserCert{}, fmt.Errorf("%w: attestors are not configured. Set attested_issuance.enabled and attested_issuance.trust_domain "+
+			"(TRSTCTL_ATTESTED_ISSUANCE_ENABLED, TRSTCTL_ATTESTED_ISSUANCE_TRUST_DOMAIN), restart trstctl, and add a trust source", api.ErrSSHWorkflowUnavailable)
 	}
 	actor, ok := events.ActorFromContext(ctx)
 	if !ok || strings.TrimSpace(actor.Subject) == "" {
@@ -709,7 +710,7 @@ func (s *Server) IssueAttestedSSHUserCert(ctx context.Context, tenantID, idempot
 		responsePrincipals = []string{att.Subject}
 	}
 	return api.SSHAttestedUserCert{
-		Certificate:     string(issued.Certificate),
+		Certificate:     strings.TrimRight(string(issued.Certificate), "\n"),
 		Serial:          issued.Serial,
 		KeyID:           issued.KeyID,
 		Subject:         att.Subject,
