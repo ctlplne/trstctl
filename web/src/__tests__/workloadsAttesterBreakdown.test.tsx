@@ -26,8 +26,8 @@ describe("attester breakdown", () => {
         <AttesterBreakdown rows={[svid("k8s_sat", "2026-08-31T00:24:48Z")]} failures={[failure("k8s_sat", "2026-08-31T00:25:00Z")]} />
       </IntlProvider>,
     );
-    expect(screen.getByText("Aug 30, 2026, 8:24 PM")).toBeInTheDocument();
-    expect(screen.getByText("Aug 30, 2026, 8:25 PM")).toBeInTheDocument();
+    expect(screen.getByText(/^Aug 30, 2026, 8:24 PM \S+$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Aug 30, 2026, 8:25 PM \S+$/)).toBeInTheDocument();
     expect(screen.queryByText(/Aug 31/)).not.toBeInTheDocument();
   });
   it("does not call an infrastructure error a proof refusal or claim it was never verified", () => {

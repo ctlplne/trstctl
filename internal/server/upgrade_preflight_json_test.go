@@ -32,7 +32,7 @@ func TestUpgradePreflightJSONIsAStableFormForPipelinesA246L1(t *testing.T) {
 		InvalidIndexes: []string{"secret_scoped_syncs_mode_idx"},
 	}, UpgradeBackup{Configured: true, Verified: true, TakenAt: "2026-11-10T06:00:00Z", Fresh: false}, now)
 	ready := EvaluateUpgradePreflight(store.UpgradePlan{SchemaVersion: 448, BinaryVersion: 448},
-		UpgradeBackup{Detail: "no backup directory is configured (TRSTCTL_BACKUP_DIRECTORY), so a backup taken elsewhere is not visible here"}, now)
+		UpgradeBackup{Detail: "no backup folder is set in the server settings, so a backup taken elsewhere is not visible here"}, now)
 	var out bytes.Buffer
 	for _, verdict := range []UpgradePreflight{notReady, ready} {
 		if err := verdict.WriteJSON(&out); err != nil {

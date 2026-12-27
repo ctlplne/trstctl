@@ -1,3 +1,4 @@
+import { downloadText } from "@/lib/downloadText";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, RotateCcw, ShieldCheck } from "lucide-react";
@@ -311,7 +312,13 @@ export function SSHCertificateWorkflow({ onIssued, status }: { onIssued?: (certi
                 <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-all rounded-control bg-muted p-3 font-mono text-xs">{issued.certificate}</pre>
               ) : null}
             </details>
-            <div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                onClick={() => downloadText(`${issued.key_id.replace(/[^A-Za-z0-9._-]+/g, "-")}-cert.pub`, `${issued.certificate.trimEnd()}\n`, "text/plain")}
+              >
+                {t("sshTrust.certificate.download")}
+              </Button>
               <Button type="button" variant="outline" onClick={reset}>
                 {t("sshTrust.certificate.startAnother")}
               </Button>

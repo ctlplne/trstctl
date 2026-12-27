@@ -32,10 +32,16 @@ function stateLabel(state: CapabilitySurfaceState, t: I18nContextValue["t"]): st
   }
 }
 
+/** What the reader can do about one line. */
+function itemRemedy(item: CapabilityViewItem, t: I18nContextValue["t"]): string {
+  if (item.actions.unavailable.some((action) => action.code === "dependency_not_configured")) return t("capabilities.remedy.configure");
+  if (item.actions.denied.length > 0 || item.authorization_state === "none") return t("capabilities.remedy.permission");
+  return t("capabilities.remedy.notOffered");
+}
+
 function itemReason(item: CapabilityViewItem, state: CapabilitySurfaceState, t: I18nContextValue["t"]): string {
   const exact = capabilityLimitationReason(item);
   if (exact) return exact;
-  if (item.runtime_state === "catalog_only") return t("capabilities.reason.catalogOnly");
   if (item.runtime_state === "unavailable") return t("capabilities.reason.notAttached");
   if (state === "permission_blocked") return t("capabilities.reason.permissionBlocked");
   if (state === "limited") return t("capabilities.reason.partial");
@@ -105,6 +111,7 @@ function CapabilityLimitations({ summary }: { summary: CapabilitySurfaceSummary 
                 {item.name} · {stateLabel(state, t)}
               </p>
               <p className="text-muted-foreground">{itemReason(item, state, t)}</p>
+              <p className="text-muted-foreground">{itemRemedy(item, t)}</p>
             </li>
           );
         })}

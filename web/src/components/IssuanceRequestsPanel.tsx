@@ -287,6 +287,14 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                     </div>
                   ) : null}
                   <CertificateReview review={item} />
+                  {item.certificate_id && hasPermission(currentPrincipal, "certs:read") ? (
+                    <Link
+                      className="mt-1 block text-sm font-medium underline underline-offset-4"
+                      to={`/certificates?certificate=${encodeURIComponent(item.certificate_id)}`}
+                    >
+                      {translateNow("request.issued.openCertificate")}
+                    </Link>
+                  ) : null}
                   <span className="mt-1 block text-caption text-muted-foreground">
                     {item.decided_by
                       ? translateNow("source.issuance.requests.decidedby.i3req00004", {

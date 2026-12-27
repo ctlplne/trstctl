@@ -8,7 +8,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { ChevronDown, History, KeyRound, Loader2, Pencil, Plus, RefreshCw, ShieldCheck, UserMinus, Users } from "lucide-react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { AdministratorInvitation } from "@/components/AdministratorInvitation";
 import { AccessScopePicker } from "@/components/AccessScopePicker";
 import { existingScopes, giveableScopes, sortTypedScopes } from "@/lib/accessScopes";
@@ -163,7 +163,25 @@ export function AdminAccess() {
   const { t } = useTranslation();
   // Do not request a roster for an unresolved caller or reuse it across tenants.
   if (!user) return loading ? <LoadingState>{t("admin.access.loadingOverview")}</LoadingState> : <p role="alert">{t("admin.access.loadFailed")}</p>;
-  return <AccessWorkspace key={JSON.stringify([user.tenant_id, user.subject])} />;
+  return <PeopleOrPrivileged tenant={user.tenant_id} subject={user.subject} />;
+}
+
+/** Links made before privileged access had its own page named it on People and roles. */
+function PeopleOrPrivileged({ tenant, subject }: { tenant: string; subject: string }) {
+  const [searchParams] = useSearchParams();
+  const task = searchParams.get("task");
+  if (searchParams.has("session") || task === "pam" || task === "checkout" || task === "break-glass") {
+    return <Navigate to={`/admin/privileged-access?${searchParams}`} replace />;
+  }
+  return <AccessWorkspace key={JSON.stringify([tenant, subject])} view="people" />;
+}
+
+/** /admin/privileged-access — the systems, sessions, templates and emergency access. */
+export function PrivilegedAccess() {
+  const { user, loading } = useAuth();
+  const { t } = useTranslation();
+  if (!user) return loading ? <LoadingState>{t("admin.access.sessionsLoading")}</LoadingState> : <p role="alert">{t("admin.access.loadFailed")}</p>;
+  return <AccessWorkspace key={JSON.stringify([user.tenant_id, user.subject])} view="privileged" />;
 }
 
 function validMemberPage(rows: Member[], tenant: string | undefined, previous: Member[], cursor: string | undefined, seen: Set<string>) {
@@ -176,7 +194,8 @@ function validMemberPage(rows: Member[], tenant: string | undefined, previous: M
   return true;
 }
 
-function AccessWorkspace() {
+function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
+  const privileged = view === "privileged";
   const { user, oidcAvailable, samlAvailable, ldapAvailable, kerberosAvailable, ntlmAvailable } = useAuth();
   const queryClient = useQueryClient();
   const memberKey = useRetryKey();
@@ -323,20 +342,24 @@ function AccessWorkspace() {
   const linkedSession = searchParams.get("session");
   const { key: locationKey } = useLocation();
   const sessionSection = useRef<HTMLDetailsElement>(null);
+  const privilegedSection = useRef<HTMLDivElement>(null);
   const task = linkedSession ? null : searchParams.get("task");
   const taskHeading =
     task === "pam" ? "privileged-sessions-heading" : task === "checkout" ? "pam-checkout-heading" : task === "break-glass" ? "pam-breakglass-heading" : null;
   useEffect(() => {
-    const disclosure = sessionSection.current;
-    if (!taskHeading || !disclosure) return;
-    disclosure.open = true;
-    // Native toggle performs the existing lazy reads. A disabled broker
-    // replaces checkout and emergency access with its setup instructions.
-    if (!sessionDetailsLoaded) return;
-    const heading = disclosure.querySelector<HTMLElement>(`#${taskHeading}`) ?? disclosure.querySelector<HTMLElement>("#privileged-sessions-heading");
+    const section = privilegedSection.current;
+    // A disabled broker replaces checkout and emergency access with its setup instructions.
+    if (!taskHeading || !section || !sessionDetailsLoaded) return;
+    const heading = section.querySelector<HTMLElement>(`#${taskHeading}`) ?? section.querySelector<HTMLElement>("#privileged-sessions-heading");
     heading?.focus();
     heading?.scrollIntoView?.({ block: "center" });
   }, [locationKey, taskHeading, sessionDetailsLoaded]);
+  // Search links straight to the access keys: open their fold.
+  useEffect(() => {
+    if (task !== "keys" || !sessionSection.current) return;
+    sessionSection.current.open = true;
+    sessionSection.current.scrollIntoView?.({ block: "start" });
+  }, [locationKey, task]);
   const [linkedSessionError, setLinkedSessionError] = useState<string | null>(null);
   useEffect(() => {
     if (!linkedSession) return;
@@ -497,11 +520,11 @@ function AccessWorkspace() {
 
   useEffect(() => {
     const generation = rosterGeneration.current;
-    void loadOverview();
+    if (!privileged) void loadOverview();
     return () => {
       generation.value++;
     };
-  }, [loadOverview]);
+  }, [loadOverview, privileged]);
 
   async function loadMoreMembers() {
     if (!memberCursor || overviewLoading || moreMembersBusy || moreMembersError === "invalid") return;
@@ -577,23 +600,35 @@ function AccessWorkspace() {
     setSessionDetailsLoading(true);
     setSessionDetailsError(null);
     setPAMUnavailable(null);
-    const [tokenResult, pamResult] = await Promise.allSettled([api.apiTokens({ includeRevoked: true, limit: 50 }), api.pamSessions({ limit: 20 })]);
-    if (tokenResult.status === "fulfilled") setTokens({ ...tokenResult.value, items: tokenResult.value.items ?? [] });
-    else {
-      setTokens({ items: [] });
-      setSessionDetailsError(accessProblemMessage(tokenResult.reason, t("admin.access.sessionsFailed")));
-    }
-    if (pamResult.status === "fulfilled") {
-      setPAMRows(pamResult.value.items ?? []);
-      setPAMCursor(pamResult.value.next_cursor);
+    if (privileged) {
+      try {
+        const page = await api.pamSessions({ limit: 20 });
+        setPAMRows(page.items ?? []);
+        setPAMCursor(page.next_cursor);
+      } catch (err) {
+        setPAMRows(null);
+        setPAMUnavailable(disabledPAMBroker(err) ? "disabled" : "unavailable");
+        setPAMCursor(undefined);
+      }
     } else {
-      setPAMRows(null);
-      setPAMUnavailable(disabledPAMBroker(pamResult.reason) ? "disabled" : "unavailable");
-      setPAMCursor(undefined);
+      try {
+        const page = await api.apiTokens({ includeRevoked: true, limit: 50 });
+        setTokens({ ...page, items: page.items ?? [] });
+      } catch (err) {
+        setTokens({ items: [] });
+        setSessionDetailsError(accessProblemMessage(err, t("admin.access.sessionsFailed")));
+      }
     }
     setSessionDetailsLoaded(true);
     setSessionDetailsLoading(false);
   }
+
+  // The page of privileged access is its sessions: it reads them at once.
+  useEffect(() => {
+    if (privileged) void loadSessionDetails();
+    // loadSessionDetails reads state that changes while it runs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [privileged]);
 
   function loadSSOWhenOpened(event: SyntheticEvent<HTMLDetailsElement>) {
     setRosterShown(event.currentTarget.open);
@@ -974,17 +1009,137 @@ function AccessWorkspace() {
     }
   }
 
-  return (
-    <section aria-labelledby="admin-access-heading" className="grid gap-4">
-      <PageHeader
-        titleId="admin-access-heading"
-        title={t("platform.tabs.access")}
-        description={t("admin.access.description")}
-        technicalDetails={t("admin.access.technical")}
-        actions={<AdminHeaderActions />}
-      />
-      {linkedSessionError ? <ErrorState title={t("admin.access.linkedSessionUnavailable")}>{linkedSessionError}</ErrorState> : null}
+  const privilegedContent = (
+    <div ref={privilegedSection} className="grid gap-5">
+      {sessionDetailsLoading ? <LoadingState>{t("admin.access.sessionsLoading")}</LoadingState> : null}
+      {sessionDetailsLoaded ? (
+        <>
+          <section aria-labelledby="privileged-sessions-heading" className="grid gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 id="privileged-sessions-heading" tabIndex={-1} className="text-body font-semibold">
+                {t("admin.access.privilegedSessions")}
+              </h3>
+              {pamRows && canRequestSession ? (
+                <Button ref={pamTriggerRef} type="button" size="sm" variant="outline" onClick={() => setPAMFormOpen(true)}>
+                  <KeyRound className="h-4 w-4" aria-hidden="true" />
+                  {t("admin.access.openSession")}
+                </Button>
+              ) : null}
+            </div>
+            {pamRows && !canRequestSession ? <p className="text-sm text-muted-foreground">{t("admin.access.pamReadOnly")}</p> : null}
+            {pamRows?.length ? (
+              <DataGrid
+                ariaLabel={t("admin.access.privilegedSessions")}
+                rows={pamRows}
+                columns={pamColumns}
+                getRowId={(session) => session.id}
+                onRowOpen={(session) => setPAMDetail(session)}
+                rowActionLabel={() => t("admin.access.details")}
+                pagination={
+                  pamCursor ? (
+                    <Button type="button" size="sm" variant="outline" disabled={pamLoadingMore} onClick={() => void loadMorePAMSessions()}>
+                      {pamLoadingMore ? translateNow("source.loading.more.sessions.25d47273c8") : translateNow("source.load.more.sessions.e04b242241")}
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : null}
+            {pamRows && pamRows.length === 0 ? <UnavailableState title={t("admin.access.noSessions")} /> : null}
+            {pamUnavailable ? (
+              <UnavailableState title={t("admin.access.pamUnavailableTitle")}>
+                {pamUnavailable === "disabled" ? (
+                  <div className="grid gap-2 text-left">
+                    <p>{t("admin.access.pamUnavailableBody")}</p>
+                    <p>{t("admin.access.pamSetup")}</p>
+                    <pre className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
+                      <code>{JSON.stringify({ pam: { enabled: true, allow_empty_targets: true, required_approvals: 2 } }, null, 2)}</code>
+                    </pre>
+                    <p>{t("admin.access.pamValidate")}</p>
+                    <pre className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
+                      <code>{"TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config"}</code>
+                    </pre>
+                    <p>{t("admin.access.pamRestart")}</p>
+                  </div>
+                ) : (
+                  <p>{t(pamUnavailable === "page" ? "admin.access.pamPageError" : "admin.access.pamReadFailure")}</p>
+                )}
+                {pamUnavailable !== "page" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="mt-2"
+                    disabled={sessionDetailsLoading}
+                    onClick={() => void loadSessionDetails(true)}
+                  >
+                    {t("admin.access.pamReload")}
+                  </Button>
+                ) : null}
+              </UnavailableState>
+            ) : null}
+          </section>
+          {pamRows && canRequestSession ? <PAMOwnRequestsPanel onActivate={resumeOwnRequest} /> : null}
+          {pamRows ? (
+            <>
+              {/* CR-001: a rule approves in reviewers' place, so changing one needs access:approve as well as access:write. */}
+              <PAMAutoApprovalPanel
+                canManage={
+                  !!user?.permissions?.includes("*") || (!!user?.permissions?.includes("access:write") && !!user?.permissions?.includes("access:approve"))
+                }
+              />
+              <PAMTemplatesPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
+              <PAMFoldersPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
+              <PAMGatewayPoolsPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
+              <PAMTargetsPanel
+                canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")}
+                canReadProviders={providerAccess === "available"}
+                canReadOwners={hasPermission(user, "owners:read")}
+                canAssignOwner={hasPermission(user, "owners:write")}
+              />
+            </>
+          ) : null}
+          {pamRows ? (
+            <PAMDiscoveryPanel
+              providerAccess={providerAccess}
+              canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")}
+            />
+          ) : null}
+          {pamRows ? (
+            <PAMCheckoutPanel
+              subject={user?.subject ?? ""}
+              canRequest={canRequestSession}
+              canCheckInAny={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:write")}
+            />
+          ) : null}
+          {pamRows ? (
+            <PAMEmergencyRespondersPanel
+              canManage={
+                !!user?.permissions?.includes("*") ||
+                ["access:write", "access:approve", "access:targets.write"].every((permission) => user?.permissions?.includes(permission))
+              }
+            />
+          ) : null}
+          {pamRows ? (
+            <PAMBreakGlassPanel
+              subject={user?.subject ?? ""}
+              canRelease={canRequestSession}
+              canReview={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:approve")}
+            />
+          ) : null}
+          {pamRows ? <PAMSignInsPanel /> : null}
+          {pamRows ? (
+            <PAMAccountFlagsPanel canAct={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
+          ) : null}
+          {pamRows && user?.permissions?.some((permission) => permission === "*" || permission === "recordings:read") ? (
+            <PaidPanel place="access.recordingSearch" props={{}} />
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
 
+  const peopleContent = (
+    <>
       <section aria-labelledby="access-overview-heading" className="ui-panel grid gap-4 p-comfortable">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-3xl">
@@ -1336,8 +1491,8 @@ function AccessWorkspace() {
 
         <AccessDisclosure
           elementRef={sessionSection}
-          title={t("admin.access.sessionsSummary")}
-          description={t("admin.access.sessionsBody")}
+          title={t("admin.access.keysSummary")}
+          description={t("admin.access.keysBody")}
           onToggle={loadSessionsWhenOpened}
         >
           {sessionDetailsLoading ? <LoadingState>{t("admin.access.sessionsLoading")}</LoadingState> : null}
@@ -1386,126 +1541,6 @@ function AccessWorkspace() {
                   <UnavailableState title={t("admin.access.noAccessKeys")} />
                 )}
               </section>
-
-              <section aria-labelledby="privileged-sessions-heading" className="grid gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 id="privileged-sessions-heading" tabIndex={-1} className="text-body font-semibold">
-                    {t("admin.access.privilegedSessions")}
-                  </h3>
-                  {pamRows && canRequestSession ? (
-                    <Button ref={pamTriggerRef} type="button" size="sm" variant="outline" onClick={() => setPAMFormOpen(true)}>
-                      <KeyRound className="h-4 w-4" aria-hidden="true" />
-                      {t("admin.access.openSession")}
-                    </Button>
-                  ) : null}
-                </div>
-                {pamRows && !canRequestSession ? <p className="text-sm text-muted-foreground">{t("admin.access.pamReadOnly")}</p> : null}
-                {pamRows?.length ? (
-                  <DataGrid
-                    ariaLabel={t("admin.access.privilegedSessions")}
-                    rows={pamRows}
-                    columns={pamColumns}
-                    getRowId={(session) => session.id}
-                    onRowOpen={(session) => setPAMDetail(session)}
-                    rowActionLabel={() => t("admin.access.details")}
-                    pagination={
-                      pamCursor ? (
-                        <Button type="button" size="sm" variant="outline" disabled={pamLoadingMore} onClick={() => void loadMorePAMSessions()}>
-                          {pamLoadingMore ? translateNow("source.loading.more.sessions.25d47273c8") : translateNow("source.load.more.sessions.e04b242241")}
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                ) : null}
-                {pamRows && pamRows.length === 0 ? <UnavailableState title={t("admin.access.noSessions")} /> : null}
-                {pamUnavailable ? (
-                  <UnavailableState title={t("admin.access.pamUnavailableTitle")}>
-                    {pamUnavailable === "disabled" ? (
-                      <div className="grid gap-2 text-left">
-                        <p>{t("admin.access.pamUnavailableBody")}</p>
-                        <p>{t("admin.access.pamSetup")}</p>
-                        <pre className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
-                          <code>{JSON.stringify({ pam: { enabled: true, allow_empty_targets: true, required_approvals: 2 } }, null, 2)}</code>
-                        </pre>
-                        <p>{t("admin.access.pamValidate")}</p>
-                        <pre className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
-                          <code>{"TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config"}</code>
-                        </pre>
-                        <p>{t("admin.access.pamRestart")}</p>
-                      </div>
-                    ) : (
-                      <p>{t(pamUnavailable === "page" ? "admin.access.pamPageError" : "admin.access.pamReadFailure")}</p>
-                    )}
-                    {pamUnavailable !== "page" ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="mt-2"
-                        disabled={sessionDetailsLoading}
-                        onClick={() => void loadSessionDetails(true)}
-                      >
-                        {t("admin.access.pamReload")}
-                      </Button>
-                    ) : null}
-                  </UnavailableState>
-                ) : null}
-              </section>
-              {pamRows && canRequestSession ? <PAMOwnRequestsPanel onActivate={resumeOwnRequest} /> : null}
-              {pamRows ? (
-                <>
-                  {/* CR-001: a rule approves in reviewers' place, so changing one needs access:approve as well as access:write. */}
-                  <PAMAutoApprovalPanel
-                    canManage={
-                      !!user?.permissions?.includes("*") || (!!user?.permissions?.includes("access:write") && !!user?.permissions?.includes("access:approve"))
-                    }
-                  />
-                  <PAMTemplatesPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
-                  <PAMFoldersPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
-                  <PAMGatewayPoolsPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
-                  <PAMTargetsPanel
-                    canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")}
-                    canReadProviders={providerAccess === "available"}
-                    canReadOwners={hasPermission(user, "owners:read")}
-                    canAssignOwner={hasPermission(user, "owners:write")}
-                  />
-                </>
-              ) : null}
-              {pamRows ? (
-                <PAMDiscoveryPanel
-                  providerAccess={providerAccess}
-                  canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")}
-                />
-              ) : null}
-              {pamRows ? (
-                <PAMCheckoutPanel
-                  subject={user?.subject ?? ""}
-                  canRequest={canRequestSession}
-                  canCheckInAny={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:write")}
-                />
-              ) : null}
-              {pamRows ? (
-                <PAMEmergencyRespondersPanel
-                  canManage={
-                    !!user?.permissions?.includes("*") ||
-                    ["access:write", "access:approve", "access:targets.write"].every((permission) => user?.permissions?.includes(permission))
-                  }
-                />
-              ) : null}
-              {pamRows ? (
-                <PAMBreakGlassPanel
-                  subject={user?.subject ?? ""}
-                  canRelease={canRequestSession}
-                  canReview={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:approve")}
-                />
-              ) : null}
-              {pamRows ? <PAMSignInsPanel /> : null}
-              {pamRows ? (
-                <PAMAccountFlagsPanel canAct={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
-              ) : null}
-              {pamRows && user?.permissions?.some((permission) => permission === "*" || permission === "recordings:read") ? (
-                <PaidPanel place="access.recordingSearch" props={{}} />
-              ) : null}
             </div>
           ) : null}
         </AccessDisclosure>
@@ -1529,6 +1564,20 @@ function AccessWorkspace() {
           </div>
         </AccessDisclosure>
       </div>
+    </>
+  );
+
+  return (
+    <section aria-labelledby="admin-access-heading" className="grid gap-4">
+      <PageHeader
+        titleId="admin-access-heading"
+        title={t(privileged ? "nav.item.privilegedAccess" : "platform.tabs.access")}
+        description={t(privileged ? "admin.privileged.description" : "admin.access.description")}
+        technicalDetails={privileged ? undefined : t("admin.access.technical")}
+        actions={<AdminHeaderActions />}
+      />
+      {linkedSessionError ? <ErrorState title={t("admin.access.linkedSessionUnavailable")}>{linkedSessionError}</ErrorState> : null}
+      {privileged ? privilegedContent : peopleContent}
 
       {customRoleOpen ? (
         <CustomRoleDialog
@@ -1921,7 +1970,7 @@ function AccessWorkspace() {
         </Dialog>
       ) : null}
 
-      <PersonalKeyRule />
+      {privileged ? null : <PersonalKeyRule />}
 
       {ownProfileOpen && ownMember ? (
         <OwnProfileDialog

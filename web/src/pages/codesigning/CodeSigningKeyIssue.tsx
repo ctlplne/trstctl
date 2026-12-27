@@ -52,6 +52,13 @@ export function CodeSigningKeyIssueForm() {
   }
 
   const daysValid = days.trim() === "" || (Number.isFinite(Number(days)) && Number(days) > 0);
+  // A button that is off says what it waits for.
+  const missing = [
+    keyId.trim() === "" && t("codesign.csr.keyId"),
+    caId === "" && t("codesign.issue.ca"),
+    profile.trim() === "" && t("codesign.issue.profile"),
+    !daysValid && t("codesign.issue.days"),
+  ].filter((field): field is string => typeof field === "string");
   return (
     <div className="grid gap-3">
       <p className="text-sm text-muted-foreground">{t("codesign.issue.explain")}</p>
@@ -101,6 +108,7 @@ export function CodeSigningKeyIssueForm() {
           {t("codesign.issue.start")}
         </Button>
       </div>
+      {canIssue && missing.length > 0 ? <p className="text-sm text-muted-foreground">{t("codesign.issue.missing", { fields: missing.join(", ") })}</p> : null}
       {error ? <ErrorState title={t("codesign.issue.failed")}>{error}</ErrorState> : null}
       {result ? <p role="status">{t("codesign.issue.done", { keyId: result.key_id, fingerprint: result.leaf_fingerprint })}</p> : null}
     </div>

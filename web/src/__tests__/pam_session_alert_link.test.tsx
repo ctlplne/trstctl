@@ -6,7 +6,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import { AuthProvider } from "@/auth/AuthProvider";
-import { AdminAccess } from "@/pages/AdminAccess";
+import { PrivilegedAccess } from "@/pages/AdminAccess";
 
 // A275: a session risk alert links the session's recording as
 // /admin/access?session=<id>. The page opens that session's detail, with its
@@ -75,7 +75,7 @@ function mount(entry: string) {
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter initialEntries={[entry]}>
             <AuthProvider>
-              <AdminAccess />
+              <PrivilegedAccess />
             </AuthProvider>
             <Where />
           </MemoryRouter>

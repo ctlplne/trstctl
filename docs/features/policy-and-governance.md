@@ -1626,7 +1626,7 @@ credentials count:
 
 - a sign-in in the browser;
 - an access key that this person made for themselves while signed in (**Operations**,
-  **People and roles**, **Sessions and access keys**), and a key made with such a key.
+  **People and roles**, **Access keys**), and a key made with such a key.
 
 A token made on the server's host (`trstctl token create`), the key of a machine sign-in, an
 access run's key, a key that somebody else made for the name on it, and a workload's proof

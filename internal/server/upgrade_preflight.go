@@ -225,7 +225,7 @@ func evaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 // upgradeBackupState reads the configured backup directory's latest backup.
 func upgradeBackupState(dir string, now time.Time, verify func() (backup.VerifyReport, error)) UpgradeBackup {
 	if dir == "" {
-		return UpgradeBackup{Detail: "no backup directory is configured (TRSTCTL_BACKUP_DIRECTORY), so a backup taken elsewhere is not visible here"}
+		return UpgradeBackup{Detail: "no backup folder is set in the server settings, so a backup taken elsewhere is not visible here"}
 	}
 	if verify == nil {
 		return UpgradeBackup{Configured: true, Detail: "the deployment backup verifier is unavailable"}

@@ -805,7 +805,7 @@ export function LifecycleCockpit(props: LifecycleCockpitProps) {
             <p className="mt-1 text-caption text-muted-foreground">{t("certificateCockpit.alert.humanProof")}</p>
             {canVisit("/notifications") && (
               <Link
-                to={deadUrgent > 0 ? "/notifications?status=dead" : "/notifications"}
+                to={deadUrgent > 0 ? "/notifications?view=failures" : "/notifications"}
                 className="mt-2 inline-block text-sm font-semibold text-brand-accent hover:underline"
               >
                 {t(

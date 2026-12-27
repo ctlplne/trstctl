@@ -171,7 +171,8 @@ func (a *API) drPostureView(ctx context.Context, tenantID string) (DRPosture, er
 	if a.drVerify == nil {
 		out.Detail = "No backup directory is configured for this deployment, so this control " +
 			"plane cannot report on backup integrity. That is not the same as having no backups " +
-			"— many deployments back up through infrastructure this product does not see."
+			"— many deployments back up through infrastructure this product does not see. " +
+			"To check backups here, ask a server administrator to set the backup folder in the server settings."
 		return out, nil
 	}
 	out.BackupConfigured = true

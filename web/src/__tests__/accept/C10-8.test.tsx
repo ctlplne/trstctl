@@ -60,12 +60,12 @@ describe("C10-8 command palette search and actions", () => {
   it.each([
     ["import", "/certificates?import=new"],
     ["CBOM", "/posture?task=cbom"],
-    ["PAM", "/admin/access?task=pam"],
-    ["privileged access", "/admin/access?task=pam"],
-    ["checkout", "/admin/access?task=checkout"],
-    ["check out", "/admin/access?task=checkout"],
-    ["break-glass", "/admin/access?task=break-glass"],
-    ["break glass", "/admin/access?task=break-glass"],
+    ["PAM", "/admin/privileged-access?task=pam"],
+    ["privileged access", "/admin/privileged-access?task=pam"],
+    ["checkout", "/admin/privileged-access?task=checkout"],
+    ["check out", "/admin/privileged-access?task=checkout"],
+    ["break-glass", "/admin/privileged-access?task=break-glass"],
+    ["break glass", "/admin/privileged-access?task=break-glass"],
     ["issue a certificate", "/request"],
   ])("navigates from %s to the intended task without executing it", async (query, url) => {
     const user = userEvent.setup();

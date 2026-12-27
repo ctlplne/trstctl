@@ -1,3 +1,4 @@
+import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, Clock3, FileSignature, KeyRound, Stamp } from "lucide-react";
@@ -286,7 +287,7 @@ function SigningOutcomes({ items, serverCut }: { items: CodeSigningIdentity[]; s
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">{t("codesign.outcomes.help")}</p>
       </div>
-      <div className="min-w-0 overflow-x-auto rounded-panel border border-border">
+      <ScrollableTableRegion label={t("codesign.outcomes.label")}>
         <table aria-label={t("codesign.outcomes.label")} className="ui-table min-w-full">
           <thead>
             <tr>
@@ -352,7 +353,7 @@ function SigningOutcomes({ items, serverCut }: { items: CodeSigningIdentity[]; s
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollableTableRegion>
       <ShowMore state={more} capped={serverCut} />
     </section>
   );

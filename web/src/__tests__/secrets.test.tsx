@@ -2967,7 +2967,7 @@ describe("secrets surface", () => {
     const deferredRow = within(deferredList).getByRole("listitem");
     expect(within(deferredRow).getByText("77777777-7777-7777-7777-777777777777")).toBeInTheDocument();
     expect(within(deferredRow).getByText("Approval pending")).toBeInTheDocument();
-    expect(within(deferredRow).getByText("Due Jun 19, 2026, 10:00 AM")).toBeInTheDocument();
+    expect(within(deferredRow).getByText(/^Due Jun 19, 2026, 10:00 AM \S+$/)).toBeInTheDocument();
     expect(within(deferredRow).getByText("scheduled rotation is waiting for approval")).toBeInTheDocument();
 
     apiMock.runDueSecretRotations.mockRejectedValueOnce(

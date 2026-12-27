@@ -1275,11 +1275,11 @@ describe("Certificate Lifecycle cockpit", () => {
     const inventory = await screen.findByRole("table", { name: "Inventoried certificates" });
     const row = within(inventory).getByRole("row", { name: /midnight.example.test/ });
     // A certificate that lives an hour shows the time of its end, in the page's zone.
-    expect(within(row).getByText("Aug 30, 2026, 8:24 PM")).toBeInTheDocument();
+    expect(within(row).getByText(/^Aug 30, 2026, 8:24 PM \S+$/)).toBeInTheDocument();
     expect(within(row).queryByText(/Aug 31, 2026/)).not.toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Review" }));
     const detail = await screen.findByRole("dialog", { name: "Certificate details" });
-    expect(within(detail).getByText("Aug 30, 2026, 8:24 PM")).toBeInTheDocument();
+    expect(within(detail).getByText(/^Aug 30, 2026, 8:24 PM \S+$/)).toBeInTheDocument();
     expect(detail.querySelector('time[datetime="2026-08-31T00:24:48Z"]')).not.toBeNull();
   });
 
@@ -1445,7 +1445,7 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(within(alertSafety).getByText(/route is configured/i)).toBeInTheDocument();
     expect(within(alertSafety).getByText(/1 urgent alert is dead/i)).toBeInTheDocument();
     expect(within(alertSafety).getByText(/does not prove a human received it/i)).toBeInTheDocument();
-    expect(within(alertSafety).getByRole("link", { name: "Repair alert delivery" })).toHaveAttribute("href", "/notifications?status=dead");
+    expect(within(alertSafety).getByRole("link", { name: "Repair alert delivery" })).toHaveAttribute("href", "/notifications?view=failures");
 
     const inventory = screen.getByRole("table", { name: "Inventoried certificates" });
     const inventoryRow = within(inventory).getByRole("row", { name: /api\.prod\.example/i });

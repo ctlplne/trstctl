@@ -1,8 +1,9 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CheckCircle2, Info, TriangleAlert, X, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { translateNow } from "@/i18n/I18nProvider";
+import { changeRefusedEventName } from "@/lib/apiTransport";
 
 type ToastKind = "error" | "info" | "success" | "warning";
 
@@ -53,6 +54,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     },
     [remove],
   );
+
+  useEffect(() => {
+    const onRefused = (event: Event) =>
+      toast({ kind: "error", title: translateNow("access.denied.changeRefused"), description: (event as CustomEvent<string>).detail });
+    window.addEventListener(changeRefusedEventName, onRefused);
+    return () => window.removeEventListener(changeRefusedEventName, onRefused);
+  }, [toast]);
 
   const value = useMemo(() => ({ toast }), [toast]);
 

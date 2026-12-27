@@ -10098,7 +10098,7 @@ requester's own approval are refused; after two reviews the accounts are in the 
 marked imported, and a repeated apply answers the same; the database's roles hash the same,
 no PAM target is registered and no session exists; an account changed since its review is
 refused; a dismissed account returns to staged when it changes; another tenant sees none of
-it. The console's privileged account discovery panel (Access → Sessions and access keys)
+it. The console's privileged account discovery panel (**Privileged access**)
 scans sources, imports selected accounts after review and dismisses one (component tests,
 axe clean).
 

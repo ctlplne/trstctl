@@ -1,5 +1,6 @@
 // Shared HTTP and browser authority state for startup and lazy route clients.
 import { translateNow } from "@/i18n/I18nProvider";
+import type { MessageKey } from "@/i18n/messages";
 
 export class UnauthorizedError extends Error {
   constructor() {
@@ -49,6 +50,31 @@ export class ApiError extends Error {
   /** isRateLimited is a convenience for the UI's special-case path. */
   get isRateLimited(): boolean {
     return this.status === 429;
+  }
+}
+
+/** A change that the server refused, with the sentence that says why. */
+export const changeRefusedEventName = "trstctl:change-refused";
+
+const roleNameKeys: Partial<Record<string, MessageKey>> = {
+  viewer: "access.role.viewer",
+  "ra-officer": "access.role.raOfficer",
+  "secrets-reader": "access.role.secretsReader",
+  "secrets-developer": "access.role.secretsDeveloper",
+  auditor: "access.role.auditor",
+  operator: "access.role.operator",
+};
+
+/** The server names the right that a request lacked. A person asks for a role, from an
+ * administrator, so the sentence that the console shows says that. */
+function inRoleWords(body: string): string {
+  try {
+    const problem = JSON.parse(body) as { suggested_role?: unknown; permission_summary?: unknown; detail?: string };
+    if (typeof problem.suggested_role !== "string" || typeof problem.permission_summary !== "string") return body;
+    const role = translateNow(roleNameKeys[problem.suggested_role] ?? "access.role.admin");
+    return JSON.stringify({ ...problem, detail: translateNow("access.denied.askForRole", { action: problem.permission_summary, role }) });
+  } catch {
+    return body;
   }
 }
 
@@ -241,6 +267,13 @@ export async function req<T>(path: string, init?: RequestInit, keepReceived = fa
     // Rate limited: surface Retry-After so the UI can show a concrete retry hint
     // (SURFACE-007). The server emits Retry-After on its per-tenant bulkhead/limit.
     throw new ApiError(429, await res.text(), parseRetryAfter(res.headers.get("Retry-After")));
+  }
+  if (res.status === 403) {
+    const refusal = new ApiError(403, inRoleWords(await res.text()));
+    // A page may draw this itself. A change that is refused is said aloud in any case,
+    // so that no button ever does nothing without a word.
+    if (isUnsafeMethod(method)) window.dispatchEvent(new CustomEvent(changeRefusedEventName, { detail: refusal.message }));
+    throw refusal;
   }
   if (!res.ok) throw new ApiError(res.status, await res.text());
   if (res.status === 204) return undefined as T;

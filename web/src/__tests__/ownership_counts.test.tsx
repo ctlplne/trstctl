@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
@@ -73,6 +73,19 @@ describe("ownership speaks of certificates", () => {
   it("counts other credentials apart from certificates", async () => {
     renderCockpit([item("certificate/1", "certificate", "aa"), item("finding/1", "x509_certificate", "aa"), item("token/1", "token", undefined)]);
     expect(await screen.findByRole("heading", { name: "1 certificate in 2 places, plus other credentials, without an owner" })).toBeInTheDocument();
+  });
+
+  // The inventory counts certificates without an owner; a scan's find that matches none is not one of them.
+  it("does not count a certificate that only a scan found as one of the inventory's", async () => {
+    renderCockpit([item("certificate/1", "certificate", "aa"), { ...item("finding/2", "certificate", "bb"), source: "discovery_finding" }]);
+    expect(await screen.findByRole("heading", { name: "1 certificate, plus other credentials, without an owner" })).toBeInTheDocument();
+  });
+
+  it("lists a new owner that has no asset yet", async () => {
+    const owner = { id: "o2", tenant_id: "t", kind: "team", name: "Network Operations", escalation_chain: [] } as unknown as Owner;
+    renderCockpit([item("certificate/1", "certificate", "aa")], [owner]);
+    const hierarchy = (await screen.findByRole("heading", { name: "Accountability hierarchy" })).closest("section")!;
+    expect(within(hierarchy).getByText("Network Operations")).toBeInTheDocument();
   });
 
   it("says who is responsible now before an owner is changed", async () => {

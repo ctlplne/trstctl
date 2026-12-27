@@ -74,10 +74,16 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
   // A person looks for certificates, and one certificate found in several places is one
   // certificate. Records that share a fingerprint are counted once, with their places.
   const gapAnswer = useMemo(() => {
-    const certificates = new Set(gaps.filter((item) => item.fingerprint).map((item) => item.fingerprint));
-    const places = gaps.filter((item) => item.fingerprint).length;
+    // A certificate that only a scan has found is not in the inventory, which counts the
+    // certificates that lack an owner. It is one of the other credentials here.
+    const certificates = new Set(gaps.filter((item) => item.fingerprint && item.source !== "discovery_finding").map((item) => item.fingerprint));
+    const places = gaps.filter((item) => item.fingerprint && certificates.has(item.fingerprint)).length;
     const others = gaps.length - places;
     if (certificates.size === 0) return gaps.length === 1 ? t("owners.cockpit.answer.one") : t("owners.cockpit.answer.gaps", { count: String(gaps.length) });
+    // Each certificate in one place needs no word about places.
+    if (places === certificates.size && certificates.size > 1)
+      return t(others > 0 ? "owners.cockpit.answer.certsOnceAndOthers" : "owners.cockpit.answer.certsOnce", { certs: String(certificates.size) });
+    if (places === 1 && others > 0) return t("owners.cockpit.answer.certSingleAndOthers");
     if (others > 0)
       return certificates.size === 1
         ? t("owners.cockpit.answer.certOneAndOthers", { places: String(places) })
@@ -96,12 +102,13 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
   const activeOwners = useMemo(() => props.owners.filter((owner) => (assetsByOwner.get(owner.id) ?? 0) > 0), [assetsByOwner, props.owners]);
   const hierarchy = useMemo(() => {
     const groups = new Map<string, Owner[]>();
-    for (const owner of activeOwners) {
+    // A new owner has no asset yet and still belongs here.
+    for (const owner of props.owners) {
       const key = hierarchyKey(owner);
       groups.set(key, [...(groups.get(key) ?? []), owner]);
     }
     return Array.from(groups.entries()).sort(([left], [right]) => left.localeCompare(right));
-  }, [activeOwners]);
+  }, [props.owners]);
   const reviewGaps = activeOwners.filter((owner) => !owner.ownership_current).length;
   const routeGaps = activeOwners.filter((owner) => routeFor(owner).length === 0).length;
   const readinessByIdentityID = useMemo(() => new Map((props.readiness?.items ?? []).map((item) => [item.identity_id, item])), [props.readiness?.items]);

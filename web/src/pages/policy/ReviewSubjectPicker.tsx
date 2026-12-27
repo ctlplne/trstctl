@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type NHIReviewItemRequest } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
+import { readRows } from "@/lib/countAcrossPages";
 
 const shownMatches = 8;
 
@@ -14,8 +15,9 @@ const shownMatches = 8;
 async function reviewable(): Promise<NHIReviewItemRequest[]> {
   const readable = <T,>(read: Promise<T>, none: T) => read.catch(() => none);
   const [members, keys, identities] = await Promise.all([
-    readable(api.members({ limit: 200 }), { items: [] }),
-    readable(api.apiTokens({ limit: 200 }), { items: [] }),
+    // The server gives at most a hundred rows a page.
+    readable(readRows(api.members), { items: [], more: false }),
+    readable(readRows(api.apiTokens), { items: [], more: false }),
     readable(api.identities(), []),
   ]);
   return [

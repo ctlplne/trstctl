@@ -218,7 +218,7 @@ describe("Route 036 evidence-privacy hierarchy", () => {
     expect(screen.getByText(/direct operational data.*archive evidence separately/i)).toBeInTheDocument();
     await user.type(screen.getByLabelText("Export data subject"), "qa-viewer");
     await user.click(screen.getByRole("button", { name: "Export subject" }));
-    expect(await screen.findByText("Oct 1, 2026, 3:43 AM")).toBeInTheDocument();
+    expect(await screen.findByText(/^Oct 1, 2026, 3:43 AM \S+$/)).toBeInTheDocument();
     const createObjectURL = vi.fn().mockReturnValue("blob:subject-export");
     const revokeObjectURL = vi.fn();
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);

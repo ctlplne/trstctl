@@ -3672,7 +3672,7 @@ export const messages = {
   "caExample.endEntityProfile": { defaultMessage: "End entity profile", description: "External CA setup and connection check." },
   "caExample.where": {
     defaultMessage:
-      "Add this entry to the settings file that trstctl reads at startup, then restart trstctl. Keep your other entries. Put each secret in its own file that only trstctl can read; this page never takes the secret itself. For a CA with a private address or its own root, add the network settings named in docs/configuration.md.",
+      "Add this entry to the settings file that trstctl reads at startup, then restart trstctl. Keep your other entries. Put each secret in its own file that only trstctl can read; this page never takes the secret itself. For a CA with a private address or its own root, add the network settings that the configuration reference in the product documentation names.",
     description: "External CA setup and connection check.",
   },
   "caExample.region.label": { defaultMessage: "Settings entry for this CA", description: "External CA setup and connection check." },
@@ -3773,7 +3773,7 @@ export const messages = {
     description: "Existing-CA operator setup and public metadata boundary.",
   },
   "caSetup.reference": {
-    defaultMessage: "Full configuration reference: docs/configuration.md, Native connector and external-CA assembly.",
+    defaultMessage: "For every setting, see Native connector and external-CA assembly in the configuration reference.",
     description: "Existing-CA operator setup and public metadata boundary.",
   },
   "wizard.firstLeaf.submitCorrection": {
@@ -4702,9 +4702,31 @@ export const messages = {
     defaultMessage: "Status unknown",
     description: "The server capability view lacks enough information to claim readiness.",
   },
-  "capabilities.reason.catalogOnly": {
-    defaultMessage: "The product catalog describes this capability, but this running build did not attach an executable API action for it.",
-    description: "Explanation for a catalog-only runtime capability.",
+  "sshTrust.certificate.download": { defaultMessage: "Download certificate", description: "Save the issued SSH certificate as a -cert.pub file." },
+  "request.issued.openCertificate": { defaultMessage: "Open the certificate and download it", description: "Link from an issued request to its certificate." },
+  "access.denied.changeRefused": { defaultMessage: "Nothing was changed", description: "Title of the notice for a refused change." },
+  "access.denied.askForRole": {
+    defaultMessage: "Your role does not let you {action}. Ask a tenant administrator for the {role} role.",
+    description: "A request that the server refused for lack of a right.",
+  },
+  "access.role.viewer": { defaultMessage: "Viewer", description: "Built-in role name." },
+  "access.role.raOfficer": { defaultMessage: "Registration authority", description: "Built-in role name." },
+  "access.role.secretsReader": { defaultMessage: "Secrets reader", description: "Built-in role name." },
+  "access.role.secretsDeveloper": { defaultMessage: "Secrets developer", description: "Built-in role name." },
+  "access.role.auditor": { defaultMessage: "Auditor", description: "Built-in role name." },
+  "access.role.operator": { defaultMessage: "Operator", description: "Built-in role name." },
+  "access.role.admin": { defaultMessage: "Administrator", description: "Built-in role name." },
+  "capabilities.remedy.configure": {
+    defaultMessage: "What you can do: ask a server administrator to turn it on in the server settings.",
+    description: "What to do about a capability whose dependency is not configured.",
+  },
+  "capabilities.remedy.permission": {
+    defaultMessage: "What you can do: ask a tenant administrator for a role that includes it.",
+    description: "What to do about a capability that the role does not allow.",
+  },
+  "capabilities.remedy.notOffered": {
+    defaultMessage: "What you can do: nothing here. This server does not offer it.",
+    description: "What to do about a capability that this server does not offer.",
   },
   "capabilities.reason.notAttached": {
     defaultMessage: "This running build did not attach the capability. Review the build profile and required dependency before retrying.",
@@ -6547,6 +6569,17 @@ export const messages = {
     defaultMessage: "{critical} critical and {high} high-priority items. Review the affected credential before changing it.",
     description: "Dashboard severity breakdown and safety instruction.",
   },
+  "caHierarchy.issuers.noneConnected": { defaultMessage: "No outside CA is connected", description: "Empty issuer list when own authorities exist." },
+  "caHierarchy.issuers.noneConnectedHelp": {
+    defaultMessage: "Your own authorities already issue certificates. Connect an outside CA here when another CA should issue some of them.",
+    description: "Empty issuer list when own authorities exist.",
+  },
+  "dashboard.attention.endingSoon": {
+    defaultMessage:
+      "{count, plural, one {# certificate ends within 7 days and does not renew by itself.} other {# certificates end within 7 days and do not renew by themselves.}}",
+    description: "Home result sentence when no risk score is urgent but certificates end this week.",
+  },
+  "dashboard.attention.endingSoonAction": { defaultMessage: "Show these certificates", description: "Home link to the certificates that end within 7 days." },
   "dashboard.attention.healthyHelp": {
     defaultMessage: "Everything else stays available below; zero urgent items is not a claim that the whole estate was scanned.",
     description: "Dashboard coverage-honesty note for the quiet healthy state.",
@@ -6630,14 +6663,14 @@ export const messages = {
   "dashboard.workspaceHealth.loading": { defaultMessage: "Checking current evidence…", description: "Home workspace-health loading state." },
   "dashboard.workspaceHealth.unavailable": { defaultMessage: "Current evidence unavailable", description: "Home workspace-health unavailable state." },
   "dashboard.workspaceHealth.discovery": {
-    defaultMessage: "{sources} sources · {findings} open findings",
+    defaultMessage: "Sources: {sources} · open findings: {findings}",
     description: "Home Discover health summary.",
   },
   "dashboard.expiring.renewsByItself": {
     defaultMessage: "{count} more renew by themselves",
     description: "Note under the count of certificates that end within 7 days and need a person: the ones that renew on time are counted apart.",
   },
-  "dashboard.workspaceHealth.certificates": { defaultMessage: "{count} expire within 7 days", description: "Home Certificate Lifecycle health summary." },
+  "dashboard.workspaceHealth.certificates": { defaultMessage: "Expiring within 7 days: {count}", description: "Home Certificate Lifecycle health summary." },
   "allIdentities.rowAction": { defaultMessage: "{action}: {name}", description: "Accessible name of a row button." },
   "allIdentities.title": { defaultMessage: "All non-human identities", description: "Page that lists every non-human identity." },
   "allIdentities.answer": {
@@ -6739,9 +6772,12 @@ export const messages = {
     defaultMessage: "{count} non-human identities tracked",
     description: "Home Workloads & Machines summary when zero or multiple managed identities exist.",
   },
-  "dashboard.workspaceHealth.secrets": { defaultMessage: "{count} stored secrets tracked", description: "Home Secrets and Access summary." },
-  "dashboard.workspaceHealth.signing": { defaultMessage: "{failures} failures across {total} recent operations", description: "Home Software Trust summary." },
-  "dashboard.workspaceHealth.incidents": { defaultMessage: "{count} open incidents", description: "Home Operations summary." },
+  "dashboard.workspaceHealth.secrets": { defaultMessage: "Stored secrets: {count}", description: "Home Secrets and Access summary." },
+  "dashboard.workspaceHealth.signing": {
+    defaultMessage: "Recent signing operations: {total} · failed: {failures}",
+    description: "Home Software Trust summary.",
+  },
+  "dashboard.workspaceHealth.incidents": { defaultMessage: "Open incidents: {count}", description: "Home Operations summary." },
   "dashboard.moreActions": {
     defaultMessage: "More actions",
     description: "Dashboard disclosure containing secondary discovery and rotation actions.",
@@ -6752,7 +6788,7 @@ export const messages = {
   },
   "dashboard.estateSummary.identities": { defaultMessage: "managed identities {count}", description: "Home record count link." },
   "dashboard.estateSummary.certificates": { defaultMessage: "certificates in use {count}", description: "Home record count link." },
-  "dashboard.estateSummary.findings": { defaultMessage: "discovery findings {count}", description: "Home record count link." },
+  "dashboard.estateSummary.findings": { defaultMessage: "found only by scans {count}", description: "Home record count link: findings that match no record." },
   "dashboard.estateSummary.tokens": { defaultMessage: "API access tokens {count}", description: "Home record count link." },
   "dashboard.estateSummary.agents": { defaultMessage: "agents {count}", description: "Home record count link." },
 
@@ -8076,6 +8112,14 @@ export const messages = {
   "secrets.rotation.executionChanges": { defaultMessage: "What execution will change", description: "F37 preview mutation and external-effects heading." },
   "secrets.rotation.recoveryHeading": { defaultMessage: "How recovery works", description: "F37 preview recovery steps heading." },
   "secrets.rotation.executeReviewed": { defaultMessage: "Run reviewed rotation", description: "F37 explicit execution action after review." },
+  "secrets.rotation.scheduleTargetUnknown": {
+    defaultMessage: "No destination has this name. Configured destinations: {targets}.",
+    description: "Secret rotation schedule form: the named sync target does not exist.",
+  },
+  "secrets.rotation.scheduleNoTargets": {
+    defaultMessage: "No destination is configured yet. Ask a server administrator to add one in the server settings, then try again.",
+    description: "Secret rotation schedule form: no sync target exists.",
+  },
   "secrets.rotation.scheduleConnectorOnly": {
     defaultMessage:
       "Scheduled rotation requires a connector:<target> provider, a configured static provider with allow_static_rotation, or a dynamic-lease:<provider> with a lease TTL.",
@@ -8987,7 +9031,7 @@ export const messages = {
     description: "Secrets health summary when there are more secrets than were read.",
   },
   "secrets.overview.healthHelp": {
-    defaultMessage: "This workspace tracks {count} stored secrets alongside leak, rotation, delivery, and ownership results.",
+    defaultMessage: "Stored secrets: {count}. Leak, rotation, delivery, and ownership results cover them.",
     description: "Explains the source of Secrets and Access health counts.",
   },
   "secrets.overview.healthLabel": { defaultMessage: "Secrets and access health", description: "Accessible label for Secrets and Access health links." },
@@ -9735,7 +9779,7 @@ export const messages = {
   "secrets.sync.setupTitle": { defaultMessage: "Secret sync setup", description: "Accessible name for the empty sync setup steps." },
   "secrets.sync.setupConfig": {
     defaultMessage:
-      "Add a tenant-bound entry under secret_integrations.sync_targets in the deployment configuration. Set its id, type, endpoint, and required provider fields; see docs/configuration.md for each target type.",
+      "Add a tenant-bound entry under secret_integrations.sync_targets in the deployment configuration. Set its id, type, endpoint, and required provider fields; see the configuration reference in the product documentation for each target type.",
     description: "First deployment-owned secret sync setup step.",
   },
   "secrets.sync.setupCredential": {
@@ -10454,6 +10498,7 @@ export const messages = {
     defaultMessage: "Relay",
     description: "C2: run or source is executed by an enrolled network-role relay.",
   },
+  "discovery.run.onHost": { defaultMessage: "Agent on the host", description: "A scan that a host agent runs on its own machine." },
   "discovery.run.controlPlane": {
     defaultMessage: "Control plane",
     description: "C2: non-network discovery source is executed by its explicit control-plane connector.",
@@ -10909,11 +10954,13 @@ export const messages = {
   "admin.access.memberRoster": { defaultMessage: "People and role bindings", description: "Exact member roster heading." },
   "admin.access.memberRosterRegion": { defaultMessage: "People and role bindings table", description: "Keyboard-scroll region label for member bindings." },
   "admin.access.offboardPerson": { defaultMessage: "Offboard person", description: "Secondary destructive workflow action." },
-  "admin.access.sessionsSummary": { defaultMessage: "Sessions and access keys", description: "Progressive disclosure for sessions and access-key metadata." },
-  "admin.access.sessionsBody": {
-    defaultMessage: "Inspect short-lived privileged sessions and reveal-once automation keys without exposing a key value in the default page.",
-    description: "Plain-language session and access-key disclosure summary.",
+  "admin.access.keysSummary": { defaultMessage: "Access keys", description: "Progressive disclosure for access-key metadata." },
+  "admin.access.keysBody": { defaultMessage: "Keys that programs and command-line users sign in with.", description: "Access key disclosure help." },
+  "admin.privileged.description": {
+    defaultMessage: "Who may open sessions on your systems, and the sessions, rules and emergency access.",
+    description: "Page description of privileged access.",
   },
+  "nav.item.privilegedAccess": { defaultMessage: "Privileged access", description: "Menu entry and page heading for privileged access." },
   "admin.access.sessionsLoading": { defaultMessage: "Reading sessions and access-key metadata.", description: "Session detail loading state." },
   "admin.access.sessionsFailed": { defaultMessage: "Access-key metadata is unavailable", description: "Session detail error title." },
   "admin.access.revokeSession": { defaultMessage: "Revoke this session", description: "Early PAM session revocation action." },
@@ -13166,6 +13213,10 @@ export const messages = {
     defaultMessage: "Core guarantee evidence is incomplete",
     description: "Distribution core guarantee evidence is incomplete.",
   },
+  "admin.editions.roleNeeded": {
+    defaultMessage: "Only an administrator can change the license. Ask a tenant administrator for the Administrator role.",
+    description: "Why the license button is off for this role.",
+  },
   "admin.editions.guideVerify": {
     defaultMessage: "trstctl verifies the Ed25519 signature before startup completes. A bad signature or binding stops startup.",
     description: "ELI5 description of secure license activation.",
@@ -13175,7 +13226,8 @@ export const messages = {
     description: "License guide file-custody step.",
   },
   "admin.editions.guideStepIdentity": {
-    defaultMessage: "Set its path, deployment ID, and production or non-production environment.",
+    defaultMessage:
+      "Ask for a license file that names this installation’s ID (the command trstctl license install-id prints it). Set the file’s path, and the environment if you want it checked.",
     description: "License guide binding step.",
   },
   "admin.editions.guideStepRestart": {
@@ -14754,7 +14806,8 @@ export const messages = {
     description: "Linux agent setup in the wizard and agent enrollment dialog.",
   },
   "wizard.agent.commandIntro": {
-    defaultMessage: "On the Linux host, save the one-time token in ./trstctl-bootstrap-token with file mode 0600. Keep this directory private to the agent.",
+    defaultMessage:
+      "On the Linux host that will run the agent, save the one-time token in ./trstctl-bootstrap-token with file mode 0600. Keep this directory private to the agent.",
     description: "Context immediately before the runnable first-run agent command.",
   },
   "wizard.agent.commandPending": {
@@ -15865,6 +15918,10 @@ export const messages = {
   "journeys.morePaths": {
     defaultMessage: "More guided paths ({count})",
     description: "Collapsed disclosure label for guided paths beyond the three recommended choices.",
+  },
+  "journeys.progressHelp": {
+    defaultMessage: "A step is checked when trstctl sees its result, or when you mark it reviewed in this browser.",
+    description: "Explains the progress counts of the guided paths.",
   },
   "journeys.progress": {
     defaultMessage: "{done} of {total} steps checked",
@@ -19210,6 +19267,10 @@ export const messages = {
     description: "Help for the default lifetime field of a certificate rule.",
   },
   "profiles.defaultLifetime.example": { defaultMessage: "8760h", description: "Example duration shown in the empty default lifetime field." },
+  "profiles.maxLifetime.invalid": {
+    defaultMessage: "Maximum validity must be a time such as 90d or 2160h.",
+    description: "Certificate rule: the maximum lifetime could not be read.",
+  },
   "profiles.defaultLifetime.invalid": {
     defaultMessage: "Default lifetime must be a duration such as 8760h, and not longer than the maximum lifetime.",
     description: "Validation message for the default lifetime field.",
@@ -22791,7 +22852,7 @@ export const messages = {
   },
   "protocols.estCheck.keyHelp": {
     defaultMessage:
-      "Create an access key scoped to certs:issue under Sessions and access keys. Paste it at the hidden prompt. Run this step once per request to generate a retry ID with uuidgen.",
+      "Create an access key scoped to certs:issue under Access keys on People and roles. Paste it at the hidden prompt. Run this step once per request to generate a retry ID with uuidgen.",
     description: "Read an issuance credential safely.",
   },
   "protocols.estCheck.sendHelp": {
@@ -28815,6 +28876,292 @@ export const messages = {
     defaultMessage: "Inventory",
     description: "Command palette inventory section title.",
   },
+  "search.words.home": {
+    defaultMessage: "overview, start page, what needs attention, today",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.journeys": {
+    defaultMessage: "guided setup, step by step, tutorial, walkthrough, getting started",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.trustOperations": {
+    defaultMessage: "operations overview, everything that needs attention, summary",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.certificates": {
+    defaultMessage: "certificate list, inventory, expiry, expired, expiring, renew, renewal, find certificate, import certificate, TLS, SSL",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.identities": {
+    defaultMessage: "machine identities, renew, renewal, replace, retire, deploy, install, failed renewal",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.allIdentities": {
+    defaultMessage: "all identities, non-human identities, tokens, service accounts, workloads, one list",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.owners": {
+    defaultMessage: "owner, ownership, who owns, responsible, team, assign owner, escalation",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.agents": {
+    defaultMessage: "agent, host, server, enroll agent, install agent, offline, upgrade agent, relay",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.discovery": {
+    defaultMessage: "scan, discover, network scan, findings, unmanaged, unknown certificates, cloud",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.profiles": {
+    defaultMessage: "certificate rules, limits, lifetime, validity, key type, template, policy for certificates",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.request": {
+    defaultMessage: "request a certificate, ask for a certificate, new certificate, CSR, issue",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.caHierarchy": {
+    defaultMessage: "certificate authority, certificate authorities, CA, root, intermediate, issuer, create a CA, ceremony",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.moveCertificates": {
+    defaultMessage: "move certificates to another CA, switch issuer, migrate CA",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.caCompromise": {
+    defaultMessage: "compromised CA, leaked CA key, replace CA, emergency",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.workloads": {
+    defaultMessage: "workload identity, SPIFFE, short-lived credentials, attestation",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.protocols": {
+    defaultMessage: "ACME, EST, SCEP, CMP, TSA, SPIFFE, enrollment protocols, how machines request, cert-manager",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.ssh": {
+    defaultMessage: "SSH certificates, SSH keys, SSH CA, host trust, key revocation list",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.codesign": {
+    defaultMessage: "code signing, sign a file, signing key, software trust, sign release",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.secrets": {
+    defaultMessage: "secret, password, store a secret, rotate a password, API key, database password",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.secretProjects": {
+    defaultMessage: "projects, environments, secret folders, team secrets",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.machineAccess": {
+    defaultMessage: "machine access, application login, service login, auth method",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.secretDeveloper": {
+    defaultMessage: "use in apps, developers, SDK, command line, environment variables",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.secretSharing": {
+    defaultMessage: "one-time link, share a secret, send a password",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.secretEngines": {
+    defaultMessage: "automatic sources, dynamic secrets, database credentials, temporary credentials, decoy credentials, honeytoken",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.secretScanning": {
+    defaultMessage: "leaked secrets, scan repository, secret leak, git scanning",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.secretSync": {
+    defaultMessage: "send to other systems, sync, push secrets, cloud secrets",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.connectors": {
+    defaultMessage:
+      "destinations, where credentials are installed, web server, load balancer, nginx, apache, deployment, failed deployment, failed installation",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.policy": {
+    defaultMessage: "rules and approvals, dual control, two person, single operator, approval rules, policy",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.changes": {
+    defaultMessage: "change sets, plan a change, bulk change, GitOps",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.risk": {
+    defaultMessage: "what to fix first, risk, priority, urgent",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.incidents": {
+    defaultMessage: "security incident, compromise, breach, respond, revoke everything",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.approvals": {
+    defaultMessage: "requests waiting for approval, approve, deny, who approved, pending, dual control, second person",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.operations": {
+    defaultMessage: "jobs, queues, background work, failed job, stuck, retry",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.notifications": {
+    defaultMessage: "alerts, alert channel, email, Slack, webhook, notify, delivery",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.posture": {
+    defaultMessage: "algorithms, quantum, post-quantum, weak keys, cryptography inventory",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.graph": {
+    defaultMessage: "what could be affected, dependencies, impact, blast radius",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.migration": {
+    defaultMessage: "move to trstctl, import from another tool, migrate",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.audit": {
+    defaultMessage: "change history, audit log, who changed, who did, who approved, events, evidence",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.privacy": {
+    defaultMessage: "privacy, personal data, erasure, retention, GDPR",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.integrate": {
+    defaultMessage: "connect other tools, integrations, Kubernetes, Terraform, CI",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.apiExplorer": {
+    defaultMessage: "API, REST, try a request, developer",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.assistant": {
+    defaultMessage: "product help, ask a question, AI, assistant",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.wizard": {
+    defaultMessage: "first run setup, set up, initial setup, organization",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.access": {
+    defaultMessage: "people, roles, add person, invite, user, permissions, remove person, offboard, API token, access key, single sign-on, passkey",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.privileged": {
+    defaultMessage:
+      "privileged access, sessions, targets, database login, SSH session, emergency access, break-glass, check out, password checkout, recording, PAM",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.agentAccess": {
+    defaultMessage: "agent access, bots, AI agents, access bundles",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.system": {
+    defaultMessage: "system health, status, backup, restore, database, signer, upgrade, settings",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.editions": {
+    defaultMessage: "plan, license, edition, enterprise, expiry of license",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.expiring": {
+    defaultMessage: "expiring, expire soon, about to expire, ends soon, expiry",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.failedRenewals": {
+    defaultMessage: "failed renewal, failed deployment, renewal problem, not installed",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.certificateHealth": {
+    defaultMessage: "certificate health, weak keys, problems",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.revocation": {
+    defaultMessage: "revoke, revocation, CRL, OCSP, certificate transparency, CT",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.readiness": {
+    defaultMessage: "47 day, readiness, automatic renewal",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.scanSources": {
+    defaultMessage: "scan source, add a scan, what to scan",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.scanSchedules": {
+    defaultMessage: "schedule a scan, repeat scan",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.scanRuns": {
+    defaultMessage: "scan results, scan history",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.authorities": {
+    defaultMessage: "create root CA, certificate authority, external CA, connect issuer",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.caLifecycle": {
+    defaultMessage: "rotate CA, renew CA, rekey CA, revoke CA, cross-sign",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.caImports": {
+    defaultMessage: "import CA, existing CA, offline root",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.incidentRun": {
+    defaultMessage: "run incident response, contain, execute",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.remediation": {
+    defaultMessage: "remediation, fix findings, playbook",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.incidentTools": {
+    defaultMessage: "ticket, SIEM, incident integrations",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.reissue": {
+    defaultMessage: "reissue fleet, replace all certificates",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.rehearsals": {
+    defaultMessage: "rehearse, drill, game day",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.channels": {
+    defaultMessage: "alert channel, add channel, email, Slack, webhook",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.routing": {
+    defaultMessage: "alert routes, who gets alerts, escalation",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.alertFailures": {
+    defaultMessage: "failed alert, delivery failed, not delivered",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.alertHistory": {
+    defaultMessage: "past alerts, alert history",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.words.accessKeys": {
+    defaultMessage: "API token, access key, create token, API key for scripts",
+    description: "Everyday words that find a page in search.",
+  },
+  "search.place.failedRenewals": { defaultMessage: "Failed renewals", description: "Search result: the failed renewals." },
+  "search.place.alertChannels": { defaultMessage: "Alert channels", description: "Search result: alert channels." },
+  "search.place.alertRoutes": { defaultMessage: "Alert routes", description: "Search result: alert routing." },
+  "search.place.alertFailures": { defaultMessage: "Failed alert deliveries", description: "Search result: failed deliveries." },
+  "search.place.alertHistory": { defaultMessage: "Alert history", description: "Search result: alert history." },
+  "command.places": { defaultMessage: "Tabs and lists", description: "Search section heading for tabs and lists." },
+  "command.noResults.allPages": { defaultMessage: "Show every page", description: "Way on when search found nothing." },
+  "command.noResults.guided": { defaultMessage: "Open guided paths", description: "Way on when search found nothing." },
   "command.noResults": {
     defaultMessage: "Nothing matched. Try a task like “issue a certificate” or search by name.",
     description: "Command palette empty state.",
@@ -30823,6 +31170,18 @@ export const messages = {
     defaultMessage: "{certs} certificates in {places} places, plus other credentials, without an owner",
     description: "Ownership answer: certificates and other credentials without an owner.",
   },
+  "owners.cockpit.answer.certsOnce": {
+    defaultMessage: "{certs} certificates without an owner",
+    description: "Ownership answer: certificates, each in one place.",
+  },
+  "owners.cockpit.answer.certsOnceAndOthers": {
+    defaultMessage: "{certs} certificates, plus other credentials, without an owner",
+    description: "Ownership answer: certificates, each in one place, and other credentials.",
+  },
+  "owners.cockpit.answer.certSingleAndOthers": {
+    defaultMessage: "1 certificate, plus other credentials, without an owner",
+    description: "Ownership answer: one certificate in one place and other credentials.",
+  },
   "owners.cockpit.answer.certOneAndOthers": {
     defaultMessage: "1 certificate in {places} places, plus other credentials, without an owner",
     description: "Ownership answer: one certificate and other credentials without an owner.",
@@ -32212,6 +32571,11 @@ export const messages = {
     defaultMessage: "Saving...",
     description: "Busy button label while saving a notification channel.",
   },
+  "notifications.channels.secretMissing": {
+    defaultMessage: "The channel is saved, but no secret is named {name}, so nothing can be delivered through it yet.",
+    description: "A saved alert channel names a secret that does not exist.",
+  },
+  "notifications.channels.makeSecret": { defaultMessage: "Create the secret", description: "Link to the secret store from a missing channel secret." },
   "notifications.channels.saved": {
     defaultMessage: "Channel saved",
     description: "Toast title after saving a notification channel.",
@@ -51460,7 +51824,7 @@ export const messages = {
     defaultMessage: "A request needs {count, plural, one {# approval} other {# approvals}} from people other than whoever asks.",
     description: "Approvals needed.",
   },
-  "governance.alone": { defaultMessage: "A request needs no second person.", description: "No approval needed." },
+  "governance.alone": { defaultMessage: "A request needs no second person, unless a certificate rule asks for approval.", description: "No approval needed." },
   "governance.nobody": { defaultMessage: "nobody yet", description: "No decider." },
   "governance.short": {
     defaultMessage: "Too few people: add members until {count} can decide {kinds}. Until then those requests cannot be approved.",
@@ -53885,6 +54249,7 @@ export const messages = {
     defaultMessage: "Leave empty for 90 days or the profile's limit.",
     description: "Code signing: how long the certificate is valid.",
   },
+  "codesign.issue.missing": { defaultMessage: "To continue, fill in: {fields}.", description: "Why the certificate button is off." },
   "codesign.issue.start": { defaultMessage: "Get the certificate", description: "Code signing: start getting the key's certificate from a CA." },
   "codesign.issue.failed": { defaultMessage: "The certificate could not be issued.", description: "Code signing: getting the key's certificate failed." },
   "codesign.issue.done": {

@@ -1,3 +1,4 @@
+import { shortPath } from "@/lib/shortPath";
 import { useIdentityNames } from "@/components/identityNames";
 import { useAuth } from "@/auth/AuthProvider";
 import { SourceEdit, editableSource } from "./discovery/SourceEdit";
@@ -2061,7 +2062,9 @@ function ShadowPosturePanel({ posture }: { posture: NHIShadowPosture | null }) {
               ) : (
                 findings.map((finding, index) => (
                   <tr key={finding.finding_id} {...findingsMore.itemProps(index)} className="align-top">
-                    <td className="font-medium">{finding.ref}</td>
+                    <td className="font-medium wrap-anywhere" title={finding.ref}>
+                      {shortPath(finding.ref)}
+                    </td>
                     <td>{plainValue("identityKind", finding.kind)}</td>
                     <td>{finding.surface || "-"}</td>
                     <td>
@@ -3827,6 +3830,7 @@ function relayBinding(source: DiscoverySource): string {
   if (source.kind === "k8s_ingress_gateway" && typeof source.config.cluster_agent_id === "string") {
     return `${translateNow("discovery.run.controlPlane")} · ${translateNow("discovery.source.clusterAgentShort", { id: shortID(source.config.cluster_agent_id) })}`;
   }
+  if (source.kind === "agent") return translateNow("discovery.run.onHost");
   if (source.kind !== "network" && source.kind !== "ssh") return translateNow("discovery.run.controlPlane");
   const segment = typeof source.config.segment === "string" ? source.config.segment : translateNow("discovery.run.unbound");
   const relay = typeof source.config.relay_agent_id === "string" ? ` · ${shortID(source.config.relay_agent_id)}` : "";

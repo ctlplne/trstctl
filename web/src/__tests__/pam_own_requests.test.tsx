@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
-import { AdminAccess } from "@/pages/AdminAccess";
+import { PrivilegedAccess } from "@/pages/AdminAccess";
 
 // A person finds a request they made after its dialog closed or the page
 // reloaded, activates it from the list, and withdraws one that waits. When the
@@ -62,7 +62,7 @@ function mount() {
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter>
-            <AdminAccess />
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
@@ -70,9 +70,8 @@ function mount() {
   );
 }
 
-async function openSessions(user: ReturnType<typeof userEvent.setup>) {
-  await screen.findByRole("heading", { level: 1, name: "People and roles" });
-  await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+async function openSessions() {
+  await screen.findByRole("heading", { level: 1, name: "Privileged access" });
 }
 
 beforeEach(() => {
@@ -103,7 +102,7 @@ it("lists the person's own requests and activates an approved one from the list"
     postgres: { username: "tmp", dsn: "postgres://tmp@db/orders" },
   });
   mount();
-  await openSessions(user);
+  await openSessions();
   const table = await screen.findByRole("region", { name: "Your access requests" });
   expect(within(table).getByText("orders-db")).toBeInTheDocument();
   expect(within(table).getByText("readonly")).toBeInTheDocument();
@@ -133,7 +132,7 @@ it("loads the next page of the person's own requests", async () => {
       : { items: [base], next_cursor: "page-2" },
   );
   mount();
-  await openSessions(user);
+  await openSessions();
   const table = await screen.findByRole("region", { name: "Your access requests" });
   expect(within(table).queryByText("billing-db")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Load more" }));
@@ -146,7 +145,7 @@ it("asks for the SSH public key before it activates a direct SSH request", async
   apiMock.pamTargets.mockResolvedValue({ items: [{ id: "web-1", target_type: "ssh", enabled: true, allow_personal_sessions: true }] });
   apiMock.pamOwnRequests.mockResolvedValue({ items: [{ ...base, target_type: "ssh", target_id: "web-1", role: "user", ssh_principal: "deploy" }] });
   mount();
-  await openSessions(user);
+  await openSessions();
   await user.click(await screen.findByRole("button", { name: "Activate web-1" }));
   const choices = await screen.findByRole("dialog", { name: "Activate web-1" });
   const next = within(choices).getByRole("button", { name: "Continue" });
@@ -171,7 +170,7 @@ it("withdraws a request that still waits", async () => {
   });
   apiMock.withdrawPAMRequest.mockResolvedValue({ ...base, status: "withdrawn" });
   mount();
-  await openSessions(user);
+  await openSessions();
   const table = await screen.findByRole("region", { name: "Your access requests" });
   expect(within(table).getByText("Waiting for approval (0 of 1)")).toBeInTheDocument();
   expect(within(table).queryByRole("button", { name: /^Activate/ })).not.toBeInTheDocument();
@@ -187,7 +186,7 @@ it("looks for the request after a lost answer instead of offering a second reque
   apiMock.pamOwnRequests.mockResolvedValue({ items: [] });
   apiMock.requestPAMSession.mockRejectedValue(new TypeError("Failed to fetch"));
   mount();
-  await openSessions(user);
+  await openSessions();
   await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
   const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
   await user.selectOptions(within(dialog).getByRole("combobox", { name: "Target type" }), "webconsole");

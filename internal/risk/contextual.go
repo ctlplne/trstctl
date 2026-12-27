@@ -114,7 +114,7 @@ func contextualReport(ctx context.Context, st *store.Store, tenantID string) ([]
 			base := scoreCertificate(g, c, now, use.ownCA(c))
 			certificates = append(certificates, base)
 			base.Facts.ClosedSite = closed[strings.ToLower(c.Fingerprint)]
-			base.Facts.OnlyFiles = !managedIssuanceSource(c.Source) && !use.ownCA(c)
+			base.Facts.OnlyFiles = foundByScan(c.Source) && !use.ownCA(c)
 			base.Facts.Renewing = use.renewing[strings.ToLower(c.Fingerprint)]
 			if c.DeploymentLocation != "" {
 				base.Facts.Places = []string{c.DeploymentLocation}
@@ -157,6 +157,15 @@ func contextualReport(ctx context.Context, st *store.Store, tenantID string) ([]
 		out[i].Rank = i + 1
 	}
 	return out, certificates, nil
+}
+
+// foundByScan reports whether a certificate is known only because a scan saw it, under a label
+// that a person cannot give. Only then is it known whether an endpoint serves it: a certificate
+// that a person recorded may be in service anywhere.
+func foundByScan(source string) bool {
+	return slices.ContainsFunc([]string{"discovery:", "host-adopted:", "cloud-", "cbom:"}, func(prefix string) bool {
+		return strings.HasPrefix(source, prefix)
+	})
 }
 
 func contextualIdentityPriorities(ctx context.Context, st *store.Store, tenantID string, g reacher, now time.Time) ([]ContextualPriority, error) {

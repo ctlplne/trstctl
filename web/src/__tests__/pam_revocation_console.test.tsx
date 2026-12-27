@@ -6,7 +6,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import { AppQueryProvider } from "@/lib/query";
 import { ApiError } from "@/lib/api";
-import { AdminAccess } from "@/pages/AdminAccess";
+import { PrivilegedAccess } from "@/pages/AdminAccess";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -61,14 +61,13 @@ it("requests a reasoned PAM revocation and distinguishes pending from confirmed 
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter>
-            <AdminAccess />
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
     </AppQueryProvider>,
   );
-  await screen.findByRole("heading", { level: 1, name: "People and roles" });
-  await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+  await screen.findByRole("heading", { level: 1, name: "Privileged access" });
   await user.click(await screen.findByRole("button", { name: "Details" }));
   const dialog = screen.getByRole("dialog", { name: /Privileged session/ });
   const button = within(dialog).getByRole("button", { name: "Revoke this session" });
@@ -114,14 +113,13 @@ it("shows a failed provider removal and submits a new audited retry", async () =
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter>
-            <AdminAccess />
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
     </AppQueryProvider>,
   );
-  await screen.findByRole("heading", { level: 1, name: "People and roles" });
-  await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+  await screen.findByRole("heading", { level: 1, name: "Privileged access" });
   await user.click(await screen.findByRole("button", { name: "Details" }));
   const dialog = screen.getByRole("dialog", { name: /Privileged session/ });
   expect(within(dialog).getByText(/Access may remain usable until its native deadline/)).toBeInTheDocument();
@@ -143,10 +141,10 @@ it("opens the requested section within people and roles, including repeated navi
     <AppQueryProvider>
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
-          <MemoryRouter initialEntries={["/admin/access?task=pam"]}>
-            <Link to="/admin/access?task=checkout">Find checkout</Link>
-            <Link to="/admin/access?task=break-glass">Find emergency accounts</Link>
-            <AdminAccess />
+          <MemoryRouter initialEntries={["/admin/privileged-access?task=pam"]}>
+            <Link to="/admin/privileged-access?task=checkout">Find checkout</Link>
+            <Link to="/admin/privileged-access?task=break-glass">Find emergency accounts</Link>
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
@@ -157,7 +155,6 @@ it("opens the requested section within people and roles, including repeated navi
   await user.click(screen.getByRole("link", { name: "Find checkout" }));
   const checkout = await screen.findByRole("heading", { name: "Vaulted account check-outs" });
   await waitFor(() => expect(checkout).toHaveFocus());
-  await user.click(screen.getByText("Sessions and access keys", { exact: true }));
   await user.click(screen.getByRole("link", { name: "Find checkout" }));
   await waitFor(() => expect(checkout).toHaveFocus());
   await user.click(screen.getByRole("link", { name: "Find emergency accounts" }));
@@ -173,13 +170,12 @@ async function showSessions() {
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter>
-            <AdminAccess />
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
     </AppQueryProvider>,
   );
-  await user.click(await screen.findByText("Sessions and access keys", { exact: true }));
   await screen.findByRole("heading", { name: "Privileged sessions" });
   return user;
 }

@@ -465,6 +465,9 @@ function SecretsWorkspace() {
   const [scheduleKey, setScheduleKey] = useState("");
   const [scheduleOldRef, setScheduleOldRef] = useState("");
   const [scheduleProvider, setScheduleProvider] = useState("");
+  // The server refuses a destination that nobody configured; the form says so before it is sent.
+  const scheduleTarget = scheduleProvider.trim().startsWith("connector:") ? scheduleProvider.trim().slice("connector:".length).trim() : "";
+  const unknownScheduleTarget = !!scheduleTarget && !!syncCatalog && !syncCatalog.configured_targets.includes(scheduleTarget);
   const [scheduleInterval, setScheduleInterval] = useState("86400");
   // A201-L1: the lease lifetime each scheduled dynamic-lease rotation issues.
   const [scheduleTTL, setScheduleTTL] = useState("");
@@ -3464,9 +3467,17 @@ function SecretsWorkspace() {
                 value={scheduleProvider}
                 onChange={(event) => setScheduleProvider(event.target.value)}
                 placeholder={t("secrets.rotation.scheduleProviderPlaceholder")}
+                aria-invalid={unknownScheduleTarget || undefined}
                 required
               />
             </label>
+            {unknownScheduleTarget && (
+              <p role="alert" className="text-sm text-destructive">
+                {syncCatalog?.configured_targets.length
+                  ? t("secrets.rotation.scheduleTargetUnknown", { targets: syncCatalog.configured_targets.join(", ") })
+                  : t("secrets.rotation.scheduleNoTargets")}
+              </p>
+            )}
             <label className="grid gap-1 text-body font-medium">
               {translateNow("source.interval.seconds.5f0f5b832a")}
               <input
@@ -3515,7 +3526,7 @@ function SecretsWorkspace() {
               <Button type="button" variant="outline" onClick={closeScheduleDialog}>
                 {translateNow("source.cancel.19766ed6cc")}
               </Button>
-              <Button type="submit" disabled={scheduleBusy}>
+              <Button type="submit" disabled={scheduleBusy || unknownScheduleTarget}>
                 {scheduleBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 {translateNow("source.create.schedule.5b08f3c719")}
               </Button>

@@ -23,6 +23,12 @@ import { Eyebrow } from "@/components/typography";
 
 export type AlertCenterView = "attention" | "failures" | "history" | "routing" | "channels";
 
+const viewIDs: readonly AlertCenterView[] = ["attention", "failures", "history", "routing", "channels"];
+
+export function alertViewFromSearchParam(value: string | null): AlertCenterView {
+  return viewIDs.find((view) => view === value) ?? "attention";
+}
+
 const views: Array<{
   id: AlertCenterView;
   key:

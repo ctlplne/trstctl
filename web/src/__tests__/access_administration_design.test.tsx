@@ -7,7 +7,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import { ApiError } from "@/lib/api";
 import { AppQueryProvider } from "@/lib/query";
-import { AdminAccess } from "@/pages/AdminAccess";
+import { AdminAccess, PrivilegedAccess } from "@/pages/AdminAccess";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -77,14 +77,12 @@ function useMemberEditorFixture() {
   authFixture.grants = ["access:read", "access:write", "access:role.assign", "audit:read"];
 }
 
-function renderPage() {
+function renderPage(view: "people" | "privileged" = "people") {
   return render(
     <AppQueryProvider>
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
-          <MemoryRouter>
-            <AdminAccess />
-          </MemoryRouter>
+          <MemoryRouter>{view === "people" ? <AdminAccess /> : <PrivilegedAccess />}</MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
     </AppQueryProvider>,
@@ -183,7 +181,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     renderPage();
     await screen.findByRole("heading", { level: 1, name: "People and roles" });
 
-    for (const title of ["SSO groups and role bindings", "Sessions and access keys", "Certification history"]) {
+    for (const title of ["SSO groups and role bindings", "Access keys", "Certification history"]) {
       const details = screen.getByText(title, { exact: true }).closest("details");
       expect(details).not.toHaveAttribute("open");
       expect(details?.querySelector(":scope > div")).toHaveClass("hidden", "group-open:grid");
@@ -195,15 +193,19 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     apiMock.oidcMappingStatus.mockRejectedValue(new ApiError(403, JSON.stringify({ detail: "tenant t2 has a confidential admin group" })));
     apiMock.apiTokens.mockRejectedValue(new ApiError(403, JSON.stringify({ detail: "token prefix qa-secret-prefix exists" })));
     apiMock.pamSessions.mockRejectedValue(new ApiError(503, JSON.stringify({ detail: "broker internal host pam.private.local" })));
-    renderPage();
+    const people = renderPage();
     await screen.findByRole("heading", { level: 1, name: "People and roles" });
 
     await user.click(screen.getByText("SSO groups and role bindings", { exact: true }));
     expect(await screen.findByText("SSO group mappings are unavailable", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText(/tenant t2|confidential admin group/i)).not.toBeInTheDocument();
 
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     expect(await screen.findByText("Access-key metadata is unavailable", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText(/qa-secret-prefix/i)).not.toBeInTheDocument();
+    people.unmount();
+
+    renderPage("privileged");
     expect(await screen.findByText("Privileged access sessions are unavailable", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText(/qa-secret-prefix|pam\.private\.local/i)).not.toBeInTheDocument();
   });
@@ -218,9 +220,9 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     expect(screen.getByText("platform-operators")).toBeInTheDocument();
     expect(screen.getByText("access:role.assign")).toBeInTheDocument();
 
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     await waitFor(() => expect(apiMock.apiTokens).toHaveBeenCalledWith({ includeRevoked: true, limit: 50 }));
-    expect(apiMock.pamSessions).toHaveBeenCalledWith({ limit: 20 });
+    expect(apiMock.pamSessions).not.toHaveBeenCalled();
     expect(screen.getByText("token-1")).toBeInTheDocument();
 
     await user.click(screen.getByText("Certification history", { exact: true }));
@@ -240,9 +242,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
         { id: "direct", target_type: "ssh", enabled: true, gateway_agent_id: "gw", gateway_address: "gw.example:443" },
       ],
     });
-    renderPage();
-    await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderPage("privileged");
+    await screen.findByRole("heading", { level: 1, name: "Privileged access" });
     await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
     const form = within(screen.getByRole("dialog", { name: "Request privileged session" }));
     const target = form.getByRole("textbox", { name: "Target ID" });
@@ -294,9 +295,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
       approval_count: 0,
       required_approvals: 2,
     });
-    renderPage();
-    await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderPage("privileged");
+    await screen.findByRole("heading", { level: 1, name: "Privileged access" });
     await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
     const dialog = within(screen.getByRole("dialog", { name: "Request privileged session" }));
     await user.type(dialog.getByLabelText("Payload (base64)"), "YWJj");
@@ -368,9 +368,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
             });
         }),
     );
-    renderPage();
-    await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderPage("privileged");
+    await screen.findByRole("heading", { level: 1, name: "Privileged access" });
     const start = await screen.findByRole("button", { name: "Request privileged session" });
     await user.click(start);
     const form = within(screen.getByRole("dialog", { name: "Request privileged session" }));
@@ -432,9 +431,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
       expires_at: "2026-10-08T10:10:00Z",
       postgres: { username: "trstctl_pam_readonly", dsn: "postgres://one-time-secret@localhost/lab" },
     });
-    renderPage();
-    await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderPage("privileged");
+    await screen.findByRole("heading", { level: 1, name: "Privileged access" });
     await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
     const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
     await user.type(within(dialog).getByRole("textbox", { name: "Target ID" }), "incident-db");
@@ -507,9 +505,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
       delivery: "gateway",
       gateway: { agent_id: "gw", address: "gw.example:7443", spiffe_id: "spiffe://t/agent/gw", ticket: "one-time-fixture" },
     });
-    renderPage();
-    await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderPage("privileged");
+    await screen.findByRole("heading", { level: 1, name: "Privileged access" });
     await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
     const form = within(screen.getByRole("dialog", { name: "Request privileged session" }));
     if (identity === "personal") await user.click(form.getByRole("button", { name: "Use my sign-in" }));
@@ -564,9 +561,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
         { id: "old", target_type: "ssh", enabled: false, ...gateway },
       ],
     });
-    renderPage();
-    await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderPage("privileged");
+    await screen.findByRole("heading", { level: 1, name: "Privileged access" });
     await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
     const form = within(screen.getByRole("dialog", { name: "Request privileged session" }));
     await user.selectOptions(form.getByLabelText("Target type"), "ssh");
@@ -627,9 +623,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
       delivery: "gateway",
       gateway: { agent_id: "gw", address: "gw.internal:7443", spiffe_id: "spiffe://t/agent/gw" },
     });
-    renderPage();
-    await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderPage("privileged");
+    await screen.findByRole("heading", { level: 1, name: "Privileged access" });
     await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
     const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Target type" }), "ssh");
@@ -658,9 +653,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
   ] as const)("explains the minimum for %s before sending a privileged access request", async (kind, seconds) => {
     authFixture.subject = member.subject;
     const user = userEvent.setup();
-    renderPage();
-    await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderPage("privileged");
+    await screen.findByRole("heading", { level: 1, name: "Privileged access" });
     await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
     const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
     const type = within(dialog).getByRole("combobox", { name: "Target type" });
@@ -730,9 +724,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
       delivery: "gateway",
       gateway: { agent_id: "gw", address: "gw.internal:7443", spiffe_id: "spiffe://t/agent/gw" },
     });
-    renderPage();
-    await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderPage("privileged");
+    await screen.findByRole("heading", { level: 1, name: "Privileged access" });
     await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
     const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Target type" }), "kubernetes");
@@ -799,9 +792,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
       delivery: "gateway",
       gateway: { agent_id: "gw", address: "gw.internal:7443", spiffe_id: "spiffe://t/agent/gw" },
     });
-    renderPage();
-    await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderPage("privileged");
+    await screen.findByRole("heading", { level: 1, name: "Privileged access" });
     await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
     const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Target type" }), "redis");
@@ -837,9 +829,8 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
         },
       ],
     });
-    renderPage();
-    await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderPage("privileged");
+    await screen.findByRole("heading", { level: 1, name: "Privileged access" });
     await user.click(await screen.findByRole("button", { name: "Details" }));
     const dialog = screen.getByRole("dialog", { name: /Privileged session/ });
     expect(within(dialog).getByText("Verified attestation details were not retained for this earlier session.")).toBeInTheDocument();
@@ -1357,7 +1348,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     apiMock.revokeAPIToken.mockResolvedValue(undefined);
     renderPage();
     await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     await user.click(await screen.findByRole("button", { name: "Load more access keys" }));
     expect(apiMock.apiTokens).toHaveBeenCalledWith({ includeRevoked: true, limit: 50, cursor: "remaining-keys" });
     const row = (id: string) => within(screen.getByText(id).closest("tr") as HTMLTableRowElement);
@@ -1392,7 +1383,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     const row = async (id: string) => within((await screen.findByText(id)).closest("tr") as HTMLTableRowElement);
     expect((await row("key-ends")).getByText("Ends soon: replace it")).toBeInTheDocument();
     expect((await row("key-lasts")).queryByText("Ends soon: replace it")).toBeNull();
@@ -1405,7 +1396,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     await user.click(await screen.findByRole("button", { name: /^Revoke$/ }));
     await user.click(screen.getByRole("button", { name: "Confirm revocation" }));
     expect(await screen.findByText(/You do not have permission to revoke this key/i)).toBeInTheDocument();
@@ -1419,7 +1410,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     const row = within((await screen.findByText("token-1")).closest("tr") as HTMLTableRowElement);
     expect(row.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
     expect(apiMock.revokeAPIToken).not.toHaveBeenCalled();
@@ -1431,7 +1422,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     await user.click(await screen.findByRole("button", { name: /^Revoke$/ }));
     await user.dblClick(screen.getByRole("button", { name: "Confirm revocation" }));
     expect(await screen.findByText(/Revocation could not be confirmed/)).toBeInTheDocument();
@@ -1455,7 +1446,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     await user.click(await screen.findByRole("button", { name: "Create access key" }));
     const dialog = within(screen.getByRole("dialog", { name: "Create access key" }));
     // Only what this person holds is offered, each with what it lets the holder do.
@@ -1478,7 +1469,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     await user.click(await screen.findByRole("button", { name: "Create access key" }));
     const dialog = within(screen.getByRole("dialog", { name: "Create access key" }));
     await user.click(dialog.getByRole("checkbox", { name: "This key is for an AI assistant" }));
@@ -1498,7 +1489,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("heading", { level: 1, name: "People and roles" });
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     await user.click(await screen.findByRole("button", { name: "Create access key" }));
 
     const dialog = screen.getByRole("dialog", { name: "Create access key" });

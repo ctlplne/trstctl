@@ -1,11 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import { ThemeProvider } from "@/components/ThemeProvider";
-import { AdminAccess } from "@/pages/AdminAccess";
+import { PrivilegedAccess } from "@/pages/AdminAccess";
 
 // CR-001: an automatic approval rule approves in reviewers' place, so the
 // server lets only a principal that may approve access (access:approve as
@@ -66,20 +65,18 @@ beforeEach(() => {
 
 async function rulesPanel(permissions: string[]) {
   auth.permissions = permissions;
-  const user = userEvent.setup();
   render(
     <AppQueryProvider>
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter>
-            <AdminAccess />
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
     </AppQueryProvider>,
   );
-  await screen.findByRole("heading", { level: 1, name: "People and roles" });
-  await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+  await screen.findByRole("heading", { level: 1, name: "Privileged access" });
   const heading = await screen.findByRole("heading", { name: "Automatic access approvals" });
   const panel = heading.closest("section");
   if (!panel) throw new Error("no automatic approvals section");

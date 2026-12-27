@@ -95,7 +95,7 @@ against its rules, and hands back a signed certificate.
    ```
 
    Sign in as an authorized operator. Under **Operations → People and roles →
-   Sessions and access keys**, choose Create access key and grant only
+   Access keys**, choose Create access key and grant only
    `certs:issue`. The bootstrap administrator token cannot issue certificates.
    Paste the new key at the hidden prompt in a private Bash session.
    Generate one request ID for this CSR.
@@ -143,7 +143,7 @@ against its rules, and hands back a signed certificate.
    ```
 
    Run `unset TRSTCTL_ISSUER_TOKEN` when finished and revoke a disposable
-   evaluation key under Sessions and access keys. For rule details see
+   evaluation key under **Access keys**. For rule details see
    [Issuance and certificate authorities](../features/issuance-and-cas.md).
 
 4. Renew before expiry. The device can use its current certificate to

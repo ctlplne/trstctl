@@ -201,7 +201,8 @@ func scoreCertificate(g reacher, c store.Certificate, now time.Time, ownCA bool)
 		Score: max(sc.Total, float64(verdict.RiskFloor())), Components: sc.Components,
 		KeyFindings: keyFindings(verdict),
 		GraphNodeID: "cert:" + c.ID, EvidenceRefs: []string{"credential:" + c.ID},
-		Facts: Facts{Distrusted: verdict.DistrustEntry, DistrustWhy: verdict.DistrustReason},
+		Facts: Facts{Distrusted: verdict.DistrustEntry, DistrustWhy: verdict.DistrustReason,
+			NeedsRenewal: !ownCA && !store.CertificateExpectedEphemeralExpiry(c)},
 	}
 }
 

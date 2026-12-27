@@ -5,6 +5,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "@/auth/AuthProvider";
+import { PrivilegedAccess } from "@/pages/AdminAccess";
 import { AdminAccess, AdminEditions, AdminSystem } from "@/pages/Platform";
 import { ApiError } from "@/lib/api";
 import { AppQueryProvider } from "@/lib/query";
@@ -44,8 +45,8 @@ vi.mock("@/lib/api", async (orig) => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
-function renderAdminPage(page: "access" | "system" | "editions") {
-  const element = page === "access" ? <AdminAccess /> : page === "system" ? <AdminSystem /> : <AdminEditions />;
+function renderAdminPage(page: "access" | "privileged" | "system" | "editions") {
+  const element = { access: <AdminAccess />, privileged: <PrivilegedAccess />, system: <AdminSystem />, editions: <AdminEditions /> }[page];
   return render(
     <AppQueryProvider>
       <AuthProvider>
@@ -413,9 +414,9 @@ describe("WIRE-12 Platform served admin surface", () => {
     await waitFor(() => expect(apiMock.oidcMappingStatus).toHaveBeenCalledTimes(1));
     expect(screen.getByText("platform-admins")).toBeInTheDocument();
     expect(screen.getAllByText("admin@example.test").length).toBeGreaterThan(0);
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     await waitFor(() => expect(apiMock.apiTokens).toHaveBeenCalledWith({ includeRevoked: true, limit: 50 }));
-    expect(apiMock.pamSessions).toHaveBeenCalledWith({ limit: 20 });
+    expect(apiMock.pamSessions).not.toHaveBeenCalled();
     expect(screen.getByText("automation-client")).toBeInTheDocument();
 
     expect(screen.queryByRole("heading", { name: "Single-binary runtime" })).not.toBeInTheDocument();
@@ -476,16 +477,13 @@ describe("WIRE-12 Platform served admin surface", () => {
   });
 
   it("explains when privileged access sessions are not enabled", async () => {
-    const user = userEvent.setup();
     apiMock.pamSessions.mockRejectedValue(
       new ApiError(503, JSON.stringify({ title: "Service Unavailable", status: 503, detail: "PAM broker is not enabled", code: "pam_broker_disabled" })),
     );
 
-    renderAdminPage("access");
+    renderAdminPage("privileged");
 
-    expect(await screen.findByRole("heading", { name: "People and roles" })).toBeInTheDocument();
-    expect(apiMock.pamSessions).not.toHaveBeenCalled();
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    expect(await screen.findByRole("heading", { name: "Privileged access" })).toBeInTheDocument();
     expect(await screen.findByText("Privileged access sessions are unavailable")).toBeInTheDocument();
     expect(screen.getByText("This deployment has no privileged-access broker enabled. People, roles, and access-key metadata still work.")).toBeInTheDocument();
     expect(screen.getByText(/trstctl --check-config/)).toBeVisible();
@@ -494,14 +492,11 @@ describe("WIRE-12 Platform served admin surface", () => {
   });
 
   it("treats the same 503 without a broker code as an unknown outage", async () => {
-    const user = userEvent.setup();
     apiMock.pamSessions.mockRejectedValue(
       new ApiError(503, JSON.stringify({ title: "Service Unavailable", status: 503, detail: "PAM broker is not enabled" })),
     );
-    renderAdminPage("access");
-    expect(await screen.findByRole("heading", { name: "People and roles" })).toBeInTheDocument();
-    expect(apiMock.pamSessions).not.toHaveBeenCalled();
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderAdminPage("privileged");
+    expect(await screen.findByRole("heading", { name: "Privileged access" })).toBeInTheDocument();
     expect(await screen.findByText("Privileged access sessions are unavailable")).toBeInTheDocument();
     expect(screen.getByText("The session list could not be loaded. Check access and service health, then retry.")).toBeVisible();
     expect(screen.queryByText(/TRSTCTL_CONFIG_FILE|has no privileged-access broker enabled/)).not.toBeInTheDocument();

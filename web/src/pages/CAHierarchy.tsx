@@ -1060,7 +1060,7 @@ export function CAHierarchy() {
         {!loading && !notice && sortedIssuers.length === 0 && (
           <EmptyState
             icon={<Server className="h-5 w-5" aria-hidden="true" />}
-            title={translateNow("source.no.issuers.yet.fc838bfd4a")}
+            title={authorities.length > 0 ? t("caHierarchy.issuers.noneConnected") : translateNow("source.no.issuers.yet.fc838bfd4a")}
             primaryAction={{
               label: translateNow("source.connect.first.issuer.ba893ce98c"),
               onClick: () => {
@@ -1071,7 +1071,7 @@ export function CAHierarchy() {
             }}
             secondaryAction={{ label: translateNow("source.create.a.profile.6d7beeefb5"), to: "/profiles", icon: <ShieldCheck className="h-4 w-4" /> }}
           >
-            {translateNow("source.add.a.local.authority.or.upstream.ca.befor.ef39bb7995")}
+            {authorities.length > 0 ? t("caHierarchy.issuers.noneConnectedHelp") : translateNow("source.add.a.local.authority.or.upstream.ca.befor.ef39bb7995")}
           </EmptyState>
         )}
         {!loading && !notice && sortedIssuers.length > 0 && (

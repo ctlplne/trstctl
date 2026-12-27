@@ -42,6 +42,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A network scan reports a certificate as managed where trstctl installed it or a protocol client renews it, so renewals no longer appear as new unmanaged findings.
 - CMP and SCEP answer under the CA that signs your devices when the default rule binds a managed CA.
 - A certificate profile says what it refuses, and a request it refuses fails when it is made.
+- Home and the other pages agree: certificates that end this week and nothing renews now count as urgent, and failed alert deliveries are counted the same way everywhere.
+- **Privileged access** has its own page and menu entry; older links still open it.
+- Search finds pages, tabs and questions such as "revoke", "api token" or "who approved".
+- Wide tables keep their row actions in view on small screens, and a refused request now says which role to ask for.
 - Single sign-on works behind a round-robin load balancer and with Okta, Auth0 and Microsoft Entra ID.
 - A personal access key never does more than its person may do now, rests after a long time without a sign-in, and ends when the person does.
 - A copied agent key is noticed: two certificates from one cannot both be used, and administrators are told.

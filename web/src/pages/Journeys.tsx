@@ -370,9 +370,12 @@ export function Journeys() {
         }
       />
 
+      {readSetup && setup.error ? <ErrorState title={t("journeys.detector.checkFailed")}>{setup.error}</ErrorState> : null}
+
       <div className="grid gap-6 lg:grid-cols-[minmax(15rem,19rem)_minmax(0,1fr)]">
         <nav aria-label={t("journeys.listLabel")} className="min-w-0 border-y border-border lg:border-e lg:border-y-0 lg:pe-5">
           <p className="px-3 pb-2 pt-3 text-caption font-semibold text-muted-foreground">{t("journeys.startHere")}</p>
+          <p className="px-3 pb-2 text-caption text-muted-foreground">{t("journeys.progressHelp")}</p>
           <div className="divide-y divide-border">{recommendedJourneys.map(renderJourneyChoice)}</div>
           <details className="group border-t border-border">
             <summary className="cursor-pointer list-none px-3 py-3 text-caption font-medium text-muted-foreground marker:hidden hover:text-foreground">
@@ -484,13 +487,10 @@ export function Journeys() {
                 )}
                 <div className="flex flex-wrap items-center gap-3">
                   {current.to && (
-                    <>
-                      <Link to={current.to} className={buttonVariants()}>
-                        {t("journeys.open")}
-                        <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                      </Link>
-                      <span className="font-mono text-caption text-muted-foreground">{current.to}</span>
-                    </>
+                    <Link to={current.to} className={buttonVariants()}>
+                      {t("journeys.open")}
+                      <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
                   )}
                   {!current.detect && (active.id !== "first-certificate" || (current.id === "wizard" && !guideComplete)) && (
                     <Button

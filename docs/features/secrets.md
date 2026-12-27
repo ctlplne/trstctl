@@ -44,7 +44,7 @@ control.
 
 ### Revoke one access key
 
-Open **People and roles → Sessions and access keys** or **Secrets → Machine access**.
+Open **People and roles → Access keys** or **Secrets → Machine access**.
 Match the **Key ID** shown at creation. The ID is safe to compare with your
 deployment record. Keep the key value private. Two keys can have the same
 subject and scopes. Use **Load more access keys** if the row is on a later page.

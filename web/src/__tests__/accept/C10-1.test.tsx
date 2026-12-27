@@ -144,7 +144,7 @@ describe("C10-1 issuer catalog and connection tests", () => {
     expect(within(dialog).getByText(/TRSTCTL_CONFIG_FILE=.*trstctl --check-config --expect-external-ca vault-prod/, { selector: "code" })).toBeVisible();
     expect(within(dialog).getByTestId("vault-operator-config")).toHaveTextContent('"not_before_duration": "30s"');
     expect(within(dialog).getByText(/Match not_before_duration to the Vault role/)).toBeVisible();
-    expect(within(dialog).getByText(/docs\/configuration.md/)).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/configuration reference/).length).toBeGreaterThan(0);
     const example = within(dialog).getByRole("group", { name: "Vault configuration example" });
     const copy = within(dialog).getByRole("button", { name: "Copy Vault configuration" });
     copy.focus();

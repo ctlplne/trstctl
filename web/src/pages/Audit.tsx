@@ -681,11 +681,18 @@ function lastAuditEventShown(events: AuditEvent[] | null): AuditEvent | null {
   return events.reduce((latest, event) => (event.sequence > latest.sequence ? event : latest));
 }
 
-function readableEventType(type: string): string {
+// Short names that a reader knows in capitals. Event types are written in lower case.
+const capitalized = new Set(
+  "acme api ca caa cmp crl ct dns est hsm jwt kmip kms krl ldap mcp ocsp oidc pam pki ra saml scep spiffe ssh sso svid tls tsa".split(" "),
+);
+
+export function readableEventType(type: string): string {
   const words = type
     .trim()
-    .replace(/[._-]+/g, " ")
-    .replace(/\s+/g, " ");
+    .split(/[._\-\s]+/)
+    .filter(Boolean)
+    .map((word) => (capitalized.has(word) ? word.toUpperCase() : word))
+    .join(" ");
   return words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : "—";
 }
 
@@ -956,7 +963,7 @@ function affectedResourceLinks(event: AuditEvent, readable: AuditEvent["data"]):
   if (identityID) add("audit.event.openIdentity", `/identities?identity=${identityID}`);
   const sessionID = uuid(subject.startsWith("pam:") ? subject.slice(4) : value("session_id") || ofType("pam.session."));
   if (sessionID && (subject.startsWith("pam:") || event.type.startsWith("pam.session."))) {
-    add("audit.event.openSession", `/admin/access?session=${sessionID}`);
+    add("audit.event.openSession", `/admin/privileged-access?session=${sessionID}`);
   }
   const approvalID = event.type.startsWith("approval.") ? uuid(value("request_id") || value("id")) : "";
   if (approvalID) add("audit.event.openApproval", `/approvals?request=${approvalID}`);

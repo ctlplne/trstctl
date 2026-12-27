@@ -280,6 +280,7 @@ const coreSpaces: NavSpace[] = [
         labelKey: "nav.group.adminConsole",
         items: [
           { to: "/admin/access", labelKey: "platform.tabs.access", icon: "platform", mode: "real", featureIds: ["F8", "F13"] },
+          { to: "/admin/privileged-access", labelKey: "nav.item.privilegedAccess", icon: "platform", mode: "real", featureIds: ["F8"] },
           { to: "/admin/agent-access", labelKey: "nav.item.agentAccess", icon: "platform", mode: "real", featureIds: ["F8"] },
           {
             to: "/admin/system",
@@ -438,6 +439,7 @@ export const appRoutePaths = [
   "/assistant",
   "/wizard",
   "/admin/access",
+  "/admin/privileged-access",
   "/admin/agent-access",
   "/admin/system",
   "/admin/editions",
@@ -477,6 +479,7 @@ const routePermissionAny: Record<string, string[]> = {
   "/operations": ["lifecycle:read"],
   "/owners": ["owners:read"],
   "/admin/access": ["access:read"],
+  "/admin/privileged-access": ["access:read"],
   "/admin/agent-access": ["access:read"],
   "/admin/system": ["access:read"],
   "/admin/editions": ["access:read"],

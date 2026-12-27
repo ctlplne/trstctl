@@ -34,7 +34,7 @@ describe("central locale/timezone/plural policy (PRODUCT-004)", () => {
   it("formats date-times through Intl with timezone applied", () => {
     // Use \s for the time separator so the assertion tolerates ICU builds that
     // emit a regular space or a narrow no-break space before the meridiem.
-    expect(formatDateTime("2026-06-19T12:00:00Z", { locale: "en-US", timeZone: "UTC" })).toMatch(/^Jun 19, 2026,\s12:00\sPM$/);
+    expect(formatDateTime("2026-06-19T12:00:00Z", { locale: "en-US", timeZone: "UTC" })).toMatch(/^Jun 19, 2026,\s12:00\sPM\sUTC$/);
     expect(formatDateTime("2026-06-19T12:00:00Z", { locale: "en-US", timeZone: "America/New_York" })).toMatch(/8:00\sAM/);
   });
 

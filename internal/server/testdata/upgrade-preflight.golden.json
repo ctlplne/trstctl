@@ -62,7 +62,7 @@
     "configured": false,
     "verified": false,
     "fresh": false,
-    "detail": "no backup directory is configured (TRSTCTL_BACKUP_DIRECTORY), so a backup taken elsewhere is not visible here"
+    "detail": "no backup folder is set in the server settings, so a backup taken elsewhere is not visible here"
   },
   "blockers": [],
   "warnings": [],

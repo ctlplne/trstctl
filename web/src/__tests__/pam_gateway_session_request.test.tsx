@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
-import { AdminAccess } from "@/pages/AdminAccess";
+import { PrivilegedAccess } from "@/pages/AdminAccess";
 
 // A273 (and every gateway type): the privileged session dialog requests a
 // session to a web admin console like any other — reviewed, then activated —
@@ -80,14 +80,13 @@ it("requests a reviewed web console session and shows how to connect, with its t
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter>
-            <AdminAccess />
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
     </AppQueryProvider>,
   );
-  await screen.findByRole("heading", { level: 1, name: "People and roles" });
-  await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+  await screen.findByRole("heading", { level: 1, name: "Privileged access" });
   await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
   const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
   await user.selectOptions(within(dialog).getByRole("combobox", { name: "Target type" }), "webconsole");
@@ -131,14 +130,13 @@ it("answers a high-risk template's step-up challenge with a fresh sign-in, then 
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter>
-            <AdminAccess />
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
     </AppQueryProvider>,
   );
-  await screen.findByRole("heading", { level: 1, name: "People and roles" });
-  await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+  await screen.findByRole("heading", { level: 1, name: "Privileged access" });
   await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
   const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
   await user.selectOptions(within(dialog).getByRole("combobox", { name: "Target type" }), "webconsole");

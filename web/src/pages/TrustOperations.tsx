@@ -1,6 +1,7 @@
 import { deadlineTime } from "@/lib/deadline";
 import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { countAcrossPages, countPhrase } from "@/lib/countAcrossPages";
+import { deliveryProblem } from "@/lib/notificationAttention";
 import { permissionAnyForPath } from "@/lib/navigation";
 import { useAuth } from "@/auth/AuthProvider";
 import type { ReactNode } from "react";
@@ -58,7 +59,6 @@ function ownerLabel(owner: EffectiveOwner, t: ReturnType<typeof useTranslation>[
  * worker authority. The linked pages remain the places where operators mutate
  * each system and inspect exact evidence. */
 const openIncident = (row: { status: string }) => row.status !== "completed" && row.status !== "rolled_back";
-const isDead = (row: { status: string }) => row.status === "dead";
 
 export function TrustOperations() {
   const { t } = useTranslation();
@@ -91,8 +91,9 @@ export function TrustOperations() {
     live: { intervalMs: 30_000 },
   });
   const notifications = useApiQuery(
-    ["notifications", "dead-count"],
-    () => countAcrossPages((options) => api.notifications({ ...options, status: "dead" }), isDead),
+    ["notifications", "delivery-problem-count"],
+    // The same test as the failures view of Alerts and delivery: given up, held or being retried.
+    () => countAcrossPages(api.notifications, deliveryProblem),
     {
       enabled: can.notifications,
       live: { intervalMs: 30_000 },
@@ -155,7 +156,7 @@ export function TrustOperations() {
     system.data !== null && system.data.signer_mode !== "none" && systemDependencies.length > 0 && systemDependencies.every((dependency) => dependency.ready);
   const primaryTo =
     can.notifications && deadDeliveries > 0
-      ? "/notifications?status=dead"
+      ? "/notifications?view=failures"
       : urgent.length > 0
         ? "/risk?sort=score"
         : canVisit("/operations")
@@ -295,9 +296,9 @@ export function TrustOperations() {
                   urgent={ownership.error !== null || ownerGaps > 0}
                 />
               ) : null}
-              {can.notifications && canVisit("/notifications?status=dead") ? (
+              {can.notifications && canVisit("/notifications?view=failures") ? (
                 <HealthLink
-                  to="/notifications?status=dead"
+                  to="/notifications?view=failures"
                   icon={<BellRing className="h-4 w-4" aria-hidden="true" />}
                   label={
                     notifications.error

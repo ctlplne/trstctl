@@ -962,7 +962,7 @@ describe("app shell accessibility and theme", () => {
     expect(screen.getByRole("button", { name: "Offboard person" })).toBeInTheDocument();
     expect(screen.getByRole("main")).toHaveTextContent("access:write");
     expect(screen.getByRole("main")).toHaveTextContent("certs:issue");
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     expect((await screen.findAllByText("revoked")).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Create access key" })).toBeInTheDocument();
     expect(screen.queryByText("graph:read")).not.toBeInTheDocument();

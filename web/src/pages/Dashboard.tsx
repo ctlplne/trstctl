@@ -425,6 +425,8 @@ function DashboardOverview() {
       : null;
   const expiryWarning =
     expired && expired > 0 ? t(expired === 1 ? "dashboard.attention.expiredOne" : "dashboard.attention.expiredMany", { count: formatNumber(expired) }) : null;
+  // A certificate that renews by itself on time is nobody's work and is not counted.
+  const endingSoon = inventory ? Math.max(0, inventory.expiring_7d - (inventory.expiring_7d_renewing ?? 0)) : 0;
   const canRequest = hasAnyPermission(user, permissionAnyForPath("/request"));
   const canSetUp = hasAnyPermission(user, permissionAnyForPath("/wizard"));
   const recordSummary =
@@ -439,7 +441,8 @@ function DashboardOverview() {
   const remainingSetup = checklist
     ? [
         checklist.key_backup_confirmed === false && t("wizard.organization.pendingBackup"),
-        (checklist.ca_configured === false || checklist.setup_issuer_source === "deferred") && t("wizard.organization.pendingCA"),
+        // A CA that exists ends this point, even when the setup guide was told to choose one later.
+        checklist.ca_configured === false && t("wizard.organization.pendingCA"),
         checklist.first_workload_certificate === false && t("wizard.organization.pendingCertificate"),
         checklist.second_administrator === false && t("wizard.organization.pendingAdmin"),
         checklist.identity_provider_configured === false && t("wizard.organization.pendingProvider"),
@@ -519,9 +522,15 @@ function DashboardOverview() {
     // A quiet risk score says nothing about files somebody changed on a host.
     attentionTitle = t("hostFiles.title");
     attentionDetail = "";
+  } else if (attentionCount === 0 && expiryWarning) {
+    attentionTitle = expiryWarning;
+    attentionDetail = t("dashboard.attention.expiredHelp");
+  } else if (attentionCount === 0 && endingSoon > 0) {
+    attentionTitle = t("dashboard.attention.endingSoon", { count: endingSoon });
+    attentionDetail = "";
   } else if (attentionCount === 0) {
-    attentionTitle = expiryWarning ?? t(expired === null ? "dashboard.attention.quietScores" : "dashboard.attention.healthy");
-    attentionDetail = expiryWarning ? t("dashboard.attention.expiredHelp") : expired === null ? "" : t("dashboard.attention.healthyHelp");
+    attentionTitle = t(expired === null ? "dashboard.attention.quietScores" : "dashboard.attention.healthy");
+    attentionDetail = expired === null ? "" : t("dashboard.attention.healthyHelp");
   }
   const machineIdentityCount = recordSummary?.total_records ?? 0;
 
@@ -632,6 +641,11 @@ function DashboardOverview() {
               {attentionTitle}
             </h2>
             {attentionDetail && <p className="mt-1 text-body text-muted-foreground">{attentionDetail}</p>}
+            {endingSoon > 0 && attentionCount !== null && (
+              <Link className="mt-1 block text-sm font-semibold text-brand-accent underline" to="/certificates?expiry=7d">
+                {t("dashboard.attention.endingSoonAction")}
+              </Link>
+            )}
             {expiryWarning && attentionCount !== 0 && (
               <Link className="mt-1 block text-sm font-semibold text-brand-accent underline" to="/certificates?expiry=expired">
                 {expiryWarning}

@@ -1182,10 +1182,10 @@ describe("Global Alert Center", () => {
     await user.click(await screen.findByRole("button", { name: "Review details" }));
     const dialog = await screen.findByRole("dialog", { name: "Notification 728" });
     expect(within(dialog).getByText(/Created Oct 1, 2026, 12:42 AM/)).toBeInTheDocument();
-    expect(within(dialog).getByText("Oct 1, 2026, 12:43 AM")).toBeInTheDocument();
+    expect(within(dialog).getByText(/^Oct 1, 2026, 12:43 AM \S+$/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("tab", { name: "Delivery failures (1)" }));
-    expect(await screen.findByText("Oct 1, 2026, 12:42 AM")).toBeInTheDocument();
+    expect(await screen.findByText(/^Oct 1, 2026, 12:42 AM \S+$/)).toBeInTheDocument();
   });
 
   it("shows the exact containment receipt and leaf without inventing a historical deployment timestamp", async () => {

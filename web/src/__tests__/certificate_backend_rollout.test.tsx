@@ -182,7 +182,7 @@ describe("Certificate rotation and the reviewed backend set", () => {
       expect(scope.getByText("Still presenting the previous certificate")).toBeInTheDocument();
       expect(scope.queryByText("Automation verified")).not.toBeInTheDocument();
     }
-    expect(table.getByText(/Checked .*11:58 AM by relay/)).toBeInTheDocument();
+    expect(table.getByText(/Checked .*11:58 AM \S+ by relay/)).toBeInTheDocument();
     expect(table.getByRole("link", { name: "Backend verification" })).toHaveAttribute("href", "/identities?identity=jobs#backend-verification");
     expect(read).toHaveBeenCalledExactlyOnceWith("jobs");
   });

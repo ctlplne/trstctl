@@ -635,6 +635,22 @@ describe("auth + dashboards", () => {
     for (const read of [apiMock.identities, apiMock.certificatePage, apiMock.riskRanking]) expect(read).not.toHaveBeenCalled();
   });
 
+  it("does not call Home quiet while certificates end this week and nothing renews them", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
+    apiMock.certificateHealth.mockResolvedValue(certificateHealthFixture({ active: 20, expiring_7d: 11, expiring_7d_renewing: 3 }));
+    apiMock.contextualRiskPriorities.mockResolvedValue(contextualRiskFixture(0, 0));
+    // A CA exists, although the setup guide was once told to choose one later.
+    apiMock.tenantSetupChecklist.mockResolvedValue({ guide_complete: true, ca_configured: true, setup_issuer_source: "deferred" });
+
+    renderAt("/");
+    const dash = within(await screen.findByRole("region", { name: "Home" }));
+
+    expect(await dash.findByRole("heading", { name: "8 certificates end within 7 days and do not renew by themselves." })).toBeInTheDocument();
+    expect(dash.getByRole("link", { name: "Show these certificates" })).toHaveAttribute("href", "/certificates?expiry=7d");
+    expect(dash.queryByText("No urgent credential risk is reported.")).toBeNull();
+    expect(dash.queryByText("Choose a certificate authority for workload certificates.")).toBeNull();
+  });
+
   it("signs out through the served logout endpoint and returns to login", async () => {
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
     const user = userEvent.setup();
@@ -979,7 +995,7 @@ describe("auth + dashboards", () => {
     const counts: [string, string][] = [
       ["managed identities 1", "/identities"],
       ["certificates in use 1", "/certificates?status=active"],
-      ["discovery findings 9", "/discovery"],
+      ["found only by scans 9", "/discovery"],
       ["API access tokens 2", "/admin/access"],
       ["agents 0", "/agents"],
     ];

@@ -120,3 +120,40 @@ func TestRenewalInTimeIsNoExpiryProblem(t *testing.T) {
 		t.Fatalf("an ended certificate = rung %d; renewal did not come in time", got.rung)
 	}
 }
+
+// A certificate that ends within a week and that nothing renews is urgent, whoever owns it. One
+// that is meant to end, or that renews in time, is not.
+func TestLadderCertificateEndingThisWeekIsHigh(t *testing.T) {
+	now := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	row := func(left time.Duration, facts Facts) ContextualPriority {
+		return ladderRow(now, func(c *CredentialRisk) { c.ExpiresAt, c.Facts = now.Add(left), facts })
+	}
+	today := row(5*time.Hour, Facts{NeedsRenewal: true})
+	if today.Severity != "high" || today.Reason != "Ends today; its owner has to renew it" {
+		t.Fatalf("ends today = %s, %q", today.Severity, today.Reason)
+	}
+	if later := row(6*24*time.Hour, Facts{NeedsRenewal: true}); later.Severity != "high" || later.ContextualScore >= today.ContextualScore {
+		t.Fatalf("ends in six days = %s %.1f, today %.1f", later.Severity, later.ContextualScore, today.ContextualScore)
+	}
+	for name, got := range map[string]ContextualPriority{
+		"renews in time": row(5*time.Hour, Facts{NeedsRenewal: true, Renewing: true}),
+		"meant to end":   row(5*time.Hour, Facts{}),
+		"a month left":   row(20*24*time.Hour, Facts{NeedsRenewal: true}),
+	} {
+		if got.Severity == "high" || got.Severity == "critical" {
+			t.Errorf("%s = %s, %q", name, got.Severity, got.Reason)
+		}
+	}
+}
+
+// A certificate that a person recorded may be in service anywhere, so it is not ranked as a
+// file that nothing serves. One that only a scan saw is.
+func TestLadderKnowsWhichCertificatesOnlyAScanSaw(t *testing.T) {
+	for source, want := range map[string]bool{
+		"discovery:agent:filesystem": true, "cloud-aws-acm": true, "manual": false, "switching:csv": false, "": false,
+	} {
+		if got := foundByScan(source); got != want {
+			t.Errorf("foundByScan(%q) = %v, want %v", source, got, want)
+		}
+	}
+}

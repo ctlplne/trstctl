@@ -12,7 +12,8 @@ import (
 // Rung is how urgent a credential's worst problem is. The rungs are ordered the way a
 // PKI engineer would defend: a certificate that is expired and still in service comes
 // first, then broken cryptography in service, then a certificate that ends soon with
-// nobody to renew it, then a distrusted issuer, then a missing owner or a stale rotation.
+// nobody to renew it, then one that ends within a week and waits for its owner, then a
+// distrusted issuer, then a missing owner or a stale rotation.
 type Rung int
 
 const (
@@ -20,6 +21,7 @@ const (
 	RungHygiene
 	RungDistrusted
 	RungReported
+	RungEndingSoon
 	RungEndingUnowned
 	RungBrokenCrypto
 	RungExpired
@@ -34,6 +36,7 @@ var rungBands = map[Rung]band{
 	RungExpired:       {92, 7.9},
 	RungBrokenCrypto:  {85, 6.9},
 	RungEndingUnowned: {75, 9.9},
+	RungEndingSoon:    {70, 4.9},
 	RungDistrusted:    {66, 8.9},
 	RungReported:      {70, 29.9},
 	RungHygiene:       {35, 29},
@@ -46,6 +49,9 @@ const unservedDrop = 30
 
 // closedSiteScore ranks the leftover file of a closed site below everything that needs work.
 const closedSiteScore = 5
+
+// endingSoon is when a certificate that a person has to renew stops being routine work.
+const endingSoon = 7 * 24 * time.Hour
 
 // Facts are what the ladder reads about a credential beyond its six-factor score.
 type Facts struct {
@@ -77,6 +83,9 @@ type Facts struct {
 	// ClosedSite holds for a certificate file that is left on a host after its site was taken
 	// out of service. Nothing uses it, so what is left is to delete it.
 	ClosedSite bool
+	// NeedsRenewal holds for a certificate that is not meant to end by itself: when it ends
+	// soon and nothing renews it in time, somebody has to.
+	NeedsRenewal bool
 }
 
 func (f Facts) servedAt() string {
@@ -146,6 +155,9 @@ func classify(in ladderInput) ladderResult {
 	case in.facts.Reported >= 70:
 		rung, x = RungReported, 0
 		reason = fmt.Sprintf("The discovery that found it rates it %d of 100", in.facts.Reported)
+	case endsSoon && in.facts.NeedsRenewal && untilExpiry <= endingSoon:
+		rung, x = RungEndingSoon, 1+float64(endingSoon-untilExpiry)/float64(2*24*time.Hour)
+		reason = "Ends " + inText(untilExpiry) + "; its owner has to renew it"
 	case in.facts.Distrusted != "":
 		rung, x = RungDistrusted, 1
 		reason = "Issued under " + in.facts.Distrusted + ", which is on the distrust list"

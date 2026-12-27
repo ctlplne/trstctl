@@ -166,8 +166,11 @@ describe("Operations cockpit capability preflight", () => {
     apiMock.incidentExecutions.mockImplementation(async ({ cursor }: { cursor?: string }) =>
       cursor ? { items: [{ status: "running" }] } : { items: [{ status: "completed" }], next_cursor: "p2" },
     );
-    apiMock.notifications.mockImplementation(async ({ cursor, status }: { cursor?: string; status?: string }) =>
-      status === "dead" ? (cursor ? { items: [{ status: "dead" }, { status: "dead" }] } : { items: [], next_cursor: "p2" }) : { items: [] },
+    // One given up and one still being tried: both are failed deliveries on Alerts and delivery.
+    apiMock.notifications.mockImplementation(async ({ cursor }: { cursor?: string }) =>
+      cursor
+        ? { items: [{ status: "dead" }, { status: "pending", last_error: "notification_mail_refused" }, { status: "sent" }] }
+        : { items: [], next_cursor: "p2" },
     );
     apiMock.connectorDeliveries.mockResolvedValue({ items: [], total: 1, failed: 1 });
     renderPage(true);

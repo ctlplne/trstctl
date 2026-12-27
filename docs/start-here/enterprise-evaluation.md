@@ -18,7 +18,7 @@ need a signed license; see [Plan and license](../editions.md).
 5. Invite your colleagues under **Operations → People and roles → Invite a local
    user**. Each opens their own link and chooses their own passphrase.
 6. For the CLI, each person creates their own key under **Operations → People and
-   roles → Sessions and access keys → Create access key**, with the scopes they
+   roles → Access keys → Create access key**, with the scopes they
    need. Nobody can grant a scope they do not hold.
 7. With two-person issuance on, create a certificate rule before the first
    request: see [Certificates need a rule](#certificates-need-a-rule).

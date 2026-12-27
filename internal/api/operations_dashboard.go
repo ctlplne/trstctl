@@ -128,7 +128,7 @@ func classifyBackup(dr DRPosture, now time.Time) dashboardBackup {
 	}
 	switch {
 	case !dr.BackupConfigured:
-		out.State, out.Detail = dashUnknown, "no backup directory is configured; backups made outside this control plane are not seen"
+		out.State, out.Detail = dashUnknown, "no backup directory is configured; backups made outside this control plane are not seen. To check them here, ask a server administrator to set the backup folder in the server settings"
 	case dr.LastVerifiedAt == "":
 		out.State, out.Detail = dashCritical, "the backup directory is configured and could not be read"
 	case !dr.Verified:

@@ -1003,6 +1003,8 @@ function SystemTableRegion({ label, children }: { label: string; children: React
  * read is /editions; HA and distribution evidence are not fetched until the
  * operator opens the nested architecture proof. */
 export function AdminEditions() {
+  const { user } = useAuth();
+  const mayChangeLicense = hasPermission(user, "access:write");
   const { locale, timeZone, t } = useTranslation();
   const formatPolicy = useMemo<FormatPolicy>(() => ({ locale, timeZone }), [locale, timeZone]);
   const [editions, setEditions] = useState<EditionsInfo | null>(null);
@@ -1079,7 +1081,14 @@ export function AdminEditions() {
         technicalDetails={t("admin.editions.technical")}
         actions={
           <>
-            <Button ref={addLicenseRef} type="button" variant={licensed ? "outline" : undefined} onClick={() => setGuideOpen(true)}>
+            <Button
+              ref={addLicenseRef}
+              type="button"
+              variant={licensed ? "outline" : undefined}
+              disabled={!mayChangeLicense}
+              aria-describedby={mayChangeLicense ? undefined : "license-role-note"}
+              onClick={() => setGuideOpen(true)}
+            >
               {licensed ? null : <Plus className="h-4 w-4" aria-hidden="true" />}
               {guideTitle}
             </Button>
@@ -1087,6 +1096,11 @@ export function AdminEditions() {
           </>
         }
       />
+      {mayChangeLicense ? null : (
+        <p id="license-role-note" className="text-sm text-muted-foreground">
+          {t("admin.editions.roleNeeded")}
+        </p>
+      )}
       <section className="ui-panel p-comfortable" aria-labelledby="license-answer-heading" aria-busy={!editions && !editionsError}>
         {!editions && !editionsError ? (
           <>
@@ -1359,7 +1373,7 @@ export function AdminEditions() {
   );
 }
 
-const licenseRuntimeBindings = ["TRSTCTL_LICENSE_FILE", "TRSTCTL_LICENSE_DEPLOYMENT_ID", "TRSTCTL_LICENSE_ENVIRONMENT"] as const;
+const licenseRuntimeBindings = ["TRSTCTL_LICENSE_FILE", "TRSTCTL_LICENSE_ENVIRONMENT"] as const;
 
 function LicenseFact({ label, value, mono = false }: { label: string; value: ReactNode; mono?: boolean }) {
   return (

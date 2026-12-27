@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
-import { AdminAccess } from "@/pages/AdminAccess";
+import { PrivilegedAccess } from "@/pages/AdminAccess";
 import { REAUTH_MESSAGE } from "@/components/ReauthenticationNotice";
 import { ReauthenticationRequiredError } from "@/lib/apiTransport";
 import type { PAMAccessTemplate, PAMFolder, PAMSession, PAMTarget } from "@/lib/api";
@@ -158,14 +158,13 @@ async function openPage() {
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter>
-            <AdminAccess />
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
     </AppQueryProvider>,
   );
-  await screen.findByRole("heading", { level: 1, name: "People and roles" });
-  await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+  await screen.findByRole("heading", { level: 1, name: "Privileged access" });
   return user;
 }
 

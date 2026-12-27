@@ -159,7 +159,12 @@ export function capabilitySurfaceState(item: CapabilityViewItem): CapabilitySurf
 /** summarizeCapabilities is the shared route/tool truth reducer. Missing rows
  * remain unknown instead of being treated as either allowed or absent. */
 export function summarizeCapabilities(view: CapabilityView | null, capabilityIds: readonly CanonicalCapabilityID[]): CapabilitySurfaceSummary {
-  const ids = Array.from(new Set(capabilityIds));
+  // A capability with no operation of the server (the console or the command line, say) is
+  // nothing that can be ready or unavailable here.
+  const noService = new Set(
+    (isCapabilityView(view) ? view.items : []).filter((item) => item.runtime_state === "catalog_only").map((item) => item.capability_id),
+  );
+  const ids = Array.from(new Set(capabilityIds)).filter((id) => !noService.has(id));
   const counts = emptyCounts();
   if (!isCapabilityView(view)) {
     counts.unknown = ids.length;

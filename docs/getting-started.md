@@ -639,7 +639,7 @@ approves and refuses nothing: a decision comes from a person (see
 the tenant has a member it also cannot open a CA ceremony, and it cannot switch on
 single-operator mode. Those answer only to a credential that this tenant minted: an access
 key that a tenant administrator makes in the console (**Operations**, **People and roles**,
-**Sessions and access keys**), or a token from `trstctl-cli access tokens create` run with
+**Access keys**), or a token from `trstctl-cli access tokens create` run with
 that administrator's credential. On a one-person install, sign in to the console, make an
 access key for yourself there, and use it for ceremonies and for single-operator mode. The
 refusal says the same.
@@ -1304,7 +1304,7 @@ First obtain **two distinct credentials**. Keep the bootstrap token from the
 previous section for owner and identity registration. It cannot issue or mint a
 token with issuance authority: delegation cannot grant a permission the caller
 does not hold. In the browser, sign in as the evaluation operator and open
-**Operations → People and roles → Sessions and access keys → Create access key**.
+**Operations → People and roles → Access keys → Create access key**.
 Use subject `first-cert-issuer` and these comma-separated scopes:
 `identities:read,identities:write,certs:read,certs:issue`. Choose **Create access key**
 and copy the reveal-once value. In production, an authorized administrator must

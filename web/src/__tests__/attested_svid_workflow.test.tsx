@@ -45,9 +45,9 @@ describe("attested SVID workflow", () => {
   });
 
   it.each([
-    ["2026-08-31T00:24:48Z", "Aug 30, 2026, 8:24 PM"],
-    ["2026-03-08T06:59:00Z", "Mar 8, 2026, 1:59 AM"],
-    ["2026-03-08T07:00:00Z", "Mar 8, 2026, 3:00 AM"],
+    ["2026-08-31T00:24:48Z", /^Aug 30, 2026, 8:24 PM \S+$/],
+    ["2026-03-08T06:59:00Z", /^Mar 8, 2026, 1:59 AM \S+$/],
+    ["2026-03-08T07:00:00Z", /^Mar 8, 2026, 3:00 AM \S+$/],
   ])("uses the selected time zone across midnight and DST without changing validity: %s", async (notAfter, visibleTime) => {
     apiMock.issueAttestedSVID.mockResolvedValue({ ...issued, not_after: notAfter });
     renderWorkflow("America/New_York");

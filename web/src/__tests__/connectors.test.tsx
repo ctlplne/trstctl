@@ -532,7 +532,7 @@ describe("connector deployment disclosure surface", () => {
     renderConnectors("America/New_York");
     await user.click(await screen.findByText("Health, retries, and rollback", { exact: true }));
     const table = await screen.findByRole("table", { name: "Loaded connector delivery receipts" });
-    expect(await screen.findByText("Jun 19, 2026, 8:01 PM")).toBeInTheDocument();
+    expect(await screen.findByText(/^Jun 19, 2026, 8:01 PM \S+$/)).toBeInTheDocument();
     const time = table.querySelector("tbody time");
     expect(time).toHaveAttribute("dateTime", "2026-06-20T00:00:00Z");
     expect(time).toHaveTextContent("Jun 19, 2026, 8:00 PM");
@@ -545,7 +545,7 @@ describe("connector deployment disclosure surface", () => {
     ).toBe(true);
     await user.click(details);
     const dialog = await screen.findByRole("dialog", { name: "Delivery receipt receipt-1" });
-    expect(within(dialog).getAllByText("Jun 19, 2026, 8:00 PM")).toHaveLength(2);
+    expect(within(dialog).getAllByText(/^Jun 19, 2026, 8:00 PM \S+$/)).toHaveLength(2);
     expect(within(dialog).getByText(/America\/New_York/)).toBeVisible();
   });
 

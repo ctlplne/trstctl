@@ -55,8 +55,9 @@ describe("U8-6 navigation & IA refresh", () => {
     // A251 spends one row on agent access: bundles, grants, runs and their
     // activity, a workspace of its own beside Access. Ceiling: 44.
     // One more row lists every identity that is no person. Ceiling: 45.
-    // The Enterprise picture of several installations is one more row of the paid console.
-    expect(sidebarRoutes.length + taskNavItems.length).toBeLessThanOrEqual(46);
+      // The Enterprise picture of several installations is one more row of the paid console.
+      // Privileged access has its own row. Ceiling: 47.
+    expect(sidebarRoutes.length + taskNavItems.length).toBeLessThanOrEqual(47);
 
     // S-A1 promoted the formerly-hidden surfaces into the rail; they are no
     // longer contextual-only.

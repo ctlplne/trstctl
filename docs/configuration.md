@@ -7035,7 +7035,9 @@ or deactivated work releases its pending share while its event history remains.
 | `TRSTCTL_PROTOCOLS_SPIFFE_JWT_KEY_ALGORITHM` | `ES256` | Algorithm of the JWT-SVID and exchanged-token signing keys the signer creates: `ES256` (ECDSA P-256) or `RS256` (RSA-2048) for a relying party that accepts only RS256 (OD-6). Applies to keys created from then on (the first key and each rotation's); a key already in the signer keeps its algorithm. |
 | `TRSTCTL_PROTOCOLS_SPIFFE_SERVE_LOCAL_WORKLOADS` | `false` | Keep the control plane's own Workload API socket issuing SVIDs to workloads on the control-plane machine (`protocols.spiffe.serve_local_workloads`). Off, the socket serves trust bundles and JWT validation only and refuses `FetchX509SVID`/`FetchJWTSVID`, naming the host agent's `--workload-api-socket`; every refusal and, when on, every issuance is recorded as `spiffe.workload_api.local_socket_used`. The eval profile turns it on. |
 | `TRSTCTL_PROTOCOLS_SPIFFE_X509_SVID_TTL` | `1h` | Lifetime of a Workload API X.509 identity, from `5m` to `24h` (`protocols.spiffe.x509_svid_ttl`; an entry can set its own). |
-| `TRSTCTL_PROTOCOLS_SSH_ENABLED` / `…_TENANT_ID` | `false` / — | Serve the SSH CA JSON endpoints and KRL for the named tenant. |
+| `TRSTCTL_PROTOCOLS_SSH_ENABLED` / `TRSTCTL_PROTOCOLS_SSH_TENANT_ID` | `false` / — | Serve the SSH CA JSON endpoints and KRL for the named tenant. |
+| `TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS` | — | Comma-separated login names that a direct SSH user certificate may name, matched exactly (`protocols.ssh_user_principals`). Empty refuses direct user certificates. |
+| `TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS` | — | Comma-separated host names that the CA may certify, matched exactly (`protocols.ssh_host_principals`). Empty turns host certificates off. |
 | `TRSTCTL_PROTOCOLS_SSH_USER_CERTIFICATE_RULES` | — | JSON list saying who may ask the direct SSH user certificate route for which listed login names, and for how long: `[{"roles":["operator"],"principals":["deploy"],"max_ttl":"1h"}]`. See [SSH](features/ssh.md). |
 
 Before restarting a host that serves CMP, run `trstctl --check-config` as the

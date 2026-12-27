@@ -926,8 +926,8 @@ describe("protocol surface", () => {
     expect(within(panel).getAllByText("https://enrol.plant-7.example")).toHaveLength(2);
     expect(within(panel).getByText("1 verified / 1 unavailable / 0 unverified")).toBeInTheDocument();
     expect(within(panel).getByText("2 upstream failures")).toBeInTheDocument();
-    expect(within(panel).getByText("Last forwarded: Aug 12, 2026, 1:59 PM")).toBeInTheDocument();
-    expect(within(panel).getByText("Last control-plane failover: Aug 12, 2026, 1:57 PM")).toBeInTheDocument();
+    expect(within(panel).getByText(/^Last forwarded: Aug 12, 2026, 1:59 PM \S+$/)).toBeInTheDocument();
+    expect(within(panel).getByText(/^Last control-plane failover: Aug 12, 2026, 1:57 PM \S+$/)).toBeInTheDocument();
   });
 
   it("does not call relays redundant when their stock-client authorities differ", async () => {

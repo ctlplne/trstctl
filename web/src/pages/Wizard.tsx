@@ -38,7 +38,7 @@ import { SetupHealthSummary } from "@/pages/wizard/SetupHealthSummary";
 import { SetupIssuerChoice } from "@/pages/wizard/SetupIssuerChoice";
 import { SetupKeyBackup } from "@/pages/wizard/SetupKeyBackup";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
-import { useCapabilityExecution } from "@/lib/capabilities";
+import { useRuntimeOperationExecution, useCapabilityExecution } from "@/lib/capabilities";
 import { buildAgentInstallPlan } from "@/lib/agentInstall";
 import { useRetryKey } from "@/lib/useRetryKey";
 
@@ -392,6 +392,9 @@ function WizardBody({ pollMs }: { pollMs: number }) {
 
 function ProtocolProfileStep({ onReady }: { onReady: (summary: string) => void }) {
   const { t } = useTranslation();
+  // A server without the evaluation profile has nothing to read, so it is not asked.
+  const profileRead = useRuntimeOperationExecution("getProtocolProfile");
+  const notOffered = profileRead.enforced && !profileRead.checking && profileRead.state === "unavailable";
   const [status, setStatus] = useState<ProtocolProfileStatus | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -421,10 +424,17 @@ function ProtocolProfileStep({ onReady }: { onReady: (summary: string) => void }
   }
 
   useEffect(() => {
-    void loadStatus();
+    if (profileRead.checking) return;
+    if (!notOffered) {
+      void loadStatus();
+      return;
+    }
+    setUnavailable(true);
+    setLoading(false);
+    onReady(t("wizard.protocols.summaryOperator"));
     // This is a one-time server-state read when the carousel mounts this step.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [profileRead.checking, notOffered]);
 
   async function activate() {
     setActivating(true);

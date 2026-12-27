@@ -319,7 +319,7 @@ A person can request temporary access without supplying a machine identity when
 a registrar has explicitly allowed personal sessions on the destination.
 
 Search for **PAM** or **privileged access** in the console. The command opens
-**Sessions and access keys** and focuses the session list. Reading the list
+**Privileged access** and focuses the session list. Reading the list
 requires `access:read`. Requesting a session also requires `access:sessions.open`
 or `access:write`. A viewer can still inspect evidence. If the server reports a
 disabled broker, the console shows the first registration example. For a
@@ -331,7 +331,7 @@ target or [allow the first registration after startup](../configuration.md#privi
 For a database, configure the provider for the same tenant before registration.
 If the deployment already supplies the target, start at step 2.
 
-1. In **People and roles**, open **Sessions and access keys**. A registrar with
+1. Open **Privileged access**. A registrar with
    `access:targets.write` selects **Register target**, chooses a configured provider
    or host, sets the allowed roles or SSH principals and selects **Allow personal
    sessions**. This option starts off. The page then lists what is still missing
@@ -377,12 +377,12 @@ session starts when it is activated with `POST /api/v1/access/sessions`, which n
    connection, reveal the one-time credential only when ready to connect. The
    window asks "Did you save it?" before it closes, because the credential is
    never shown again. A lost credential or ticket is not issued a second time:
-   end the session from its page in **Sessions and access keys** and request
+   end the session from its page in **Privileged access** and request
    access again. A
    gateway session keeps the upstream credential at the gateway. Continue
    personal sessions in your signed-in browser. An API token for the same
    account cannot operate the terminal or fetch a saved query result.
-5. Check the session in **Sessions and access keys** and confirm its deadline.
+5. Check the session in **Privileged access** and confirm its deadline.
    Check the destination independently. After expiry, check that a new login
    fails and that the session history records cleanup.
 
@@ -970,7 +970,7 @@ removed ones. Discovery grants nothing. Import the accounts to manage into a fol
 import is reviewed by people other than you, then you apply it with the approval; it is
 refused if an account changed since the review, and it grants nothing either. Dismiss one
 you will not manage, with the reason; it returns when a scan finds it changed. The console
-has the same flow under Access → Sessions and access keys → Privileged account discovery.
+has the same flow under **Privileged access → Privileged account discovery**.
 
 An Active Directory scan through either LDAP provider mode stays within one
 directory partition. The server must support the [domain scope control](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ldap/ldap-server-domain-scope-oid).

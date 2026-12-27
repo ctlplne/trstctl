@@ -60,6 +60,7 @@ import {
   NeedsAttention,
   ViewIntroduction,
   type AlertCenterView,
+  alertViewFromSearchParam,
 } from "@/pages/notifications/AlertCenterTabs";
 import { ExpiryResponsePanel, NextExpiryReply } from "@/pages/notifications/ExpiryResponsePanel";
 import { DeliveryReceipts } from "@/pages/notifications/DeliveryReceipts";
@@ -161,7 +162,6 @@ export function Notifications() {
   const markReadLoadFailed = t("notifications.action.markReadLoadFailed");
   const requeueFailed = t("notifications.action.requeueFailed");
   const requeueLoadFailed = t("notifications.action.requeueLoadFailed");
-  const [activeView, setActiveView] = useState<AlertCenterView>("attention");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<Notice | null>(null);
   const [typeFilter, setTypeFilter] = useState("");
@@ -178,6 +178,8 @@ export function Notifications() {
   const [policyBusy, setPolicyBusy] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
   const [testResult, setTestResult] = useState<NotificationChannelTest | null>(null);
+  // A secret that a saved channel names and that does not exist.
+  const [missingSecret, setMissingSecret] = useState("");
   const testVersion = useRef(0);
   function resetTest(form: TestFormState) {
     testVersion.current++;
@@ -191,6 +193,8 @@ export function Notifications() {
   const notificationPageQueryKey = [...notificationQueryKey, audience, { cursor: notificationCursor, order: "desc", includeNextReply: canWrite }] as const;
   const [pickedDetail, setDetail] = useState<Notification | null>(null);
   const [params, setParams] = useSearchParams();
+  // Other pages and search link to one of the views.
+  const [activeView, setActiveView] = useState<AlertCenterView>(() => alertViewFromSearchParam(params.get("view")));
   const location = useLocation();
   const fromMail = params.has("expiry") || params.has("delivery");
   const canReadMail = useCan("notifications:read");
@@ -394,12 +398,26 @@ export function Notifications() {
       setEditingChannel(null);
       setChannelDialogOpen(false);
       toast({ kind: "success", title: t("notifications.channels.saved"), description: saved.label });
+      setMissingSecret("");
+      void checkChannelSecret(request.credential_ref);
     } catch (err) {
       const detail = errorText(err, t("notifications.channels.saveError"));
       setError({ title: t("notifications.channels.saveError"), detail });
       toast({ kind: "error", title: t("notifications.channels.saveError"), description: detail });
     } finally {
       setChannelBusy(false);
+    }
+  }
+
+  /** A channel is saved with the name of its secret only. Look whether the secret is there. */
+  async function checkChannelSecret(reference: string | undefined) {
+    const name = reference?.startsWith("secret://") ? reference.slice("secret://".length) : "";
+    if (!name || !hasPermission(user, "secrets:read")) return;
+    try {
+      const page = await api.secretPage({ query: name, limit: 100 });
+      if (!page.items.some((secret) => secret.name === name)) setMissingSecret(name);
+    } catch {
+      // The channel is saved either way. Delivery reports a secret that cannot be read.
     }
   }
 
@@ -659,6 +677,14 @@ export function Notifications() {
       </section>
 
       {(error || loadError) && <ErrorState title={(error || loadError)!.title}>{(error || loadError)!.detail}</ErrorState>}
+      {missingSecret && (
+        <p role="alert" className="ui-panel flex flex-wrap items-center gap-x-3 gap-y-1 border-status-warning/40 p-comfortable text-sm">
+          <span>{t("notifications.channels.secretMissing", { name: missingSecret })}</span>
+          <Link to="/secrets" className="font-semibold text-brand-accent underline">
+            {t("notifications.channels.makeSecret")}
+          </Link>
+        </p>
+      )}
 
       <section aria-label={t("notifications.center.views")} className="ui-panel p-comfortable">
         <AlertCenterTabs

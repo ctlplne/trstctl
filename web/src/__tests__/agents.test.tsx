@@ -617,12 +617,12 @@ describe("agent fleet surface", () => {
     await screen.findByRole("heading", { name: /1 of 1 active agents/i });
     fireEvent.click(screen.getByText("Fleet status and safe actions"));
     await screen.findByRole("table", { name: "Registered in-network agents" });
-    expect(screen.getAllByText("Oct 1, 2026, 5:34 AM")).toHaveLength(2);
-    expect(screen.getAllByText("Reported Oct 1, 2026, 5:34 AM")).toHaveLength(2);
-    expect(screen.queryByText("Oct 1, 2026, 9:34 AM")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/^Oct 1, 2026, 5:34 AM \S+$/)).toHaveLength(2);
+    expect(screen.getAllByText(/^Reported Oct 1, 2026, 5:34 AM \S+$/)).toHaveLength(2);
+    expect(screen.queryByText(/^Oct 1, 2026, 9:34 AM \S+$/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Versions, queues, and diagnostics"));
-    expect(await screen.findByText("Measured Oct 1, 2026, 5:34 AM")).toBeInTheDocument();
+    expect(await screen.findByText(/^Measured Oct 1, 2026, 5:34 AM \S+$/)).toBeInTheDocument();
   });
 
   it("derives online presence from the served active lifecycle and a fresh heartbeat", async () => {

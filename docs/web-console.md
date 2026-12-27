@@ -660,7 +660,7 @@ again from the durable fair cursor. A typed partial `503` keeps that tick's fres
 receipt visible; a generic or malformed error clears older receipt and limit text
 so stale success cannot look current.
 
-**Access keys** (People and roles, Sessions and access keys) are made for the person who is
+**Access keys** (**People and roles**) are made for the person who is
 signed in, with scopes that person holds; the form lists them, and a refusal names the
 reason (a scope you do not hold, or a subject that is not yours). A key for a machine is
 not made here for another subject. Give the machine its own sign-in under **Machine
@@ -1194,7 +1194,9 @@ offers requeue only for failed delivery. Toasts report real success and failure.
   separately scoped administration pages. Historical tab-query deep links still
   redirect to their matching page. **People and roles** (`/admin/access`) covers
   members, roles, OIDC mapping, tokens,
-  offboarding, and JIT sessions. Its SSO disclosure shows the current session's
+  and offboarding. **Privileged access** (`/admin/privileged-access`) covers
+  target systems, sessions, access templates and emergency access; older
+  `/admin/access?task=` and `?session=` links open it. The SSO disclosure shows the current session's
   exact sign-in subject so an operator can bind SCIM `userName` or `externalId`
   to that value before provisioning. **System health** (`/admin/system`) answers
   whether the control plane is securely configured. Open **Dependency health** to
@@ -1348,6 +1350,7 @@ remain fail-closed when the surface is disabled. The route is backed by
 | `/integrate`        | Connect other tools             |
 | `/integrate/api`    | API playground                  |
 | `/admin/access`     | Access admin                    |
+| `/admin/privileged-access` | Privileged access        |
 | `/admin/system`     | System health                   |
 | `/admin/editions`   | Plan and license                |
 | `/assistant`        | Product help                    |

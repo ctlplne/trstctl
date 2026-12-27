@@ -454,6 +454,8 @@ function ProtocolOverview() {
   }
   const nextUnreadyMethod = protocolSurfaces.find((protocol) => {
     const status = statusByProtocol.get(protocol.id);
+    // The workload socket is no public responder. Until it was checked it is not named as broken.
+    if (protocol.id === "spiffe" && status === undefined) return false;
     return !status?.enabled || !status.served;
   });
   const surfaces: ProtocolSurface[] = protocolSurfaces.map((protocol) => {

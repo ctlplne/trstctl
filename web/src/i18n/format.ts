@@ -42,13 +42,20 @@ export function formatDateTime(
   // Go's zero time is serialized as year 0001. It means "not recorded", not a
   // real operator date, so never render it as the confidence-breaking Jan 1, 1.
   if (date.getUTCFullYear() <= 1) return "-";
-  return new Intl.DateTimeFormat(policy.locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: normalizeTimeZone(policy.timeZone),
-    ...options,
-  }).format(date);
+  // A time of day means little without its zone. The fixed styles cannot name one, so the
+  // plain form of a moment spells out its parts.
+  const shape: Intl.DateTimeFormatOptions = Object.keys(options).length === 0 ? momentWithZone : { dateStyle: "medium", timeStyle: "short", ...options };
+  return new Intl.DateTimeFormat(policy.locale, { ...shape, timeZone: normalizeTimeZone(policy.timeZone) }).format(date);
 }
+
+const momentWithZone: Intl.DateTimeFormatOptions = {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+};
 
 export function formatDate(value: Date | number | string | undefined, policy: FormatPolicy = activePolicy, options: Intl.DateTimeFormatOptions = {}): string {
   return formatDateTime(value, policy, { dateStyle: "medium", timeStyle: undefined, ...options });

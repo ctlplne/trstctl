@@ -322,14 +322,14 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
       tier: "enterprise" as const,
       answer: "Enterprise plan has expired and is in grace",
       signature: "Signed license verified at startup",
-      expiry: "Dec 31, 2035, 11:59 PM",
+      expiry: /^Dec 31, 2035, 11:59 PM \S+$/,
     },
     {
       state: "read_only" as const,
       tier: "provider" as const,
       answer: "Provider plan is read-only",
       signature: "Signed license verified at startup",
-      expiry: "Dec 31, 2035, 11:59 PM",
+      expiry: /^Dec 31, 2035, 11:59 PM \S+$/,
     },
   ])("states license truth plainly for $state", async ({ state, tier, answer, signature, expiry }) => {
     apiMock.editions.mockResolvedValue({

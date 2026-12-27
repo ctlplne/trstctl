@@ -57,7 +57,7 @@ interface BuilderFields {
 }
 
 const keyAlgorithms = ["ECDSA", "RSA", "Ed25519", "Hybrid-ML-DSA-44-ECDSA-P256", "ML-DSA-65", "SLH-DSA-SHA2-128s"] as const;
-const extendedKeyUsages = ["serverAuth", "clientAuth"] as const;
+const extendedKeyUsages = ["serverAuth", "clientAuth", "codeSigning"] as const;
 const enrollmentProtocols = ["api", "acme", "est", "scep", "cmp"] as const;
 
 const defaultBuilder: BuilderFields = {
@@ -1358,8 +1358,8 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   if (fields.allowedKeyAlgorithms.includes("RSA") && fields.minRsaBits > 0) spec.min_rsa_bits = fields.minRsaBits;
   if (fields.allowedKeyAlgorithms.includes("ECDSA") && fields.minEcdsaBits > 0) spec.min_ecdsa_bits = fields.minEcdsaBits;
   if (fields.allowedEkus.length > 0) spec.allowed_ekus = fields.allowedEkus;
-  if (fields.maxValidity.trim()) spec.max_validity = fields.maxValidity.trim();
-  if (fields.defaultValidity.trim()) spec.default_validity = fields.defaultValidity.trim();
+  if (fields.maxValidity.trim()) spec.max_validity = inHours(fields.maxValidity);
+  if (fields.defaultValidity.trim()) spec.default_validity = inHours(fields.defaultValidity);
   if (fields.endsOn) spec.ends_at = endOfRule(fields.endsOn);
   if (fields.requiresApproval) spec.requires_approval = true;
   if (fields.publicTLS) spec.public_tls = true;
@@ -1393,6 +1393,12 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   return spec;
 }
 
+/** People write a lifetime in days; the rule keeps it in hours. */
+function inHours(value: string): string {
+  const days = /^(\d+)d$/.exec(value.trim());
+  return days ? `${Number(days[1]) * 24}h` : value.trim();
+}
+
 function validateBuilder(fields: BuilderFields): string | null {
   if (fields.managedCAID && !fields.allowedProtocols.length) return translateNow("profiles.privateIssuer.chooseProtocol");
   if (fields.allowedKeyAlgorithms.length === 0) return "Choose at least one allowed key algorithm.";
@@ -1402,10 +1408,10 @@ function validateBuilder(fields: BuilderFields): string | null {
   if (fields.allowedKeyAlgorithms.includes("ECDSA") && fields.minEcdsaBits < 224) {
     return "ECDSA profiles should require at least 224 bits.";
   }
-  if (!/^\d+(ns|us|ms|s|m|h)$/.test(fields.maxValidity.trim())) {
-    return "Maximum validity must be a Go-style duration such as 2160h.";
+  if (!/^\d+(ns|us|ms|s|m|h)$/.test(inHours(fields.maxValidity))) {
+    return translateNow("profiles.maxLifetime.invalid");
   }
-  if (fields.defaultValidity.trim() && !validDefaultLifetime(fields.defaultValidity, fields.maxValidity)) {
+  if (fields.defaultValidity.trim() && !validDefaultLifetime(inHours(fields.defaultValidity), inHours(fields.maxValidity))) {
     return translateNow("profiles.defaultLifetime.invalid");
   }
   if (fields.publicTLS && fields.allowedEkus.length > 0 && !fields.allowedEkus.includes("serverAuth")) {
@@ -1423,7 +1429,7 @@ function validateBuilder(fields: BuilderFields): string | null {
       return "TPM device attestation requires numeric COSE algorithms such as -7.";
     }
     if (!/^\d+(ns|us|ms|s|m|h)$/.test(fields.deviceAttestationMaxAge.trim())) {
-      return "TPM device attestation freshness must be a Go-style duration such as 5m.";
+      return "TPM device attestation freshness must be a time such as 5m or 24h.";
     }
   }
   if (fields.hostKeyAttestationRequired && splitPEMCertificates(fields.hostKeyAttestationRootsPEM).length === 0) {

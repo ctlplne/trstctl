@@ -217,7 +217,7 @@ describe("Trust Operations overview", () => {
     const health = screen.getByRole("list", { name: "Trust Operations health" });
     expect(within(health).getByRole("link", { name: /1 open incident/i })).toHaveAttribute("href", "/incidents");
     expect(within(health).getByRole("link", { name: /2 ownership gaps/i })).toHaveAttribute("href", "/owners?status=orphaned");
-    expect(within(health).getByRole("link", { name: /1 failed alert delivery/i })).toHaveAttribute("href", "/notifications?status=dead");
+    expect(within(health).getByRole("link", { name: /1 failed alert delivery/i })).toHaveAttribute("href", "/notifications?view=failures");
     expect(within(health).getByRole("link", { name: /background workers healthy/i })).toHaveAttribute("href", "/operations");
     expect(within(health).getByRole("link", { name: /1 connector delivery failed/i })).toHaveAttribute("href", "/connectors");
     expect(within(health).getByRole("link", { name: /2 agent jobs waiting/i })).toHaveAttribute("href", "/agents");

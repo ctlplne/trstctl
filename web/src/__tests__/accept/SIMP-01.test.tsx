@@ -340,9 +340,9 @@ describe("SIMP-01 Platform served-data reduction", () => {
     await waitFor(() => expect(apiMock.oidcMappingStatus).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("access-admins")).toBeInTheDocument();
     expect(screen.getAllByText("access-admin@example.test").length).toBeGreaterThan(0);
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     await waitFor(() => expect(apiMock.apiTokens).toHaveBeenCalledWith({ includeRevoked: true, limit: 50 }));
-    expect(apiMock.pamSessions).toHaveBeenCalledWith({ limit: 20 });
+    expect(apiMock.pamSessions).not.toHaveBeenCalled();
     expect(screen.getByText("ops-automation")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "API capability view" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "CLI companion" })).not.toBeInTheDocument();

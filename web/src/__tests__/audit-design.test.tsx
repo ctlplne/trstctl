@@ -58,8 +58,8 @@ describe("Route 035 change-history hierarchy", () => {
   const certFingerprint = "ab".repeat(32);
   const recordID = "09090909-0909-4909-8909-090909090909";
   it.each([
-    ["attestation.bound", { identity_id: "pam:" + recordID }, "Open privileged session", "/admin/access?session=" + recordID],
-    ["pam.session.expired", { session_id: recordID }, "Open privileged session", "/admin/access?session=" + recordID],
+    ["attestation.bound", { identity_id: "pam:" + recordID }, "Open privileged session", "/admin/privileged-access?session=" + recordID],
+    ["pam.session.expired", { session_id: recordID }, "Open privileged session", "/admin/privileged-access?session=" + recordID],
     ["approval.requested", { id: recordID, resource_kind: "secret", resource_id: "db" }, "Open approval request", "/approvals?request=" + recordID],
     ["agent.upgraded", { agent_id: recordID }, "Open affected agent", "/agents?agent=" + recordID],
     ["secret.rotated", { name: "reader" }, "Open secrets", "/secrets"],
