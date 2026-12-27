@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 
+	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/license"
@@ -55,7 +56,7 @@ func (a *API) getManagedOfferingStatus(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, managedOfferingStatus{
 		ManagedTenantsRegistered: registered,
 		Served:                   true,
-		ProvisioningAvailable:    providerTenant && paidCodeBuilt && mgr.Mode(license.FeatureProviderPlane) == license.ModeEnabled && a.orch != nil,
+		ProvisioningAvailable:    providerTenant && buildinfo.PaidCode && mgr.Mode(license.FeatureProviderPlane) == license.ModeEnabled && a.orch != nil,
 		DeploymentModel:          orchestrator.ManagedOfferingDeploymentModel,
 		Tier:                     mgr.Tier(),
 		LicenseState:             mgr.State(),

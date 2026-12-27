@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/api/problem"
+	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/license"
 )
 
@@ -40,7 +41,7 @@ func (a *API) absentPaidFeature(path string) (license.Feature, bool) {
 }
 
 func (a *API) lacksPaidFeature(feature license.Feature) bool {
-	return !paidCodeBuilt || a.licenseManager().Mode(feature) == license.ModeOff
+	return !buildinfo.PaidCode || a.licenseManager().Mode(feature) == license.ModeOff
 }
 
 // needsLicense is the sentence for a feature that needs a license which is not there.

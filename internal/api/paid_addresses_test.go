@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//go:build !trstctl_core
-
 package api_test
 
 import (
@@ -11,6 +9,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/license"
 )
 
@@ -38,14 +37,26 @@ func TestPaidAddressesSayThatTheyNeedALicense(t *testing.T) {
 	}
 }
 
-func TestPaidAddressesOfALicensedFeatureStayNotFound(t *testing.T) {
-	served := api.New(nil, nil, nil, api.WithLicense(signedLicenseManager(t, license.TierEnterprise, 24*time.Hour)))
-	for _, path := range []string{"/api/v1/misuse/findings", "/scim/v2/Users", "/auth/saml/login"} {
-		if code, body := answerTo(served, http.MethodGet, path); code != http.StatusNotFound {
-			t.Errorf("Enterprise GET %s = %d %s, want 404: nothing is attached here", path, code, body)
+// With a license and nothing attached, an address of a program with the paid code is not
+// there. A program without that code has no paid feature, whatever license is installed.
+func TestPaidAddressesWithALicense(t *testing.T) {
+	enterprise := api.New(nil, nil, nil, api.WithLicense(signedLicenseManager(t, license.TierEnterprise, 24*time.Hour)))
+	for path, sentence := range paidAddressSentences {
+		want := http.StatusNotFound
+		if !buildinfo.PaidCode || strings.Contains(sentence, "a Provider license") {
+			want = http.StatusForbidden
+		}
+		code, body := answerTo(enterprise, http.MethodGet, path)
+		if code != want || (want == http.StatusForbidden) != strings.Contains(body, sentence) {
+			t.Errorf("Enterprise GET %s = %d %s, want %d", path, code, body, want)
 		}
 	}
-	if code, body := answerTo(served, http.MethodGet, "/provider/v1/tenants"); code != http.StatusForbidden || !strings.Contains(body, "Provider license") {
-		t.Errorf("Enterprise GET /provider/v1/tenants = %d %s, want the Provider refusal", code, body)
+	provider := api.New(nil, nil, nil, api.WithLicense(signedLicenseManager(t, license.TierProvider, 24*time.Hour)))
+	want := http.StatusNotFound
+	if !buildinfo.PaidCode {
+		want = http.StatusForbidden
+	}
+	if code, body := answerTo(provider, http.MethodGet, "/provider/v1/tenants"); code != want {
+		t.Errorf("Provider GET /provider/v1/tenants = %d %s, want %d", code, body, want)
 	}
 }

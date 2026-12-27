@@ -19,7 +19,8 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
-var evaluationBrokerDB serving.Databases
+// The database has every table that this program makes at its start.
+var evaluationBrokerDB = serving.Databases{ExtraMigrations: extraMigrationSources()}
 
 func TestMain(m *testing.M) { os.Exit(evaluationBrokerDB.Run(m)) }
 
