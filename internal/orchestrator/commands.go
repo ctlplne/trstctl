@@ -852,6 +852,12 @@ func (o *Orchestrator) requestProfileEditApproval(ctx context.Context, tenantID,
 		return approval.Request{}, fmt.Errorf("orchestrator: profile edit approval requires an authenticated requester")
 	}
 	now := time.Now().UTC()
+	if waiting, err := o.sameWaitingProfileEdit(ctx, tenantID, name, actor.Subject, spec, opts, now); err != nil || waiting != nil {
+		if err != nil {
+			return approval.Request{}, err
+		}
+		return *waiting, nil
+	}
 	req := approval.Request{
 		ID: uuid.NewString(), TenantID: tenantID, Kind: approval.KindProfileEdit,
 		Resource: "profile:" + name, Requester: actor.Subject, RequiredApprovals: 1,
@@ -874,6 +880,36 @@ func (o *Orchestrator) requestProfileEditApproval(ctx context.Context, tenantID,
 		return approval.Request{}, err
 	}
 	return req, nil
+}
+
+// sameWaitingProfileEdit returns the request with which this person already asks for exactly
+// this change, so that asking again does not put the same decision before the reviewers twice.
+func (o *Orchestrator) sameWaitingProfileEdit(ctx context.Context, tenantID, name, requester string, spec json.RawMessage, opts profileVersionOptions, now time.Time) (*approval.Request, error) {
+	waiting, err := o.ListProfileEditApprovals(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var asked any
+	if err := json.Unmarshal(spec, &asked); err != nil {
+		return nil, fmt.Errorf("orchestrator: decode the proposed certificate profile: %w", err)
+	}
+	for _, r := range waiting {
+		if r.Name != name || r.Requester != requester || r.RestoredFromVersion != opts.RestoredFromVersion || r.RestoreReason != opts.RestoreReason ||
+			r.ExpectedActiveVersion != opts.ExpectedActiveVersion || ProfileEditApprovalState(r, now) != string(approval.StateAwaitingApproval) {
+			continue
+		}
+		var parked any
+		if err := json.Unmarshal(r.Spec, &parked); err != nil {
+			return nil, fmt.Errorf("orchestrator: decode the waiting certificate profile %s: %w", r.ID, err)
+		}
+		if reflect.DeepEqual(asked, parked) {
+			return &approval.Request{
+				ID: r.ID, TenantID: tenantID, Kind: approval.KindProfileEdit, Resource: "profile:" + name, Requester: requester,
+				RequiredApprovals: r.RequiredApprovals, State: approval.StateAwaitingApproval, Payload: r.Spec, CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt,
+			}, nil
+		}
+	}
+	return nil, nil
 }
 
 // ErrProfileEditApprovalUnknown reports an approval id the tenant does not own.

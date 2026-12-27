@@ -126,6 +126,41 @@ func TestServedACMEPlanRequiresActivePinForInternalTrustDefault(t *testing.T) {
 	}
 }
 
+// A default rule for something else does not make ACME unready while an active credential
+// is pinned to a rule that serves it.
+func TestServedACMEPlanFollowsTheRuleOfAPinnedCredential(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{
+		ACME: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant},
+		ACMEEAB: config.ACMEExternalAccountBinding{Required: true, Keys: []config.ACMEExternalAccountBindingKey{
+			{KeyID: "web", HMACKey: bytes.Repeat([]byte{0x31}, 32), Profile: "web-acme"},
+		}},
+	}, func(d *Deps) { d.DefaultProfile = "devices" })
+	rule := profile.CertificateProfile{Name: "devices", MaxValidity: profile.Duration(24 * time.Hour), AllowedProtocols: []string{"est"}}
+	storeServerTestProfile(t, h.store, h.tenant, rule.Name, rule)
+	token := seedScopedToken(t, h.store, h.tenant, string(authz.IssuersRead))
+	read := func() (plan struct {
+		Ready    bool     `json:"ready"`
+		Rule     string   `json:"issuing_profile"`
+		Blockers []string `json:"blockers"`
+		Warnings []string `json:"warnings"`
+	}) {
+		t.Helper()
+		status, body := secretsReq(t, h, http.MethodGet, "/api/v1/acme/operator-plan", token, nil)
+		if status != http.StatusOK || json.Unmarshal(body, &plan) != nil {
+			t.Fatalf("read the plan: %d %s", status, body)
+		}
+		return plan
+	}
+	if plan := read(); plan.Ready || plan.Rule != "devices" || !strings.Contains(strings.Join(plan.Blockers, " "), "does not permit ACME") {
+		t.Fatalf("without the pinned rule = %+v", plan)
+	}
+	rule.Name, rule.AllowedProtocols = "web-acme", []string{"acme"}
+	storeServerTestProfile(t, h.store, h.tenant, rule.Name, rule)
+	if plan := read(); !plan.Ready || plan.Rule != "web-acme" || len(plan.Blockers) != 0 || !strings.Contains(strings.Join(plan.Warnings, " "), "pinned to it") {
+		t.Fatalf("with the pinned rule = %+v", plan)
+	}
+}
+
 // F5 needs one server-owned answer to the operator's simple question: "Can an
 // ACME client get a certificate from this tenant right now?" Browser probes can
 // only prove that one browser reached one URL. They cannot prove the tenant

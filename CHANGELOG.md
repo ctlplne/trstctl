@@ -1064,6 +1064,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   key, at most five times for one certificate.
 - The client for small devices (`clients/embedded`) speaks TLS with a pinned CA, enrolls with a
   one-time token or over EST, and renews with its own certificate.
+- The readiness check of ACME follows the certificate rule that a client's credential is pinned
+  to. It said "not ready" when the default rule was for something else, although such clients got
+  their certificates.
 
 ### Kubernetes and workloads
 
@@ -1554,6 +1557,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   do when the roles of its person give less.
 - A job can hold the scope `certs:attest`. It gets a certificate with a proof of identity, and
   nothing without one.
+- Asking twice for the same change of a certificate rule leaves one request for the reviewers, not
+  two.
 
 ### Secrets and connectors
 
