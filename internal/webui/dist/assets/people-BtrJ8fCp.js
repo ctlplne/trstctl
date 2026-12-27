@@ -1,0 +1,1 @@
+function n(n,t){return n&&t?`${t} · ${n}`:n}function t(t,r){return t.map((t,o)=>n(t,r?.[o])).join(", ")}export{t as n,n as t};
