@@ -206,6 +206,21 @@ var reviewedExecUses = map[string]map[string]bool{
 	"cmd/trstctl-agent/sshtrust.go": {
 		"runCommandLine": true,
 	},
+	// The upgrade guard replaces the agent's program with rights that the agent
+	// may not have. runCommand runs the fixed commands of the platform's service
+	// manager, or the restart command that the administrator wrote on the guard's
+	// own command line; nothing from the agent's inbox, a rollout or the control
+	// plane reaches an argument. programVersion asks a program for its version and
+	// is given the installed one, never a build whose publisher's signature was not
+	// checked. startGuard starts a copy of the running program. No shell is
+	// involved. Pinned by TestReviewedExecAllowlistPinsTheUpgradeGuard.
+	"cmd/trstctl-agent/upgrade.go": {
+		"runCommand":     true,
+		"programVersion": true,
+	},
+	"cmd/trstctl-agent/upgrade_windows.go": {
+		"startGuard": true,
+	},
 	// A162's AD CS work on a domain-joined Windows relay runs certutil. The
 	// binary is the relay operator's --adcs-certutil (certutil.exe by default)
 	// and never comes from a job; every argv entry is a fixed action flag or a

@@ -286,3 +286,15 @@ func TestReviewedExecAllowlistPinsSignerTrustOneShot(t *testing.T) {
 		t.Fatalf("internal/server/agid_auto_trust.go reviewed exec allowlist = %#v, want %#v", got, want)
 	}
 }
+
+func TestReviewedExecAllowlistPinsTheUpgradeGuard(t *testing.T) {
+	want := map[string]map[string]bool{
+		"cmd/trstctl-agent/upgrade.go":         {"runCommand": true, "programVersion": true},
+		"cmd/trstctl-agent/upgrade_windows.go": {"startGuard": true},
+	}
+	for file, functions := range want {
+		if got := reviewedExecUses[file]; !reflect.DeepEqual(got, functions) {
+			t.Fatalf("%s reviewed exec allowlist = %#v, want %#v", file, got, functions)
+		}
+	}
+}

@@ -37,11 +37,11 @@ func newMachine(t *testing.T) *machine {
 	}
 	m := &machine{t: t, layout: Layout{Root: filepath.Join(dir, "upgrade")}, binary: filepath.Join(dir, "trstctl-agent"), keyPEM: priv}
 	pub := filepath.Join(dir, "publisher.pub")
-	if err := os.WriteFile(pub, pubPEM, 0o644); err != nil {
+	if err := os.WriteFile(pub, pubPEM, 0o644); err != nil { // #nosec G306 -- a public key, which everybody may read (CWE-276)
 		t.Fatal(err)
 	}
 	m.consent = Consent{Allow: true, PublisherKeyFile: pub}
-	if err := os.WriteFile(m.binary, []byte("v1.0.0 good"), 0o755); err != nil {
+	if err := os.WriteFile(m.binary, []byte("v1.0.0 good"), 0o755); err != nil { // #nosec G306 -- the test installs a program, which has to be executable (CWE-276)
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(m.layout.Inbox(), 0o700); err != nil {
@@ -56,7 +56,7 @@ func newMachine(t *testing.T) *machine {
 }
 
 func (m *machine) read(path string) []string {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- the test reads a file of its own temporary folder (CWE-22)
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestOutageOfTheControlPlaneDoesNotCondemnABuild(t *testing.T) {
 	g.Reachable = func(context.Context, string) bool {
 		asked++
 		if asked == 3 { // the control plane returns, and the build connects
-			_ = os.WriteFile(m.binary, []byte("v1.1.0 good"), 0o755)
+			_ = os.WriteFile(m.binary, []byte("v1.1.0 good"), 0o755) // #nosec G306 -- the test installs a program, which has to be executable (CWE-276)
 			_ = m.restart(t.Context())
 		}
 		return false
@@ -320,14 +320,14 @@ func TestConsentFile(t *testing.T) {
 		t.Fatalf("read back %+v, %v", c, err)
 	}
 	// The form a Windows Installer writes.
-	if err := os.WriteFile(path, []byte("[upgrade]\r\nallow=yes\r\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("[upgrade]\r\nallow=yes\r\n"), 0o644); err != nil { // #nosec G306 -- the test writes the owner's consent file as the setup does (CWE-276)
 		t.Fatal(err)
 	}
 	if c, err := ReadConsent(path); err != nil || !c.Allow {
 		t.Fatalf("installer form %+v, %v", c, err)
 	}
 	if runtime.GOOS != "windows" {
-		if err := os.Chmod(path, 0o666); err != nil {
+		if err := os.Chmod(path, 0o666); err != nil { // #nosec G302 -- the test loosens the file on purpose, to see it refused (CWE-276)
 			t.Fatal(err)
 		}
 		if _, err := ReadConsent(path); err == nil {

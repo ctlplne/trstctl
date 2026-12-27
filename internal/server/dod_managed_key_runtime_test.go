@@ -311,11 +311,12 @@ func dodBuildManagedKeyArtifacts(t *testing.T, platform string) dodManagedKeyArt
 		t.Fatal(err)
 	}
 	trustedKey := base64.StdEncoding.EncodeToString(publicKey)
-	signerLDFlags := "-s -w -buildid= -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=" + trustedKey + " " + licensetest.LDFlag()
+	// The key goes in as a release puts it in, by the image's own build argument.
+	signerLDFlags := "-s -w -buildid= " + licensetest.LDFlag()
 	goVersion := dodManagedKeyToolchainVersion(t, repo)
 	buildBase := dodPinnedBaseImage(t, "golang:"+goVersion+"-bookworm", "golang", platform, "GOLANG_"+strings.ReplaceAll(goVersion, ".", "_")+"_BOOKWORM")
 	runtimeBase := dodPinnedBaseImage(t, "debian:bookworm-slim", "debian", platform, "DEBIAN_BOOKWORM_SLIM")
-	dodRunCommandAt(t, repo, "build shipped cgo signer image", "docker", "build", "--platform", platform, "-f", "deploy/docker/Dockerfile.signer-hsm", "--build-arg", "BUILD_IMAGE="+buildBase, "--build-arg", "BASE_IMAGE="+runtimeBase, "--build-arg", "LDFLAGS="+signerLDFlags, "-t", "trstctl-signer-hsm:dod", ".")
+	dodRunCommandAt(t, repo, "build shipped cgo signer image", "docker", "build", "--platform", platform, "-f", "deploy/docker/Dockerfile.signer-hsm", "--build-arg", "BUILD_IMAGE="+buildBase, "--build-arg", "BASE_IMAGE="+runtimeBase, "--build-arg", "LDFLAGS="+signerLDFlags, "--build-arg", "LICENSE_KEYS_B64="+trustedKey, "-t", "trstctl-signer-hsm:dod", ".")
 	signerImage := dodBuiltImageID(t, "trstctl-signer-hsm:dod", platform)
 	// BuildKit resolves a bare sha256 image ID as a registry repository name.
 	// Docker's local image-ID resolver is the path that can consume these exact

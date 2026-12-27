@@ -66,7 +66,7 @@ func run(args []string) error {
 }
 
 func publicKey(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- named on the command line by the release job (CWE-22)
+	raw, err := os.ReadFile(path) // #nosec G304 G703 -- named on the command line by the release job (CWE-22)
 	if err != nil {
 		return nil, fmt.Errorf("no publisher public key: %w", err)
 	}
@@ -100,7 +100,7 @@ func sign(dir, version, keyFile string) error {
 	if !fleet.PlainName(version) {
 		return errors.New("name the release with -version")
 	}
-	key, err := os.ReadFile(keyFile) // #nosec G304 -- named on the command line by the release job (CWE-22)
+	key, err := os.ReadFile(keyFile) // #nosec G304 G703 -- named on the command line by the release job (CWE-22)
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func sign(dir, version, keyFile string) error {
 		if m == nil {
 			continue
 		}
-		body, err := os.ReadFile(filepath.Join(dir, version, e.Name())) // #nosec G304 -- a build in the release folder (CWE-22)
+		body, err := os.ReadFile(filepath.Join(dir, version, e.Name())) // #nosec G304 G703 -- a build in the release folder (CWE-22)
 		if err != nil {
 			return err
 		}
@@ -133,5 +133,5 @@ func sign(dir, version, keyFile string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, version, fleet.ManifestName), append(raw, '\n'), 0o644) // #nosec G306 -- a public manifest (CWE-276)
+	return os.WriteFile(filepath.Join(dir, version, fleet.ManifestName), append(raw, '\n'), 0o644) // #nosec G306 G703 -- a public manifest (CWE-276)
 }
