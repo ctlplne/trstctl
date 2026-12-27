@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4272 annotated sites across 37 rules. Each row is
+4276 annotated sites across 37 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1032 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1034 sites)
 
 | Location | Reason |
 |---|---|
@@ -231,6 +231,7 @@ not this file.
 | `internal/api/discovery_hidden_config_test.go:13` | names of references, none is a credential (CWE-798) |
 | `internal/api/discovery_secret_move.go:32` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/dynamic_secret_preview.go:20` | public MAC domain, not a credential |
+| `internal/api/host_token_guard.go:17` | names of operations and plain words, no credential (CWE-798) |
 | `internal/api/idempotency_binding_test.go:23` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/api/itsm_test.go:13` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/api/itsm_test.go:20` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -405,6 +406,7 @@ not this file.
 | `internal/config/signer_config_test.go:155` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/config/signer_config_test.go:165` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/connector/acm/acm_test.go:20` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/connector/actionenv_file_test.go:18` | a made-up value that has to be taken out (CWE-798) |
 | `internal/connector/azurekv/token_test.go:20` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/connector/azurekv/token_test.go:63` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/connector/cisco/cisco_test.go:22` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
@@ -2870,7 +2872,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (1020 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (1021 sites)
 
 | Location | Reason |
 |---|---|
@@ -3170,6 +3172,7 @@ not this file.
 | `internal/agent/relay/plugins.go:269` | sibling of an operator-configured module (CWE-22) |
 | `internal/agent/relay/plugins.go:274` | sibling of an operator-configured module (CWE-22) |
 | `internal/agent/relay/postgresql_verification_test.go:158` | p is one of two fixed filenames under t.TempDir, with no external input (CWE-22). |
+| `internal/agent/relay/purge_places_test.go:23` | a file that this test made in its own folder (CWE-22) |
 | `internal/agent/relay/recovery_check.go:282` | the host operator's own pinned executable from the host profile (CWE-22) |
 | `internal/agent/relay/relay_test.go:833` | certPath is created beneath this test's private t.TempDir, |
 | `internal/agent/relay/relay_test.go:1270` | callers pass paths created inside this test package's t.TempDir fixtures (CWE-22). |
@@ -4321,7 +4324,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1451` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:1036` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (220 sites)
+### G703 — CWE-22 Path traversal (taint) (221 sites)
 
 | Location | Reason |
 |---|---|
@@ -4443,6 +4446,7 @@ not this file.
 | `internal/server/backup_reports.go:117` | the staging tree is this backup's own temp directory (CWE-22) |
 | `internal/server/backup_reports_test.go:158` | test restores its own backup fixture |
 | `internal/server/backup_stream_served_test.go:81` | the test damages its own backup set in its temporary folder (CWE-22) |
+| `internal/server/bundled_pg_stop_test.go:179` | the private folder of the server that this test started (CWE-22) |
 | `internal/server/cbom_cyclonedx_jsf_served_test.go:116` | the lab run's own evidence directory (CWE-22) |
 | `internal/server/cbom_cyclonedx_jsf_served_test.go:119` | the lab run's own evidence directory (CWE-22) |
 | `internal/server/codesign_cosign_lab_p9_test.go:58` | a public payload, signature and keys the cosign container reads (CWE-22) |
