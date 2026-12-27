@@ -242,7 +242,8 @@ func acquireBackupWriteFence(ctx context.Context, conn *pgxpool.Conn) error {
 	for deadline := time.Now().Add(backupFencePoliteFor); ; {
 		err := lock()
 		var refused *pgconn.PgError
-		if err != nil && errors.As(err, &refused) && refused.Code == "55P03" && time.Now().Before(deadline) {
+		busy := errors.As(err, &refused) && refused.Code == "55P03"
+		if busy && time.Now().Before(deadline) {
 			// Not granted, so the session holds nothing and can ask again.
 			select {
 			case <-ctx.Done():
@@ -251,7 +252,7 @@ func acquireBackupWriteFence(ctx context.Context, conn *pgxpool.Conn) error {
 			}
 			continue
 		}
-		if err != nil && !(errors.As(err, &refused) && refused.Code == "55P03") {
+		if err != nil && !busy {
 			return err
 		}
 		if _, resetErr := conn.Exec(ctx, "RESET lock_timeout"); resetErr != nil {

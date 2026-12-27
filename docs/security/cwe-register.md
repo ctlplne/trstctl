@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4284 annotated sites across 37 rules. Each row is
+4285 annotated sites across 37 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1037 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1038 sites)
 
 | Location | Reason |
 |---|---|
@@ -279,6 +279,7 @@ not this file.
 | `internal/cli/c0391_token_file_test.go:14` | fixed test value, not a credential (CWE-798) |
 | `internal/cli/c0391_token_file_test.go:15` | fixed test value, not a credential (CWE-798) |
 | `internal/cli/ci_templates_test.go:118` | a stand-in's test token, not a credential (CWE-798) |
+| `internal/cli/request_bodies.go:170` | the name of a variable in a printed example, no credential (CWE-798) |
 | `internal/cloudauth/aws_credential_chain.go:31` | a link-local endpoint address, not a credential (CWE-798) |
 | `internal/cloudauth/aws_credential_chain_test.go:28` | a stand-in fixture value, not a credential (CWE-798) |
 | `internal/cloudauth/aws_credential_chain_test.go:29` | a stand-in fixture value, not a credential (CWE-798) |

@@ -167,7 +167,7 @@ var exampleValues = map[string]map[string]any{
 	"EndpointBindingRequest":                  {"target_id": "11111111-1111-4111-8111-111111111111"},
 	"IssuerMoveRequest":                       {"preview_digest": "<preview_digest>"},
 	"IssuerMoveActionRequest":                 {"reason": "<reason>"},
-	"ResponseIntegrationDispatchRequest":      {"destinations": []any{map[string]any{"provider": "servicenow", "instance_url": "https://example.service-now.com", "table": "incident", "token_ref": "env:SERVICENOW_TOKEN"}}},
+	"ResponseIntegrationDispatchRequest":      {"destinations": []any{map[string]any{"provider": "servicenow", "instance_url": "https://example.service-now.com", "table": "incident", "token_ref": "env:SERVICENOW_TOKEN"}}}, // #nosec G101 -- the name of a variable in a printed example, no credential (CWE-798)
 	"FleetReissuanceRequest":                  {"cohorts": []any{map[string]any{"id": "wave-1", "ordinal": 1, "members": []any{map[string]any{"identity_id": "<identity_id UUID>", "agent_id": "<agent_id UUID>", "trust_anchor_path": "/etc/trstctl/anchor.pem"}}}}},
 	"SwitchingWaveRequest":                    {"assignments": []any{map[string]any{"row_number": 1, "target_id": "<target_id UUID>"}}, "preview_digest": "<preview_digest>"},
 	"NHIReviewCampaignStartRequest":           {"items": []any{map[string]any{"nhi_id": "<nhi_id>", "nhi_kind": "api_token", "resource": "<resource>", "entitlement": "<entitlement>"}}},
