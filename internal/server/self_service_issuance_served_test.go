@@ -45,10 +45,7 @@ func TestServedSelfServiceIssuancePortalCAPISS11(t *testing.T) {
 
 	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", admin, "cap-iss-11-profile", map[string]any{
 		"name": "self-service-web",
-		"spec": map[string]any{
-			"subject":         map[string]any{"common_name": "payments-api.example.test"},
-			"max_ttl_seconds": 3600,
-		},
+		"spec": map[string]any{"max_validity": "1h"},
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create profile: status %d body %s", status, body)

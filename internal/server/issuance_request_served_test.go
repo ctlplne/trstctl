@@ -288,10 +288,7 @@ func TestServedIssuanceRequestPreviewIsEffectFreeAndMatchesAdmission(t *testing.
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", admin,
 		"preview-profile", map[string]any{
 			"name": "service-mtls-30d",
-			"spec": map[string]any{
-				"subject":         map[string]any{"common_name": "preview.example.test"},
-				"max_ttl_seconds": 2_592_000,
-			},
+			"spec": map[string]any{"max_validity": "720h"},
 		}); status != http.StatusCreated {
 		t.Fatalf("create preview profile: status %d body %s", status, body)
 	}
@@ -487,10 +484,7 @@ func submitExternalSigningRequest(t *testing.T, h *servedHarness) (string, strin
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", admin,
 		"request-ca-profile", map[string]any{
 			"name": "request-ca-profile",
-			"spec": map[string]any{
-				"subject":         map[string]any{"common_name": "request-ca.payments.test"},
-				"max_ttl_seconds": 2_592_000,
-			},
+			"spec": map[string]any{"max_validity": "720h"},
 		})
 	if status != http.StatusCreated {
 		t.Fatalf("create request profile: %d %s", status, body)
@@ -648,10 +642,7 @@ func TestServedApprovedIssuanceRequestCanBePreparedIssuedAndCompleted(t *testing
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", admin,
 		"i3-fulfill-profile", map[string]any{
 			"name": "service-mtls-30d",
-			"spec": map[string]any{
-				"subject":         map[string]any{"common_name": "qa-design-partner-mtls"},
-				"max_ttl_seconds": 2_592_000,
-			},
+			"spec": map[string]any{"max_validity": "720h"},
 		})
 	if status != http.StatusCreated {
 		t.Fatalf("create request profile: status %d body %s", status, body)

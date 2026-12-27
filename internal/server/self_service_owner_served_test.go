@@ -58,7 +58,7 @@ func TestSelfServiceIssuanceRequestOwnerContractAUD78(t *testing.T) {
 		string(authz.ProfilesWrite))
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", profileAdmin,
 		"aud-78-profile", map[string]any{
-			"name": "web-server", "spec": map[string]any{"max_ttl_seconds": 2_592_000},
+			"name": "web-server", "spec": map[string]any{"max_validity": "720h"},
 		}); status != http.StatusCreated {
 		t.Fatalf("create request profile: status %d body %s", status, body)
 	}

@@ -77,13 +77,13 @@ function buildDemoHistory() {
     { key: "security", body: { kind: "team", name: "Security Engineering", email: "security@acme.example", application_id: "app-security", service: "security-operations", business_unit: "Security", environment: "production", escalation_chain: ["secops-analyst", "demo-admin"] }, daysAgo: 38 },
   ];
   const profiles = [
-    { key: "service-mtls-30d", name: "service-mtls-30d", spec: { max_validity: "720h", eku: ["serverAuth", "clientAuth"], san_policy: "internal-dns" }, daysAgo: 179 },
-    { key: "humanless-api-key-1h", name: "humanless-api-key-1h", spec: { max_validity: "1h", rotation: "forced", audience: "automation" }, daysAgo: 172 },
-    { key: "pqc-hybrid-lab", name: "pqc-hybrid-lab", spec: { algorithm: "Hybrid-ML-DSA-44-ECDSA-P256", status: "lab-only" }, daysAgo: 130 },
+    { key: "service-mtls-30d", name: "service-mtls-30d", spec: { max_validity: "720h", allowed_ekus: ["serverAuth", "clientAuth"] }, daysAgo: 179 },
+    { key: "humanless-api-key-1h", name: "humanless-api-key-1h", spec: { max_validity: "1h", allowed_protocols: ["api"] }, daysAgo: 172 },
+    { key: "pqc-hybrid-lab", name: "pqc-hybrid-lab", spec: { allowed_key_algorithms: ["MLDSA44-ECDSA-P256-SHA256"] }, daysAgo: 130 },
     { key: "acme-trust-authenticated-90d", name: "acme-trust-authenticated-90d", spec: { max_validity: "2160h", allowed_protocols: ["acme"], acme_auth_mode: "trust_authenticated" }, daysAgo: 104 },
-    { key: "est-serverkeygen-iot-24h", name: "est-serverkeygen-iot-24h", spec: { max_validity: "24h", est: { serverkeygen: true, tls_unique_binding: "tls-server-end-point" } }, daysAgo: 79 },
-    { key: "scep-intune-mobile-7d", name: "scep-intune-mobile-7d", spec: { max_validity: "168h", scep: { challenge: "intune-jws", replay_cache: "required" } }, daysAgo: 52 },
-    { key: "ssh-host-12h", name: "ssh-host-12h", spec: { max_validity: "12h", ssh: { principals: "hostnames", renewal: "agent" } }, daysAgo: 23 },
+    { key: "est-serverkeygen-iot-24h", name: "est-serverkeygen-iot-24h", spec: { max_validity: "24h", allowed_protocols: ["est", "api"] }, daysAgo: 79 },
+    { key: "scep-intune-mobile-7d", name: "scep-intune-mobile-7d", spec: { max_validity: "168h", allowed_protocols: ["scep", "api"] }, daysAgo: 52 },
+    { key: "internal-web-90d", name: "internal-web-90d", spec: { max_validity: "2160h", allowed_key_algorithms: ["ECDSA"], allowed_dns_suffixes: ["demo.trstctl.local"] }, daysAgo: 23 },
   ];
   // These are truthful, non-secret setup records for the presenter path. They
   // deliberately do not fabricate an agent, a contacted target, or a successful
@@ -727,7 +727,7 @@ async function ensureProfile(profile, profileItems) {
   }
   const created = await api("POST", "/api/v1/profiles", {
     name: profile.name,
-    spec: { ...profile.spec, demo_observed_at: daysAgo(profile.daysAgo) },
+    spec: profile.spec,
   }, stableKey(`profile-${profile.key}`));
   profileItems.push(created);
   return created;
