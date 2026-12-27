@@ -102,6 +102,7 @@ export function SecretSyncWorkloadIdentityPanel({ catalog }: { catalog?: SecretS
   const targets = catalog === undefined ? standalone.data : catalog;
   const [step, setStep] = useState(1);
   const [editingID, setEditingID] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -171,6 +172,7 @@ export function SecretSyncWorkloadIdentityPanel({ catalog }: { catalog?: SecretS
       enabled: source.enabled,
     });
     setEditingID(source.id);
+    setOpened(source.edit_revision);
     setStep(1);
     setOperationError(null);
     setNotice(null);
@@ -206,7 +208,7 @@ export function SecretSyncWorkloadIdentityPanel({ catalog }: { catalog?: SecretS
     };
     try {
       if (editingID) {
-        await api.updateSecretSyncWorkloadIdentitySource(editingID, input);
+        await api.updateSecretSyncWorkloadIdentitySource(editingID, { ...input, edit_revision: opened });
         setNotice(t("secrets.wif.updated"));
       } else {
         await api.createSecretSyncWorkloadIdentitySource(input);

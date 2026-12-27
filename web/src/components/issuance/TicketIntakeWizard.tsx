@@ -127,7 +127,7 @@ export function TicketIntakeWizard({
       return;
     }
     await form.handleSubmit((values) => {
-      setReview({ input: requestInput(values), key: newIdempotencyKey() });
+      setReview({ input: { ...requestInput(values), edit_revision: initial?.edit_revision }, key: newIdempotencyKey() });
       setStep(2);
       setError(null);
     })();

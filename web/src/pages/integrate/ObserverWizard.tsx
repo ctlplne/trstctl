@@ -81,7 +81,7 @@ export function ObserverWizard({ observer, onDone, onCancel }: { observer: Obser
         ...(credentialRef ? { credential_ref: credentialRef } : {}),
       };
       const saved = observer
-        ? await updateObserver(observer.id, request, retry.keyFor([observer.id, request]))
+        ? await updateObserver(observer.id, { ...request, edit_revision: observer.edit_revision }, retry.keyFor([observer.id, request]))
         : await registerObserver(request, retry.keyFor(["new", request]));
       retry.finish();
       onDone(saved);

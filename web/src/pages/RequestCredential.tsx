@@ -1,3 +1,4 @@
+import { useFocusOnChange } from "@/lib/useFocusOnChange";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { useForm, useWatch } from "react-hook-form";
@@ -202,6 +203,7 @@ function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replac
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const noticeRef = useFocusOnChange<HTMLParagraphElement>(notice);
   const { aloneFor } = useSingleOperatorKinds(true);
   const alone = aloneFor({ kind: "certificates" });
   const [issueNow, setIssueNow] = useState(true);
@@ -512,7 +514,12 @@ function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replac
       {foundError && <ErrorState title={t("certificates.replace.unavailableTitle")}>{t("certificates.replace.unavailable")}</ErrorState>}
 
       {notice && (
-        <p role="status" className="rounded-control border border-status-success/30 bg-status-success/10 px-3 py-2 text-body text-status-success">
+        <p
+          ref={noticeRef}
+          tabIndex={-1}
+          role="status"
+          className="rounded-control border border-status-success/30 bg-status-success/10 px-3 py-2 text-body text-status-success"
+        >
           {notice}
         </p>
       )}

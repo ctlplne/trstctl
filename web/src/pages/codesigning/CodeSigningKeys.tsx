@@ -1,3 +1,4 @@
+import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { useState } from "react";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -60,7 +61,7 @@ export function CodeSigningKeys() {
     <div className="grid gap-3">
       {create}
       {error ? <ErrorState title={t("codesign.keys.failed")}>{error}</ErrorState> : null}
-      <div className="min-w-0 overflow-x-auto rounded-panel border border-border">
+      <ScrollableTableRegion label={t("codesign.keys.table")}>
         <table aria-label={t("codesign.keys.table")} className="ui-table min-w-full">
           <thead>
             <tr>
@@ -148,7 +149,7 @@ export function CodeSigningKeys() {
             })}
           </tbody>
         </table>
-      </div>
+      </ScrollableTableRegion>
     </div>
   );
 }

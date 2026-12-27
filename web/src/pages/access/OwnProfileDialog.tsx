@@ -46,7 +46,7 @@ export function OwnProfileDialog({
     setBusy(true);
     setError(null);
     try {
-      const request = { display_name: displayName.trim(), email: address };
+      const request = { display_name: displayName.trim(), email: address, edit_revision: member.edit_revision };
       const saved = await api.updateOwnProfile(request, retry.keyFor(request));
       retry.finish();
       onSaved(saved);

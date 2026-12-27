@@ -1,5 +1,7 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { cn } from "@/lib/utils";
+import { closeWords, translateNow } from "@/i18n/I18nProvider";
+import { forgetUnsavedInput, hasUnsavedInput } from "@/lib/leaveGuard";
 
 const focusableSelector = [
   "a[href]",
@@ -45,6 +47,16 @@ export function Dialog({
 }: DialogProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  // Escape, the backdrop and every Cancel or Close button ask before typed input is dropped.
+  const mayDrop = useCallback(() => {
+    if (!panelRef.current || !hasUnsavedInput(panelRef.current)) return true;
+    if (!window.confirm(translateNow("leave.confirm"))) return false;
+    forgetUnsavedInput();
+    return true;
+  }, []);
+  const dismiss = useCallback(() => {
+    if (mayDrop()) onClose();
+  }, [mayDrop, onClose]);
 
   useEffect(() => {
     if (!open || !rootRef.current?.parentElement) return;
@@ -88,7 +100,7 @@ export function Dialog({
       if (openModals.at(-1) !== panelRef.current) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        dismiss();
         return;
       }
       if (event.key !== "Tab" || !panelRef.current) return;
@@ -115,13 +127,13 @@ export function Dialog({
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose, open]);
+  }, [dismiss, open]);
 
   if (!open) return null;
 
   return (
     <div ref={rootRef} className={className ?? "fixed inset-0 z-50"} role="presentation">
-      <div className={cn(overlayClassName, "motion-safe:animate-overlay-in")} aria-hidden="true" onClick={closeOnBackdropClick ? onClose : undefined} />
+      <div className={cn(overlayClassName, "motion-safe:animate-overlay-in")} aria-hidden="true" onClick={closeOnBackdropClick ? dismiss : undefined} />
       <div
         ref={panelRef}
         role={role}
@@ -134,6 +146,15 @@ export function Dialog({
           panelAnimation === "drawer" && "motion-safe:animate-drawer-in",
         )}
         tabIndex={-1}
+        data-leave-guard=""
+        onClickCapture={(event) => {
+          const button = (event.target as Element).closest<HTMLButtonElement>('button:not([type="submit"])');
+          if (!button || !closeWords().has((button.getAttribute("aria-label") ?? button.textContent ?? "").trim())) return;
+          if (!mayDrop()) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
       >
         {children}
       </div>

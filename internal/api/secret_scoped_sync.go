@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/lifetime"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secretsync"
 	"trstctl.com/trstctl/internal/store"
@@ -225,7 +226,7 @@ func secretScopedSyncSchemas() map[string]*Schema {
 			"adopt_existing":     {Type: "boolean"},
 			"mode":               {Type: "string", Enum: []string{"manual", "auto", scopedSyncModeApproved}},
 			"outside_change":     {Type: "string", Enum: []string{outsideChangeOverwrite, outsideChangeHold}, Description: "What happens to a value somebody changed at the target: overwrite (default) writes the source again, hold keeps it until a person applies the plan. Both send an alert."},
-			"reconcile_interval": {Type: "string", Description: "A237-L7: the definition's own drift-check interval, 1m to 24h (a Go duration); empty or 0s keeps the 15-minute default, and a replacement that leaves it out keeps it"},
+			"reconcile_interval": {Type: "string", Description: "A237-L7: the definition's own drift-check interval, 1m to 24h, such as 5m or 1h; empty or 0s keeps the 15-minute default, and a replacement that leaves it out keeps it"},
 		}, "name", "source_prefix", "target"),
 		"SecretScopedSyncModeRequest": object(map[string]*Schema{
 			"mode": {Type: "string", Enum: []string{"manual", "auto", scopedSyncModeApproved}},
@@ -283,10 +284,10 @@ func scopedSyncInterval(text string) (int, error) {
 	if strings.TrimSpace(text) == "" {
 		return 0, nil
 	}
-	d, err := time.ParseDuration(strings.TrimSpace(text))
+	d, err := lifetime.Parse(text)
 	switch {
 	case err != nil:
-		return 0, errStatus(http.StatusBadRequest, "reconcile_interval is a duration such as 5m or 1h")
+		return 0, errStatus(http.StatusBadRequest, "reconcile_interval is a length of time such as 5m or 1h")
 	case d == 0:
 		return 0, nil
 	case d < scopedSyncMinInterval || d > scopedSyncMaxInterval || d%time.Second != 0:

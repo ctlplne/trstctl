@@ -19,13 +19,13 @@ import (
 )
 
 func emptyCASpec(spec api.CASpec) bool {
-	return spec.CommonName == "" && len(spec.PermittedDNSDomains) == 0 && spec.MaxPathLen == 0 &&
+	return spec.CommonName == "" && spec.Organization == "" && len(spec.PermittedDNSDomains) == 0 && spec.MaxPathLen == 0 &&
 		len(spec.ExtendedKeyUsages) == 0 && spec.TTLSeconds == 0 && spec.SignatureAlgorithm == ""
 }
 
 func rekeyAuthoritySpec(ca store.CAAuthority, ttlSeconds int64) api.CASpec {
 	return api.CASpec{
-		CommonName: ca.CommonName, PermittedDNSDomains: append([]string(nil), ca.PermittedDNSNames...),
+		CommonName: ca.CommonName, Organization: crypto.SubjectOrganizationPEM([]byte(ca.CertificatePEM)), PermittedDNSDomains: append([]string(nil), ca.PermittedDNSNames...),
 		MaxPathLen: ca.MaxPathLen, ExtendedKeyUsages: append([]string(nil), ca.EKUs...),
 		TTLSeconds: ttlSeconds, SignatureAlgorithm: "ecdsa-p256",
 	}

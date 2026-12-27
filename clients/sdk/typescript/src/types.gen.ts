@@ -14830,6 +14830,8 @@ export interface components {
             status: string;
         };
         ACMECAAPolicy: {
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** @description True when an issuer is set: every ACME order in this tenant is checked against live CAA records before it is finalized. */
             enforced: boolean;
             guidance: string;
@@ -14842,6 +14844,8 @@ export interface components {
             set_by_person?: string;
         };
         ACMECAAPolicyInput: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @description The CA identifier CAA records must name; an empty string turns the tenant-wide check off. */
             issuer_domain: string;
         };
@@ -14938,6 +14942,8 @@ export interface components {
             created_at: string;
             credential_refs: Record<string, never>;
             delegation_target?: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** Format: uuid */
             id: string;
             name: string;
@@ -14966,6 +14972,8 @@ export interface components {
             config?: Record<string, never>;
             credential_refs?: Record<string, never>;
             delegation_target?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             name: string;
             /** @description with delegation_target: the CNAME target of the config's _validation-persist names, when it is not delegation_target (P1-L4) */
             persist_delegation_target?: string;
@@ -15065,6 +15073,8 @@ export interface components {
             allowed_identifiers?: string[];
             disabled_by_operator: boolean;
             disabled_in_config: boolean;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             hmac_key_ref?: string;
             key_id: string;
             /** Format: date-time */
@@ -15081,6 +15091,8 @@ export interface components {
         };
         ACMEEABPolicyUpdate: {
             allowed_identifiers?: string[];
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             max_orders?: number;
             /** Format: date-time */
             not_after?: string;
@@ -16122,6 +16134,8 @@ export interface components {
             /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
             created_by_person?: string;
             description: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             grants?: {
                 bundle_id: string;
                 /** Format: date-time */
@@ -16330,6 +16344,8 @@ export interface components {
                 /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
                 created_by_person?: string;
                 description: string;
+                /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+                edit_revision?: string;
                 grants?: {
                     bundle_id: string;
                     /** Format: date-time */
@@ -16409,6 +16425,8 @@ export interface components {
             }[];
             audiences?: ("custom_agent" | "ci" | "mcp_server")[];
             description?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             max_run_ttl_seconds?: number;
             name: string;
             permissions: string[];
@@ -18194,6 +18212,8 @@ export interface components {
             batch_size: number;
             client_cert_ref?: string;
             collector_request_id?: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             endpoint_url: string;
             /** Format: uuid */
@@ -18264,6 +18284,8 @@ export interface components {
             batch_size: number;
             /** @description syslog only (P5-L2): an operator-approved env:NAME reference to the PEM certificate chain and key presented to a receiver that requires RFC 5425 mutual TLS */
             client_cert_ref?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled: boolean;
             endpoint_url: string;
             /** @description 60 to 86400 (one day). */
@@ -18551,6 +18573,8 @@ export interface components {
             agent_id: string;
             /** @enum {string} */
             bound_source: "" | "first_use" | "history" | "registration";
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** @description the issuer the workload's proof must name; empty admits any issuer of a configured trust source */
             issuer: string;
             /** @description the longest lifetime the registration allows; 0 is the broker's limit */
@@ -18729,6 +18753,8 @@ export interface components {
             next_cursor: string;
         };
         BrokerAgentRegistrationRequest: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @description the issuer the proof must name; leave empty to accept any configured trust source of the method */
             issuer?: string;
             /** @description the longest lifetime; 0 or absent is the broker's limit */
@@ -19214,6 +19240,7 @@ export interface components {
             quorum_met: boolean;
             release_review?: components["schemas"]["CAReleaseCeremonyReview"];
             review?: {
+                approved_request?: components["schemas"]["CACeremonyStartRequest"];
                 authority?: string;
                 certificate_sha256?: string;
                 common_name?: string;
@@ -19225,6 +19252,7 @@ export interface components {
                 /** Format: date-time */
                 not_after?: string;
                 operation: string;
+                organization?: string;
                 other_permitted_names: string[];
                 /** @description The certificate to be signed holds a key that none of the organization's authorities signs with. */
                 outside_key?: boolean;
@@ -19466,6 +19494,8 @@ export interface components {
             common_name: string;
             extended_key_usages?: string[];
             max_path_len?: number;
+            /** @description The organization name in the CA certificate's subject; none when empty. */
+            organization?: string;
             permitted_dns_domains?: string[];
             signature_algorithm?: string;
             ttl_seconds?: number;
@@ -19768,6 +19798,8 @@ export interface components {
             coverage_complete: boolean;
             /** @enum {string} */
             coverage_status: "not_configured" | "paused" | "not_started" | "in_progress" | "failed" | "complete";
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             /** @enum {string} */
             execution?: "relay" | "";
@@ -19792,6 +19824,8 @@ export interface components {
         CMDBReconcileScheduleInput: {
             allow_private_endpoint?: boolean;
             ci_query?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled?: boolean;
             /** @enum {string} */
             execution?: "relay";
@@ -19884,6 +19918,8 @@ export interface components {
         };
         CTMonitoring: {
             capability: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             findings: components["schemas"]["DiscoveryFinding"][];
             findings_path: string;
             logs: components["schemas"]["CTMonitoringLog"][];
@@ -19917,6 +19953,8 @@ export interface components {
             /** @description PEM certificate of the CA that signed a log of your own, trusted beside the system roots. */
             ca_bundle_pem?: string;
             dry_run?: boolean;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             logs: string[];
             max_batch?: number;
             name?: string;
@@ -21328,6 +21366,8 @@ export interface components {
             attached_by_person?: string;
             chain_pem: string;
             code_signing_eku: boolean;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             key_id: string;
             leaf_fingerprint: string;
             /** Format: date-time */
@@ -21339,6 +21379,8 @@ export interface components {
         };
         CodeSigningKeyCertificateAttach: {
             chain_pem: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
         };
         CodeSigningKeyCertificateDetached: {
             configured_chain_served: boolean;
@@ -21888,6 +21930,8 @@ export interface components {
             control_plane_identities: number;
             /** @description False for a tenant that predates the switch and has not been decided yet; it keeps the behavior it had (allowed). */
             decided: boolean;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** @description Whether the control plane may generate a subject private key for a requester in this tenant. */
             enabled: boolean;
             evidence?: {
@@ -21916,6 +21960,8 @@ export interface components {
             source?: "registration" | "upgrade" | "operator";
         };
         ControlPlaneKeygenInput: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled: boolean;
             /** @description Why the tenant changes it; recorded in the event (up to 512 bytes). */
             reason: string;
@@ -22624,6 +22670,8 @@ export interface components {
             connector: string;
             /** Format: date-time */
             created_at: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             /** Format: uuid */
             id: string;
@@ -22652,6 +22700,8 @@ export interface components {
         DeploymentTargetRequest: {
             config?: Record<string, never>;
             connector: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled?: boolean;
             name: string;
         };
@@ -23082,6 +23132,8 @@ export interface components {
             config: Record<string, never>;
             /** Format: date-time */
             created_at: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** Format: uuid */
             id: string;
             /** @enum {string} */
@@ -23099,6 +23151,8 @@ export interface components {
         };
         DiscoverySourceRequest: {
             config?: Record<string, never>;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @enum {string} */
             kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust";
             name: string;
@@ -23504,6 +23558,8 @@ export interface components {
         EdgeSegmentPolicy: {
             allowed_key_providers: ("tpm2" | "pkcs11" | "software")[];
             attestation_roots: number;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             excluded_dns_domains?: string[];
             permitted_dns_domains?: string[];
@@ -23523,6 +23579,8 @@ export interface components {
         EdgeSegmentPolicyInput: {
             allowed_key_providers?: ("tpm2" | "pkcs11" | "software")[];
             attestation_roots_pem?: string[];
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled: boolean;
             excluded_dns_domains?: string[];
             permitted_dns_domains?: string[];
@@ -27676,6 +27734,8 @@ export interface components {
             base_url?: string;
             client_credentials?: components["schemas"]["MDMEntraAppRegistration"];
             configured: boolean;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             /** @enum {string} */
             execution?: "relay" | "";
@@ -27697,6 +27757,8 @@ export interface components {
         MDMPollScheduleInput: {
             base_url: string;
             client_credentials?: components["schemas"]["MDMEntraAppRegistration"];
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled?: boolean;
             /** @enum {string} */
             execution?: "relay" | "";
@@ -27741,6 +27803,8 @@ export interface components {
             challenge_path?: string;
             /** Format: date-time */
             created_at: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             expected_audience?: string;
             /** Format: uuid */
@@ -27798,6 +27862,8 @@ export interface components {
              * @enum {string}
              */
             challenge_mode?: "intune-jws" | "hmac-dynamic";
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled?: boolean;
             expected_audience?: string;
             name: string;
@@ -28187,6 +28253,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             display_name?: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             email?: string;
             /**
              * Format: date-time
@@ -28225,11 +28293,15 @@ export interface components {
         };
         MemberProfileRequest: {
             display_name: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @description one plain mail address, or empty to remove it */
             email: string;
         };
         MemberRequest: {
             display_name?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             email?: string;
             /** @description Why the roles change. Required where a second person decides the grant of a role that decides requests or administers. */
             reason?: string;
@@ -29456,6 +29528,8 @@ export interface components {
                 waiting: number;
             };
             description?: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             endpoint_configured?: boolean;
             id: string;
@@ -29464,6 +29538,8 @@ export interface components {
             /** @description For workspace channels, whether deleting this override would restore a server-configured destination of the same family. No destination address is disclosed. */
             server_fallback_configured?: boolean;
             source?: string;
+            /** Format: date-time */
+            updated_at?: string;
         };
         NotificationChannelList: {
             items: components["schemas"]["NotificationChannel"][];
@@ -29477,6 +29553,8 @@ export interface components {
              */
             channel_type?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem" | "servicenow" | "jira";
             credential_ref?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled?: boolean;
             endpoint_url?: string;
             /**
@@ -29542,6 +29620,8 @@ export interface components {
             digest_interval_seconds: number;
             digest_preview: components["schemas"]["NotificationDigestPreview"];
             digest_timezone: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** Format: uuid */
             id: string;
             name: string;
@@ -29591,6 +29671,8 @@ export interface components {
             default_channels?: string[];
             digest_interval_seconds?: number;
             digest_timezone?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** Format: uuid */
             id?: string;
             name: string;
@@ -29714,6 +29796,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             credential_ref: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             events_url: string;
             /** Format: uuid */
@@ -29728,6 +29812,8 @@ export interface components {
         ObserverRequest: {
             /** @description secret:// reference to the tenant secret whose value signs each event (HMAC-SHA256, X-Trstctl-Signature); omit to send unsigned */
             credential_ref?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @description default true */
             enabled?: boolean;
             /** @description https URL without credentials that receives rotation and rollback events; omit to receive none */
@@ -29952,6 +30038,8 @@ export interface components {
             business_unit?: string;
             /** Format: date-time */
             created_at?: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             email?: string;
             environment?: string;
             escalation_chain: string[];
@@ -30072,6 +30160,8 @@ export interface components {
             /** @description The application this owner answers for. Needed, with environment, before the owner can be confirmed with owners attest. */
             application_id?: string;
             business_unit?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             email?: string;
             /** @description The environment this owner answers for, such as production. Needed, with application_id, before the owner can be confirmed with owners attest. */
             environment?: string;
@@ -30363,6 +30453,8 @@ export interface components {
              * @enum {string}
              */
             desktop_clipboard?: "deny" | "to_target" | "from_target" | "both";
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** Format: uuid */
             id: string;
             max_ttl_seconds: number;
@@ -30396,6 +30488,8 @@ export interface components {
              * @enum {string}
              */
             desktop_clipboard?: "deny" | "to_target" | "from_target" | "both";
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             max_ttl_seconds: number;
             name: string;
             reason: string;
@@ -30496,6 +30590,8 @@ export interface components {
         };
         PAMAutoApprovalRule: {
             applies_to: ("session" | "checkout")[];
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             folders?: string[];
             /** Format: uuid */
@@ -30528,6 +30624,8 @@ export interface components {
         };
         PAMAutoApprovalRuleRequest: {
             applies_to: ("session" | "checkout")[];
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled: boolean;
             folders?: string[];
             /** @description requests longer than this do not match */
@@ -31023,6 +31121,8 @@ export interface components {
             items: components["schemas"]["PAMDiscoveryRun"][];
         };
         PAMDiscoverySource: {
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** @description 0 scans on demand only; otherwise at least 3600 */
             interval_seconds: number;
             last_run?: {
@@ -31065,6 +31165,8 @@ export interface components {
             items: components["schemas"]["PAMDiscoverySource"][];
         };
         PAMDiscoverySourceRequest: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @description 0 scans on demand only; otherwise at least 3600 */
             interval_seconds: number;
         };
@@ -31116,6 +31218,8 @@ export interface components {
             items: components["schemas"]["PAMEmergencyGrant"][];
         };
         PAMEmergencyResponders: {
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** @description PUT only: the tenant's only operator names themself (single-operator mode is on and no other member can operate the tenant; refused under regulated governance) */
             single_operator?: boolean;
             subjects: string[];
@@ -31142,6 +31246,8 @@ export interface components {
         };
         PAMFolder: {
             description?: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             name: string;
             revision: number;
             /** Format: date-time */
@@ -31163,6 +31269,8 @@ export interface components {
         };
         PAMFolderRequest: {
             description?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @description the revision being replaced; omit to create */
             revision?: number;
             /**
@@ -31213,6 +31321,8 @@ export interface components {
             upgrade_pending?: boolean;
         };
         PAMGatewayPool: {
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             members: components["schemas"]["PAMGatewayMember"][];
             name: string;
             revision: number;
@@ -31230,6 +31340,8 @@ export interface components {
             items: components["schemas"]["PAMGatewayPool"][];
         };
         PAMGatewayPoolRequest: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @description 1-16 gateway-role agents of the tenant, each in no other pool */
             members: {
                 /** @description host:port requesters reach this gateway at */
@@ -31930,6 +32042,8 @@ export interface components {
             /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
             disabled_by_person?: string;
             disabled_reason?: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             folder?: string;
             gateway_address?: string;
@@ -32023,6 +32137,8 @@ export interface components {
             /** @description Permit fresh browser sign-in with independent review on this target. Existing targets and omitted values require workload evidence. */
             allow_personal_sessions?: boolean;
             allowed_roles?: string[];
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @description A folder (A261 part 3) whose access template the target's session requests and check-outs take. */
             folder?: string;
             /** @description host:port where clients reach the gateway (A254). */
@@ -32296,6 +32412,8 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             deadline: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             excepted_count: number;
             finding_count: number;
             findings?: components["schemas"]["PQCMigrationCampaignFinding"][];
@@ -32370,6 +32488,8 @@ export interface components {
         PQCMigrationCampaignUpdateRequest: {
             /** Format: date-time */
             deadline?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             owner?: string;
             readiness_criteria?: string[];
             readiness_evidence_refs?: string[];
@@ -32533,6 +32653,8 @@ export interface components {
             to_state?: string;
         };
         PersonalKeySetting: {
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             /** @description Longest life of a personal key, 1 to 366 days; 30 unless the organization says otherwise. */
             max_lifetime_days?: number;
@@ -33128,6 +33250,8 @@ export interface components {
         ProviderAccessPolicy: {
             approvals: number;
             configured: boolean;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             guidance: string;
             /** @description A95: the Provider may use an emergency grant only after this tenant records the configured approvals and no denial for it. */
             require_tenant_consent: boolean;
@@ -33140,6 +33264,8 @@ export interface components {
         ProviderAccessPolicyInput: {
             /** @description Distinct approving subjects required; default 2. */
             approvals?: number;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             require_tenant_consent: boolean;
         };
         ProviderAccessRequestList: {
@@ -33160,6 +33286,8 @@ export interface components {
             claimed: boolean;
             /** @description True once an administrator of this tenant has set a class; false means every class is at its default. */
             configured: boolean;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             guidance: string;
             /** @description What the provider did here from its host, and emergency access that ran out, in the last 30 days, newest first. */
             host_actions: {
@@ -33200,6 +33328,8 @@ export interface components {
             work_roles: string[];
         };
         ProviderPermissionsInput: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @description 0 keeps the default of 24 hours; up to 8760. */
             max_host_token_hours?: number;
             /** @description Class to mode (allow or refuse). May name only some classes; the others keep their value. */
@@ -33387,6 +33517,8 @@ export interface components {
                 kind: "identities" | "scrubbed_failure";
                 secret_refs?: string[];
             };
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** Format: uuid */
             id: string;
             /** @enum {string} */
@@ -33426,6 +33558,8 @@ export interface components {
                     kind: "identities" | "scrubbed_failure";
                     secret_refs?: string[];
                 };
+                /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+                edit_revision?: string;
                 /** Format: uuid */
                 id: string;
                 /** @enum {string} */
@@ -33460,6 +33594,8 @@ export interface components {
                 kind: "identities" | "scrubbed_failure";
                 secret_refs?: string[];
             };
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @enum {string} */
             kind: "approval_resumption" | "target_outage" | "renewal_failure" | "revoked_credential" | "stale_policy" | "restore" | "retry";
             name: string;
@@ -34015,6 +34151,8 @@ export interface components {
             /** @description true for a role the tenant defined */
             custom?: boolean;
             description?: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             name: string;
             permissions: string[];
         };
@@ -35094,6 +35232,8 @@ export interface components {
         SecretMeta: {
             /** Format: date-time */
             created_at?: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** @description the project environment the name belongs to (<project>/<environment>/...); absent for a name outside the projects */
             environment?: string;
             name: string;
@@ -35221,6 +35361,8 @@ export interface components {
             /** @description true when the caller acts as a tenant administrator for a project without an administrator: each change then carries a reason */
             member_change_needs_reason?: boolean;
             members?: {
+                /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+                edit_revision?: string;
                 environments: string[];
                 /** Format: date-time */
                 granted_at: string;
@@ -35295,7 +35437,31 @@ export interface components {
             items: components["schemas"]["SecretProject"][];
             next_cursor?: string;
         };
+        SecretProjectMember: {
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
+            environments: string[];
+            /** Format: date-time */
+            granted_at: string;
+            granted_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            granted_by_person?: string;
+            /**
+             * @description present when a tenant administrator made the grant for a project that had no administrator
+             * @enum {string}
+             */
+            granted_via?: "tenant_admin_exception";
+            /** @description why the tenant administrator made the grant; present with granted_via */
+            reason?: string;
+            /** @enum {string} */
+            role: "viewer" | "developer" | "admin";
+            subject: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            subject_person?: string;
+        };
         SecretProjectMemberRequest: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             environments?: string[];
             /** @description required of a tenant administrator who acts for a project that has no administrator (1-500 characters) */
             reason?: string;
@@ -35465,6 +35631,8 @@ export interface components {
             plan_digest?: string;
         };
         SecretRotateRequest: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             value: string;
         };
         SecretRotation: {
@@ -35709,6 +35877,8 @@ export interface components {
             defined_by_person?: string;
             delete_scope: string;
             destination_prefix?: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             id: string;
             key_transform: string;
             keys?: {
@@ -35762,6 +35932,8 @@ export interface components {
             next_cursor?: string;
         };
         SecretScopedSyncModeRequest: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @enum {string} */
             mode: "manual" | "auto" | "approved";
         };
@@ -35800,6 +35972,8 @@ export interface components {
             /** @enum {string} */
             delete_scope?: "none" | "managed" | "prefix";
             destination_prefix?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @enum {string} */
             key_transform?: "path" | "env";
             /** @enum {string} */
@@ -35810,7 +35984,7 @@ export interface components {
              * @enum {string}
              */
             outside_change?: "overwrite" | "hold";
-            /** @description A237-L7: the definition's own drift-check interval, 1m to 24h (a Go duration); empty or 0s keeps the 15-minute default, and a replacement that leaves it out keeps it */
+            /** @description A237-L7: the definition's own drift-check interval, 1m to 24h, such as 5m or 1h; empty or 0s keeps the 15-minute default, and a replacement that leaves it out keeps it */
             reconcile_interval?: string;
             source_prefix: string;
             target: string;
@@ -36056,6 +36230,8 @@ export interface components {
             client_id: string;
             /** Format: date-time */
             created_at: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             /** Format: uuid */
             id: string;
@@ -36097,6 +36273,8 @@ export interface components {
             azure_tenant_id?: string;
             /** Format: uuid */
             client_id?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled?: boolean;
             name: string;
             /** @enum {string} */
@@ -36192,6 +36370,8 @@ export interface components {
             completed: boolean;
         };
         SetupIssuerSelection: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             id: string;
             /** @enum {string} */
             source: "deferred" | "private" | "external";
@@ -36245,6 +36425,8 @@ export interface components {
             available: boolean;
             /** @description True once an administrator has made the setting; false means it was never made and reads as off. */
             configured: boolean;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** @description True when the only operator of this tenant may approve their own requests. */
             enabled: boolean;
             guidance: string;
@@ -36278,6 +36460,8 @@ export interface components {
             zero_trust_approval?: boolean;
         };
         SingleOperatorInput: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @description True to let the only operator of this tenant approve their own requests; false to require another approver. */
             enabled: boolean;
             /** @description Why; recorded with the change. */
@@ -36289,6 +36473,8 @@ export interface components {
             configured: boolean;
             /** @description N8-L1: the install may read the approval channel's recent messages, so a post retried after its answer was lost finds the first instead of posting twice; false for an install made before trstctl asked for that, until it is installed again */
             duplicate_post_check?: boolean;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             installed: boolean;
             /** Format: date-time */
             installed_at?: string;
@@ -36300,6 +36486,8 @@ export interface components {
         };
         SlackApprovalChannel: {
             channel_id: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
         };
         SlackChannelList: {
             items: {
@@ -36833,6 +37021,8 @@ export interface components {
         TenantCustomRoleRequest: {
             /** @description at most 512 characters */
             description?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             /** @description one or more permissions you hold, from the custom role vocabulary */
             permissions: string[];
             /** @description Why, where a second person decides a change that lets the holders of the role decide requests or administer. */
@@ -36912,20 +37102,28 @@ export interface components {
             wrapper_kind?: string;
         };
         TenantLocalSigninPolicy: {
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             enabled: boolean;
             identity_provider_configured: boolean;
             identity_provider_session: boolean;
             local_account_available: boolean;
         };
         TenantLocalSigninPolicyInput: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled: boolean;
         };
         TenantOrganizationName: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             name: string;
         };
         TenantSetupChecklist: {
             agent_seen: boolean;
             ca_configured: boolean;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             first_workload_certificate: boolean;
             guide_complete: boolean;
             /** @description An external browser login method is configured on the control plane. */
@@ -37072,6 +37270,8 @@ export interface components {
         };
         TicketIntakeInput: {
             allow_private_endpoint?: boolean;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled?: boolean;
             instance_url: string;
             interval_seconds: number;
@@ -37095,6 +37295,8 @@ export interface components {
             allow_private_endpoint?: boolean;
             configured: boolean;
             coverage_complete: boolean;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             eligible_count: number;
             enabled: boolean;
             expected_count?: number;
@@ -37747,6 +37949,8 @@ export interface components {
             configured_enabled: boolean;
             /** Format: date-time */
             created_at: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             /** @description Effective enabled state. Pending or issuer-review-required sources are denied even when configured_enabled is true. */
             enabled: boolean;
             expected_nonce_base64?: string;
@@ -37793,6 +37997,8 @@ export interface components {
             /** @description Optional for k8s_sat: the service accounts this source serves, as namespace/name. A token of any other account is refused. Empty means any account of the allowed namespaces. */
             allowed_service_accounts?: string[];
             audience?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             enabled?: boolean;
             expected_nonce_base64?: string;
             issuer?: string;

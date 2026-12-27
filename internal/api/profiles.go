@@ -97,6 +97,11 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 		if len(req.ExpectedActiveVersion) != 0 && (json.Unmarshal(req.ExpectedActiveVersion, &expected) != nil || expected < 1) {
 			return 0, nil, errStatus(http.StatusBadRequest, "expected_active_version must be a positive integer")
 		}
+		_, spec, err := profile.Decode(req.Spec)
+		if err != nil {
+			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
+		}
+		req.Spec = spec
 		if err := profile.ValidateSpec(req.Spec); err != nil {
 			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}

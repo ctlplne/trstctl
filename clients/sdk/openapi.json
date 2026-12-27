@@ -326,6 +326,10 @@
       },
       "ACMECAAPolicy": {
         "properties": {
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enforced": {
             "description": "True when an issuer is set: every ACME order in this tenant is checked against live CAA records before it is finalized.",
             "type": "boolean"
@@ -358,6 +362,10 @@
       },
       "ACMECAAPolicyInput": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "issuer_domain": {
             "description": "The CA identifier CAA records must name; an empty string turns the tenant-wide check off.",
             "type": "string"
@@ -743,6 +751,10 @@
           "delegation_target": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -843,6 +855,10 @@
             "type": "object"
           },
           "delegation_target": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "name": {
@@ -1268,6 +1284,10 @@
           "disabled_in_config": {
             "type": "boolean"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "hmac_key_ref": {
             "type": "string"
           },
@@ -1326,6 +1346,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
           },
           "max_orders": {
             "type": "integer"
@@ -5114,6 +5138,10 @@
           "description": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "grants": {
             "items": {
               "properties": {
@@ -5862,6 +5890,10 @@
                 "description": {
                   "type": "string"
                 },
+                "edit_revision": {
+                  "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+                  "type": "string"
+                },
                 "grants": {
                   "items": {
                     "properties": {
@@ -6176,6 +6208,10 @@
             "type": "array"
           },
           "description": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "max_run_ttl_seconds": {
@@ -12671,6 +12707,10 @@
           "collector_request_id": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -12931,6 +12971,10 @@
           },
           "client_cert_ref": {
             "description": "syslog only (P5-L2): an operator-approved env:NAME reference to the PEM certificate chain and key presented to a receiver that requires RFC 5425 mutual TLS",
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "enabled": {
@@ -13954,6 +13998,10 @@
             ],
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "issuer": {
             "description": "the issuer the workload's proof must name; empty admits any issuer of a configured trust source",
             "type": "string"
@@ -14560,6 +14608,10 @@
       },
       "BrokerAgentRegistrationRequest": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "issuer": {
             "description": "the issuer the proof must name; leave empty to accept any configured trust source of the method",
             "type": "string"
@@ -16213,6 +16265,9 @@
           },
           "review": {
             "properties": {
+              "approved_request": {
+                "$ref": "#/components/schemas/CACeremonyStartRequest"
+              },
               "authority": {
                 "type": "string"
               },
@@ -16246,6 +16301,9 @@
                 "type": "string"
               },
               "operation": {
+                "type": "string"
+              },
+              "organization": {
                 "type": "string"
               },
               "other_permitted_names": {
@@ -16942,6 +17000,10 @@
           },
           "max_path_len": {
             "type": "integer"
+          },
+          "organization": {
+            "description": "The organization name in the CA certificate's subject; none when empty.",
+            "type": "string"
           },
           "permitted_dns_domains": {
             "items": {
@@ -17927,6 +17989,10 @@
             ],
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -18002,6 +18068,10 @@
             "type": "boolean"
           },
           "ci_query": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "enabled": {
@@ -18357,6 +18427,10 @@
           "capability": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/DiscoveryFinding"
@@ -18481,6 +18555,10 @@
           },
           "dry_run": {
             "type": "boolean"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
           },
           "logs": {
             "items": {
@@ -23359,6 +23437,10 @@
           "code_signing_eku": {
             "type": "boolean"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "key_id": {
             "type": "string"
           },
@@ -23396,6 +23478,10 @@
       "CodeSigningKeyCertificateAttach": {
         "properties": {
           "chain_pem": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           }
         },
@@ -25363,6 +25449,10 @@
             "description": "False for a tenant that predates the switch and has not been decided yet; it keeps the behavior it had (allowed).",
             "type": "boolean"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "description": "Whether the control plane may generate a subject private key for a requester in this tenant.",
             "type": "boolean"
@@ -25439,6 +25529,10 @@
       },
       "ControlPlaneKeygenInput": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -27755,6 +27849,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -27852,6 +27950,10 @@
             "type": "object"
           },
           "connector": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "enabled": {
@@ -29397,6 +29499,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -29480,6 +29586,10 @@
         "properties": {
           "config": {
             "type": "object"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
           },
           "kind": {
             "enum": [
@@ -30905,6 +31015,10 @@
           "attestation_roots": {
             "type": "integer"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -30978,6 +31092,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
           },
           "enabled": {
             "type": "boolean"
@@ -45220,6 +45338,10 @@
           "configured": {
             "type": "boolean"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -45284,6 +45406,10 @@
           },
           "client_credentials": {
             "$ref": "#/components/schemas/MDMEntraAppRegistration"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
           },
           "enabled": {
             "type": "boolean"
@@ -45448,6 +45574,10 @@
           },
           "created_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
             "type": "string"
           },
           "enabled": {
@@ -45656,6 +45786,10 @@
               "intune-jws",
               "hmac-dynamic"
             ],
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "enabled": {
@@ -47068,6 +47202,10 @@
           "display_name": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "email": {
             "type": "string"
           },
@@ -47181,6 +47319,10 @@
           "display_name": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "email": {
             "description": "one plain mail address, or empty to remove it",
             "type": "string"
@@ -47195,6 +47337,10 @@
       "MemberRequest": {
         "properties": {
           "display_name": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "email": {
@@ -51541,6 +51687,10 @@
           "description": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -51561,6 +51711,10 @@
             "type": "boolean"
           },
           "source": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -51610,6 +51764,10 @@
             "type": "string"
           },
           "credential_ref": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "enabled": {
@@ -51818,6 +51976,10 @@
             "$ref": "#/components/schemas/NotificationDigestPreview"
           },
           "digest_timezone": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
             "type": "string"
           },
           "id": {
@@ -52039,6 +52201,10 @@
             "type": "integer"
           },
           "digest_timezone": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "id": {
@@ -52467,6 +52633,10 @@
           "credential_ref": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -52514,6 +52684,10 @@
         "properties": {
           "credential_ref": {
             "description": "secret:// reference to the tenant secret whose value signs each event (HMAC-SHA256, X-Trstctl-Signature); omit to send unsigned",
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "enabled": {
@@ -53327,6 +53501,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "email": {
             "type": "string"
           },
@@ -53738,6 +53916,10 @@
             "type": "string"
           },
           "business_unit": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "email": {
@@ -54722,6 +54904,10 @@
             ],
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -54822,6 +55008,10 @@
               "from_target",
               "both"
             ],
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "max_ttl_seconds": {
@@ -55137,6 +55327,10 @@
             },
             "type": "array"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -55253,6 +55447,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
           },
           "enabled": {
             "type": "boolean"
@@ -57310,6 +57508,10 @@
       },
       "PAMDiscoverySource": {
         "properties": {
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "interval_seconds": {
             "description": "0 scans on demand only; otherwise at least 3600",
             "type": "integer"
@@ -57454,6 +57656,10 @@
       },
       "PAMDiscoverySourceRequest": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "interval_seconds": {
             "description": "0 scans on demand only; otherwise at least 3600",
             "type": "integer"
@@ -57610,6 +57816,10 @@
       },
       "PAMEmergencyResponders": {
         "properties": {
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "single_operator": {
             "description": "PUT only: the tenant's only operator names themself (single-operator mode is on and no other member can operate the tenant; refused under regulated governance)",
             "type": "boolean"
@@ -57712,6 +57922,10 @@
           "description": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -57779,6 +57993,10 @@
       "PAMFolderRequest": {
         "properties": {
           "description": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "revision": {
@@ -58090,6 +58308,10 @@
       },
       "PAMGatewayPool": {
         "properties": {
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "members": {
             "items": {
               "$ref": "#/components/schemas/PAMGatewayMember"
@@ -58153,6 +58375,10 @@
       },
       "PAMGatewayPoolRequest": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "members": {
             "description": "1-16 gateway-role agents of the tenant, each in no other pool",
             "items": {
@@ -60371,6 +60597,10 @@
           "disabled_reason": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -60669,6 +60899,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
           },
           "folder": {
             "description": "A folder (A261 part 3) whose access template the target's session requests and check-outs take.",
@@ -61528,6 +61762,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "excepted_count": {
             "type": "integer"
           },
@@ -61803,6 +62041,10 @@
         "properties": {
           "deadline": {
             "format": "date-time",
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "owner": {
@@ -62573,6 +62815,10 @@
       },
       "PersonalKeySetting": {
         "properties": {
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -64774,6 +65020,10 @@
           "configured": {
             "type": "boolean"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "guidance": {
             "type": "string"
           },
@@ -64806,6 +65056,10 @@
           "approvals": {
             "description": "Distinct approving subjects required; default 2.",
             "type": "integer"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
           },
           "require_tenant_consent": {
             "type": "boolean"
@@ -64871,6 +65125,10 @@
           "configured": {
             "description": "True once an administrator of this tenant has set a class; false means every class is at its default.",
             "type": "boolean"
+          },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
           },
           "guidance": {
             "type": "string"
@@ -65005,6 +65263,10 @@
       },
       "ProviderPermissionsInput": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "max_host_token_hours": {
             "description": "0 keeps the default of 24 hours; up to 8760.",
             "type": "integer"
@@ -65665,6 +65927,10 @@
             ],
             "type": "object"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -65817,6 +66083,10 @@
                   ],
                   "type": "object"
                 },
+                "edit_revision": {
+                  "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+                  "type": "string"
+                },
                 "id": {
                   "format": "uuid",
                   "type": "string"
@@ -65962,6 +66232,10 @@
               "kind"
             ],
             "type": "object"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
           },
           "kind": {
             "enum": [
@@ -67900,6 +68174,10 @@
             "type": "boolean"
           },
           "description": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
             "type": "string"
           },
           "name": {
@@ -71701,6 +71979,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "environment": {
             "description": "the project environment the name belongs to (\u003cproject\u003e/\u003cenvironment\u003e/...); absent for a name outside the projects",
             "type": "string"
@@ -72173,6 +72455,10 @@
           "members": {
             "items": {
               "properties": {
+                "edit_revision": {
+                  "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+                  "type": "string"
+                },
                 "environments": {
                   "items": {
                     "type": "string"
@@ -72432,8 +72718,70 @@
         ],
         "type": "object"
       },
+      "SecretProjectMember": {
+        "properties": {
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
+          "environments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "granted_by": {
+            "type": "string"
+          },
+          "granted_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "granted_via": {
+            "description": "present when a tenant administrator made the grant for a project that had no administrator",
+            "enum": [
+              "tenant_admin_exception"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "description": "why the tenant administrator made the grant; present with granted_via",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "viewer",
+              "developer",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "subject_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "role",
+          "environments",
+          "granted_at"
+        ],
+        "type": "object"
+      },
       "SecretProjectMemberRequest": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "environments": {
             "items": {
               "type": "string"
@@ -73027,6 +73375,10 @@
       },
       "SecretRotateRequest": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "value": {
             "type": "string"
           }
@@ -73837,6 +74189,10 @@
           "destination_prefix": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -73998,6 +74354,10 @@
       },
       "SecretScopedSyncModeRequest": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "mode": {
             "enum": [
               "manual",
@@ -74155,6 +74515,10 @@
           "destination_prefix": {
             "type": "string"
           },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "key_transform": {
             "enum": [
               "path",
@@ -74182,7 +74546,7 @@
             "type": "string"
           },
           "reconcile_interval": {
-            "description": "A237-L7: the definition's own drift-check interval, 1m to 24h (a Go duration); empty or 0s keeps the 15-minute default, and a replacement that leaves it out keeps it",
+            "description": "A237-L7: the definition's own drift-check interval, 1m to 24h, such as 5m or 1h; empty or 0s keeps the 15-minute default, and a replacement that leaves it out keeps it",
             "type": "string"
           },
           "source_prefix": {
@@ -74984,6 +75348,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -75120,6 +75488,10 @@
           },
           "client_id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "enabled": {
@@ -75490,6 +75862,10 @@
       },
       "SetupIssuerSelection": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -75690,6 +76066,10 @@
             "description": "True once an administrator has made the setting; false means it was never made and reads as off.",
             "type": "boolean"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "description": "True when the only operator of this tenant may approve their own requests.",
             "type": "boolean"
@@ -75802,6 +76182,10 @@
       },
       "SingleOperatorInput": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "enabled": {
             "description": "True to let the only operator of this tenant approve their own requests; false to require another approver.",
             "type": "boolean"
@@ -75831,6 +76215,10 @@
           "duplicate_post_check": {
             "description": "N8-L1: the install may read the approval channel's recent messages, so a post retried after its answer was lost finds the first instead of posting twice; false for an install made before trstctl asked for that, until it is installed again",
             "type": "boolean"
+          },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
           },
           "installed": {
             "type": "boolean"
@@ -75862,6 +76250,10 @@
       "SlackApprovalChannel": {
         "properties": {
           "channel_id": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           }
         },
@@ -77734,6 +78126,10 @@
             "description": "at most 512 characters",
             "type": "string"
           },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "permissions": {
             "description": "one or more permissions you hold, from the custom role vocabulary",
             "items": {
@@ -77981,6 +78377,10 @@
       },
       "TenantLocalSigninPolicy": {
         "properties": {
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -78004,6 +78404,10 @@
       },
       "TenantLocalSigninPolicyInput": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           }
@@ -78015,6 +78419,10 @@
       },
       "TenantOrganizationName": {
         "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "name": {
             "maxLength": 128,
             "minLength": 1,
@@ -78033,6 +78441,10 @@
           },
           "ca_configured": {
             "type": "boolean"
+          },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
           },
           "first_workload_certificate": {
             "type": "boolean"
@@ -78527,6 +78939,10 @@
           "allow_private_endpoint": {
             "type": "boolean"
           },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -78607,6 +79023,10 @@
           },
           "coverage_complete": {
             "type": "boolean"
+          },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
           },
           "eligible_count": {
             "type": "integer"
@@ -80834,6 +81254,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "enabled": {
             "description": "Effective enabled state. Pending or issuer-review-required sources are denied even when configured_enabled is true.",
             "type": "boolean"
@@ -80986,6 +81410,10 @@
             "type": "array"
           },
           "audience": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
             "type": "string"
           },
           "enabled": {

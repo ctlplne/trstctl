@@ -89,7 +89,7 @@ export function SlackApprovalsPanel() {
   const saveChannel = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     void run(async () => {
-      const next = await api.setSlackApprovalChannel({ channel_id: channel });
+      const next = await api.setSlackApprovalChannel({ channel_id: channel, edit_revision: status?.edit_revision });
       setStatus(next);
       setChannels(null);
     }, "approvals.slack.saveFailed");

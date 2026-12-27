@@ -1,3 +1,4 @@
+import { useFocusOnChange } from "@/lib/useFocusOnChange";
 import { OwnerName } from "@/components/OwnerName";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -6,6 +7,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { RuleChanges } from "@/components/RuleChanges";
 import { ProviderRequestsWaiting } from "@/components/ProviderRequestsWaiting";
 import { CeremonyReviewFacts } from "@/components/CeremonyReviewFacts";
+import { CeremonyExecute } from "@/pages/cahierarchy/CeremonyExecute";
 import { ceremonyPurposeText } from "@/lib/ceremonyPurpose";
 import { diffProfileSpecs } from "@/lib/profileDiff";
 import { useAuth } from "@/auth/AuthProvider";
@@ -73,6 +75,8 @@ function ScopedApprovals({ scope }: { scope: string }) {
   const [error, setError] = useState<Notice | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // The decided request leaves the list and the dialog closes; the keyboard goes to what was recorded.
+  const noticeRef = useFocusOnChange<HTMLParagraphElement>(notice);
   const [selectedRequest, setSelectedRequest] = useState<ApprovalQueueRow | null>(null);
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
   const cloudReview = useApiQuery(
@@ -635,7 +639,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
       </section>
 
       {notice && (
-        <p role="status" className="rounded-control border border-border bg-card p-3 text-body text-status-success">
+        <p ref={noticeRef} tabIndex={-1} role="status" className="rounded-control border border-border bg-card p-3 text-body text-status-success">
           {notice}
         </p>
       )}
@@ -1356,6 +1360,7 @@ function WaitingElsewhere({ canReview, canReadCeremonies }: { canReview: boolean
         <li key={ceremony.id} className="grid gap-2 rounded-control border border-border bg-card p-3">
           <p className="font-medium">{ceremonyPurposeText(t, ceremony.purpose)}</p>
           <CeremonyReviewFacts ceremony={ceremony} />
+          <CeremonyExecute ceremony={ceremony} withFacts={false} />
         </li>
       ))}
       {waiting > 0 ? (

@@ -1,9 +1,8 @@
 import { X, FileKey2 } from "lucide-react";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { CEREMONY_SERVER_FLOOR, rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/StatePrimitives";
-import { LabeledSelect, MANAGED_CA_KEY_ALGORITHMS } from "./CAHierarchyFormParts";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -24,37 +23,10 @@ import {
 } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
 import { CeremonyReviewFacts } from "@/components/CeremonyReviewFacts";
+import { AuthorityFields, useAuthorityDraft } from "@/pages/cahierarchy/AuthorityFields";
+import { CeremonyExecute } from "@/pages/cahierarchy/CeremonyExecute";
 import { ceremonyPurposeText } from "@/lib/ceremonyPurpose";
 import { who } from "@/lib/people";
-
-const managedIntermediateSpec = z
-  .object({
-    common_name: z.string().trim().min(1),
-    max_path_len: z.number().int().min(0).optional(),
-    signature_algorithm: z.string().trim().min(1).optional(),
-    ttl_seconds: z.number().int().positive().optional(),
-    permitted_dns_domains: z.array(z.string().trim().min(1)).optional(),
-    extended_key_usages: z.array(z.string().trim().min(1)).optional(),
-  })
-  .strict();
-
-const managedIntermediateForm = z.object({
-  parent_id: z.uuid(),
-  spec_json: z
-    .string()
-    .trim()
-    .min(1)
-    .superRefine((value, context) => {
-      try {
-        if (managedIntermediateSpec.safeParse(JSON.parse(value)).success) return;
-      } catch {
-        // The same field error covers invalid JSON and an invalid CA spec.
-      }
-      context.addIssue({ code: "custom", message: translateNow("caHierarchy.managedIntermediate.invalidSpec") });
-    }),
-});
-
-type ManagedIntermediateValues = z.infer<typeof managedIntermediateForm>;
 
 export const managedIntermediateDefaultSpec: CACeremonyStartRequest["spec"] = {
   common_name: "Issuing Intermediate CA",
@@ -74,34 +46,23 @@ export function ManagedIntermediateCeremonyForm({
 }) {
   const { t } = useTranslation();
   const threshold = CEREMONY_SERVER_FLOOR;
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<ManagedIntermediateValues>({
-    resolver: zodResolver(managedIntermediateForm),
-    defaultValues: {
-      parent_id: "",
-      spec_json: JSON.stringify(managedIntermediateDefaultSpec, null, 2),
-    },
-  });
+  const draft = useAuthorityDraft(managedIntermediateDefaultSpec!);
+  const [parentID, setParentID] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  function review(event: FormEvent) {
+    event.preventDefault();
+    const spec = draft.spec();
+    const missing = parentID ? (typeof spec === "string" ? spec : null) : t("caHierarchy.managedIntermediate.parentRequired");
+    setError(missing);
+    if (!missing && typeof spec !== "string") onReview({ operation: "create_intermediate", threshold, parent_id: parentID, spec });
+  }
   return (
-    <form
-      className="grid gap-3 rounded-control border border-border p-4"
-      onSubmit={handleSubmit((values) =>
-        onReview({
-          operation: "create_intermediate",
-          threshold,
-          parent_id: values.parent_id,
-          spec: managedIntermediateSpec.parse(JSON.parse(values.spec_json)),
-        }),
-      )}
-    >
+    <form className="grid gap-3 rounded-control border border-border p-4" onSubmit={review} noValidate>
       <h3 className="font-semibold">{t("caHierarchy.managedIntermediate.title")}</h3>
       <p className="text-sm text-muted-foreground">{t("caHierarchy.managedIntermediate.help")}</p>
       <label className="grid gap-1 text-sm font-medium">
         {t("caHierarchy.managedIntermediate.parent")}
-        <Select {...register("parent_id")}>
+        <Select value={parentID} onChange={(event) => setParentID(event.target.value)}>
           <option value="">{t("caHierarchy.managedIntermediate.selectParent")}</option>
           {parents.map((parent) => (
             <option key={parent.id} value={parent.id}>
@@ -110,18 +71,10 @@ export function ManagedIntermediateCeremonyForm({
           ))}
         </Select>
       </label>
-      {errors.parent_id ? (
+      <AuthorityFields draft={draft} />
+      {error ? (
         <p role="alert" className="text-sm text-destructive">
-          {t("caHierarchy.managedIntermediate.parentRequired")}
-        </p>
-      ) : null}
-      <label className="grid gap-1 text-sm font-medium">
-        {t("caHierarchy.managedIntermediate.spec")}
-        <textarea className="ui-input min-h-32 font-mono text-xs" rows={7} {...register("spec_json")} />
-      </label>
-      {errors.spec_json ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errors.spec_json.message}
+          {error}
         </p>
       ) : null}
       <div>
@@ -381,6 +334,7 @@ export function CeremonySection({
   onApproveAsOnlyOperator,
   onCancel,
   onView,
+  onExecuted,
 }: {
   active: boolean;
   parents: CAAuthority[];
@@ -395,14 +349,18 @@ export function CeremonySection({
   onApproveAsOnlyOperator?: (id: string) => void;
   onCancel: (ceremony: CAKeyCeremony) => void;
   onView: (id: string) => void;
+  onExecuted?: () => void;
 }) {
   const { t } = useTranslation();
   const threshold = CEREMONY_SERVER_FLOOR;
-  const [rootKeyAlgorithm, setRootKeyAlgorithm] = useState<string>(MANAGED_CA_KEY_ALGORITHMS[0]);
+  const rootDraft = useAuthorityDraft(rootCeremonySpec);
+  const [rootError, setRootError] = useState<string | null>(null);
   const [ceremonyLookupID, setCeremonyLookupID] = useState("");
   const startRootCeremony = () => {
     if (!canWrite || busy) return;
-    onReview({ ...rootCeremonyRequest, threshold, spec: { ...rootCeremonySpec, signature_algorithm: rootKeyAlgorithm } });
+    const spec = rootDraft.spec();
+    setRootError(typeof spec === "string" ? spec : null);
+    if (typeof spec !== "string") onReview({ ...rootCeremonyRequest, threshold, spec });
   };
   return (
     <section aria-labelledby="ceremony-heading" className={active ? "grid gap-3 border-y border-border py-4" : "hidden"}>
@@ -421,26 +379,24 @@ export function CeremonySection({
         </p>
       )}
       <fieldset disabled={!canWrite} className="min-w-0 grid gap-3">
-        <div className="flex flex-wrap items-end gap-3">
-          <LabeledSelect
-            id="root-ceremony-key-algorithm"
-            label={t("caHierarchy.rootCeremony.keyAlgorithm")}
-            value={rootKeyAlgorithm}
-            onChange={setRootKeyAlgorithm}
+        <div className="grid gap-3 rounded-control border border-border p-4">
+          <h3 className="font-semibold">{t("caHierarchy.rootCeremony.title")}</h3>
+          <AuthorityFields draft={rootDraft} />
+          {rootError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {rootError}
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            className="w-fit"
+            onClick={startRootCeremony}
+            disabled={busy || !canWrite}
+            aria-describedby={canWrite ? undefined : "ca-view-only"}
           >
-            {MANAGED_CA_KEY_ALGORITHMS.map((algorithm) => (
-              <option key={algorithm} value={algorithm}>
-                {algorithm}
-              </option>
-            ))}
-          </LabeledSelect>
-          <Button type="button" onClick={startRootCeremony} disabled={busy || !canWrite} aria-describedby={canWrite ? undefined : "ca-view-only"}>
             {translateNow("source.start.root.ceremony.01836ae713")}
           </Button>
         </div>
-        <p className="max-w-3xl text-sm text-muted-foreground">
-          {t("caHierarchy.rootCeremony.defaultRequest", { algorithm: rootKeyAlgorithm })} {t("caHierarchy.rootCeremony.keyAlgorithmHelp")}
-        </p>
         {parents.length > 0 ? (
           <ManagedIntermediateCeremonyForm key={parents.map((authority) => authority.id).join(",")} busy={busy} parents={parents} onReview={onReview} />
         ) : null}
@@ -458,6 +414,7 @@ export function CeremonySection({
           onApproveAsOnlyOperator={onApproveAsOnlyOperator}
           onCancel={onCancel}
           onView={onView}
+          onExecuted={onExecuted}
         />
       ) : (
         <EmptyState title={translateNow("source.no.ceremony.loaded.3e9d28986c")}>{t("caHierarchy.ceremonyLookup.empty")}</EmptyState>
@@ -475,7 +432,9 @@ function CeremonyPanel({
   onApproveAsOnlyOperator,
   onCancel,
   onView,
+  onExecuted,
 }: {
+  onExecuted?: () => void;
   busy: boolean;
   ceremony: CAKeyCeremony;
   canWrite: boolean;
@@ -562,6 +521,9 @@ function CeremonyPanel({
           <CeremonyReviewFacts ceremony={ceremony} />
         </div>
       )}
+      <div className="mt-4 empty:hidden">
+        <CeremonyExecute ceremony={ceremony} withFacts={false} onDone={onExecuted} />
+      </div>
     </section>
   );
 }
@@ -780,6 +742,7 @@ export function CeremonyDetailDialog({ ceremony, onClose }: { ceremony: CAKeyCer
           </span>
         </div>
         {!ceremony.release_review && <CeremonyReviewFacts ceremony={ceremony} />}
+        <CeremonyExecute ceremony={ceremony} withFacts={false} />
         <dl className="grid gap-3 sm:grid-cols-2">
           <CeremonyValue label={t("caHierarchy.purpose.label")} value={ceremonyPurposeText(t, ceremony.purpose)} />
           <CeremonyValue label={t("caHierarchy.purpose.exact")} value={ceremony.purpose} mono />

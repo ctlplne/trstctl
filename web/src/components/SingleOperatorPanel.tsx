@@ -37,7 +37,7 @@ export function SingleOperatorPanel() {
     setError("");
     setMessage("");
     try {
-      await api.putSingleOperator(reason ? { enabled, reason } : { enabled }, newIdempotencyKey());
+      await api.putSingleOperator({ enabled, ...(reason ? { reason } : {}), edit_revision: s?.edit_revision }, newIdempotencyKey());
       setMessage(translateNow(enabled ? "singleOperator.changed.on" : "singleOperator.changed.off"));
       void queryClient.invalidateQueries({ queryKey: singleOperatorQueryKey });
     } catch (err) {

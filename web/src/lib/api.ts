@@ -1175,6 +1175,7 @@ export type { CertificateKeyAttestation } from "./api-types.gen";
 
 /** A95: the customer's Provider-access policy. */
 export interface ProviderAccessPolicy {
+  edit_revision?: string;
   configured: boolean;
   require_tenant_consent: boolean;
   approvals: number;
@@ -2637,12 +2638,12 @@ export interface Api {
   putControlPlaneKeygen(input: ControlPlaneKeygenInput, idempotencyKey?: string): Promise<ControlPlaneKeygen>;
   /** Whether the only operator of this tenant may approve their own requests; changing it needs an administrator. */
   tenantSetupChecklist(): Promise<TenantSetupChecklist>;
-  renameTenant(name: string, idempotencyKey?: string): Promise<TenantSetupChecklist>;
+  renameTenant(name: string, idempotencyKey?: string, edit_revision?: string): Promise<TenantSetupChecklist>;
   setSetupGuideCompletion(completed: boolean, idempotencyKey?: string): Promise<TenantSetupChecklist>;
   selectSetupIssuer(input: SetupIssuerSelection, idempotencyKey?: string): Promise<TenantSetupChecklist>;
   confirmSetupKeyBackup(idempotencyKey?: string): Promise<TenantSetupChecklist>;
   tenantLocalSignin(): Promise<TenantLocalSigninPolicy>;
-  setTenantLocalSignin(enabled: boolean, idempotencyKey: string): Promise<TenantLocalSigninPolicy>;
+  setTenantLocalSignin(enabled: boolean, idempotencyKey: string, edit_revision?: string): Promise<TenantLocalSigninPolicy>;
   singleOperator(): Promise<SingleOperator>;
   putSingleOperator(input: SingleOperatorInput, idempotencyKey?: string): Promise<SingleOperator>;
   uncertainDeliveries(): Promise<UncertainDeliveryList>;
@@ -3793,13 +3794,14 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   controlPlaneKeygen: () => req<ControlPlaneKeygen>("/api/v1/tenant/key-generation"),
   putControlPlaneKeygen: (input, idempotencyKey) => mutate<ControlPlaneKeygen>("PUT", "/api/v1/tenant/key-generation", input, idempotencyKey),
   tenantSetupChecklist: () => req<TenantSetupChecklist>("/api/v1/setup/checklist"),
-  renameTenant: (name, idempotencyKey) => mutate<TenantSetupChecklist>("PUT", "/api/v1/tenant/name", { name }, idempotencyKey),
+  renameTenant: (name, idempotencyKey, edit_revision) => mutate<TenantSetupChecklist>("PUT", "/api/v1/tenant/name", { name, edit_revision }, idempotencyKey),
   setSetupGuideCompletion: (completed, idempotencyKey) =>
     mutate<TenantSetupChecklist>("PUT", "/api/v1/setup/checklist/completion", { completed }, idempotencyKey),
   selectSetupIssuer: (input, idempotencyKey) => mutate<TenantSetupChecklist>("PUT", "/api/v1/setup/checklist/issuer", input, idempotencyKey),
   confirmSetupKeyBackup: (idempotencyKey) => mutate<TenantSetupChecklist>("POST", "/api/v1/setup/key-backup/confirm", { confirmed: true }, idempotencyKey),
   tenantLocalSignin: () => req<TenantLocalSigninPolicy>("/api/v1/tenant/local-signin"),
-  setTenantLocalSignin: (enabled, idempotencyKey) => mutate<TenantLocalSigninPolicy>("PUT", "/api/v1/tenant/local-signin", { enabled }, idempotencyKey),
+  setTenantLocalSignin: (enabled, idempotencyKey, edit_revision) =>
+    mutate<TenantLocalSigninPolicy>("PUT", "/api/v1/tenant/local-signin", { enabled, edit_revision }, idempotencyKey),
   singleOperator: () => req<SingleOperator>("/api/v1/tenant/single-operator"),
   governance: () => req<Governance>("/api/v1/tenant/governance"),
   tryPolicyOnPastRequests: (input) => postRead<PolicyTry>("/api/v1/policy/try-past", input),

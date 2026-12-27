@@ -74,6 +74,19 @@ export function formatMessage(key: MessageKey, values?: MessageValues, locale: L
   return interpolateMessage(message, values, locale);
 }
 
+const closeKey = /\.(cancel|close)$/i;
+
+/** The words on the buttons that leave a dialog without saving it. */
+export function closeWords(): Set<string> {
+  const catalog = eagerCatalogs[activeLocaleRef.current] ?? eagerCatalogs[defaultLocale];
+  if (!closeWordsByCatalog.has(catalog)) {
+    closeWordsByCatalog.set(catalog, new Set(Object.entries(catalog).flatMap(([key, text]) => (closeKey.test(key) ? [String(text)] : []))));
+  }
+  return closeWordsByCatalog.get(catalog)!;
+}
+
+const closeWordsByCatalog = new WeakMap<object, Set<string>>();
+
 /* activeLocale mirrors the provider's current locale for module-scope copy.
  * The DA-14 sweep keys strings in plain helpers and config factories where the
  * useTranslation hook cannot reach; translateNow reads this mirror instead.

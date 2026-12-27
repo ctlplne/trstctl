@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "
 import { lazy, Suspense, useEffect, useRef, type ComponentType, type ReactElement } from "react";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AuthProvider, useAuth } from "@/auth/AuthProvider";
+import { GlobalDialogs } from "@/components/GlobalDialogs";
 import { forgetFragment, keepFragment, keptFragment, withLostMark, withoutLostMark } from "@/auth/keptFragment";
 import { hasShareToken } from "@/pages/secrets/shareLink";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
@@ -243,6 +244,7 @@ export function App() {
             <BrowserRouter>
               <AppRoutes />
             </BrowserRouter>
+            <GlobalDialogs />
           </AppErrorBoundary>
         </SessionI18nProvider>
       </AuthProvider>

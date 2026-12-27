@@ -56,7 +56,7 @@ export function OwnAddressPrompt({ context }: { context: "setup" | "emergency" }
     setBusy(true);
     setError(null);
     try {
-      const request = { display_name: member.display_name ?? "", email: address };
+      const request = { display_name: member.display_name ?? "", email: address, edit_revision: member.edit_revision };
       await api.updateOwnProfile(request, retry.keyFor(request));
       retry.finish();
       setSaved(true);

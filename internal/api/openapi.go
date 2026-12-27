@@ -130,6 +130,8 @@ type Schema struct {
 	ApprovalActions map[string][]string `json:"x-trstctl-approval-actions,omitempty"`
 	// namesField is the field whose person this field names (person_names.go).
 	namesField string
+	// revisedFields are the fields of an editable record that edit_revision covers (record_revision.go).
+	revisedFields []string
 }
 
 func ref(name string) *Schema { return &Schema{Ref: "#/components/schemas/" + name} }
@@ -313,6 +315,7 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 		schemas[name] = schema
 	}
 	addPersonFields(routes, schemas)
+	revisionSchemas(routes, schemas)
 	doc := &Document{
 		OpenAPI: "3.1.0",
 		Info: Info{
@@ -718,6 +721,7 @@ func componentSchemas() map[string]*Schema {
 
 	caSpec := object(map[string]*Schema{
 		"common_name":           str(),
+		"organization":          {Type: "string", Description: "The organization name in the CA certificate's subject; none when empty."},
 		"permitted_dns_domains": {Type: "array", Items: str()},
 		"max_path_len":          {Type: "integer"},
 		"extended_key_usages":   {Type: "array", Items: str()},
@@ -783,6 +787,7 @@ func componentSchemas() map[string]*Schema {
 			"ttl_seconds": {Type: "integer"}, "permitted_dns_domains": {Type: "array", Items: str()},
 			"max_path_len": {Type: "integer", Description: "Levels of authority allowed below it. -1 is no limit."}, "extended_key_usages": {Type: "array", Items: str()},
 			"other_permitted_names": {Type: "array", Items: str()}, "excluded_names": {Type: "array", Items: str()},
+			"organization": str(), "approved_request": ref("CACeremonyStartRequest"),
 			"certificate_sha256": str(), "public_key_sha256": str(), "not_after": timestamp(),
 			"outside_key": {Type: "boolean", Description: "The certificate to be signed holds a key that none of the organization's authorities signs with."},
 			"principal":   str(), "trust_domain": str(), "valid_for_seconds": {Type: "integer"},
@@ -4635,6 +4640,7 @@ func componentSchemas() map[string]*Schema {
 		"deliveries":          {Type: "array", Items: ref("NotificationDelivery"), Description: "Successful channel receipts for this exact command, included on notification detail reads. Current policy changes do not rewrite historical receipts."},
 	}, "id", "tenant_id", "destination", "status", "attempts", "created_at")
 	notificationChannel := object(map[string]*Schema{
+		"updated_at":                 timestamp(),
 		"id":                         str(),
 		"channel_type":               str(),
 		"label":                      str(),
@@ -11501,6 +11507,7 @@ func componentSchemas() map[string]*Schema {
 		"SecretRecoverRequest":            secretRecoverReq,
 		"SecretMeta":                      secretMeta,
 		"SecretProject":                   secretProject,
+		"SecretProjectMember":             secretProjectMember,
 		"SecretProjectList":               list("SecretProject"),
 		"SecretProjectCreateRequest":      secretProjectCreateReq,
 		"SecretProjectEnvironmentRequest": secretProjectEnvironmentReq,

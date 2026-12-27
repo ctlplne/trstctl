@@ -238,7 +238,7 @@ describe("first-run wizard", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Who approves requests?" }), "self");
     await user.click(screen.getByRole("button", { name: "Save and continue" }));
     expect(await screen.findByRole("heading", { name: "Confirm certificate signing" })).toBeInTheDocument();
-    expect(apiMock.renameTenant).toHaveBeenCalledWith("Platform Engineering", expect.any(String));
+    expect(apiMock.renameTenant).toHaveBeenCalledWith("Platform Engineering", expect.any(String), undefined);
     expect(apiMock.putSingleOperator).toHaveBeenCalledWith({ enabled: true }, expect.any(String));
   });
 

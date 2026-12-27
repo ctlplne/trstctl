@@ -9,9 +9,10 @@ import (
 	"io"
 	"net/url"
 	"strconv"
-	"strings"
 	"text/tabwriter"
 	"time"
+
+	"trstctl.com/trstctl/internal/lifetime"
 )
 
 type certificateListView struct {
@@ -40,14 +41,7 @@ func prepareCertificateList(query url.Values, now time.Time) (certificateListVie
 		return view, errors.New("choose one expiry window: --expiring-in or --expiring-before")
 	}
 	raw := query.Get("expiring_in")
-	if days, ok := strings.CutSuffix(raw, "d"); ok {
-		count, err := strconv.ParseUint(days, 10, 32)
-		if err != nil {
-			return view, errors.New("--expiring-in needs a positive duration such as 30d or 48h")
-		}
-		raw = strconv.FormatUint(count*24, 10) + "h"
-	}
-	window, err := time.ParseDuration(raw)
+	window, err := lifetime.Parse(raw)
 	if err != nil || window <= 0 {
 		return view, errors.New("--expiring-in needs a positive duration such as 30d or 48h")
 	}

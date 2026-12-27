@@ -79,6 +79,7 @@ func WithCAHierarchy(svc CAHierarchyService) Option {
 
 type CASpec struct {
 	CommonName          string   `json:"common_name"`
+	Organization        string   `json:"organization,omitempty"`
 	PermittedDNSDomains []string `json:"permitted_dns_domains"`
 	MaxPathLen          int      `json:"max_path_len"`
 	ExtendedKeyUsages   []string `json:"extended_key_usages"`
@@ -417,6 +418,7 @@ type CAKeyCeremony struct {
 type CACeremonyReview struct {
 	Operation           string   `json:"operation"`
 	CommonName          string   `json:"common_name,omitempty"`
+	Organization        string   `json:"organization,omitempty"`
 	Authority           string   `json:"authority,omitempty"`
 	Parent              string   `json:"parent,omitempty"`
 	KeyAlgorithm        string   `json:"key_algorithm,omitempty"`
@@ -431,11 +433,14 @@ type CACeremonyReview struct {
 	NotAfter            string   `json:"not_after,omitempty"`
 	// OutsideKey says that the certificate to be signed holds a key none of the
 	// organization's authorities signs with.
-	OutsideKey      bool   `json:"outside_key,omitempty"`
-	Principal       string `json:"principal,omitempty"`
-	TrustDomain     string `json:"trust_domain,omitempty"`
-	ValidForSeconds int64  `json:"valid_for_seconds,omitempty"`
-	Reason          string `json:"reason,omitempty"`
+	OutsideKey bool `json:"outside_key,omitempty"`
+	// ApprovedRequest is what the ceremony was started with, so that whoever carries it out
+	// types nothing again. It is absent for older ceremonies and for very long requests.
+	ApprovedRequest *CACeremonyStartRequest `json:"approved_request,omitempty"`
+	Principal       string                  `json:"principal,omitempty"`
+	TrustDomain     string                  `json:"trust_domain,omitempty"`
+	ValidForSeconds int64                   `json:"valid_for_seconds,omitempty"`
+	Reason          string                  `json:"reason,omitempty"`
 }
 
 type caCeremonyCancelJSON struct {

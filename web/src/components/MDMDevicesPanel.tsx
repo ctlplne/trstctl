@@ -127,6 +127,7 @@ export function MDMDevicesPanel() {
   const [checkInNotice, setCheckInNotice] = useState<string | null>(null);
   const [checkInReloads, setCheckInReloads] = useState(0);
   const [reviewed, setReviewed] = useState<MDMPollScheduleInput | null>(null);
+  const [opened, setOpened] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -140,6 +141,7 @@ export function MDMDevicesPanel() {
 
   function selectScheduleProvider(mdm: "intune" | "jamf", selectedSchedule?: MDMPollSchedule) {
     const schedule = selectedSchedule ?? scheduleItems.find((item) => item.mdm === mdm);
+    setOpened(schedule?.edit_revision);
     form.reset({
       mdm,
       base_url: schedule?.base_url ?? "",
@@ -178,6 +180,7 @@ export function MDMDevicesPanel() {
       renewal_window_days: Number(values.renewal_window_days),
       enabled: values.enabled,
       execution: "relay",
+      edit_revision: opened,
       ...(values.mdm === "intune" && values.entra_client_id
         ? { client_credentials: { directory_tenant_id: values.entra_directory_tenant_id, client_id: values.entra_client_id } }
         : {}),

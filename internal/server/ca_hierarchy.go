@@ -1752,7 +1752,7 @@ func hierarchyPurpose(operation, parentID string, spec api.CASpec) (string, erro
 		return "", err
 	}
 	hs := libhierarchy.CASpec{
-		CommonName: spec.CommonName, PermittedDNSDomains: spec.PermittedDNSDomains,
+		CommonName: spec.CommonName, Organization: spec.Organization, PermittedDNSDomains: spec.PermittedDNSDomains,
 		MaxPathLen: spec.MaxPathLen, EKUs: spec.ExtendedKeyUsages,
 		TTL: time.Duration(spec.TTLSeconds) * time.Second,
 	}
@@ -2015,7 +2015,7 @@ func cryptoProfile(spec api.CASpec) crypto.HierarchyCAProfile {
 		algorithm = "ecdsa-p256"
 	}
 	return crypto.HierarchyCAProfile{
-		CommonName: spec.CommonName, PermittedDNSDomains: spec.PermittedDNSDomains,
+		CommonName: spec.CommonName, Organization: spec.Organization, PermittedDNSDomains: spec.PermittedDNSDomains,
 		MaxPathLen: spec.MaxPathLen, EKUs: spec.ExtendedKeyUsages,
 		TTL: time.Duration(spec.TTLSeconds) * time.Second, SignatureAlgorithm: algorithm,
 	}

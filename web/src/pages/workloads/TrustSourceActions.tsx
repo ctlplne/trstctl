@@ -39,7 +39,7 @@ export function TrustSourceActions({ source, onChanged }: { source: WorkloadAtte
 
   const replace = (input: WorkloadAttesterTrustSourceRequest) =>
     run(async () => {
-      onChanged(await api.updateWorkloadAttesterTrustSource(source.id, input));
+      onChanged(await api.updateWorkloadAttesterTrustSource(source.id, { ...input, edit_revision: source.edit_revision }));
       setMode(null);
     });
 

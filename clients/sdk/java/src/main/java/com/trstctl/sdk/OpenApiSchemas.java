@@ -1389,6 +1389,7 @@ public final class OpenApiSchemas {
       "SecretProjectCreateRequest",
       "SecretProjectEnvironmentRequest",
       "SecretProjectList",
+      "SecretProjectMember",
       "SecretProjectMemberRequest",
       "SecretProjectRenameRequest",
       "SecretPromotionItem",

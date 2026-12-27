@@ -663,6 +663,7 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
     const subject = memberSubject.trim();
     try {
       const body = {
+        edit_revision: editingMember?.edit_revision,
         display_name: memberDisplayName.trim(),
         email: memberEmail.trim(),
         roles: memberRoles,

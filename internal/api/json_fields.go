@@ -57,7 +57,11 @@ func (a *API) acceptAnswerFields(schemas []string, next http.HandlerFunc) http.H
 // dropFields has the operation go on without the top-level fields that drop names.
 func dropFields(drop func(name string) bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		next(w, r.WithContext(context.WithValue(r.Context(), readOnlyFieldsKey{}, drop)))
+		both := drop
+		if outer, ok := r.Context().Value(readOnlyFieldsKey{}).(func(string) bool); ok && outer != nil {
+			both = func(name string) bool { return outer(name) || drop(name) }
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), readOnlyFieldsKey{}, both)))
 	}
 }
 

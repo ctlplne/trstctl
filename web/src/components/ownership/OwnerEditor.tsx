@@ -96,6 +96,7 @@ export function OwnerEditor({ owner, kind, close, review }: Props) {
     submitting.current = true;
     setFailure(null);
     const input = {
+      edit_revision: owner?.edit_revision,
       name: values.name,
       kind: values.kind,
       email: values.email || undefined,

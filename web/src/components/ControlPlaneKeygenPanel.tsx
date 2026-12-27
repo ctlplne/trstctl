@@ -30,7 +30,7 @@ export function ControlPlaneKeygenPanel() {
     setError("");
     setMessage("");
     try {
-      await api.putControlPlaneKeygen({ enabled, reason: reason.trim() }, newIdempotencyKey());
+      await api.putControlPlaneKeygen({ enabled, reason: reason.trim(), edit_revision: p?.edit_revision }, newIdempotencyKey());
       setMessage(translateNow(enabled ? "keygen.changed.on" : "keygen.changed.off"));
       setReason("");
       void queryClient.invalidateQueries({ queryKey: ["tenant", "key-generation"] });

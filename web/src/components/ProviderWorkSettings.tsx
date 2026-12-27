@@ -104,7 +104,15 @@ export function ProviderWorkSettings({
     }
   }
   const save = () =>
-    run(() => mutate("PUT", "/api/v1/tenant/provider-permissions", { work_roles: roles, max_host_token_hours: Number(hours) || 0 }, undefined, actor));
+    run(() =>
+      mutate(
+        "PUT",
+        "/api/v1/tenant/provider-permissions",
+        { work_roles: roles, max_host_token_hours: Number(hours) || 0, edit_revision: settings.edit_revision },
+        undefined,
+        actor,
+      ),
+    );
   const choose = (name: string, allowed: boolean) => setRoles((current) => (allowed ? [...current, name] : current.filter((role) => role !== name)));
   const isOpen = (work: ProviderWorkSession) => !work.ended_at && Date.parse(work.expires_at) > now;
   const open = (settings.work ?? []).filter(isOpen);

@@ -157,6 +157,11 @@
     "type": "string"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "max_run_ttl_seconds",
     "type": "integer"
    },
@@ -1493,6 +1498,11 @@
     "description": "remote desktop clipboard policy (A269); deny when unset"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "max_ttl_seconds",
     "type": "integer",
     "required": true
@@ -1670,6 +1680,11 @@
    {
     "name": "delegation_target",
     "type": "string"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "name",
@@ -2052,6 +2067,11 @@
     "name": "client_cert_ref",
     "type": "string",
     "description": "syslog only (P5-L2): an operator-approved env:NAME reference to the PEM certificate chain and key presented to a receiver that requires RFC 5425 mutual TLS"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "enabled",
@@ -2448,6 +2468,11 @@
       "type": "integer"
      },
      {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
+     },
+     {
       "name": "permitted_dns_domains",
       "type": "array of string"
      },
@@ -2497,6 +2522,11 @@
      {
       "name": "max_path_len",
       "type": "integer"
+     },
+     {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
      },
      {
       "name": "permitted_dns_domains",
@@ -2556,6 +2586,11 @@
       "type": "integer"
      },
      {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
+     },
+     {
       "name": "permitted_dns_domains",
       "type": "array of string"
      },
@@ -2607,6 +2642,11 @@
       "type": "integer"
      },
      {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
+     },
+     {
       "name": "permitted_dns_domains",
       "type": "array of string"
      },
@@ -2652,6 +2692,11 @@
      {
       "name": "max_path_len",
       "type": "integer"
+     },
+     {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
      },
      {
       "name": "permitted_dns_domains",
@@ -2706,6 +2751,11 @@
       "type": "integer"
      },
      {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
+     },
+     {
       "name": "permitted_dns_domains",
       "type": "array of string"
      },
@@ -2746,6 +2796,11 @@
      {
       "name": "max_path_len",
       "type": "integer"
+     },
+     {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
      },
      {
       "name": "permitted_dns_domains",
@@ -2808,6 +2863,11 @@
      {
       "name": "max_path_len",
       "type": "integer"
+     },
+     {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
      },
      {
       "name": "permitted_dns_domains",
@@ -2937,6 +2997,11 @@
       "type": "integer"
      },
      {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
+     },
+     {
       "name": "permitted_dns_domains",
       "type": "array of string"
      },
@@ -2977,6 +3042,11 @@
      {
       "name": "max_path_len",
       "type": "integer"
+     },
+     {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
      },
      {
       "name": "permitted_dns_domains",
@@ -3034,6 +3104,11 @@
      {
       "name": "max_path_len",
       "type": "integer"
+     },
+     {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
      },
      {
       "name": "permitted_dns_domains",
@@ -3178,6 +3253,11 @@
       "type": "integer"
      },
      {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
+     },
+     {
       "name": "permitted_dns_domains",
       "type": "array of string"
      },
@@ -3310,6 +3390,11 @@
       "type": "integer"
      },
      {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
+     },
+     {
       "name": "permitted_dns_domains",
       "type": "array of string"
      },
@@ -3439,6 +3524,11 @@
      {
       "name": "max_path_len",
       "type": "integer"
+     },
+     {
+      "name": "organization",
+      "type": "string",
+      "description": "The organization name in the CA certificate's subject; none when empty"
      },
      {
       "name": "permitted_dns_domains",
@@ -4484,6 +4574,11 @@
     "required": true
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean"
    },
@@ -4876,6 +4971,11 @@
     "type": "object"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "kind",
     "type": "string",
     "required": true,
@@ -4990,6 +5090,11 @@
    {
     "name": "config",
     "type": "object"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "kind",
@@ -6898,6 +7003,11 @@
       "required": true
      },
      {
+      "name": "edit_revision",
+      "type": "string",
+      "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+     },
+     {
       "name": "enabled",
       "type": "boolean"
      },
@@ -7023,6 +7133,11 @@
       "name": "connector",
       "type": "string",
       "required": true
+     },
+     {
+      "name": "edit_revision",
+      "type": "string",
+      "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
      },
      {
       "name": "enabled",
@@ -7508,6 +7623,11 @@
     "description": "intune-jws (intune provider) validates the MDM-signed challenge against trust_anchor_refs; hmac-dynamic serves per-device challenges at /scep/mscep_admin/{poli…"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean"
    },
@@ -7567,6 +7687,11 @@
     "description": "intune-jws (intune provider) validates the MDM-signed challenge against trust_anchor_refs; hmac-dynamic serves per-device challenges at /scep/mscep_admin/{poli…"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean"
    },
@@ -7624,6 +7749,11 @@
      "hmac-dynamic"
     ],
     "description": "intune-jws (intune provider) validates the MDM-signed challenge against trust_anchor_refs; hmac-dynamic serves per-device challenges at /scep/mscep_admin/{poli…"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "enabled",
@@ -7940,6 +8070,11 @@
     "type": "string"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean"
    },
@@ -8023,6 +8158,11 @@
     "type": "string"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "id",
     "type": "string (uuid)"
    },
@@ -8074,6 +8214,11 @@
    {
     "name": "digest_timezone",
     "type": "string"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "id",
@@ -8207,6 +8352,11 @@
     "description": "secret:// reference to the tenant secret whose value signs each event (HMAC-SHA256, X-Trstctl-Signature); omit to send unsigned"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean",
     "description": "default true"
@@ -8235,6 +8385,11 @@
    {
     "name": "business_unit",
     "type": "string"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "email",
@@ -9090,6 +9245,11 @@
     "name": "data_set",
     "type": "object",
     "required": true
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "kind",
@@ -10288,6 +10448,11 @@
     "type": "string"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "key_transform",
     "type": "string",
     "enum": [
@@ -10321,7 +10486,7 @@
    {
     "name": "reconcile_interval",
     "type": "string",
-    "description": "A237-L7: the definition's own drift-check interval, 1m to 24h (a Go duration); empty or 0s keeps the 15-minute default, and a replacement that leaves it out ke…"
+    "description": "A237-L7: the definition's own drift-check interval, 1m to 24h, such as 5m or 1h; empty or 0s keeps the 15-minute default, and a replacement that leaves it out…"
    },
    {
     "name": "source_prefix",
@@ -10557,6 +10722,11 @@
    {
     "name": "client_id",
     "type": "string (uuid)"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "enabled",
@@ -11631,6 +11801,11 @@
     "type": "string"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean"
    },
@@ -11804,6 +11979,11 @@
     "required": true
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean",
     "required": true
@@ -11896,6 +12076,11 @@
     "type": "string"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "max_run_ttl_seconds",
     "type": "integer"
    },
@@ -11952,6 +12137,11 @@
   "schema": "PAMDiscoverySourceRequest",
   "fields": [
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "interval_seconds",
     "type": "integer",
     "required": true,
@@ -11962,6 +12152,11 @@
  "PUT /api/v1/access/emergency/responders": {
   "schema": "PAMEmergencyResponders",
   "fields": [
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "Changes when a field that an edit replaces changes"
+   },
    {
     "name": "single_operator",
     "type": "boolean",
@@ -11982,6 +12177,11 @@
     "type": "string"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "revision",
     "type": "integer",
     "description": "the revision being replaced; omit to create"
@@ -11997,6 +12197,11 @@
  "PUT /api/v1/access/gateway-pools/{name}": {
   "schema": "PAMGatewayPoolRequest",
   "fields": [
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
    {
     "name": "members",
     "type": "array of object",
@@ -12016,6 +12221,11 @@
    {
     "name": "display_name",
     "type": "string"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "email",
@@ -12046,6 +12256,11 @@
   "schema": "PersonalKeySetting",
   "fields": [
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "Changes when a field that an edit replaces changes"
+   },
+   {
     "name": "enabled",
     "type": "boolean",
     "required": true
@@ -12071,6 +12286,11 @@
     "required": true
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "email",
     "type": "string",
     "required": true,
@@ -12085,6 +12305,11 @@
     "name": "description",
     "type": "string",
     "description": "at most 512 characters"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "permissions",
@@ -12115,6 +12340,11 @@
    {
     "name": "allowed_roles",
     "type": "array of string"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "folder",
@@ -12214,6 +12444,11 @@
      "both"
     ],
     "description": "remote desktop clipboard policy (A269); deny when unset"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "max_ttl_seconds",
@@ -12318,6 +12553,11 @@
   "schema": "ACMECAAPolicyInput",
   "fields": [
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "issuer_domain",
     "type": "string",
     "required": true,
@@ -12366,6 +12606,11 @@
     "type": "string"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "name",
     "type": "string",
     "required": true
@@ -12396,6 +12641,11 @@
    {
     "name": "allowed_identifiers",
     "type": "array of string"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "max_orders",
@@ -12437,6 +12687,11 @@
     "name": "client_cert_ref",
     "type": "string",
     "description": "syslog only (P5-L2): an operator-approved env:NAME reference to the PEM certificate chain and key presented to a receiver that requires RFC 5425 mutual TLS"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "enabled",
@@ -12490,6 +12745,11 @@
   "schema": "BrokerAgentRegistrationRequest",
   "fields": [
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "issuer",
     "type": "string",
     "description": "the issuer the proof must name; leave empty to accept any configured trust source of the method"
@@ -12541,6 +12801,11 @@
     "name": "chain_pem",
     "type": "string",
     "required": true
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    }
   ]
  },
@@ -12555,6 +12820,11 @@
     "name": "connector",
     "type": "string",
     "required": true
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "enabled",
@@ -12582,6 +12852,11 @@
    {
     "name": "dry_run",
     "type": "boolean"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "logs",
@@ -12626,6 +12901,11 @@
    {
     "name": "config",
     "type": "object"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "kind",
@@ -12677,6 +12957,11 @@
    {
     "name": "attestation_roots_pem",
     "type": "array of string"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "enabled",
@@ -12739,6 +13024,11 @@
     "name": "channel_id",
     "type": "string",
     "required": true
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    }
   ]
  },
@@ -12748,6 +13038,11 @@
    {
     "name": "allow_private_endpoint",
     "type": "boolean"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "enabled",
@@ -12859,6 +13154,11 @@
     ]
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean"
    },
@@ -12938,6 +13238,11 @@
     "description": "intune-jws (intune provider) validates the MDM-signed challenge against trust_anchor_refs; hmac-dynamic serves per-device challenges at /scep/mscep_admin/{poli…"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean"
    },
@@ -13002,6 +13307,11 @@
     "type": "string"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean"
    },
@@ -13050,6 +13360,11 @@
     "type": "string"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "id",
     "type": "string (uuid)"
    },
@@ -13092,6 +13407,11 @@
     "description": "secret:// reference to the tenant secret whose value signs each event (HMAC-SHA256, X-Trstctl-Signature); omit to send unsigned"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean",
     "description": "default true"
@@ -13119,6 +13439,11 @@
    {
     "name": "ci_query",
     "type": "string"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "enabled",
@@ -13159,6 +13484,11 @@
    {
     "name": "business_unit",
     "type": "string"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "email",
@@ -13228,6 +13558,11 @@
     "type": "string (date-time)"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "owner",
     "type": "string"
    },
@@ -13263,6 +13598,11 @@
     "description": "Distinct approving subjects required; default 2"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "require_tenant_consent",
     "type": "boolean",
     "required": true
@@ -13281,6 +13621,11 @@
     "name": "data_set",
     "type": "object",
     "required": true
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "kind",
@@ -13310,6 +13655,11 @@
  "PUT /api/v1/secrets/projects/{project}/members/{subject}": {
   "schema": "SecretProjectMemberRequest",
   "fields": [
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
    {
     "name": "environments",
     "type": "array of string"
@@ -13352,6 +13702,11 @@
     "type": "string"
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "key_transform",
     "type": "string",
     "enum": [
@@ -13385,7 +13740,7 @@
    {
     "name": "reconcile_interval",
     "type": "string",
-    "description": "A237-L7: the definition's own drift-check interval, 1m to 24h (a Go duration); empty or 0s keeps the 15-minute default, and a replacement that leaves it out ke…"
+    "description": "A237-L7: the definition's own drift-check interval, 1m to 24h, such as 5m or 1h; empty or 0s keeps the 15-minute default, and a replacement that leaves it out…"
    },
    {
     "name": "source_prefix",
@@ -13403,6 +13758,11 @@
   "schema": "SecretScopedSyncModeRequest",
   "fields": [
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "mode",
     "type": "string",
     "required": true,
@@ -13417,6 +13777,11 @@
  "PUT /api/v1/secrets/store/{name}": {
   "schema": "SecretRotateRequest",
   "fields": [
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
    {
     "name": "value",
     "type": "string",
@@ -13443,6 +13808,11 @@
    {
     "name": "client_id",
     "type": "string (uuid)"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "enabled",
@@ -13510,6 +13880,11 @@
   "schema": "SetupIssuerSelection",
   "fields": [
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "id",
     "type": "string",
     "required": true
@@ -13530,6 +13905,11 @@
   "schema": "ControlPlaneKeygenInput",
   "fields": [
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean",
     "required": true
@@ -13546,6 +13926,11 @@
   "schema": "TenantLocalSigninPolicyInput",
   "fields": [
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "enabled",
     "type": "boolean",
     "required": true
@@ -13556,6 +13941,11 @@
   "schema": "TenantOrganizationName",
   "fields": [
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "name",
     "type": "string",
     "required": true
@@ -13565,6 +13955,11 @@
  "PUT /api/v1/tenant/provider-permissions": {
   "schema": "ProviderPermissionsInput",
   "fields": [
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
    {
     "name": "max_host_token_hours",
     "type": "integer",
@@ -13585,6 +13980,11 @@
  "PUT /api/v1/tenant/single-operator": {
   "schema": "SingleOperatorInput",
   "fields": [
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
    {
     "name": "enabled",
     "type": "boolean",
@@ -13634,6 +14034,11 @@
    {
     "name": "audience",
     "type": "string"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
    },
    {
     "name": "enabled",

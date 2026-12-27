@@ -112,6 +112,7 @@ ACMEAuthorization = TypedDict(
 ACMECAAPolicy = TypedDict(
     'ACMECAAPolicy',
     {
+        'edit_revision': str,
         'enforced': bool,
         'guidance': str,
         'issuer_domain': str,
@@ -125,6 +126,7 @@ ACMECAAPolicy = TypedDict(
 ACMECAAPolicyInput = TypedDict(
     'ACMECAAPolicyInput',
     {
+        'edit_revision': str,
         'issuer_domain': str,
     },
     total=False,
@@ -251,6 +253,7 @@ ACMEDNS01ProviderConfig = TypedDict(
         'created_at': str,
         'credential_refs': dict[str, Any],
         'delegation_target': str,
+        'edit_revision': str,
         'id': str,
         'name': str,
         'persist_delegation_target': str,
@@ -284,6 +287,7 @@ ACMEDNS01ProviderConfigRequest = TypedDict(
         'config': dict[str, Any],
         'credential_refs': dict[str, Any],
         'delegation_target': str,
+        'edit_revision': str,
         'name': str,
         'persist_delegation_target': str,
         'private_egress_cidrs': list[str],
@@ -408,6 +412,7 @@ ACMEEABCredential = TypedDict(
         'allowed_identifiers': list[str],
         'disabled_by_operator': bool,
         'disabled_in_config': bool,
+        'edit_revision': str,
         'hmac_key_ref': str,
         'key_id': str,
         'last_used_at': str,
@@ -426,6 +431,7 @@ ACMEEABPolicyUpdate = TypedDict(
     'ACMEEABPolicyUpdate',
     {
         'allowed_identifiers': list[str],
+        'edit_revision': str,
         'max_orders': int,
         'not_after': str,
         'profile': str,
@@ -1511,6 +1517,7 @@ AccessBundle = TypedDict(
         'created_by': str,
         'created_by_person': str,
         'description': str,
+        'edit_revision': str,
         'grants': list[dict[str, Any]],
         'id': str,
         'live_grants': int,
@@ -1570,6 +1577,7 @@ AccessBundleRequest = TypedDict(
         'access_targets': list[dict[str, Any]],
         'audiences': list[str],
         'description': str,
+        'edit_revision': str,
         'max_run_ttl_seconds': int,
         'name': str,
         'permissions': list[str],
@@ -2973,6 +2981,7 @@ AuditFeed = TypedDict(
         'batch_size': int,
         'client_cert_ref': str,
         'collector_request_id': str,
+        'edit_revision': str,
         'enabled': bool,
         'endpoint_url': str,
         'id': str,
@@ -3041,6 +3050,7 @@ AuditFeedRequest = TypedDict(
         'auth_scheme': str,
         'batch_size': int,
         'client_cert_ref': str,
+        'edit_revision': str,
         'enabled': bool,
         'endpoint_url': str,
         'interval_seconds': int,
@@ -3418,6 +3428,7 @@ BrokerAgent = TypedDict(
     {
         'agent_id': str,
         'bound_source': str,
+        'edit_revision': str,
         'issuer': str,
         'max_ttl_seconds': int,
         'method': str,
@@ -3580,6 +3591,7 @@ BrokerAgentList = TypedDict(
 BrokerAgentRegistrationRequest = TypedDict(
     'BrokerAgentRegistrationRequest',
     {
+        'edit_revision': str,
         'issuer': str,
         'max_ttl_seconds': int,
         'method': str,
@@ -4398,6 +4410,7 @@ CASpec = TypedDict(
         'common_name': str,
         'extended_key_usages': list[str],
         'max_path_len': int,
+        'organization': str,
         'permitted_dns_domains': list[str],
         'signature_algorithm': str,
         'ttl_seconds': int,
@@ -4718,6 +4731,7 @@ CMDBReconcileSchedule = TypedDict(
         'configured': bool,
         'coverage_complete': bool,
         'coverage_status': str,
+        'edit_revision': str,
         'enabled': bool,
         'execution': str,
         'expected_count': int,
@@ -4743,6 +4757,7 @@ CMDBReconcileScheduleInput = TypedDict(
     {
         'allow_private_endpoint': bool,
         'ci_query': str,
+        'edit_revision': str,
         'enabled': bool,
         'execution': str,
         'instance_url': str,
@@ -4873,6 +4888,7 @@ CTMonitoring = TypedDict(
     'CTMonitoring',
     {
         'capability': str,
+        'edit_revision': str,
         'findings': list[dict[str, Any]],
         'findings_path': str,
         'logs': list[dict[str, Any]],
@@ -4912,6 +4928,7 @@ CTMonitoringRequest = TypedDict(
         'allow_private_endpoint': bool,
         'ca_bundle_pem': str,
         'dry_run': bool,
+        'edit_revision': str,
         'logs': list[str],
         'max_batch': int,
         'name': str,
@@ -5824,6 +5841,7 @@ CodeSigningKeyCertificate = TypedDict(
         'attached_by_person': str,
         'chain_pem': str,
         'code_signing_eku': bool,
+        'edit_revision': str,
         'key_id': str,
         'leaf_fingerprint': str,
         'not_after': str,
@@ -5837,6 +5855,7 @@ CodeSigningKeyCertificateAttach = TypedDict(
     'CodeSigningKeyCertificateAttach',
     {
         'chain_pem': str,
+        'edit_revision': str,
     },
     total=False,
 )
@@ -6432,6 +6451,7 @@ ControlPlaneKeygen = TypedDict(
     {
         'control_plane_identities': int,
         'decided': bool,
+        'edit_revision': str,
         'enabled': bool,
         'evidence': dict[str, Any],
         'guidance': str,
@@ -6448,6 +6468,7 @@ ControlPlaneKeygen = TypedDict(
 ControlPlaneKeygenInput = TypedDict(
     'ControlPlaneKeygenInput',
     {
+        'edit_revision': str,
         'enabled': bool,
         'reason': str,
     },
@@ -7039,6 +7060,7 @@ DeploymentTarget = TypedDict(
         'config': dict[str, Any],
         'connector': str,
         'created_at': str,
+        'edit_revision': str,
         'enabled': bool,
         'id': str,
         'name': str,
@@ -7064,6 +7086,7 @@ DeploymentTargetRequest = TypedDict(
     {
         'config': dict[str, Any],
         'connector': str,
+        'edit_revision': str,
         'enabled': bool,
         'name': str,
     },
@@ -7511,6 +7534,7 @@ DiscoverySource = TypedDict(
     {
         'config': dict[str, Any],
         'created_at': str,
+        'edit_revision': str,
         'id': str,
         'kind': str,
         'name': str,
@@ -7534,6 +7558,7 @@ DiscoverySourceRequest = TypedDict(
     'DiscoverySourceRequest',
     {
         'config': dict[str, Any],
+        'edit_revision': str,
         'kind': str,
         'name': str,
     },
@@ -7942,6 +7967,7 @@ EdgeSegmentPolicy = TypedDict(
     {
         'allowed_key_providers': list[str],
         'attestation_roots': int,
+        'edit_revision': str,
         'enabled': bool,
         'excluded_dns_domains': list[str],
         'permitted_dns_domains': list[str],
@@ -7961,6 +7987,7 @@ EdgeSegmentPolicyInput = TypedDict(
     {
         'allowed_key_providers': list[str],
         'attestation_roots_pem': list[str],
+        'edit_revision': str,
         'enabled': bool,
         'excluded_dns_domains': list[str],
         'permitted_dns_domains': list[str],
@@ -11846,6 +11873,7 @@ MDMPollSchedule = TypedDict(
         'base_url': str,
         'client_credentials': dict[str, Any],
         'configured': bool,
+        'edit_revision': str,
         'enabled': bool,
         'execution': str,
         'filter': str,
@@ -11868,6 +11896,7 @@ MDMPollScheduleInput = TypedDict(
     {
         'base_url': str,
         'client_credentials': dict[str, Any],
+        'edit_revision': str,
         'enabled': bool,
         'execution': str,
         'filter': str,
@@ -11926,6 +11955,7 @@ MDMSCEPPolicy = TypedDict(
         'challenge_mode': str,
         'challenge_path': str,
         'created_at': str,
+        'edit_revision': str,
         'enabled': bool,
         'expected_audience': str,
         'id': str,
@@ -11985,6 +12015,7 @@ MDMSCEPPolicyRequest = TypedDict(
     {
         'challenge_credential_ref': str,
         'challenge_mode': str,
+        'edit_revision': str,
         'enabled': bool,
         'expected_audience': str,
         'name': str,
@@ -12443,6 +12474,7 @@ Member = TypedDict(
     {
         'created_at': str,
         'display_name': str,
+        'edit_revision': str,
         'email': str,
         'last_sign_in_at': str,
         'last_sign_in_network': str,
@@ -12475,6 +12507,7 @@ MemberProfileRequest = TypedDict(
     'MemberProfileRequest',
     {
         'display_name': str,
+        'edit_revision': str,
         'email': str,
     },
     total=False,
@@ -12484,6 +12517,7 @@ MemberRequest = TypedDict(
     'MemberRequest',
     {
         'display_name': str,
+        'edit_revision': str,
         'email': str,
         'reason': str,
         'roles': list[str],
@@ -13779,6 +13813,7 @@ NotificationChannel = TypedDict(
         'delivery': str,
         'delivery_problem': dict[str, Any],
         'description': str,
+        'edit_revision': str,
         'enabled': bool,
         'endpoint_configured': bool,
         'id': str,
@@ -13786,6 +13821,7 @@ NotificationChannel = TypedDict(
         'secret_handling': str,
         'server_fallback_configured': bool,
         'source': str,
+        'updated_at': str,
     },
     total=False,
 )
@@ -13804,6 +13840,7 @@ NotificationChannelRequest = TypedDict(
     {
         'channel_type': str,
         'credential_ref': str,
+        'edit_revision': str,
         'enabled': bool,
         'endpoint_url': str,
         'id': str,
@@ -13884,6 +13921,7 @@ NotificationRoutingPolicy = TypedDict(
         'digest_interval_seconds': int,
         'digest_preview': dict[str, Any],
         'digest_timezone': str,
+        'edit_revision': str,
         'id': str,
         'name': str,
         'owner_email': str,
@@ -13943,6 +13981,7 @@ NotificationRoutingPolicyRequest = TypedDict(
         'default_channels': list[str],
         'digest_interval_seconds': int,
         'digest_timezone': str,
+        'edit_revision': str,
         'id': str,
         'name': str,
         'owner_email': str,
@@ -14084,6 +14123,7 @@ Observer = TypedDict(
     {
         'created_at': str,
         'credential_ref': str,
+        'edit_revision': str,
         'enabled': bool,
         'events_url': str,
         'id': str,
@@ -14105,6 +14145,7 @@ ObserverRequest = TypedDict(
     'ObserverRequest',
     {
         'credential_ref': str,
+        'edit_revision': str,
         'enabled': bool,
         'events_url': str,
         'name': str,
@@ -14269,6 +14310,7 @@ Owner = TypedDict(
         'application_id': str,
         'business_unit': str,
         'created_at': str,
+        'edit_revision': str,
         'email': str,
         'environment': str,
         'escalation_chain': list[str],
@@ -14408,6 +14450,7 @@ OwnerRequest = TypedDict(
     {
         'application_id': str,
         'business_unit': str,
+        'edit_revision': str,
         'email': str,
         'environment': str,
         'escalation_chain': list[str],
@@ -14676,6 +14719,7 @@ PAMAccessTemplate = TypedDict(
     {
         'command_rules': list[dict[str, Any]],
         'desktop_clipboard': str,
+        'edit_revision': str,
         'id': str,
         'max_ttl_seconds': int,
         'name': str,
@@ -14714,6 +14758,7 @@ PAMAccessTemplateRequest = TypedDict(
     {
         'command_rules': list[dict[str, Any]],
         'desktop_clipboard': str,
+        'edit_revision': str,
         'max_ttl_seconds': int,
         'name': str,
         'reason': str,
@@ -14809,6 +14854,7 @@ PAMAutoApprovalRule = TypedDict(
     'PAMAutoApprovalRule',
     {
         'applies_to': list[str],
+        'edit_revision': str,
         'enabled': bool,
         'folders': list[str],
         'id': str,
@@ -14849,6 +14895,7 @@ PAMAutoApprovalRuleRequest = TypedDict(
     'PAMAutoApprovalRuleRequest',
     {
         'applies_to': list[str],
+        'edit_revision': str,
         'enabled': bool,
         'folders': list[str],
         'max_ttl_seconds': int,
@@ -15400,6 +15447,7 @@ PAMDiscoveryRunList = TypedDict(
 PAMDiscoverySource = TypedDict(
     'PAMDiscoverySource',
     {
+        'edit_revision': str,
         'interval_seconds': int,
         'last_run': dict[str, Any],
         'provider_id': str,
@@ -15431,6 +15479,7 @@ PAMDiscoverySourceList = TypedDict(
 PAMDiscoverySourceRequest = TypedDict(
     'PAMDiscoverySourceRequest',
     {
+        'edit_revision': str,
         'interval_seconds': int,
     },
     total=False,
@@ -15477,6 +15526,7 @@ PAMEmergencyGrantList = TypedDict(
 PAMEmergencyResponders = TypedDict(
     'PAMEmergencyResponders',
     {
+        'edit_revision': str,
         'single_operator': bool,
         'subjects': list[str],
     },
@@ -15513,6 +15563,7 @@ PAMFolder = TypedDict(
     'PAMFolder',
     {
         'description': str,
+        'edit_revision': str,
         'name': str,
         'revision': int,
         'saved_at': str,
@@ -15545,6 +15596,7 @@ PAMFolderRequest = TypedDict(
     'PAMFolderRequest',
     {
         'description': str,
+        'edit_revision': str,
         'revision': int,
         'template_id': str,
     },
@@ -15582,6 +15634,7 @@ PAMGatewayMember = TypedDict(
 PAMGatewayPool = TypedDict(
     'PAMGatewayPool',
     {
+        'edit_revision': str,
         'members': list[dict[str, Any]],
         'name': str,
         'revision': int,
@@ -15612,6 +15665,7 @@ PAMGatewayPoolList = TypedDict(
 PAMGatewayPoolRequest = TypedDict(
     'PAMGatewayPoolRequest',
     {
+        'edit_revision': str,
         'members': list[dict[str, Any]],
         'revision': int,
     },
@@ -16370,6 +16424,7 @@ PAMTarget = TypedDict(
         'disabled_by': str,
         'disabled_by_person': str,
         'disabled_reason': str,
+        'edit_revision': str,
         'enabled': bool,
         'folder': str,
         'gateway_address': str,
@@ -16446,6 +16501,7 @@ PAMTargetUpdateRequest = TypedDict(
         'account_secret': str,
         'allow_personal_sessions': bool,
         'allowed_roles': list[str],
+        'edit_revision': str,
         'folder': str,
         'gateway_address': str,
         'gateway_agent_id': str,
@@ -16756,6 +16812,7 @@ PQCMigrationCampaign = TypedDict(
         'closure': dict[str, Any],
         'created_at': str,
         'deadline': str,
+        'edit_revision': str,
         'excepted_count': int,
         'finding_count': int,
         'findings': list[dict[str, Any]],
@@ -16851,6 +16908,7 @@ PQCMigrationCampaignUpdateRequest = TypedDict(
     'PQCMigrationCampaignUpdateRequest',
     {
         'deadline': str,
+        'edit_revision': str,
         'owner': str,
         'readiness_criteria': list[str],
         'readiness_evidence_refs': list[str],
@@ -17037,6 +17095,7 @@ PendingApprovalRequest = TypedDict(
 PersonalKeySetting = TypedDict(
     'PersonalKeySetting',
     {
+        'edit_revision': str,
         'enabled': bool,
         'max_lifetime_days': int,
         'sign_in_days': int,
@@ -17715,6 +17774,7 @@ ProviderAccessPolicy = TypedDict(
     {
         'approvals': int,
         'configured': bool,
+        'edit_revision': str,
         'guidance': str,
         'require_tenant_consent': bool,
         'set_at': str,
@@ -17728,6 +17788,7 @@ ProviderAccessPolicyInput = TypedDict(
     'ProviderAccessPolicyInput',
     {
         'approvals': int,
+        'edit_revision': str,
         'require_tenant_consent': bool,
     },
     total=False,
@@ -17746,6 +17807,7 @@ ProviderPermissions = TypedDict(
     {
         'claimed': bool,
         'configured': bool,
+        'edit_revision': str,
         'guidance': str,
         'host_actions': list[dict[str, Any]],
         'max_host_token_hours': int,
@@ -17763,6 +17825,7 @@ ProviderPermissions = TypedDict(
 ProviderPermissionsInput = TypedDict(
     'ProviderPermissionsInput',
     {
+        'edit_revision': str,
         'max_host_token_hours': int,
         'operations': dict[str, Any],
         'work_roles': list[str],
@@ -17884,6 +17947,7 @@ RehearsalScenario = TypedDict(
         'created_by': str,
         'created_by_person': str,
         'data_set': dict[str, Any],
+        'edit_revision': str,
         'id': str,
         'kind': str,
         'name': str,
@@ -17907,6 +17971,7 @@ RehearsalScenarioRequest = TypedDict(
     {
         'candidate': dict[str, Any],
         'data_set': dict[str, Any],
+        'edit_revision': str,
         'kind': str,
         'name': str,
         'steps': list[dict[str, Any]],
@@ -18538,6 +18603,7 @@ Role = TypedDict(
     {
         'custom': bool,
         'description': str,
+        'edit_revision': str,
         'name': str,
         'permissions': list[str],
     },
@@ -19656,6 +19722,7 @@ SecretMeta = TypedDict(
     'SecretMeta',
     {
         'created_at': str,
+        'edit_revision': str,
         'environment': str,
         'name': str,
         'owner_id': str,
@@ -19796,9 +19863,27 @@ SecretProjectList = TypedDict(
     total=False,
 )
 
+SecretProjectMember = TypedDict(
+    'SecretProjectMember',
+    {
+        'edit_revision': str,
+        'environments': list[str],
+        'granted_at': str,
+        'granted_by': str,
+        'granted_by_person': str,
+        'granted_via': str,
+        'reason': str,
+        'role': str,
+        'subject': str,
+        'subject_person': str,
+    },
+    total=False,
+)
+
 SecretProjectMemberRequest = TypedDict(
     'SecretProjectMemberRequest',
     {
+        'edit_revision': str,
         'environments': list[str],
         'reason': str,
         'role': str,
@@ -19996,6 +20081,7 @@ SecretRestoreRequest = TypedDict(
 SecretRotateRequest = TypedDict(
     'SecretRotateRequest',
     {
+        'edit_revision': str,
         'value': str,
     },
     total=False,
@@ -20247,6 +20333,7 @@ SecretScopedSync = TypedDict(
         'defined_by_person': str,
         'delete_scope': str,
         'destination_prefix': str,
+        'edit_revision': str,
         'id': str,
         'key_transform': str,
         'keys': list[dict[str, Any]],
@@ -20286,6 +20373,7 @@ SecretScopedSyncList = TypedDict(
 SecretScopedSyncModeRequest = TypedDict(
     'SecretScopedSyncModeRequest',
     {
+        'edit_revision': str,
         'mode': str,
     },
     total=False,
@@ -20322,6 +20410,7 @@ SecretScopedSyncRequest = TypedDict(
         'adopt_existing': bool,
         'delete_scope': str,
         'destination_prefix': str,
+        'edit_revision': str,
         'key_transform': str,
         'mode': str,
         'name': str,
@@ -20548,6 +20637,7 @@ SecretSyncWorkloadIdentitySource = TypedDict(
         'azure_tenant_id': str,
         'client_id': str,
         'created_at': str,
+        'edit_revision': str,
         'enabled': bool,
         'id': str,
         'last_exchange_at': str,
@@ -20587,6 +20677,7 @@ SecretSyncWorkloadIdentitySourceRequest = TypedDict(
         'audience': str,
         'azure_tenant_id': str,
         'client_id': str,
+        'edit_revision': str,
         'enabled': bool,
         'name': str,
         'provider': str,
@@ -20716,6 +20807,7 @@ SetupGuideCompletion = TypedDict(
 SetupIssuerSelection = TypedDict(
     'SetupIssuerSelection',
     {
+        'edit_revision': str,
         'id': str,
         'source': str,
     },
@@ -20796,6 +20888,7 @@ SingleOperator = TypedDict(
     {
         'available': bool,
         'configured': bool,
+        'edit_revision': str,
         'enabled': bool,
         'guidance': str,
         'kinds': list[dict[str, Any]],
@@ -20813,6 +20906,7 @@ SingleOperator = TypedDict(
 SingleOperatorInput = TypedDict(
     'SingleOperatorInput',
     {
+        'edit_revision': str,
         'enabled': bool,
         'reason': str,
     },
@@ -20826,6 +20920,7 @@ SlackApp = TypedDict(
         'approval_channel_name': str,
         'configured': bool,
         'duplicate_post_check': bool,
+        'edit_revision': str,
         'installed': bool,
         'installed_at': str,
         'installed_by': str,
@@ -20840,6 +20935,7 @@ SlackApprovalChannel = TypedDict(
     'SlackApprovalChannel',
     {
         'channel_id': str,
+        'edit_revision': str,
     },
     total=False,
 )
@@ -21232,6 +21328,7 @@ TenantCustomRoleRequest = TypedDict(
     'TenantCustomRoleRequest',
     {
         'description': str,
+        'edit_revision': str,
         'permissions': list[str],
         'reason': str,
     },
@@ -21318,6 +21415,7 @@ TenantKeyDomainStatus = TypedDict(
 TenantLocalSigninPolicy = TypedDict(
     'TenantLocalSigninPolicy',
     {
+        'edit_revision': str,
         'enabled': bool,
         'identity_provider_configured': bool,
         'identity_provider_session': bool,
@@ -21329,6 +21427,7 @@ TenantLocalSigninPolicy = TypedDict(
 TenantLocalSigninPolicyInput = TypedDict(
     'TenantLocalSigninPolicyInput',
     {
+        'edit_revision': str,
         'enabled': bool,
     },
     total=False,
@@ -21337,6 +21436,7 @@ TenantLocalSigninPolicyInput = TypedDict(
 TenantOrganizationName = TypedDict(
     'TenantOrganizationName',
     {
+        'edit_revision': str,
         'name': str,
     },
     total=False,
@@ -21347,6 +21447,7 @@ TenantSetupChecklist = TypedDict(
     {
         'agent_seen': bool,
         'ca_configured': bool,
+        'edit_revision': str,
         'first_workload_certificate': bool,
         'guide_complete': bool,
         'identity_provider_configured': bool,
@@ -21474,6 +21575,7 @@ TicketIntakeInput = TypedDict(
     'TicketIntakeInput',
     {
         'allow_private_endpoint': bool,
+        'edit_revision': str,
         'enabled': bool,
         'instance_url': str,
         'interval_seconds': int,
@@ -21499,6 +21601,7 @@ TicketIntakeSchedule = TypedDict(
         'allow_private_endpoint': bool,
         'configured': bool,
         'coverage_complete': bool,
+        'edit_revision': str,
         'eligible_count': int,
         'enabled': bool,
         'expected_count': int,
@@ -22242,6 +22345,7 @@ WorkloadAttesterTrustSource = TypedDict(
         'authority_pending': bool,
         'configured_enabled': bool,
         'created_at': str,
+        'edit_revision': str,
         'enabled': bool,
         'expected_nonce_base64': str,
         'id': str,
@@ -22282,6 +22386,7 @@ WorkloadAttesterTrustSourceRequest = TypedDict(
         'allowed_repository_ids': list[str],
         'allowed_service_accounts': list[str],
         'audience': str,
+        'edit_revision': str,
         'enabled': bool,
         'expected_nonce_base64': str,
         'issuer': str,

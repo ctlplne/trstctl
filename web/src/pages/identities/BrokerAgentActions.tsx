@@ -65,6 +65,7 @@ export function BrokerAgentActions({ agentID, onDone }: { agentID: string; onDon
     setBusy(true);
     setError(null);
     const registration = {
+      edit_revision: agent?.edit_revision,
       method: method.trim(),
       subject: subject.trim(),
       scopes: words(scopes),

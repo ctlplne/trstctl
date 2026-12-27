@@ -18,6 +18,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   create.
 - `--check-config --expect-external-ca` can be given once for each CA.
 - A new guide: [when a contract with a CA ends](docs/guides/end-of-a-ca-contract.md).
+- Two people who edit the same record no longer overwrite each other: a save made from an older
+  copy is refused, says who changed it and when, and the console shows both versions to choose from.
+  Records carry `edit_revision`; send it back, or in `If-Match`, to have an API or command-line edit
+  checked too.
+- A CA is made with fields, including its organization, and an approved key ceremony has a button
+  that carries it out. The console keeps what was typed when a session ends, asks before it drops
+  a half-filled form, and accepts lengths of time such as `90d`, `12w` or `10y`.
 - A whole fleet of agents upgrades from the console, API or command line. Installers take the
   machine owner's consent, a build that does not work is taken back by the machine itself and
   halts the rollout, switched-off machines upgrade when they return, and releases carry signed

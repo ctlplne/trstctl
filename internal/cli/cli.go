@@ -35,6 +35,7 @@ import (
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/lifetime"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/secretjson"
 	"trstctl.com/trstctl/internal/secretscli"
@@ -1591,16 +1592,9 @@ func sameKeyHint(memory *approvalMemory, key string) string {
 
 // parseCertificateTTL reads a validity such as 90d, 2160h or 7776000s into seconds.
 func parseCertificateTTL(text string) (int64, error) {
-	if days, ok := strings.CutSuffix(text, "d"); ok {
-		n, err := strconv.ParseInt(days, 10, 32)
-		if err != nil || n <= 0 {
-			return 0, fmt.Errorf("--ttl %q: use a positive number of days such as 90d, or a duration such as 2160h", text)
-		}
-		return n * 86400, nil
-	}
-	d, err := time.ParseDuration(text)
+	d, err := lifetime.Parse(text)
 	if err != nil || d < time.Second {
-		return 0, fmt.Errorf("--ttl %q: use a number of days such as 90d, or a duration such as 2160h", text)
+		return 0, fmt.Errorf("--ttl %q: write a life %s", text, lifetime.Example)
 	}
 	return int64(d / time.Second), nil
 }

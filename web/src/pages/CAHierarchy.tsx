@@ -4,6 +4,8 @@ import { CEREMONY_SERVER_FLOOR, ceremonyStatusText, rootCeremonyRequest } from "
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
 import { CATrustingHosts } from "@/pages/cahierarchy/CATrustingHosts";
+import { AuthorityFields, useAuthorityDraft } from "@/pages/cahierarchy/AuthorityFields";
+import { CeremonyExecute } from "@/pages/cahierarchy/CeremonyExecute";
 import { useCan } from "@/components/rbac";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -1099,6 +1101,10 @@ export function CAHierarchy() {
         onApproveAsOnlyOperator={singleOperatorOn ? (id) => void approveCeremony(id, true) : undefined}
         onCancel={setCancelTarget}
         onView={(id) => void readCeremony(id, true)}
+        onExecuted={() => {
+          void refreshAuthorities();
+          if (ceremony) void readCeremony(ceremony.id);
+        }}
       />
 
       <div {...tabPanelProps("ca", "imports")} className={tab === "imports" ? undefined : "hidden"}>
@@ -1308,6 +1314,8 @@ function CAWorkspaceOverview({
       : waiting.data
         ? t("caHierarchy.workspace.pendingEmpty")
         : t(waiting.error ? "caHierarchy.workspace.pendingUnknown" : "caHierarchy.workspace.healthLoading");
+  // Approved and not yet carried out: each has its button here, also after a reload.
+  const approved = (waiting.data ?? []).filter((item) => item.approvals >= item.threshold && item.review?.approved_request);
 
   return (
     <section aria-label={t("caHierarchy.workspace.overviewLabel")} className="grid gap-4 border-y border-border py-4">
@@ -1342,6 +1350,9 @@ function CAWorkspaceOverview({
           </dd>
         </div>
       </dl>
+      {approved.map((item) => (
+        <CeremonyExecute key={item.id} ceremony={item} onDone={onRefresh} />
+      ))}
     </section>
   );
 }
@@ -2013,14 +2024,14 @@ function CreateAuthorityDialog({
   // The ceremony of the chosen parent fills in unless the person typed one.
   const ceremonyOfParent = isRoot ? undefined : intermediateCeremonies.find((item) => item.parentID === parentID)?.id;
   useEffect(() => setCeremonyID((typed) => typed || (ceremonyOfParent ?? "")), [ceremonyOfParent]);
-  const [specJSON, setSpecJSON] = useState(() => JSON.stringify(isRoot ? rootCeremonyRequest.spec : managedIntermediateDefaultSpec, null, 2));
+  const draft = useAuthorityDraft((isRoot ? rootCeremonyRequest.spec : managedIntermediateDefaultSpec)!);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ceremonyInputRef = useRef<HTMLInputElement>(null);
   const titleId = "create-authority-heading";
 
   function startCeremony() {
-    const spec = parseSpecJSON(specJSON);
+    const spec = draft.spec();
     if (typeof spec === "string") {
       setError(spec);
       return;
@@ -2034,7 +2045,7 @@ function CreateAuthorityDialog({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const spec = parseSpecJSON(specJSON);
+    const spec = draft.spec();
     if (typeof spec === "string") {
       setError(spec);
       return;
@@ -2128,17 +2139,7 @@ function CreateAuthorityDialog({
             ) : null}
           </>
         )}
-        <label className="grid gap-1 text-body font-medium">
-          {t("parity.specJson_e57c5c")}
-          <textarea
-            required
-            rows={7}
-            value={specJSON}
-            onChange={(event) => setSpecJSON(event.target.value)}
-            className="min-h-24 rounded-control border border-border bg-background px-3 py-2 font-mono text-xs"
-          />
-          <span className="text-caption font-normal text-muted-foreground">{t("parity.commonNameMaxPathLenSignature_0d8b25")}</span>
-        </label>
+        <AuthorityFields draft={draft} />
         <footer className="flex justify-end gap-2 border-t border-border pt-4">
           <Button type="button" variant="outline" onClick={onClose}>
             {translateNow("source.cancel.19766ed6cc")}

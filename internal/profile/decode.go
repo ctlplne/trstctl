@@ -29,18 +29,18 @@ func Decode(spec json.RawMessage) (CertificateProfile, json.RawMessage, error) {
 	if err := exactFields(sent, reflect.TypeFor[CertificateProfile](), ""); err != nil {
 		return p, nil, fmt.Errorf("profile: %w", err)
 	}
-	if err := json.Unmarshal(spec, &p); err != nil {
-		return p, nil, fmt.Errorf("profile: decode certificate profile: %w", err)
-	}
 	if fields, ok := sent.(map[string]any); ok {
+		canonicalDurations(fields)
 		if mode, ok := fields["acme_auth_mode"].(string); ok {
-			p.ACMEAuthMode = ACMEAuthMode(strings.TrimSpace(mode))
-			fields["acme_auth_mode"] = string(p.ACMEAuthMode)
+			fields["acme_auth_mode"] = strings.TrimSpace(mode)
 		}
 	}
 	stored, err := json.Marshal(sent)
 	if err != nil {
 		return p, nil, fmt.Errorf("profile: encode certificate profile: %w", err)
+	}
+	if err := json.Unmarshal(stored, &p); err != nil {
+		return p, nil, fmt.Errorf("profile: decode certificate profile: %w", err)
 	}
 	return p, stored, nil
 }

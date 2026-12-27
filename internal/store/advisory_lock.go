@@ -42,6 +42,53 @@ func (s *Store) WithFactoryDeviceLock(ctx context.Context, tenantID, batchID, se
 	return s.withAdvisoryKey(ctx, "factory-device\x1f"+tenantID+"\x1f"+batchID+"\x1f"+serial, fn)
 }
 
+// ErrRecordEditBusy says that other edits of the same record are being saved.
+var ErrRecordEditBusy = errors.New("store: other edits of this record are being saved")
+
+// How long an edit waits for its turn, and how often it asks.
+const (
+	recordEditWait  = 3 * time.Second
+	recordEditPause = 50 * time.Millisecond
+)
+
+// WithRecordEditLock runs fn while nobody else edits the record, so that two edits from the
+// same revision cannot both pass the comparison. Whoever waits holds no connection: edits of
+// one busy record must not take the connections that the edit in progress needs.
+func (s *Store) WithRecordEditLock(ctx context.Context, tenantID, record string, fn func(context.Context) error) error {
+	key := "record-edit\x1f" + tenantID + "\x1f" + record
+	for deadline := time.Now().Add(recordEditWait); ; {
+		held, err := s.tryRecordEdit(ctx, key, fn)
+		if held || err != nil {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return ErrRecordEditBusy
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(recordEditPause):
+		}
+	}
+}
+
+func (s *Store) tryRecordEdit(ctx context.Context, key string, fn func(context.Context) error) (held bool, retErr error) {
+	conn, err := s.lockSessionPool(ctx).Acquire(ctx)
+	if err != nil {
+		return false, fmt.Errorf("store: record edit connection: %w", err)
+	}
+	defer conn.Release()
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&held); err != nil {
+		// The grant may have happened before the error: drop the session.
+		return false, errors.Join(fmt.Errorf("store: acquire record edit lock: %w", err), closeAdvisoryLockSession(conn))
+	}
+	if !held {
+		return false, nil
+	}
+	defer func() { retErr = errors.Join(retErr, releaseAdvisoryKey(conn, key)) }()
+	return true, fn(ctx)
+}
+
 func (s *Store) withAdvisoryKey(ctx context.Context, key string, fn func(context.Context) error) error {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
@@ -56,16 +103,19 @@ func withAdvisoryKeyOnSession(ctx context.Context, conn *pgxpool.Conn, key strin
 		// The grant may have happened before the error: drop the session.
 		return errors.Join(fmt.Errorf("store: acquire advisory lock: %w", err), closeAdvisoryLockSession(conn))
 	}
-	defer func() {
-		uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		var released bool
-		err := conn.QueryRow(uctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key).Scan(&released)
-		if err != nil || !released {
-			retErr = errors.Join(retErr, errors.New("store: release advisory lock"), err, closeAdvisoryLockSession(conn))
-		}
-	}()
+	defer func() { retErr = errors.Join(retErr, releaseAdvisoryKey(conn, key)) }()
 	return fn(ctx)
+}
+
+func releaseAdvisoryKey(conn *pgxpool.Conn, key string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var released bool
+	err := conn.QueryRow(ctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key).Scan(&released)
+	if err != nil || !released {
+		return errors.Join(errors.New("store: release advisory lock"), err, closeAdvisoryLockSession(conn))
+	}
+	return nil
 }
 
 func closeAdvisoryLockSession(conn *pgxpool.Conn) error {

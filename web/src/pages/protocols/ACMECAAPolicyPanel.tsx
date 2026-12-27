@@ -65,7 +65,7 @@ export function ACMECAAPolicyPanel() {
     setBusy(true);
     setError(null);
     try {
-      const input = { issuer_domain: proposed };
+      const input = { issuer_domain: proposed, edit_revision: policy?.edit_revision };
       const saved = await putACMECAAPolicy(input, retry.keyFor(input));
       retry.finish();
       const next: PolicyRead = { kind: "ready", policy: saved };

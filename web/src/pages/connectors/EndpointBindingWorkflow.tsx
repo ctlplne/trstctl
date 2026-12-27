@@ -136,7 +136,13 @@ export function EndpointBindingWorkflow({
     setEnabling(target.id);
     setActionError(null);
     try {
-      await api.updateConnectorTarget(target.id, { name: target.name, connector: target.connector, config: target.config ?? {}, enabled: true });
+      await api.updateConnectorTarget(target.id, {
+        name: target.name,
+        connector: target.connector,
+        config: target.config ?? {},
+        enabled: true,
+        edit_revision: target.edit_revision,
+      });
       await onTargetEnabled?.();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));

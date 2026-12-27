@@ -121,7 +121,8 @@ export function AuditFeedPanel() {
     setNotice(null);
     setOperationError(null);
     try {
-      await api.putAuditFeed(values.id, changeReason.trim() ? { ...request, reason: changeReason.trim() } : request);
+      const edit_revision = feedItems.find((feed) => feed.id === values.id)?.edit_revision;
+      await api.putAuditFeed(values.id, { ...request, ...(changeReason.trim() ? { reason: changeReason.trim() } : {}), edit_revision });
       form.reset(emptyValues());
       setReviewed(null);
       setNotice(t("audit.feeds.saved"));

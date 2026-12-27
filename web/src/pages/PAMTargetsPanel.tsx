@@ -400,7 +400,7 @@ export function PAMTargetsPanel({
 
   function change(target: PAMTarget, input: PAMTargetRequest) {
     const { id, target_type, ...settings } = input;
-    const update = { ...settings, revision: target.revision ?? 1 };
+    const update = { ...settings, revision: target.revision ?? 1, edit_revision: target.edit_revision };
     return api.updatePAMTarget(target_type, id, update, submitKey.keyFor([target_type, id, update]));
   }
 

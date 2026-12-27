@@ -210,6 +210,7 @@ export function CTMonitoringPanel({ refreshToken = 0, pollIntervalMs = 1000, onR
         ...ownLog,
         ...(pollMinutes !== null && Number(pollMinutes) > 0 ? { poll_interval_seconds: Math.round(Number(pollMinutes) * 60) } : {}),
         run_now: true,
+        edit_revision: monitoring?.edit_revision,
       });
       setResult(next.run?.id ? `run ${next.run.id}` : "saved");
       setDomains(null);

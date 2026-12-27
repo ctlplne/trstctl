@@ -1286,6 +1286,20 @@ remain fail-closed when the surface is disabled. The route is backed by
 
 ## Cross-cutting console capabilities
 
+**What you type is not lost or overwritten.** If somebody else saved the same record after you
+opened it, your save is refused: a dialog says who changed it and when, shows their value and
+yours side by side, and saves the values that you choose. If your session ended, the page stays
+with everything in it under **Sign in again**; send the form yourself after signing in. Closing a
+dialog or leaving a wizard with typed input asks first, and Back inside a wizard goes one step
+back. Lengths of time take `90d`, `12w`, `10y` or `36h`.
+
+**Creating a CA.** **CA hierarchy** asks for the name, organization, kind of key, life, DNS names
+and levels below, and shows the certificate before you ask for approval (**Expert view** holds the
+same settings as JSON). Once the ceremony has its approvals, **Create the CA now**, or the matching
+button for another ceremony, carries out what was approved. Ceremonies that need something made
+outside the console, such as an offline signature or a sealed key, are finished in their own forms
+under **Imports**.
+
 - Bulk operations: fan an idempotent mutation (renew/revoke/rotate) across selected
   inventory rows and read a per-row result, so a partial failure is visible row by
   row.

@@ -125,6 +125,7 @@ export function SecretProjectsWorkflow() {
     try {
       setSelected(
         await api.putSecretProjectMember(selected.slug, memberSubject.trim(), {
+          edit_revision: selected.members?.find((member) => member.subject === memberSubject.trim())?.edit_revision,
           role: memberRole,
           environments: slugs(memberEnvironments),
           ...(selected.member_change_needs_reason ? { reason: memberReason.trim() } : {}),

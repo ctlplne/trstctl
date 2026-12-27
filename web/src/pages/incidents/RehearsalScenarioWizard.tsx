@@ -131,7 +131,7 @@ export function RehearsalScenarioWizard({
     try {
       const request = requestFrom(draft);
       const saved = scenario
-        ? await reviseRehearsalScenario(scenario.id, request, retry.keyFor([scenario.id, request]))
+        ? await reviseRehearsalScenario(scenario.id, { ...request, edit_revision: scenario.edit_revision }, retry.keyFor([scenario.id, request]))
         : await saveRehearsalScenario(request, retry.keyFor(["new", request]));
       retry.finish();
       onDone(saved);

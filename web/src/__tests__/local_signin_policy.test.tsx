@@ -49,8 +49,8 @@ it("confirms the impact, preserves the retry key and refreshes the durable resul
   fireEvent.click(confirm);
   await screen.findByRole("button", { name: "Turn on local sign-in" });
   expect(service.setTenantLocalSignin.mock.calls).toEqual([
-    [false, key],
-    [false, key],
+    [false, key, undefined],
+    [false, key, undefined],
   ]);
   await waitFor(() => expect(service.tenantLocalSignin).toHaveBeenCalledTimes(2));
 });

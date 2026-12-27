@@ -116,6 +116,9 @@ type notificationChannelResponse struct {
 	// DeliveryProblem is set while the channel has failed three times in a row or has had a
 	// notice waiting for five minutes. It leaves with the first delivery.
 	DeliveryProblem *notificationChannelProblem `json:"delivery_problem,omitempty"`
+	// UpdatedAt is when a workspace channel was last saved. It tells two edits apart also when
+	// only the endpoint, which no answer shows, differs.
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
 // notificationChannelProblem says why a channel does not deliver: the failing step as a closed
@@ -1627,6 +1630,7 @@ func toNotificationChannelResponse(ch store.NotificationChannel) notificationCha
 		EndpointConfigured: strings.TrimSpace(ch.EndpointURL) != "",
 		CredentialRef:      redactCredentialRef(ch.CredentialRef),
 		SecretHandling:     "credential reference redacted; tenant channel endpoint metadata is read only by the delivery worker",
+		UpdatedAt:          &ch.UpdatedAt,
 	}
 }
 

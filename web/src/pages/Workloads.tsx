@@ -476,7 +476,7 @@ export function Workloads() {
     try {
       // A deliberate issuer-admin replacement creates a v2 approval event.
       // Include both GitHub ID arrays so a pinned source cannot lose its pins.
-      const reviewed = await api.updateWorkloadAttesterTrustSource(source.id, trustSourceReplacement(source));
+      const reviewed = await api.updateWorkloadAttesterTrustSource(source.id, { ...trustSourceReplacement(source), edit_revision: source.edit_revision });
       upsertTrustSource(reviewed);
       setReviewTrustSource(null);
     } catch (err) {

@@ -492,6 +492,7 @@ export function Connectors() {
         connector: editConnector.trim(),
         config,
         enabled: editEnabled,
+        edit_revision: editTarget.edit_revision,
       });
       setEditTarget(null);
       setEditError(null);

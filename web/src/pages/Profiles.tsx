@@ -1,3 +1,4 @@
+import { durationSeconds } from "@/lib/duration";
 import { useIdentityNames } from "@/components/identityNames";
 import { RuleChanges } from "@/components/RuleChanges";
 import { diffProfileSpecs, isPlainObject } from "@/lib/profileDiff";
@@ -1358,8 +1359,8 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   if (fields.allowedKeyAlgorithms.includes("RSA") && fields.minRsaBits > 0) spec.min_rsa_bits = fields.minRsaBits;
   if (fields.allowedKeyAlgorithms.includes("ECDSA") && fields.minEcdsaBits > 0) spec.min_ecdsa_bits = fields.minEcdsaBits;
   if (fields.allowedEkus.length > 0) spec.allowed_ekus = fields.allowedEkus;
-  if (fields.maxValidity.trim()) spec.max_validity = inHours(fields.maxValidity);
-  if (fields.defaultValidity.trim()) spec.default_validity = inHours(fields.defaultValidity);
+  if (fields.maxValidity.trim()) spec.max_validity = fields.maxValidity.trim();
+  if (fields.defaultValidity.trim()) spec.default_validity = fields.defaultValidity.trim();
   if (fields.endsOn) spec.ends_at = endOfRule(fields.endsOn);
   if (fields.requiresApproval) spec.requires_approval = true;
   if (fields.publicTLS) spec.public_tls = true;
@@ -1393,12 +1394,6 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   return spec;
 }
 
-/** People write a lifetime in days; the rule keeps it in hours. */
-function inHours(value: string): string {
-  const days = /^(\d+)d$/.exec(value.trim());
-  return days ? `${Number(days[1]) * 24}h` : value.trim();
-}
-
 function validateBuilder(fields: BuilderFields): string | null {
   if (fields.managedCAID && !fields.allowedProtocols.length) return translateNow("profiles.privateIssuer.chooseProtocol");
   if (fields.allowedKeyAlgorithms.length === 0) return "Choose at least one allowed key algorithm.";
@@ -1408,10 +1403,10 @@ function validateBuilder(fields: BuilderFields): string | null {
   if (fields.allowedKeyAlgorithms.includes("ECDSA") && fields.minEcdsaBits < 224) {
     return "ECDSA profiles should require at least 224 bits.";
   }
-  if (!/^\d+(ns|us|ms|s|m|h)$/.test(inHours(fields.maxValidity))) {
-    return translateNow("profiles.maxLifetime.invalid");
+  if (durationSeconds(fields.maxValidity) === null) {
+    return translateNow("profiles.lifetime.invalid");
   }
-  if (fields.defaultValidity.trim() && !validDefaultLifetime(inHours(fields.defaultValidity), inHours(fields.maxValidity))) {
+  if (fields.defaultValidity.trim() && !validDefaultLifetime(fields.defaultValidity, fields.maxValidity)) {
     return translateNow("profiles.defaultLifetime.invalid");
   }
   if (fields.publicTLS && fields.allowedEkus.length > 0 && !fields.allowedEkus.includes("serverAuth")) {
@@ -1428,8 +1423,8 @@ function validateBuilder(fields: BuilderFields): string | null {
     if (algorithms.length === 0 || algorithms.some((algorithm) => !Number.isInteger(algorithm))) {
       return "TPM device attestation requires numeric COSE algorithms such as -7.";
     }
-    if (!/^\d+(ns|us|ms|s|m|h)$/.test(fields.deviceAttestationMaxAge.trim())) {
-      return "TPM device attestation freshness must be a time such as 5m or 24h.";
+    if (durationSeconds(fields.deviceAttestationMaxAge) === null) {
+      return translateNow("profiles.deviceAttestation.maxAgeInvalid");
     }
   }
   if (fields.hostKeyAttestationRequired && splitPEMCertificates(fields.hostKeyAttestationRootsPEM).length === 0) {
@@ -1472,16 +1467,6 @@ function hostKeyAttestationRequired(spec: unknown): boolean {
 
 function toggleValue(values: string[], value: string): string[] {
   return values.includes(value) ? values.filter((v) => v !== value) : [...values, value];
-}
-
-const durationUnitSeconds: Record<string, number> = { ns: 1e-9, us: 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600 };
-
-function durationSeconds(text: string): number | null {
-  const trimmed = text.trim();
-  if (!/^(\d+(ns|us|ms|s|m|h))+$/.test(trimmed)) return null;
-  let total = 0;
-  for (const part of trimmed.matchAll(/(\d+)(ns|us|ms|s|m|h)/g)) total += Number(part[1]) * durationUnitSeconds[part[2]];
-  return total;
 }
 
 // The default lifetime is a duration, positive, and not longer than the maximum.

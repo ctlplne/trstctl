@@ -67,7 +67,7 @@ function ConsentWorkspace({ actor, write }: { actor: Me; write: boolean }) {
     setBusy(true);
     setError("");
     setNotice("");
-    const input = { require_tenant_consent: !prior.require_tenant_consent, approvals: prior.approvals };
+    const input = { require_tenant_consent: !prior.require_tenant_consent, approvals: prior.approvals, edit_revision: prior.edit_revision };
     try {
       // A policy read must succeed before changing the two-custodian safeguard.
       const fresh = await api.providerAccessPolicy();

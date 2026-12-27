@@ -39,7 +39,11 @@ const (
 	reviewSHA256     = "certificate SHA-256"
 	reviewKeySHA256  = "public key SHA-256"
 	reviewNotAfter   = "valid until"
-	reviewOutside    = "key from outside"
+	// reviewOrganization is absent for a CA without one.
+	reviewOrganization = "organization"
+	// reviewRequest keeps what the ceremony was started with, as JSON.
+	reviewRequest = "approved request"
+	reviewOutside = "key from outside"
 	// Whom a standing approval admits.
 	reviewPrincipal   = "principal"
 	reviewTrustDomain = "trust domain"
@@ -61,7 +65,7 @@ func reviewedSettings(spec api.CASpec) map[string]string {
 	if algorithm == "" {
 		algorithm = defaultCAKeyAlgorithm
 	}
-	return map[string]string{
+	record := map[string]string{
 		reviewCommonName:   spec.CommonName,
 		reviewNames:        list(spec.PermittedDNSDomains),
 		reviewPathLength:   strconv.Itoa(spec.MaxPathLen),
@@ -69,6 +73,10 @@ func reviewedSettings(spec api.CASpec) map[string]string {
 		reviewLifetime:     strconv.FormatInt(spec.TTLSeconds, 10),
 		reviewKeyAlgorithm: algorithm,
 	}
+	if spec.Organization != "" {
+		record[reviewOrganization] = spec.Organization
+	}
+	return record
 }
 
 func reviewedText(record map[string]string) string {
@@ -111,11 +119,26 @@ func (h *caHierarchyService) ceremonyReviewRecord(ctx context.Context, tenantID 
 	if err := h.describeCeremonyPayload(ctx, tenantID, req, authority, parent, record); err != nil {
 		return "", err
 	}
-	text := reviewedText(record)
+	text := withApprovedRequest(record, req)
 	if text == "" {
 		return "", fmt.Errorf("%w: these settings are too long to show to the custodians in full. Shorten the reason or the list of names", api.ErrCAHierarchyInvalid)
 	}
 	return text, nil
+}
+
+// withApprovedRequest is the record's text with the request in it, or without the request when
+// the two together are longer than the read model keeps. A signer handle is not shown to
+// readers, so a request that names one is left out.
+func withApprovedRequest(record map[string]string, req api.CACeremonyStartRequest) string {
+	req.Threshold, req.FindExistingRoot = 0, false
+	if request, err := json.Marshal(req); err == nil && req.SignerHandle == "" {
+		record[reviewRequest] = string(request)
+		if text := reviewedText(record); text != "" {
+			return text
+		}
+		delete(record, reviewRequest)
+	}
+	return reviewedText(record)
 }
 
 // reviewedAuthorities finds the authority that a ceremony acts on and the parent above it.
@@ -317,7 +340,7 @@ func ceremonyReview(text string) *api.CACeremonyReview {
 		return list(record[inherited])
 	}
 	out := &api.CACeremonyReview{
-		Operation: record[reviewOperation], CommonName: record[reviewCommonName],
+		Operation: record[reviewOperation], CommonName: record[reviewCommonName], Organization: record[reviewOrganization],
 		Authority: record[reviewAuthority], Parent: record[reviewParent],
 		KeyAlgorithm: record[reviewKeyAlgorithm], TTLSeconds: ttl,
 		PermittedDNSDomains: limited(reviewNames, reviewInheritedNames), ExtendedKeyUsages: limited(reviewUsages, reviewInheritedUsages),
@@ -329,6 +352,10 @@ func ceremonyReview(text string) *api.CACeremonyReview {
 	}
 	if depth, err := strconv.Atoi(record[reviewPathLength]); err == nil {
 		out.MaxPathLen = &depth
+	}
+	var request api.CACeremonyStartRequest
+	if json.Unmarshal([]byte(record[reviewRequest]), &request) == nil {
+		out.ApprovedRequest = &request
 	}
 	return out
 }

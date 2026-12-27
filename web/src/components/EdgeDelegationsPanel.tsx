@@ -316,7 +316,8 @@ export function EdgeDelegationsPanel() {
           ) : (
             <form
               onSubmit={form.handleSubmit((values) => {
-                setReviewed({ values, input: policyInput(values), declarationKey: newIdempotencyKey(), policyKey: newIdempotencyKey() });
+                const edit_revision = policies?.items?.find((policy) => policy.segment_id === values.segmentID)?.edit_revision;
+                setReviewed({ values, input: { ...policyInput(values), edit_revision }, declarationKey: newIdempotencyKey(), policyKey: newIdempotencyKey() });
                 setSaveError(null);
               })}
               className="grid gap-3 text-caption"

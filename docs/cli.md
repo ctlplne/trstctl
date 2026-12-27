@@ -93,6 +93,11 @@ so the CLI prints a warning when it is used. A trstctl API token carries its own
 usually need nothing else. Mutations always send an `Idempotency-Key` so a
 retried command can never execute twice.
 
+**Edits and other people.** Each record that can be edited has an `edit_revision` in the answer of
+its `get` or `list` command. Keep it in the file that you pass to the `update` command: the change is
+then refused with 409, naming who changed the record and when, if somebody else saved it after you
+read it. A file without it is applied as it stands.
+
 The CLI waits two minutes for an answer, and longer for commands that need it: direct
 subject erasure and retention enforcement wait 10 minutes, because they may rewrite the
 event history of a large tenant. `--timeout` changes that for one command. `TRSTCTL_TIMEOUT`

@@ -1903,7 +1903,11 @@ function DNS01ConfigDialog({
     setBusy(true);
     setError(null);
     try {
-      onSaved(config ? await api.updateACMEDNS01ProviderConfig(config.id, input) : await api.createACMEDNS01ProviderConfig(input));
+      onSaved(
+        config
+          ? await api.updateACMEDNS01ProviderConfig(config.id, { ...input, edit_revision: config.edit_revision })
+          : await api.createACMEDNS01ProviderConfig(input),
+      );
     } catch (err) {
       setError(protocolStatusError(err));
     } finally {

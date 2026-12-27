@@ -173,7 +173,7 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
     if (!selected) return;
     setBusy(true);
     try {
-      const changed = await api.setSecretScopedSyncMode(selected.id, { mode: nextMode });
+      const changed = await api.setSecretScopedSyncMode(selected.id, { mode: nextMode, edit_revision: selected.edit_revision });
       setSelected(changed);
       setNextMode(changed.mode as Mode);
       setError(null);
@@ -214,6 +214,7 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
         // A237-L7: the chosen interval, or 0s back to the default.
         reconcile_interval: editing.interval || "0s",
         outside_change: editing.outsideChange,
+        edit_revision: selected.edit_revision,
       });
       setSelected(replaced);
       setEditing(null);

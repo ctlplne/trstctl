@@ -344,7 +344,20 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 	var firstResponse []byte
 	defer func() { secret.Wipe(firstResponse) }()
 	recordResult := func(ctx context.Context) ([]byte, error) {
-		status, body, ferr := fn(ctx, tenantID)
+		var (
+			status int
+			body   any
+			ferr   error
+		)
+		apply := func() error {
+			status, body, ferr = fn(ctx, tenantID)
+			return ferr
+		}
+		if compare, _ := r.Context().Value(revisionPreconditionKey{}).(revisionPrecondition); compare != nil {
+			ferr = compare(ctx, tenantID, apply)
+		} else {
+			_ = apply()
+		}
 		if ferr != nil {
 			if refusesInput(ferr) {
 				ferr = orchestrator.RefusedInput(ferr)

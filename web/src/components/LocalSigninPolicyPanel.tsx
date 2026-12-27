@@ -22,7 +22,7 @@ export function LocalSigninPolicyPanel({ tenant, subject }: { tenant: string; su
     setBusy(true);
     setError("");
     try {
-      const state = await api.setTenantLocalSignin(enabled, attempt.current.key);
+      const state = await api.setTenantLocalSignin(enabled, attempt.current.key, setting.data?.edit_revision);
       client.setQueryData(policyKey, state);
       attempt.current = null;
       setConfirming(false);

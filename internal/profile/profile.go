@@ -26,6 +26,7 @@ import (
 	"github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/lifetime"
 )
 
 // ErrApprovalRequired means an enrollment attempted to use an approval-gated
@@ -261,6 +262,22 @@ func ValidateStoredSpec(spec json.RawMessage) error {
 		return fmt.Errorf("profile: decode certificate profile: %w", err)
 	}
 	return p.ValidateDefinition()
+}
+
+// canonicalDurations rewrites the lengths of time that a person wrote in days, weeks or years
+// into the form that is stored, which every release reads.
+func canonicalDurations(fields map[string]any) {
+	rewriteDuration(fields, "max_validity")
+	rewriteDuration(fields, "default_validity")
+	if attestation, ok := fields["acme_device_attestation"].(map[string]any); ok {
+		rewriteDuration(attestation, "max_age")
+	}
+}
+
+func rewriteDuration(fields map[string]any, name string) {
+	if text, ok := fields[name].(string); ok {
+		fields[name] = lifetime.GoForm(text)
+	}
 }
 
 // validateDefaultValidity checks the lifetime a profile gives a request that names
@@ -865,7 +882,7 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 	}
 	parsed, err := time.ParseDuration(s)
 	if err != nil {
-		return fmt.Errorf("profile: invalid duration %q: %w", s, err)
+		return fmt.Errorf("profile: invalid duration %q: write one in hours such as 2160h", s)
 	}
 	*d = Duration(parsed)
 	return nil

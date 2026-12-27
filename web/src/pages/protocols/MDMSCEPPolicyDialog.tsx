@@ -168,7 +168,7 @@ export function MDMSCEPPolicyDialog({
     setSaveError(null);
     try {
       const input = requestFrom(values);
-      const saved = policy ? await api.updateMDMSCEPPolicy(policy.id, input) : await api.createMDMSCEPPolicy(input);
+      const saved = policy ? await api.updateMDMSCEPPolicy(policy.id, { ...input, edit_revision: policy.edit_revision }) : await api.createMDMSCEPPolicy(input);
       onSaved(saved, !policy);
     } catch (error) {
       setSaveError(apiProblemMessage(error, t("protocols.mdm.form.saveFailed")));

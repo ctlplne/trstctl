@@ -49,7 +49,7 @@ export function SourceEdit({ source, onSaved, onCancel }: { source: DiscoverySou
     setSaving(true);
     setError(null);
     try {
-      await api.updateDiscoverySource(source.id, { name: name.trim(), kind, config });
+      await api.updateDiscoverySource(source.id, { name: name.trim(), kind, config, edit_revision: source.edit_revision });
       await onSaved();
     } catch (err) {
       setError(apiProblemMessage(err, t("discovery.sourceEdit.failed")));

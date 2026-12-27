@@ -61,7 +61,7 @@ export function OrganizationStep({ checklist, readError, canConfigure, preview, 
       const trimmed = name.trim();
       if (trimmed !== checklist.organization_name || !checklist.organization_named) {
         if (rename.current?.name !== trimmed) rename.current = { name: trimmed, key: newIdempotencyKey() };
-        onSaved(await api.renameTenant(trimmed, rename.current.key));
+        onSaved(await api.renameTenant(trimmed, rename.current.key, checklist.edit_revision));
         rename.current = null;
       }
       if (policy.available && choice !== null && (choice !== policy.enabled || !policy.configured)) {

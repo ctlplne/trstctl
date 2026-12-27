@@ -358,7 +358,10 @@ export function Notifications() {
     setError(null);
     try {
       const saved = editingPolicy
-        ? await api.updateNotificationRoutingPolicy(editingPolicy.id, notificationRoutingPolicyRequest(policyForm, editingPolicy))
+        ? await api.updateNotificationRoutingPolicy(editingPolicy.id, {
+            ...notificationRoutingPolicyRequest(policyForm, editingPolicy),
+            edit_revision: editingPolicy.edit_revision,
+          })
         : await api.createNotificationRoutingPolicy(notificationRoutingPolicyRequest(policyForm));
       queryClient.setQueryData(policyQueryKey, { items: upsertPolicy(policies, saved) });
       void queryClient.invalidateQueries({ queryKey: policyQueryKey, refetchType: "none" });
@@ -390,7 +393,9 @@ export function Notifications() {
         credential_ref: channelForm.credentialRef.trim() || undefined,
         enabled: channelForm.enabled,
       };
-      const saved = editingChannel ? await api.updateNotificationChannel(editingChannel.id, request) : await api.createNotificationChannel(request);
+      const saved = editingChannel
+        ? await api.updateNotificationChannel(editingChannel.id, { ...request, edit_revision: editingChannel.edit_revision })
+        : await api.createNotificationChannel(request);
       resetTest({ ...initialTestForm, channelId: saved.id });
       queryClient.setQueryData(channelQueryKey, { items: upsertChannel(channels, saved) });
       void queryClient.invalidateQueries({ queryKey: channelQueryKey, refetchType: "none" });

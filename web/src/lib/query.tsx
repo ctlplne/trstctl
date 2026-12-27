@@ -1,7 +1,7 @@
-import { QueryCache, QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 
-import { RequestTimeoutError, UnauthorizedError, isAccessDenied, sessionEndedEventName } from "@/lib/apiTransport";
+import { RequestTimeoutError, isAccessDenied, sessionResumedEventName } from "@/lib/apiTransport";
 
 const AppQueryContext = createContext(false);
 const invalidateEventName = "trstctl:invalidate-app-queries";
@@ -29,11 +29,6 @@ export function invalidateAppQueryKeys(keys: readonly (readonly unknown[])[]): v
 
 export function createAppQueryClient(): QueryClient {
   return new QueryClient({
-    queryCache: new QueryCache({
-      onError: (error) => {
-        if (error instanceof UnauthorizedError && typeof window !== "undefined") window.dispatchEvent(new Event(sessionEndedEventName));
-      },
-    }),
     defaultOptions: {
       queries: {
         // A browser that thinks it is offline would otherwise hold every read, and the page would say
@@ -58,6 +53,11 @@ export function AppQueryProvider({ children }: { children: ReactNode }) {
   // One client per provider mount (per test render) — never module-global, so
   // tests cannot leak cache entries into each other.
   const client = useMemo(() => createAppQueryClient(), []);
+  useEffect(() => {
+    const askAgain = () => void client.invalidateQueries();
+    window.addEventListener(sessionResumedEventName, askAgain);
+    return () => window.removeEventListener(sessionResumedEventName, askAgain);
+  }, [client]);
 
   // Live tiles (certctl's PERF-H1 pattern): when the tab returns to
   // visibility, refresh exactly the queries marked live — the operator sees

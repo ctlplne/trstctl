@@ -62,7 +62,7 @@ export function SetupIssuerChoice({ user, checklist, canConfigure, onSaved, onEd
       request.current = { choice, key: newIdempotencyKey() };
     }
     try {
-      const saved = await api.selectSetupIssuer(choice, request.current.key);
+      const saved = await api.selectSetupIssuer({ ...choice, edit_revision: checklist.edit_revision }, request.current.key);
       if (saved?.setup_issuer_source !== choice.source || (saved.setup_issuer_id ?? "") !== choice.id) {
         throw new Error(t("wizard.authority.selectMismatch"));
       }

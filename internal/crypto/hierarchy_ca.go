@@ -31,6 +31,8 @@ const (
 // plane.
 type HierarchyCAProfile struct {
 	CommonName string
+	// Organization is the subject's O; empty leaves it out.
+	Organization string
 	// For a subordinate certificate these identify its parent's status
 	// services. A self-signed trust anchor has no parent.
 	CRLDistributionPoints []string
@@ -717,7 +719,7 @@ func signHierarchyCA(signer DigestSigner, subjectPublic PublicKey, issuer *x509.
 	now := time.Now()
 	tmpl := &x509.Certificate{
 		SerialNumber:            serial,
-		Subject:                 pkix.Name{CommonName: profile.CommonName},
+		Subject:                 hierarchySubject(profile),
 		NotBefore:               IssuanceNotBefore(now),
 		NotAfter:                now.Add(profile.TTL),
 		KeyUsage:                x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
@@ -1149,4 +1151,26 @@ func crossSignTemplate(issuer *x509.Certificate, targetCertDER []byte) (*x509.Ce
 		tmpl.MaxPathLenZero = pathLen == 0
 	}
 	return tmpl, target, nil
+}
+
+func hierarchySubject(profile HierarchyCAProfile) pkix.Name {
+	name := pkix.Name{CommonName: profile.CommonName}
+	if profile.Organization != "" {
+		name.Organization = []string{profile.Organization}
+	}
+	return name
+}
+
+// SubjectOrganizationPEM returns the first organization of a certificate's subject, or "" when
+// it names none or cannot be read.
+func SubjectOrganizationPEM(certificatePEM []byte) string {
+	block, _ := pem.Decode(certificatePEM)
+	if block == nil {
+		return ""
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || len(cert.Subject.Organization) == 0 {
+		return ""
+	}
+	return cert.Subject.Organization[0]
 }

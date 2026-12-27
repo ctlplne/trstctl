@@ -965,6 +965,10 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	mux := http.NewServeMux()
 	a.guardedPatterns = make(map[string]bool)
 	a.spec = buildSpec(a.routes(), a.licensedSchemas)
+	reads := map[string]route{}
+	for _, r := range a.routes() {
+		reads[r.opID] = r
+	}
 	for _, r := range a.routes() {
 		if !a.routeEnabled(r) {
 			// Deliberately hidden until its service is attached: a caller
@@ -983,8 +987,14 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		if answers := stepAfterAnswer[r.opID]; len(answers) > 0 {
 			handler = a.acceptAnswerFields(answers, handler)
 		}
+		if request := a.spec.Components.Schemas[r.reqSchema]; request != nil && request.Properties[editRevisionField] != nil {
+			handler = dropFields(func(name string) bool { return name == editRevisionField }, handler)
+		}
 		if len(r.ignoredFields) > 0 {
 			handler = dropFields(func(name string) bool { return slices.Contains(r.ignoredFields, name) }, handler)
+		}
+		if _, ok := editables[r.opID]; ok {
+			handler = a.compareRevision(r, reads, handler)
 		}
 		if r.mutation || r.method == http.MethodDelete {
 			handler = a.guardMCPReview(r, handler)
@@ -996,6 +1006,9 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 			return p.tenantRequired && p.Permission == authz.CertsIssue
 		}) {
 			handler = a.guardTenantIssuance(handler)
+		}
+		if answersCarryRevisions(r.resSchema, a.spec.Components.Schemas) {
+			handler = a.addRevisions(r.resSchema, handler)
 		}
 		if answersNamePeople(r.resSchema, a.spec.Components.Schemas) {
 			handler = a.namePeople(r.resSchema, handler)

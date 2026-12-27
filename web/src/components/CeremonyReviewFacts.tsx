@@ -13,6 +13,7 @@ export function CeremonyReviewFacts({ ceremony }: { ceremony: CAKeyCeremony }) {
   const limits = (values: string[] | undefined, none: string) => (values ?? []).join(", ") || none;
   const rows: [string, string][] = [
     [t("ceremonyReview.name"), review.common_name || review.authority || ""],
+    [t("ceremonyReview.organization"), review.organization ?? ""],
     [t("ceremonyReview.authority"), review.common_name ? (review.authority ?? "") : ""],
     [t("ceremonyReview.parent"), review.parent || (review.operation === "create_root" ? t("ceremonyReview.noParent") : "")],
     [t("ceremonyReview.outside"), review.outside_key ? t("ceremonyReview.outsideKey") : ""],

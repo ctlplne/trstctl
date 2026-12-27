@@ -234,6 +234,7 @@ export function AgentAccess() {
         max_run_ttl_seconds: bundle.max_run_ttl_seconds,
         access_targets: parsed.targets,
         revision: bundle.revision,
+        edit_revision: bundle.edit_revision,
       });
       setTargetEdit(null);
       refresh();

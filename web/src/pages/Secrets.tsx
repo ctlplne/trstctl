@@ -316,6 +316,15 @@ function SecretsWorkspace() {
     field: replacementField,
     prepare: prepareRotation,
   } = useSecretChangeDraft();
+  // The version of the secret that the person chose to rotate, so that a second rotation
+  // made meanwhile is not replaced without a word.
+  const rotateBase = useRef<string | undefined>(undefined);
+  const rotateRecord = items.find((item) => item.name === rotateName)?.edit_revision;
+  useEffect(() => {
+    rotateBase.current = rotateRecord;
+    // Only choosing another secret moves the base.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rotateName]);
   const [rotateBusy, setRotateBusy] = useState(false);
   const {
     name: deleteName,
@@ -867,7 +876,7 @@ function SecretsWorkspace() {
         if (rotateName !== item.name || rotateValue.trim() === "") {
           throw new Error(t("secrets.approvals.rotateRetryNeedsForm", { name: item.name }));
         }
-        const meta = await api.rotateSecret(item.name, { value: rotateValue }, item.idempotencyKey);
+        const meta = await api.rotateSecret(item.name, { value: rotateValue, edit_revision: rotateBase.current }, item.idempotencyKey);
         setItems((current) => mergeMeta(current, [meta]));
         setRotateName("");
         setRotateValue("");
@@ -1031,7 +1040,7 @@ function SecretsWorkspace() {
     const pendingName = rotateName;
     const idempotencyKey = newIdempotencyKey();
     try {
-      const meta = await api.rotateSecret(pendingName, { value: rotateValue }, idempotencyKey);
+      const meta = await api.rotateSecret(pendingName, { value: rotateValue, edit_revision: rotateBase.current }, idempotencyKey);
       setItems((current) => mergeMeta(current, [meta]));
       setRotateName("");
       setRotateValue("");

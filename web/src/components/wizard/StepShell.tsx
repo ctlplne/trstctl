@@ -3,6 +3,8 @@ import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { translateNow } from "@/i18n/I18nProvider";
+import { useFocusOnChange } from "@/lib/useFocusOnChange";
+import { useStepHistory } from "@/lib/useStepHistory";
 
 export type CarouselStep = {
   id: string;
@@ -37,6 +39,9 @@ export function StepShell({
   steps: CarouselStep[];
 }) {
   const reducedMotion = usePrefersReducedMotion();
+  // A new step moves the keyboard to its heading.
+  const headingRef = useFocusOnChange<HTMLHeadingElement>(String(currentIndex));
+  useStepHistory(currentIndex, onPrevious);
   const currentStep = steps[currentIndex];
   const usesEvidenceProgress = steps.some((step) => step.progressState !== undefined);
   const progress = usesEvidenceProgress
@@ -70,14 +75,16 @@ export function StepShell({
   }, [currentIndex, nextDisabled, onNext, onPrevious]);
 
   return (
-    <section aria-label={progressLabel ?? translateNow("source.onboarding.carousel.282df6ade1")} className="ui-panel overflow-hidden">
+    <section aria-label={progressLabel ?? translateNow("source.onboarding.carousel.282df6ade1")} className="ui-panel overflow-hidden" data-leave-guard="">
       <div className="border-b border-border p-comfortable">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-caption font-medium text-muted-foreground">
               {translateNow("source.step.8e6a6cca7a")} {currentIndex + 1} {translateNow("source.of.28391d3bc6")} {steps.length}
             </p>
-            <h2 className="mt-1 text-title font-semibold">{currentStep?.label}</h2>
+            <h2 ref={headingRef} tabIndex={-1} className="mt-1 text-title font-semibold">
+              {currentStep?.label}
+            </h2>
             <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{currentStep?.description}</p>
           </div>
           <p className="font-mono text-caption text-muted-foreground">{progress}%</p>
