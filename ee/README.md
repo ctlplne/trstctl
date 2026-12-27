@@ -13,6 +13,15 @@ Boundary rules:
 
 Multi-tenancy, the event spine, the crypto boundary, audit/export rights, and the license verifier stay in core.
 
+## Paid features and their code
+
+- `enterpriseauth`: tenant SAML, LDAP, Kerberos, NTLM and SCIM sign-in, provisioning and
+  directory writeback (`enterprise_sso`).
+- `auditcompliance`: audit anchoring and retention (`audit_compliance`).
+- `federation`: cross-cluster federation and its peer cursors (`ha_support`).
+- `support`: the catalog of contracted Enterprise support (`ha_support`).
+- `pamsearch`: search across session recordings (`pam_recording_search`).
+
 ## What left this tree on 2026-09-20
 
 The patent-pending families and PQC ship in the core under the Business Source License 1.1

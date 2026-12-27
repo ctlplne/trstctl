@@ -1,12 +1,18 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package server
+// Package pamsearch is search across a tenant's session recordings, an
+// Enterprise feature. Core keeps the route, the refusal without a license and
+// everything a team needs to investigate one recording at a time.
+package pamsearch
 
 import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,6 +21,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/accessgateway"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/projections"
 )
 
@@ -26,6 +33,71 @@ import (
 // requests. It never reads the typed-input stream, where a password typed at
 // an echo-off prompt can stand. It matches case-insensitively, masks what it
 // returns, and records the search before answering.
+
+// recordingReadBytes bounds one page of recording frames.
+const recordingReadBytes = 8 << 20
+
+// query is one search: the text to find (3-200 characters,
+// case-insensitive), when the sessions began, an optional target, how many
+// recordings to read and how many lines to return.
+type query struct {
+	Text                 string
+	Since, Until         time.Time
+	TargetType, TargetID string
+	Sessions, Limit      int
+}
+
+func parseQuery(q url.Values, now time.Time) (query, error) {
+	out := query{Text: strings.TrimSpace(q.Get("q")), TargetType: strings.TrimSpace(q.Get("target_type")),
+		TargetID: strings.TrimSpace(q.Get("target_id")), Sessions: 50, Limit: 100}
+	invalid := func(detail string) (query, error) { return query{}, api.ErrStatus(http.StatusBadRequest, detail) }
+	if n := len([]rune(out.Text)); n < 3 || n > 200 {
+		return invalid("q must be 3-200 characters")
+	}
+	for _, p := range []struct {
+		name     string
+		into     *int
+		min, max int
+	}{{"sessions", &out.Sessions, 1, 200}, {"limit", &out.Limit, 1, 500}} {
+		if raw := strings.TrimSpace(q.Get(p.name)); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < p.min || n > p.max {
+				return invalid(p.name + " must be " + strconv.Itoa(p.min) + "-" + strconv.Itoa(p.max))
+			}
+			*p.into = n
+		}
+	}
+	out.Since, out.Until = now.Add(-30*24*time.Hour), now
+	for _, p := range []struct {
+		name string
+		into *time.Time
+	}{{"since", &out.Since}, {"until", &out.Until}} {
+		if raw := strings.TrimSpace(q.Get(p.name)); raw != "" {
+			at, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				return invalid(p.name + " must be an RFC 3339 time")
+			}
+			*p.into = at.UTC()
+		}
+	}
+	if !out.Since.Before(out.Until) {
+		return invalid("since must be before until")
+	}
+	return out, nil
+}
+
+// Service searches recordings the core broker holds.
+type Service struct {
+	candidates candidateLister
+	recordings editionseam.PAMRecordings
+}
+
+type candidateLister func(ctx context.Context, tenantID string, from, until time.Time, targetType, targetID string, limit int) ([]candidate, error)
+
+// Build is attached once for the pam_recording_search feature.
+func Build(d editionseam.PAMRecordingSearchDeps) api.PAMRecordingSearchService {
+	return &Service{candidates: storeCandidates(d.Store), recordings: d.Recordings}
+}
 
 const (
 	// recordingSearchBytes bounds the recording bytes one search reads.
@@ -199,14 +271,18 @@ func recordingSnippet(line string, i, n int) string {
 }
 
 // SearchPAMRecordings searches the tenant's session recordings (A275).
-func (s *Server) SearchPAMRecordings(ctx context.Context, tenantID, actor string, q api.PAMRecordingSearchQuery) (api.PAMRecordingSearchResult, error) {
-	if s.pam == nil || s.pam.recordings == nil {
+func (s *Service) SearchPAMRecordings(ctx context.Context, tenantID, actor string, params url.Values) (api.PAMRecordingSearchResult, error) {
+	q, err := parseQuery(params, time.Now().UTC())
+	if err != nil {
+		return api.PAMRecordingSearchResult{}, err
+	}
+	if s.recordings == nil || !s.recordings.Available() {
 		return api.PAMRecordingSearchResult{}, api.ErrPAMUnavailable
 	}
 	if strings.TrimSpace(actor) == "" {
 		return api.PAMRecordingSearchResult{}, fmt.Errorf("%w: an authenticated searcher is required", api.ErrPAMInvalid)
 	}
-	candidates, err := s.store.ListPAMRecordingsForSearch(ctx, tenantID, q.Since, q.Until, q.TargetType, q.TargetID, q.Sessions)
+	candidates, err := s.candidates(ctx, tenantID, q.Since, q.Until, q.TargetType, q.TargetID, q.Sessions)
 	if err != nil {
 		return api.PAMRecordingSearchResult{}, err
 	}
@@ -236,7 +312,7 @@ func (s *Server) SearchPAMRecordings(ctx context.Context, tenantID, actor string
 		partial := map[string]*recordingPartialLine{}
 		complete := true
 		for from := 0; ; {
-			frames, next, err := s.pam.recordingFrames(ctx, tenantID, c.SessionID, from, 50, recordingReadLimit)
+			frames, next, err := s.recordings.Frames(ctx, tenantID, c.SessionID, from, 50, recordingReadBytes)
 			if err != nil {
 				return api.PAMRecordingSearchResult{}, err
 			}
@@ -265,12 +341,12 @@ func (s *Server) SearchPAMRecordings(ctx context.Context, tenantID, actor string
 			break
 		}
 	}
-	query := q.Text
-	if len(query) > recordingSearchQueryBytes {
-		query = strings.ToValidUTF8(query[:recordingSearchQueryBytes], "")
+	recorded := q.Text
+	if len(recorded) > recordingSearchQueryBytes {
+		recorded = strings.ToValidUTF8(recorded[:recordingSearchQueryBytes], "")
 	}
-	if err := s.pam.appendDeterministic(ctx, tenantID, uuid.NewString(), projections.EventPAMRecordingSearched, projections.PAMRecordingSearched{
-		ID: uuid.NewString(), Actor: actor, Query: accessgateway.MaskText(query), Since: q.Since.UTC(), Until: q.Until.UTC(),
+	if err := s.recordings.RecordSearch(ctx, tenantID, projections.PAMRecordingSearched{
+		ID: uuid.NewString(), Actor: actor, Query: accessgateway.MaskText(recorded), Since: q.Since.UTC(), Until: q.Until.UTC(),
 		TargetType: q.TargetType, TargetID: q.TargetID, SessionsSearched: out.SessionsSearched, Matches: len(out.Items),
 		MatchedSessions: matched, Truncated: out.Truncated, At: time.Now().UTC().Truncate(time.Millisecond),
 	}); err != nil {

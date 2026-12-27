@@ -20,8 +20,10 @@ type SCIMConfig struct {
 	// unpushed, as before. The licensed implementation holds the outbound
 	// bearers; core only routes the outbox rows to it.
 	NewWriteback func(SCIMWritebackDeps) SCIMWritebackHandler
-	Enabled      bool
-	Tokens       []SCIMToken
+	// MemberChanged queues the writeback of a member change.
+	MemberChanged orchestrator.MemberChangeHook
+	Enabled       bool
+	Tokens        []SCIMToken
 }
 
 type SCIMToken struct {
@@ -65,7 +67,9 @@ type LDAPWritebackHandler interface {
 // directory base DN, and the worker constructor.
 type LDAPWritebackConfig struct {
 	BaseDNByTenant map[string]string
-	NewWriteback   func(LDAPWritebackDeps) LDAPWritebackHandler
+	// MemberChanged queues the writeback of a member change.
+	MemberChanged orchestrator.MemberChangeHook
+	NewWriteback  func(LDAPWritebackDeps) LDAPWritebackHandler
 }
 
 // SCIMHandlerDeps preserves the shared mutation spine and route-admission

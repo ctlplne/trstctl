@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BUSL-1.1
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-package store_test
+package federation
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 // for a tenant wins, catch-up only moves a resume point forward, and a release
 // removes that tenant alone.
 func TestC0428FederationTenantHoldsAreRecordedPerPeer(t *testing.T) {
-	st := newStore(t)
+	st := NewCheckpoints(newIsolatedFederationTestStore(t, "c0428_holds"))
 	ctx := context.Background()
 	const peer, other = "c0428-holds-east", "c0428-holds-west"
 	const tenantOne, tenantTwo = "aaaaaaaa-0428-4000-8000-000000000001", "aaaaaaaa-0428-4000-8000-000000000002"

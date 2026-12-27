@@ -337,6 +337,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   an offline site in an HSM. A TPM and a local key-encryption key stay free. After a license
   lapses, keys that exist go on working and new ones are refused. Moving a signer's key store back
   to a local key never needs a license: `trstctl-signer --rewrap-keystore`.
+- **Search across session recordings needs an Enterprise license.** Listing, opening, replaying,
+  verifying, exporting and holding recordings stay free, and so does finding them by session,
+  account, target and time.
 
 ### Certificates and renewals
 
@@ -2582,6 +2585,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Federation imports an installation from its first event and says how far it is behind
   (`trstctl_federation_events_behind`).
 - `trstctl token create` works with the bundled database and an external event log.
+- Without an Enterprise license, the support page lists no support tiers, response targets or
+  services, and says why.
 
 ### Fixes that fit nowhere else
 

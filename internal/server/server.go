@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"io"
 	"log/slog"
 	"net"
@@ -121,18 +122,19 @@ type FederationHoldReporter interface {
 	HeldTenantCount() int
 }
 
-// FederationCheckpointStore is the core checkpoint seam federation consumes.
-// store.Store implements it, but the worker construction remains outside core.
+// FederationCheckpointStore is what core hands the licensed federation worker
+// for its peer cursors. store.Store implements it; the cursor queries and the
+// worker are outside core.
 type FederationCheckpointStore interface {
-	EnsureFederationCheckpoint(ctx context.Context, peerID string) error
-	FederationCheckpoint(ctx context.Context, peerID string) (uint64, error)
-	AdvanceFederationCheckpoint(ctx context.Context, peerID string, seq uint64) error
-	FederationTenantHolds(ctx context.Context, peerID string) ([]store.FederationTenantHold, error)
-	HoldFederationTenant(ctx context.Context, peerID, tenantID string, resumeSeq uint64, cause string) error
-	AdvanceFederationTenantHold(ctx context.Context, peerID, tenantID string, resumeSeq uint64) error
-	ReleaseFederationTenantHold(ctx context.Context, peerID, tenantID string) error
+	SystemPool() *pgxpool.Pool
 	// An imported event's external work is never queued on this cluster.
 	AdvanceOutboxReconciliationCheckpoint(ctx context.Context, seq uint64) error
+}
+
+// FederationReadinessReporter is implemented by a federation worker that says
+// in /readyz that an import is not keeping this cluster current.
+type FederationReadinessReporter interface {
+	ImportReadiness(context.Context) error
 }
 
 // FederationLagReporter is implemented by a federation worker that can say how
@@ -173,6 +175,8 @@ type Deps struct {
 	ManagedOfferingProviderTenantID string                  // trusted Provider tenant for core hosted-tenant registration
 	// TenantAuthFactory is supplied only by the licensed tenant-auth attach seam.
 	TenantAuthFactory editionseam.TenantAuthFactory
+	// PAMRecordingSearchFactory is attached only for licensed recording search.
+	PAMRecordingSearchFactory editionseam.PAMRecordingSearchFactory
 	// AuditComplianceFactory is attached only for licensed audit compliance.
 	AuditComplianceFactory editionseam.AuditComplianceFactory
 	// CBOMTLSProbeOpenSSL is a trusted local startup path, never tenant-authored.
@@ -2425,6 +2429,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 			d.PublicationBaseURL != "" || len(d.LeafProfile.CRLDistributionPoints)+len(d.LeafProfile.OCSPServers) > 0),
 		api.WithEphemeralIssuer(s),
 		api.WithPAM(s),
+		s.pamRecordingSearchOption(d),
 		api.WithAccessReviewResults(s),
 		api.WithEventLog(d.Log),
 		api.WithLicense(d.License),
@@ -3587,7 +3592,12 @@ func (s *Server) readinessChecks(ctx context.Context, d Deps) []observ.Check {
 	if d.FederationFactory != nil {
 		// The worker is built after these checks, so the probe asks for it
 		// when it runs.
-		checks = append(checks, federationImportCheck(func() FederationWorker { return s.federation }))
+		checks = append(checks, observ.Check{Name: "federation_import", Probe: func(ctx context.Context) error {
+			if reporter, ok := s.federation.(FederationReadinessReporter); ok {
+				return reporter.ImportReadiness(ctx)
+			}
+			return nil
+		}})
 	}
 	if d.eventProtection != nil {
 		checks = append(checks, observ.Check{Name: "event_key_custody", Probe: d.eventProtection.probeCurrentCustody})
@@ -6407,34 +6417,24 @@ func (s *Server) recordRenewalDeferral(ctx context.Context, now time.Time, reaso
 	}
 }
 
-// attachLDAPWriteback wires LDAP directory writeback (A83): member changes
-// in the tenants the licensed LDAP config names are queued by the
-// orchestrator and applied to the directory's role groups by the worker.
+// attachLDAPWriteback wires LDAP directory writeback (A83): the licensed config
+// queues member changes and its worker applies them to the directory's role
+// groups.
 func (s *Server) attachLDAPWriteback(d Deps, cfg *api.LDAPWritebackConfig) {
-	if cfg == nil || cfg.NewWriteback == nil || len(cfg.BaseDNByTenant) == 0 {
+	if cfg == nil || cfg.NewWriteback == nil {
 		return
 	}
-	s.orch.EnableLDAPWriteback(cfg.BaseDNByTenant)
+	s.orch.OnMemberChange(cfg.MemberChanged)
 	s.ldapWriteback = cfg.NewWriteback(api.LDAPWritebackDeps{Store: d.Store, Orchestrator: s.orch})
 }
 
-// attachSCIMWriteback wires directory writeback (A73): tokens that name a
-// directory endpoint write local member changes back; the orchestrator queues
-// the rows, the licensed worker delivers them.
+// attachSCIMWriteback wires directory writeback (A73): the licensed config
+// queues the rows and its worker delivers them.
 func (s *Server) attachSCIMWriteback(d Deps, scimConfig *api.SCIMConfig) {
 	if scimConfig == nil || scimConfig.NewWriteback == nil {
 		return
 	}
-	var tenants []string
-	for _, tok := range scimConfig.Tokens {
-		if strings.TrimSpace(tok.WritebackEndpoint) != "" {
-			tenants = append(tenants, tok.TenantID)
-		}
-	}
-	if len(tenants) == 0 {
-		return
-	}
-	s.orch.EnableSCIMWriteback(tenants)
+	s.orch.OnMemberChange(scimConfig.MemberChanged)
 	s.scimWriteback = scimConfig.NewWriteback(api.SCIMWritebackDeps{Store: d.Store, Orchestrator: s.orch, HTTPClient: d.AuthHTTPClient})
 }
 

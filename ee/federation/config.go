@@ -80,6 +80,6 @@ func closeOwnedPeers(cfg Config) {
 // NewFactory adapts the EE federation worker to the core server seam.
 func NewFactory(cfg Config) server.FederationFactory {
 	return func(ctx context.Context, dst *events.Log, proj *projections.Projector, checkpoints server.FederationCheckpointStore, logger *slog.Logger) (server.FederationWorker, error) {
-		return New(ctx, dst, proj, checkpoints, cfg, WithLogger(logger))
+		return New(ctx, dst, proj, NewCheckpoints(checkpoints), cfg, WithLogger(logger))
 	}
 }

@@ -114,7 +114,8 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 	var extra editionseam.TenantAuthConfig
 	if d.TenantAuthFactory != nil {
 		deps := editionseam.TenantAuthDeps{
-			SAML: d.SAML, LDAP: d.LDAP, Kerberos: d.Kerberos, NTLM: d.NTLM, SCIM: d.SCIM, Secure: d.SecurityHeaders.TLS,
+			Store: d.Store,
+			SAML:  d.SAML, LDAP: d.LDAP, Kerberos: d.Kerberos, NTLM: d.NTLM, SCIM: d.SCIM, Secure: d.SecurityHeaders.TLS,
 			NewSessionIssuer: func(secret []byte, ttl time.Duration) *auth.SessionIssuer {
 				return newBrowserSessionIssuer(secret, ttl, d.Store)
 			},

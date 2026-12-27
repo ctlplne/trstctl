@@ -149,7 +149,10 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		_, ok := a.pam.(PAMRecordingService)
 		return a.pamRouteAvailability(ok)
 	case "searchPAMRecordings":
-		_, ok := a.pam.(PAMRecordingSearchService)
+		if a.pamRecordingSearch == nil {
+			return false, PAMRecordingSearchUnlicensed
+		}
+		_, ok := a.pam.(PAMRecordingService)
 		return a.pamRouteAvailability(ok)
 	case "listPAMCommandActions":
 		_, ok := a.pam.(PAMCommandActionService)

@@ -24,8 +24,10 @@ import (
 	eegovernance "trstctl.com/trstctl/ee/governance"
 	eemisuse "trstctl.com/trstctl/ee/governance/misuse"
 	eemanagedkeys "trstctl.com/trstctl/ee/managedkeys"
+	eepamsearch "trstctl.com/trstctl/ee/pamsearch"
 	eeprovider "trstctl.com/trstctl/ee/provider"
 	eesilo "trstctl.com/trstctl/ee/silo"
+	eesupport "trstctl.com/trstctl/ee/support"
 	eewhitelabel "trstctl.com/trstctl/ee/whitelabel"
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
 	"trstctl.com/trstctl/internal/api"
@@ -35,6 +37,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
+	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/netsec"
@@ -125,6 +128,10 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 		deps.TenantAuthFactory = eeenterpriseauth.Build
 		deps.CommercialWriteGates = append(deps.CommercialWriteGates, enterpriseSSOWriteGates(lic)...)
 	}
+	// Search only reads, so it stays attached after the license expires.
+	if lic != nil && lic.Has(license.FeaturePAMRecordingSearch) {
+		deps.PAMRecordingSearchFactory = eepamsearch.Build
+	}
 	if err := requireTenantAuthAttachment(cfg, deps); err != nil {
 		return err
 	}
@@ -133,6 +140,10 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 		if err := attachFederation(ctx, cfg, log, deps); err != nil {
 			return err
 		}
+		deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+			func(editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+				return []api.Option{api.WithEnterpriseSupportCatalog(eesupport.Catalog)}, nil
+			})
 	} else if cfg != nil && cfg.Federation.Enabled {
 		// Starting without the worker would look like a healthy passive region.
 		return errors.New("federation.enabled needs a license with the ha_support feature, and this installation has none: install the license or set federation.enabled=false")

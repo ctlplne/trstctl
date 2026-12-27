@@ -450,7 +450,7 @@ off, and [ee/LICENSE](ee/LICENSE) lets anyone copy, build and run them that way 
 read the source for evaluation and security review. [TRADEMARKS.md](TRADEMARKS.md)
 covers use of the trstctl name and logos.
 <!-- edition-ledger:begin readme-editions -->
-Enterprise adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO) and audit anchoring, retention and compliance packaging. Provider / MSP adds Provider plane, metering, white label and siloed isolation on top of every Enterprise feature, with the rights to operate as a managed service and resell. See the [edition and qualification ledger](docs/editions-ledger.md).
+Enterprise adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging and search across session recordings. Provider / MSP adds Provider plane, metering, white label and siloed isolation on top of every Enterprise feature, with the rights to operate as a managed service and resell. See the [edition and qualification ledger](docs/editions-ledger.md).
 <!-- edition-ledger:end readme-editions -->
 Provider licenses include every Enterprise feature plus managed-service and resale
 rights. A Provider license is scoped by a managed-customer band; the MSP controls

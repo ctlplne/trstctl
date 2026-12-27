@@ -28,7 +28,8 @@
         "BYOK",
         "governance",
         "tenant SAML/LDAP/SCIM (Enterprise SSO)",
-        "audit anchoring, retention and compliance packaging"
+        "audit anchoring, retention and compliance packaging",
+        "search across session recordings"
       ],
       "rights": [
         "self-host"
@@ -45,6 +46,7 @@
         "governance",
         "tenant SAML/LDAP/SCIM (Enterprise SSO)",
         "audit anchoring, retention and compliance packaging",
+        "search across session recordings",
         "Provider plane",
         "metering",
         "white label",
@@ -107,6 +109,15 @@
     {
       "feature": "audit_compliance",
       "name": "audit anchoring, retention and compliance packaging",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "pam_recording_search",
+      "name": "search across session recordings",
       "tier": "enterprise",
       "editions": [
         "Enterprise",

@@ -52,7 +52,19 @@ func Build(d editionseam.TenantAuthDeps) (editionseam.TenantAuthConfig, error) {
 		return out, err
 	}
 	out.SCIM, err = buildSCIMConfig(d.SCIM)
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	if out.SCIM != nil && out.SCIM.NewWriteback != nil {
+		tenants := map[string]bool{}
+		for _, token := range out.SCIM.Tokens {
+			if strings.TrimSpace(token.WritebackEndpoint) != "" {
+				tenants[strings.TrimSpace(token.TenantID)] = true
+			}
+		}
+		out.SCIM.MemberChanged = scimWritebackQueue(d.Store, tenants)
+	}
+	return out, nil
 }
 
 func buildSAMLAuthConfig(s config.SAML, secure bool, newSessionIssuer func([]byte, time.Duration) *auth.SessionIssuer, encryptionCertDER, encryptionKeyPKCS8 []byte) (*api.AuthConfig, error) {
@@ -358,6 +370,7 @@ func buildLDAPWritebackConfig(l config.LDAP) (*api.LDAPWritebackConfig, error) {
 	}
 	return &api.LDAPWritebackConfig{
 		BaseDNByTenant: tenants,
+		MemberChanged:  ldapWritebackQueue(tenants),
 		NewWriteback: func(deps api.LDAPWritebackDeps) api.LDAPWritebackHandler {
 			return newLDAPWriteback(deps, targets)
 		},

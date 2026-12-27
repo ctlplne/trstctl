@@ -31,7 +31,7 @@ func TestC0428OneStalledPeerDoesNotStarveTheNext(t *testing.T) {
 	if err := brokenSource.Close(); err != nil {
 		t.Fatal(err)
 	}
-	worker, err := New(ctx, targetLog, projections.New(targetStore, projections.WithCanonicalEventSource(targetLog)), targetStore, Config{
+	worker, err := New(ctx, targetLog, projections.New(targetStore, projections.WithCanonicalEventSource(targetLog)), NewCheckpoints(targetStore), Config{
 		Enabled: true, ClusterID: "c0428-target", RPO: time.Hour,
 		Peers: []Peer{{ID: "c0428-broken", SourceLog: brokenSource}, {ID: "c0428-good", SourceLog: goodSource}},
 	})

@@ -140,7 +140,10 @@ type API struct {
 
 	oidcPreLogin *oidcPreLoginStore
 	samlReplay   *samlReplayCache
-	scim         *SCIMConfig
+
+	pamRecordingSearch PAMRecordingSearchService
+	supportCatalog     EnterpriseSupportCatalogSource
+	scim               *SCIMConfig
 
 	agentTokens              BootstrapTokenIssuer
 	agentConnection          agentEnrollmentConnection
@@ -534,6 +537,8 @@ type config struct {
 	kubernetesTrustRollouts     KubernetesTrustRolloutStore
 	auditAnchoringRuntime       func() AuditAnchoringRuntime
 	auditAnchorReader           AuditAnchorReader
+	pamRecordingSearch          PAMRecordingSearchService
+	supportCatalog              EnterpriseSupportCatalogSource
 	tsaCertificates             TSACertificateManager
 	featureObserver             func(feature, action, outcome string, seconds float64)
 	ownershipAttestationCadence time.Duration
@@ -916,6 +921,8 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		kubernetesTrustRollouts:     cfg.kubernetesTrustRollouts,
 		auditAnchoringRuntime:       cfg.auditAnchoringRuntime,
 		auditAnchorReader:           cfg.auditAnchorReader,
+		pamRecordingSearch:          cfg.pamRecordingSearch,
+		supportCatalog:              cfg.supportCatalog,
 		tsaCertificates:             cfg.tsaCertificates,
 	}
 	a.tenantPrivateEgressCeiling = append([]string(nil), cfg.tenantPrivateEgressCeiling...)

@@ -129,15 +129,8 @@ type Orchestrator struct {
 	// supply this production concern) from a served agent channel whose explicit
 	// empty set must fail closed instead of admitting work nobody can claim.
 	claimableAgentJobKinds map[string]struct{}
-	// scimWritebackTenants names the tenants whose SCIM token writes member
-	// changes back to the directory (A73); a change an operator makes to a
-	// directory-owned member in one of them queues a scim.writeback row in the
-	// same transaction as its event.
-	scimWritebackTenants map[string]bool
-	// ldapWritebackBaseDNs maps tenants that write member changes back to
-	// their LDAP directory (A83) to the base DN their directory members live
-	// under.
-	ldapWritebackBaseDNs             map[string]string
+	// memberChangeHooks queue licensed follow-up work with a member change.
+	memberChangeHooks                []MemberChangeHook
 	claimableAgentJobKindsConfigured bool
 	// keepScannedChains has TLS discovery sweeps return their certificates'
 	// public bytes (A211, agent_channel.probe_scanned_certificates).

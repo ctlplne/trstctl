@@ -297,7 +297,7 @@ func (a *API) complianceReportBlockers() []string {
 	blockers := []string{}
 	signer, ok := a.complianceEvidence.(ComplianceScheduledSigner)
 	if !ok || len(signer.ScheduledVerificationKeyDER()) == 0 {
-		blockers = append(blockers, "The licensed, isolated governance report signer is not attached.")
+		blockers = append(blockers, "Scheduled compliance reports need an Enterprise license.")
 	}
 	if err := a.complianceReportArchive.Ready(); err != nil {
 		blockers = append(blockers, "Configure audit.archive_dir as a mounted private 0700 directory writable by the control plane, or audit.archive_object_store with an object store.")

@@ -44,17 +44,20 @@ const (
 	FeatureGovernance      Feature = "governance"
 	FeatureEnterpriseSSO   Feature = "enterprise_sso"
 	FeatureAuditCompliance Feature = "audit_compliance"
-	FeatureProviderPlane   Feature = "provider_plane"
-	FeatureMetering        Feature = "metering"
-	FeatureWhiteLabel      Feature = "white_label"
-	FeatureSiloedIsolation Feature = "siloed_isolation"
+	// FeaturePAMRecordingSearch is search across session recordings. Opening,
+	// replaying, verifying, exporting and holding one recording stay free.
+	FeaturePAMRecordingSearch Feature = "pam_recording_search"
+	FeatureProviderPlane      Feature = "provider_plane"
+	FeatureMetering           Feature = "metering"
+	FeatureWhiteLabel         Feature = "white_label"
+	FeatureSiloedIsolation    Feature = "siloed_isolation"
 )
 
 // tierFeatures is the only feature-to-tier table in the codebase. The core
 // families (PCAS, AGID, XREC, VDEC) and PQC are not features: they ship in the
 // BSL core and attach in every build (cmd/trstctl/attach_families.go).
 var tierFeatures = map[Tier][]Feature{
-	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance},
+	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch},
 	TierProvider:   {FeatureProviderPlane, FeatureMetering, FeatureWhiteLabel, FeatureSiloedIsolation},
 }
 

@@ -8,12 +8,14 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // TenantAuthFactory is attached once by the commercial composition root. OIDC,
 // session persistence and HTTP authentication hooks remain core-owned.
 type TenantAuthFactory func(TenantAuthDeps) (TenantAuthConfig, error)
 type TenantAuthDeps struct {
+	Store            *store.Store
 	SAML             config.SAML
 	LDAP             config.LDAP
 	Kerberos         config.Kerberos

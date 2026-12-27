@@ -41,7 +41,7 @@ func TestFederationImportsAnOrganizationBesideLicensedProjections(t *testing.T) 
 	}
 	extension := &lifecycleExtension{}
 	projector := projections.New(targetStore, projections.WithCanonicalEventSource(targetLog), projections.WithEventProjection(extension))
-	worker, err := New(ctx, targetLog, projector, targetStore, Config{Enabled: true, ClusterID: "west",
+	worker, err := New(ctx, targetLog, projector, NewCheckpoints(targetStore), Config{Enabled: true, ClusterID: "west",
 		Peers: []Peer{{ID: "east", SourceLog: sourceLog}}})
 	if err != nil {
 		t.Fatal(err)

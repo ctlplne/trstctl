@@ -23,16 +23,17 @@ func TierDisplay(t Tier) string {
 func Tiers() []Tier { return []Tier{TierCommunity, TierEnterprise, TierProvider} }
 
 var featureDisplay = map[Feature]string{
-	FeatureFIPS:            "FIPS artifact posture",
-	FeatureHASupport:       "HA support",
-	FeatureBYOK:            "BYOK",
-	FeatureGovernance:      "governance",
-	FeatureEnterpriseSSO:   "tenant SAML/LDAP/SCIM (Enterprise SSO)",
-	FeatureAuditCompliance: "audit anchoring, retention and compliance packaging",
-	FeatureProviderPlane:   "Provider plane",
-	FeatureMetering:        "metering",
-	FeatureWhiteLabel:      "white label",
-	FeatureSiloedIsolation: "siloed isolation",
+	FeatureFIPS:               "FIPS artifact posture",
+	FeatureHASupport:          "HA support",
+	FeatureBYOK:               "BYOK",
+	FeatureGovernance:         "governance",
+	FeatureEnterpriseSSO:      "tenant SAML/LDAP/SCIM (Enterprise SSO)",
+	FeatureAuditCompliance:    "audit anchoring, retention and compliance packaging",
+	FeaturePAMRecordingSearch: "search across session recordings",
+	FeatureProviderPlane:      "Provider plane",
+	FeatureMetering:           "metering",
+	FeatureWhiteLabel:         "white label",
+	FeatureSiloedIsolation:    "siloed isolation",
 }
 
 // FeatureDisplay is a feature's name as the docs print it.

@@ -17,7 +17,6 @@ import (
 
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
-	"trstctl.com/trstctl/internal/store"
 )
 
 const (
@@ -77,14 +76,14 @@ type Config struct {
 	Peers     []Peer
 }
 
-// CheckpointStore is the durable peer-cursor store. store.Store implements it.
+// CheckpointStore is the durable peer-cursor store. Checkpoints implements it.
 type CheckpointStore interface {
 	EnsureFederationCheckpoint(ctx context.Context, peerID string) error
 	FederationCheckpoint(ctx context.Context, peerID string) (uint64, error)
 	AdvanceFederationCheckpoint(ctx context.Context, peerID string, seq uint64) error
 	// Per-tenant holds (C0428): a source tenant whose events cannot be read is
 	// passed over from a recorded sequence instead of stopping the peer.
-	FederationTenantHolds(ctx context.Context, peerID string) ([]store.FederationTenantHold, error)
+	FederationTenantHolds(ctx context.Context, peerID string) ([]TenantHold, error)
 	HoldFederationTenant(ctx context.Context, peerID, tenantID string, resumeSeq uint64, cause string) error
 	AdvanceFederationTenantHold(ctx context.Context, peerID, tenantID string, resumeSeq uint64) error
 	ReleaseFederationTenantHold(ctx context.Context, peerID, tenantID string) error
@@ -107,7 +106,7 @@ type Worker struct {
 	stalls   map[string]PeerStall
 	// holds is each peer's held tenants as of its last pass; holdTried is
 	// when a held tenant's catch-up was last attempted.
-	holds     map[string][]store.FederationTenantHold
+	holds     map[string][]TenantHold
 	holdTried map[string]time.Time
 	// behind is how many source events each peer had beyond the cursor at its
 	// last pass, and since when it has had any; checked is the preflight.
@@ -241,13 +240,13 @@ func (w *Worker) Stalls() []PeerStall {
 // HeldTenants lists the source tenants each peer's import is passing over, as
 // of that peer's last pass (C0428). Nothing of a held tenant at or after its
 // ResumeSeq is on this cluster.
-func (w *Worker) HeldTenants() []store.FederationTenantHold {
+func (w *Worker) HeldTenants() []TenantHold {
 	if w == nil {
 		return nil
 	}
 	w.statusMu.Lock()
 	defer w.statusMu.Unlock()
-	var out []store.FederationTenantHold
+	var out []TenantHold
 	for _, peer := range w.cfg.Peers {
 		out = append(out, w.holds[peer.ID]...)
 	}
@@ -590,7 +589,7 @@ func (w *Worker) resumeHeldTenants(ctx context.Context, peer Peer, checkpoint ui
 	return held, nil
 }
 
-func (w *Worker) holdRetryDue(hold store.FederationTenantHold) bool {
+func (w *Worker) holdRetryDue(hold TenantHold) bool {
 	key := hold.PeerID + "\x00" + hold.TenantID
 	w.statusMu.Lock()
 	defer w.statusMu.Unlock()
@@ -604,7 +603,7 @@ func (w *Worker) holdRetryDue(hold store.FederationTenantHold) bool {
 	return true
 }
 
-func (w *Worker) catchUpHeldTenant(ctx context.Context, peer Peer, hold store.FederationTenantHold, checkpoint uint64) error {
+func (w *Worker) catchUpHeldTenant(ctx context.Context, peer Peer, hold TenantHold, checkpoint uint64) error {
 	return peer.reader().ReplayPassingSealed(ctx, hold.ResumeSeq, checkpoint, func(source events.Event) error {
 		if source.TenantID != hold.TenantID {
 			return nil
@@ -630,7 +629,7 @@ func (w *Worker) refreshHolds(ctx context.Context, peer Peer) {
 	}
 	w.statusMu.Lock()
 	if w.holds == nil {
-		w.holds = map[string][]store.FederationTenantHold{}
+		w.holds = map[string][]TenantHold{}
 	}
 	w.holds[peer.ID] = holds
 	w.statusMu.Unlock()

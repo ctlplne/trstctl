@@ -515,12 +515,18 @@ standard support packages without relying on static sales copy. The
 `GET /api/v1/support/enterprise` API and `trstctl-cli support enterprise` return:
 
 - the live `ha_support` license mode (`enabled`, `read_only`, or `off`);
+- the explicit contract boundary;
+
+With an Enterprise license they also return:
+
 - the business-hours and 24x7 production support tiers;
 - P1, P2, and P3 response/update SLA targets;
 - deployment-architecture, migration-readiness, and credential-incident-retainer
-  professional-services packages;
-- the explicit contract boundary: commercial support terms control legal SLA credits,
-  named contacts, and any customer-specific restoration target.
+  professional-services packages.
+
+Without a license the lists are empty and the contract boundary says that contracted support
+needs an Enterprise license. Commercial support terms control legal SLA credits, named
+contacts, and any customer-specific restoration target.
 
 The endpoint is read-only and guarded by `access:read`. It does not call an external
 support system, write an outbox row, or mint a customer secret. Its job is to expose the

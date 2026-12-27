@@ -1301,6 +1301,10 @@ prompt can stand there); returned lines are masked again; each hit names its ses
 target, person and offset. Every search is recorded (`pam.recording.searched`: who, the
 query masked, the filters, how many recordings were read and which sessions matched).
 
+Search across recordings needs an Enterprise license (`pam_recording_search`). Without one the
+search answers 403 and says so. Opening, replaying, verifying, exporting and holding each
+recording need no license, and so does the index of one recording.
+
 ```sh
 trstctl-cli access recordings search --q "DROP TABLE" --target_type postgres --sessions 100
 ```
