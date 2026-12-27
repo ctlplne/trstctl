@@ -1,1 +1,0 @@
-import{l as s,m as o}from"./transport-BZdPDkVm.js";var r=s=>{const r=new URLSearchParams;null!=s?.limit&&r.set("limit",String(s.limit)),s?.cursor&&r.set("cursor",s.cursor);const e=r.toString();return o("/api/v1/access/sso-people"+(e?`?${e}`:""))},e=(o,r)=>s("POST",`/api/v1/access/sso-people/${encodeURIComponent(o)}/end-sessions`,{},r);export{r as n,e as t};

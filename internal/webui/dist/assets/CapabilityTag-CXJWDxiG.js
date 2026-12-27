@@ -1,1 +1,0 @@
-import{t as s}from"./plainValues-J6GAFvtL.js";import{C as a}from"./transport-BZdPDkVm.js";var r=a();function t({value:a,className:t}){const n=s(a);return n?(0,r.jsx)("span",{className:t,children:n}):null}export{t};
