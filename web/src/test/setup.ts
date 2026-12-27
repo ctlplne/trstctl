@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { configure } from "@testing-library/react";
 import * as axeMatchers from "vitest-axe/matchers";
-import { expect } from "vitest";
+import { afterEach, expect } from "vitest";
 
 expect.extend(axeMatchers);
 
@@ -9,6 +9,20 @@ expect.extend(axeMatchers);
 // coverage instrumentation. findBy and waitFor keep polling for up to five
 // seconds; what they assert is unchanged.
 configure({ asyncUtilTimeout: 5_000 });
+
+// React warns about elements that HTML does not allow inside each other, such as a form
+// within a form. A browser drops them or submits the page; here everything seems to work.
+const misplaced: string[] = [];
+const reportError = console.error;
+console.error = (...args: unknown[]) => {
+  const text = String(args[0]);
+  if (/cannot be a (descendant|child) of|cannot contain a nested/.test(text)) misplaced.push(args.slice(0, 3).map(String).join(" "));
+  reportError(...args);
+};
+afterEach(() => {
+  const found = misplaced.splice(0);
+  if (found.length > 0) throw new Error("The page puts elements where HTML does not allow them:\n" + found.join("\n"));
+});
 
 function memoryStorage(): Storage {
   const data = new Map<string, string>();

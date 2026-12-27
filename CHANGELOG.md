@@ -1970,6 +1970,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   answer is on the way.
 - The console opens without a dark flash, a credential without a date is no longer called expired,
   and links in the change history lead only to pages that can open them.
+- "Make the rule and go on" on the page for a first certificate does what it says. It stood as a
+  form within the form of the request, and browsers reloaded the page instead.
 
 ### Command line
 

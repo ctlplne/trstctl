@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -42,7 +42,8 @@ export function splitDomains(text: string): string[] {
 
 /**
  * Offered where the request page finds no rule: makes the rule for the chosen authority and, when nobody owns
- * anything yet, an owner record for the person, then hands back so the request goes on.
+ * anything yet, an owner record for the person, then hands back so the request goes on. It stands inside the form
+ * of the request, and a browser submits the page for a form within a form, so it is a group with its own button.
  */
 export function FirstRule({ issuer, owners, onDone }: { issuer: EndpointIssuer | null; owners: Owner[]; onDone: (note: string) => void }) {
   const { t } = useTranslation();
@@ -51,8 +52,7 @@ export function FirstRule({ issuer, owners, onDone }: { issuer: EndpointIssuer |
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function make() {
     const list = splitDomains(domains);
     if (list.length === 0) {
       setError(t("request.firstRule.needDomain"));
@@ -80,14 +80,24 @@ export function FirstRule({ issuer, owners, onDone }: { issuer: EndpointIssuer |
   }
 
   return (
-    <form className="grid max-w-xl gap-3 rounded-panel border border-border p-comfortable" onSubmit={submit} aria-labelledby="first-rule-heading">
+    <div role="group" className="grid max-w-xl gap-3 rounded-panel border border-border p-comfortable" aria-labelledby="first-rule-heading">
       <h3 id="first-rule-heading" className="text-title font-semibold">
         {t("request.firstRule.title")}
       </h3>
       <p className="text-sm text-muted-foreground">{t("request.firstRule.body")}</p>
       <Field label={t("request.firstRule.domains")} required>
         {(control) => (
-          <Input {...control} value={domains} onChange={(event) => setDomains(event.target.value)} placeholder={t("request.firstRule.domainsExample")} />
+          <Input
+            {...control}
+            value={domains}
+            onChange={(event) => setDomains(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              if (!busy) void make();
+            }}
+            placeholder={t("request.firstRule.domainsExample")}
+          />
         )}
       </Field>
       {error && (
@@ -96,13 +106,13 @@ export function FirstRule({ issuer, owners, onDone }: { issuer: EndpointIssuer |
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" disabled={busy}>
+        <Button type="button" disabled={busy} onClick={() => void make()}>
           {t("request.firstRule.make")}
         </Button>
         <Link className="text-sm underline" to="/profiles">
           {t("request.configure.profiles")}
         </Link>
       </div>
-    </form>
+    </div>
   );
 }
