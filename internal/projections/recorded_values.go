@@ -52,9 +52,12 @@ func RecordedRoutingSource(source string) (recorded, refined string) {
 // the last release does not know. It refuses a role without a permission that it knows.
 const EventTenantCustomRoleDefined = "access.role.defined"
 
+// laterPermissions came after the last release.
+var laterPermissions = []authz.Permission{authz.KeysSign, authz.ProviderPermissionsWrite}
+
 // releasedPermission reports a permission that the last release lets a custom role grant.
 func releasedPermission(permission string) bool {
-	return authz.Permission(permission) != authz.KeysSign
+	return !slices.Contains(laterPermissions, authz.Permission(permission))
 }
 
 // RecordedTenantCustomRole returns the type and payload that record a definition.
