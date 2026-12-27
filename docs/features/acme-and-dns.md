@@ -323,6 +323,15 @@ as an uncertain delivery. trstctl never sends a question to a name server addres
 machine, a link-local network (the cloud metadata service included), multicast or
 broadcast; private addresses are asked.
 
+**When the control plane dies.** A crash, a power loss or an out-of-memory stop during the
+wait needs nobody. Until trstctl sends the request that can create a certificate (the ACME
+finalize request, or Sectigo's enrollment), another worker takes the order up as soon as the
+dead one's lease ends, about half a minute later. No attempt is spent, and the old record is
+removed by the removal that was queued with it. From that request on, a lost answer is an
+uncertain delivery that needs evidence or an audited release, unless the CA answered with a
+refusal that says no certificate was made, such as a rate limit. DigiCert and the other CAs
+receive the order with their first request, so a crash after that request stays uncertain.
+
 **When the CA says "come back later".** A rate limit or a maintenance answer with a long
 `Retry-After` ends the attempt at once. The order shows the CA's words and when trstctl
 tries again, no sooner than the CA asked and within 24 hours. It does not count as a failed

@@ -155,6 +155,9 @@ func (b *backend) Issue(ctx context.Context, req ca.IssueRequest) ([]byte, error
 			return nil, err
 		}
 	}
+	if err := ca.BeginSigning(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %w", ca.ErrIssuanceNotSubmitted, err)
+	}
 	sslID, err := b.enroll(ctx, req)
 	if err != nil {
 		return nil, err

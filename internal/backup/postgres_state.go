@@ -725,6 +725,12 @@ func normalizePostgresStateRows(table string, rows []json.RawMessage) ([]json.Ra
 			}
 			fields["result_codec"] = encoded
 		}
+		// A pending claim may mark that its effect had not begun when the
+		// backup was taken (orchestrator.DoResumableEffect). It may have begun
+		// since, so a restored claim is held like any unfinished one.
+		if bytes.Equal(bytes.TrimSpace(fields["status"]), []byte(`"pending"`)) {
+			fields["result"] = json.RawMessage("null")
+		}
 		encoded, err := json.Marshal(fields)
 		if err != nil {
 			return nil, fmt.Errorf("backup: encode normalized idempotency_keys row %d: %w", index+1, err)

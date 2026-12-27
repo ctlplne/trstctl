@@ -499,6 +499,7 @@ type Outbox struct {
 	deliveryTimeoutObserver   func(Message)
 	maxInFlightPerDestination int
 	waiting                   *waitingDestination
+	resumableDestinations     []string
 	maxInFlightPerTenant      int
 	workerID                  string
 
@@ -1277,6 +1278,10 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 	now := o.clockNow()
 	blockedCircuitKeys, reservedHalfOpen := o.reserveHalfOpenProbes(now, scope)
 	batch := &pgx.Batch{}
+	resumable := scope.resumable(o.resumableDestinations)
+	batch.Queue(
+		//trstctl:system-query — cross-tenant by design: lease recovery serves every tenant's rows, and joins each row to its own tenant's claim.
+		recoverUnsentDeliveries, now, resumable)
 	batch.Queue(
 		//trstctl:system-query — lease recovery is a cross-tenant system worker path; expired rows return to their family queue unless their explicit recovery grant was consumed.
 		`UPDATE outbox o
@@ -1487,8 +1492,10 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 	// Nor does it wait for the disk: before the claim is acted on, the attempt is
 	// retained by a commit that does (beginRemoteDelivery).
 	err := o.store.WithSystemBatch(store.LeaveFlushToDelivery(ctx), batch, func(results pgx.BatchResults) error {
-		if _, err := results.Exec(); err != nil {
-			return fmt.Errorf("orchestrator: recover expired outbox leases: %w", err)
+		for range 2 {
+			if _, err := results.Exec(); err != nil {
+				return fmt.Errorf("orchestrator: recover expired outbox leases: %w", err)
+			}
 		}
 		err := results.QueryRow().Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt, &claim.msg.VaultRecoverySHA256, &claim.outageAttempts)
 		if errors.Is(err, pgx.ErrNoRows) {

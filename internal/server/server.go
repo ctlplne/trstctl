@@ -1946,6 +1946,8 @@ func (s *Server) configureMutationSpine(
 		// for the one-line reason per destination.
 		orchestrator.WithCallBoundedDestinations(callBoundedOutboxDestinationNames()...),
 		orchestrator.WithTenantServiceCheck(d.TenantServiceCheck),
+		// An order whose worker dies before it asks for a certificate goes on by itself.
+		orchestrator.WithResumableDestinations(ca.DestinationExternalCAIssue),
 		orchestrator.WithDeliveryTimeout(d.OutboxDeliveryTimeout),
 		// Both have worker pools of their own, so a long run delays no other work.
 		orchestrator.WithDestinationDeliveryTimeout("discovery.run", discoveryRunDeadline),

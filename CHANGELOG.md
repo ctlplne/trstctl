@@ -653,6 +653,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   database session. A CA's "come back later" is obeyed and shown and costs no attempt, and a stop
   of the server does not wait for DNS. New setting:
   `TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA_ISSUE_WORKERS` (32).
+- A control plane that dies while an order at an ACME or Sectigo CA waits for DNS no longer leaves
+  an uncertain delivery for a person: the order goes on when the lease of the dead worker ends,
+  and the CA still signs one certificate. A CA that refuses the finalize request, for example with
+  a rate limit, is asked again later instead of the order being held.
 
 ### Hosts and agents
 

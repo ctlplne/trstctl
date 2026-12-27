@@ -523,6 +523,7 @@ func waitForOutboxStatus(t *testing.T, outbox *orchestrator.Outbox, tenantID str
 func TestOutboxDispatchFamiliesAreDisjointAndComplete(t *testing.T) {
 	cases := map[string]string{
 		"external-ca.issue":               bulkhead.SubsystemOutboxExternalCAIssue,
+		"external-ca.other":               bulkhead.SubsystemOutboxExternalCA,
 		"connector.deploy":                bulkhead.SubsystemOutboxConnectors,
 		"connector.right_size":            bulkhead.SubsystemOutboxConnectors,
 		"dynsecret.issue":                 bulkhead.SubsystemOutboxSecrets,

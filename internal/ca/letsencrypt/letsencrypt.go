@@ -154,6 +154,8 @@ func (p *Plugin) Issue(ctx context.Context, req ca.IssueRequest) (ca.Certificate
 	// no solver existed, and an AN-1 hole the moment one did.
 	der, err := p.driver.IssueChain(ctx, acmekey.OrderRequest{
 		TenantID: req.TenantID, DNSNames: req.DNSNames, CSR: req.CSR,
+		// Everything before finalize only proves control of the names.
+		BeforeFinalize: ca.BeginSigning,
 	})
 	if err != nil {
 		notSubmitted := errors.Is(err, acmekey.ErrIssuanceNotSubmitted)
@@ -193,7 +195,13 @@ func (p *Plugin) Issue(ctx context.Context, req ca.IssueRequest) (ca.Certificate
 	}, nil
 }
 
-var _ ca.Revoker = (*Plugin)(nil)
+// MarksSigning says that Issue calls ca.BeginSigning before it finalizes.
+func (p *Plugin) MarksSigning() {}
+
+var (
+	_ ca.Revoker       = (*Plugin)(nil)
+	_ ca.SigningMarker = (*Plugin)(nil)
+)
 
 // Revoke revokes through the ACME authority (epic R2, RFC 8555 §7.6).
 //

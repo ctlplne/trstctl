@@ -99,6 +99,22 @@ func Pause(ctx context.Context, d time.Duration) error {
 // Interrupted reports a Pause that ended because the delivery stops here.
 func Interrupted(err error) bool { return errors.Is(err, orchestrator.ErrDeliveryStopped) }
 
+type signingGateKey struct{}
+
+// SigningMarker is a CA that calls BeginSigning itself, right before the
+// request that can create a certificate.
+type SigningMarker interface{ MarksSigning() }
+
+// BeginSigning records durably that the request which can create a certificate
+// is about to be sent. An issuer that gets an error does not send it. Outside a
+// delivery that needs the record it does nothing.
+func BeginSigning(ctx context.Context) error {
+	if begin, ok := ctx.Value(signingGateKey{}).(func(context.Context) error); ok {
+		return begin(ctx)
+	}
+	return nil
+}
+
 // AnswerText is the text for a person in err, or "".
 func AnswerText(err error) string {
 	var answered *AnsweredError

@@ -1800,6 +1800,14 @@ func (i *Idempotency) DoAtMostOnceEffect(ctx context.Context, tenantID, key stri
 		return nil, errors.New("orchestrator: idempotency store is not configured")
 	}
 
+	return i.doAtMostOnce(ctx, tenantID, key, nil, fn)
+}
+
+// doAtMostOnce is the recorded half of DoAtMostOnceEffect. resumable, when set,
+// is the mark of a DoResumableEffect claim.
+func (i *Idempotency) doAtMostOnce(ctx context.Context, tenantID, key string, resumable *effectClaim,
+	fn func(context.Context) ([]byte, error),
+) ([]byte, error) {
 	var (
 		claimed     bool
 		result      []byte
@@ -1808,9 +1816,9 @@ func (i *Idempotency) DoAtMostOnceEffect(ctx context.Context, tenantID, key stri
 	defer func() { secret.Wipe(result) }()
 	err := i.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
-			`INSERT INTO idempotency_keys (tenant_id, key, status)
-			 VALUES ($1, $2, 'pending')
-			 ON CONFLICT (tenant_id, key) DO NOTHING`, tenantID, key)
+			`INSERT INTO idempotency_keys (tenant_id, key, status, result)
+			 VALUES ($1, $2, 'pending', $3)
+			 ON CONFLICT (tenant_id, key) DO NOTHING`, tenantID, key, resumable.held())
 		if err != nil {
 			return fmt.Errorf("orchestrator: claim at-most-once effect: %w", err)
 		}
@@ -1828,6 +1836,12 @@ func (i *Idempotency) DoAtMostOnceEffect(ctx context.Context, tenantID, key stri
 			return ErrIdempotencyConflict
 		}
 		if status != "completed" {
+			if resumable != nil && status == "pending" {
+				var err error
+				if claimed, err = takeOverUnsent(ctx, tx, tenantID, key, resumable.mark); err != nil || claimed {
+					return err
+				}
+			}
 			return existingAtMostOnceClaimError{}
 		}
 		if err := tx.QueryRow(ctx,
@@ -1850,10 +1864,23 @@ func (i *Idempotency) DoAtMostOnceEffect(ctx context.Context, tenantID, key stri
 		if len(out) == 0 && isConfirmedNoMutation(err) {
 			safe := noMutationSafeResult(err)
 			destroyDeliveryError(err)
-			if releaseErr := i.releaseClaim(ctx, tenantID, key, ""); releaseErr != nil {
+			releaseErr := error(nil)
+			if resumable != nil {
+				releaseErr = i.settleFailedClaim(ctx, tenantID, key, resumable, true)
+			} else {
+				releaseErr = i.releaseClaim(ctx, tenantID, key, "")
+			}
+			if releaseErr != nil {
 				return nil, classifiedEffectIndeterminate(releaseErr)
 			}
 			return nil, safe
+		}
+		if resumable != nil && !resumable.begun {
+			// The worker is alive and said something went wrong: the claim
+			// stays, as any unclear outcome does.
+			if keepErr := i.settleFailedClaim(ctx, tenantID, key, resumable, false); keepErr != nil {
+				err = errors.Join(err, keepErr)
+			}
 		}
 		secret.Wipe(out)
 		// Deliberately retain the pending claim: without a provider-native lookup,

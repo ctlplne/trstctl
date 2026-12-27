@@ -47,6 +47,13 @@ func WithWaitingDestination(destination string, perLane, perTenant, active int) 
 	}
 }
 
+// WithResumableDestinations names the destinations whose handler claims its
+// effect with DoResumableEffect, so that lease recovery gives back an attempt
+// that never began it.
+func WithResumableDestinations(destinations ...string) Option {
+	return func(o *Outbox) { o.resumableDestinations = append(o.resumableDestinations, destinations...) }
+}
+
 // Waits reports that deliveries to destination may wait for hours.
 func (o *Outbox) Waits(destination string) bool {
 	return o != nil && o.waiting != nil && o.waiting.destination == destination

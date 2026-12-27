@@ -186,6 +186,9 @@ type OrderRequest struct {
 	TenantID string
 	DNSNames []string
 	CSR      []byte
+	// BeforeFinalize, when set, runs right before the request that can create
+	// the certificate. Its error stops the order there.
+	BeforeFinalize func(context.Context) error
 }
 
 // DVObserver receives every authorization outcome, including reused ones.
@@ -402,7 +405,7 @@ func newLocalDriverWithHTTPClient(directoryURL string, solver ChallengeSolver, h
 	// the challenge was accepted, and the wait succeeded only because the
 	// fixture pre-authorized the order.
 	capture := &persistCapture{names: map[string][]string{}}
-	client.HTTPClient = capture.wrap(client.HTTPClient)
+	client.HTTPClient = capture.wrap(watchingFinalize(client.HTTPClient))
 	client.RetryBackoff = retryBackoff
 	return &Driver{client: client, solver: solver, persist: capture}, nil
 }
@@ -422,7 +425,7 @@ func NewDriverWithDigestSigner(directoryURL string, solver ChallengeSolver, http
 	// the challenge was accepted, and the wait succeeded only because the
 	// fixture pre-authorized the order.
 	capture := &persistCapture{names: map[string][]string{}}
-	client.HTTPClient = capture.wrap(client.HTTPClient)
+	client.HTTPClient = capture.wrap(watchingFinalize(client.HTTPClient))
 	client.RetryBackoff = retryBackoff
 	return &Driver{client: client, solver: solver, persist: capture}, nil
 }
@@ -512,9 +515,15 @@ func (d *Driver) IssueChain(ctx context.Context, req OrderRequest) (chain [][]by
 		// as "no problems" and is the opposite of the truth.
 		d.observeReusedOrder(ctx, req.TenantID, order, dnsNames)
 	}
+	if req.BeforeFinalize != nil {
+		if err := req.BeforeFinalize(ctx); err != nil {
+			return nil, fmt.Errorf("acmekey: finalize: %w", err)
+		}
+	}
 	finalizationStarted = true
 	ctx, cancel := context.WithTimeout(ctx, authorityWait)
 	defer cancel()
+	ctx, finalize := watchFinalize(ctx, order.FinalizeURL)
 	der, _, err := d.client.CreateOrderCert(ctx, order.FinalizeURL, csr, true)
 	if err == nil {
 		return der, nil
@@ -530,6 +539,12 @@ func (d *Driver) IssueChain(ctx context.Context, req OrderRequest) (chain [][]by
 	finalizeErr := err
 	reconciled, reconcileErr := d.client.WaitOrder(ctx, orderURL)
 	if reconcileErr != nil || reconciled == nil || reconciled.Status != acme.StatusValid || reconciled.CertURL == "" {
+		// The authority's own refusal of every finalize request says that no
+		// certificate was made; anything else leaves it open.
+		issuing := reconciled != nil && (reconciled.Status == acme.StatusProcessing || reconciled.Status == acme.StatusValid)
+		if finalize.refused() && !issuing {
+			finalizationStarted = false
+		}
 		return nil, fmt.Errorf("acmekey: finalize: %w", finalizeErr)
 	}
 	der, fetchErr := d.client.FetchCert(ctx, reconciled.CertURL, true)

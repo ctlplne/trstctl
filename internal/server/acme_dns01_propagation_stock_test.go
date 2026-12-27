@@ -26,6 +26,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	acmesrv "trstctl.com/trstctl/internal/protocols/acme"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -36,6 +37,7 @@ type propagationLab struct {
 	primary, secondary, cache, internal string // host addresses
 	directory, rootCA                   string
 	ports                               map[netip.Addr]string
+	pebble                              string       // the container
 	lag                                 atomic.Int64 // corp.test and val.test
 	slowLag                             atomic.Int64 // slow.test
 }
@@ -135,6 +137,7 @@ options { directory "/var/cache/bind"; listen-on { any; }; recursion yes; allow-
 	}
 	caPort := freeLabPort(t, 61300)
 	pebble := prefix + "pebble"
+	lab.pebble = pebble
 	containers = append(containers, pebble)
 	mustStockDocker(t, "run", "--detach", "--name", pebble, "--network", network, "--publish", fmt.Sprintf("127.0.0.1:%d:14000", caPort),
 		"--env", "PEBBLE_VA_NOSLEEP=1", "--env", "PEBBLE_WFE_NONCEREJECT=0", "--env", "PEBBLE_AUTHZREUSE=0", stockValidationPebble,
@@ -486,4 +489,83 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 			time.Sleep(time.Second)
 		}
 	})
+}
+
+// A worker that dies while an order waits for a lagging secondary: the next one
+// completes it, and Pebble signs exactly one certificate.
+func TestServedOrderSurvivesItsWorkerWithStockBINDAndPebble(t *testing.T) {
+	lab := startPropagationLab(t)
+	lab.lag.Store(int64(30 * time.Second))
+	custodyDir := t.TempDir()
+	accountKEK, err := kek.LoadOrCreate(filepath.Join(custodyDir, "kek.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(accountKEK.Destroy)
+	accountSigner, _ := startServedHarnessSigner(t, custodyDir, accountKEK)
+	secrets := withSecretsEnabled(t, nil)
+	authorities := func(d *Deps) {
+		upstreamDV := &upstreamDVHolder{}
+		upstreams, err := externalCAsFromConfig(context.Background(), []config.ExternalCAConfig{{
+			ID: "pebble", Type: "letsencrypt", Name: "Pebble", TenantID: servedTestTenant, DirectoryURL: lab.directory,
+			UpstreamDNS01: true, CAAIssuerDomain: "pebble.letsencrypt.org",
+			Network: config.ExternalCANetworkConfig{AllowPrivateEndpoint: true, PrivateEgressCIDRs: []string{"127.0.0.1/32"}, RootCAFile: lab.rootCA},
+		}}, accountSigner, nil, nil, upstreamDV)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.ExternalCAs, d.UpstreamDV = upstreams, upstreamDV
+		d.ACMEDNS01PrivateEgressCIDRs = []string{"127.0.0.1/32"}
+		d.Protocols = config.Protocols{ACMEValidation: config.ACMEValidation{Resolver: lab.primary}}
+		secrets(d)
+	}
+	h := newOperatingServedHarness(t, config.Protocols{ACMEValidation: config.ACMEValidation{Resolver: lab.primary}},
+		authorities, func(d *Deps) { d.Bulkhead = bulkhead.NewSet(config.Default().Bulkheads.Configs()...) })
+	token := seedScopedToken(t, h.store, h.tenant, "issuers:read", "issuers:write", "secrets:read", "secrets:write", "egress:private")
+	if code, out := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/store", token, "tsig", map[string]any{"name": "tsig", "value": stockTSIGSecret}); code != http.StatusCreated {
+		t.Fatalf("store the TSIG key: %d %s", code, out)
+	}
+	if code, out := secretsReqKey(t, h, http.MethodPost, "/api/v1/acme/dns-01/provider-configs", token, "provider", map[string]any{
+		"name": "corp", "provider": "rfc2136", "zone": "corp.test", "allowed_methods": []string{"dns-01"},
+		"config":            map[string]any{"server": lab.primary, "zone": "corp.test", "tsig_key_name": "update-key"},
+		"credential_refs":   map[string]any{"tsig_secret_ref": "secret://tsig"}, // #nosec G101 -- secret reference, no credential value (CWE-798)
+		"allow_upstream_dv": true, "allow_private_endpoint": true, "private_egress_cidrs": []string{"127.0.0.1/32"},
+	}); code != http.StatusCreated {
+		t.Fatalf("provider: %d %s", code, out)
+	}
+	first := startDyingWorker(t, h, authorities)
+	lookThrough(t, &servedHarness{srv: first.srv}, lab.primary, true, lab.address)
+	lookThrough(t, h, lab.primary, true, lab.address)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _ = first.srv.externalCAs.IssueExternalCA(ctx, h.tenant, "pebble", "death-order", "death-order", externalOrderRequest(t, "dies.corp.test"))
+	waitFor(t, "the published record", 40*time.Second, func() bool {
+		values, err := acmesrv.NewValidationResolver(lab.primary).LookupTXT(t.Context(), "_acme-challenge.dies.corp.test")
+		return err == nil && len(values) == 1
+	})
+	time.Sleep(3 * time.Second) // the order now waits for the secondary
+	signed := func() int {
+		logs, err := stockDocker(t, "logs", lab.pebble)
+		if err != nil {
+			t.Fatalf("read Pebble's log: %v", err)
+		}
+		return strings.Count(logs, "Issued certificate serial")
+	}
+	if n := signed(); n != 0 {
+		t.Fatalf("Pebble had already signed %d certificates", n)
+	}
+	first.kill()
+	died := time.Now()
+	startServedExternalCADispatcher(t, h)
+	waitFor(t, "the certificate from the next worker", 3*time.Minute, func() bool {
+		status, _, _ := externalOrderRow(t, h)
+		return status == "delivered"
+	})
+	t.Logf("delivered %s after the worker died", time.Since(died).Round(time.Second))
+	if n := signed(); n != 1 {
+		t.Fatalf("Pebble signed %d certificates, want 1", n)
+	}
+	if err := h.store.RequireTenantAgentWorkQuiescent(t.Context(), h.tenant); err != nil {
+		t.Fatalf("something still waits for a person: %v", err)
+	}
 }

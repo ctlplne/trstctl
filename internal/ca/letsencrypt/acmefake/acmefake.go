@@ -34,6 +34,8 @@ const dnsChallengeToken = "b7-dns01-token" // #nosec G101 -- fabricated fixture 
 type Server struct {
 	orderLimit    time.Duration
 	limitedOrders int
+	finalizes     int
+	finalizeGate  func(w http.ResponseWriter, r *http.Request) bool
 	ts            *httptest.Server
 	authority     *cryptoca.Authority
 
@@ -335,6 +337,21 @@ func (s *Server) LimitedNewOrders() int {
 	return s.limitedOrders
 }
 
+// OnFinalize runs gate for every finalize request; a gate that returns true has
+// answered it.
+func (s *Server) OnFinalize(gate func(w http.ResponseWriter, r *http.Request) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.finalizeGate = gate
+}
+
+// Finalizes counts the finalize requests received.
+func (s *Server) Finalizes() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.finalizes
+}
+
 // EmulateAsyncFinalizeWithoutLocation models authorities such as Pebble that
 // may answer finalize with a processing order but no Location header. The
 // original order URL remains the only safe reconciliation handle in that case.
@@ -588,7 +605,13 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 			"finalize":       s.u(r.URL.Path + "/finalize"),
 		})
 	case strings.HasSuffix(r.URL.Path, "/finalize"):
-		s.finalize(w, r)
+		s.mu.Lock()
+		s.finalizes++
+		gate := s.finalizeGate
+		s.mu.Unlock()
+		if gate == nil || !gate(w, r) {
+			s.finalize(w, r)
+		}
 	case r.URL.Path == "/revoke-cert":
 		// RFC 8555 §7.6. The body is a JWS whose payload carries the
 		// base64url DER of the certificate and an optional reason. The double

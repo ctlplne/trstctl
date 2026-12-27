@@ -293,6 +293,11 @@ func (s *Server) buildExternalCAService(d Deps, idem *orchestrator.Idempotency) 
 		}
 		options := []ca.Option{ca.WithAuditLog(d.Log), ca.WithLifetimeWarning(d.Logger, d.LifecycleAlertBefore),
 			ca.WithOutboxIssueWorker(id, s.wakeOutbox), ca.WithExternalIssueReplaySafety(replaySafety)}
+		// The shipped ACME and Sectigo adapters say when they are about to
+		// sign, as does an adapter that declares it (ca.SigningMarker).
+		if _, marks := cfg.CA.(ca.SigningMarker); marks || cfg.Factory != nil && (typ == "letsencrypt" || typ == "sectigo") {
+			options = append(options, ca.WithSigningMarkedByIssuer())
+		}
 		if s.orch != nil {
 			revocable := externalCAEntry{meta: meta, revocationCA: implementation, adcsRevocation: cfg.ADCSRevocation,
 				atlasV2: cfg.AtlasV2, entrustGatewayV1: cfg.EntrustGatewayV1}

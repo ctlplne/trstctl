@@ -46,7 +46,9 @@ type IssuanceService struct {
 	dependentRecorder dependents.Recorder
 	refused           RefusedCertificateHandler
 	externalReplay    ExternalIssueReplaySafety
-	issuerLifetime    *issuerLifetime
+	// signingMarkedByIssuer says that the CA calls BeginSigning itself.
+	signingMarkedByIssuer bool
+	issuerLifetime        *issuerLifetime
 
 	// lifetimeLogger and lifetimeWarnBelow surface a certificate whose whole
 	// remaining lifetime is shorter than the tenant's expiry alert window. An
@@ -97,6 +99,13 @@ func WithOutboxIssueWorker(authorityID string, wake func()) Option {
 		s.outboxAuthorityID = authorityID
 		s.wakeOutbox = wake
 	}
+}
+
+// WithSigningMarkedByIssuer is for a CA that calls BeginSigning before the
+// request that can create a certificate. Without it every request to the CA
+// counts as that step.
+func WithSigningMarkedByIssuer() Option {
+	return func(s *IssuanceService) { s.signingMarkedByIssuer = true }
 }
 
 // WithExternalIssueReplaySafety attaches the provider adapter's audited replay
@@ -664,6 +673,7 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 	var answer string
 	var validationRefused, interrupted bool
 	var comeBack time.Time
+	var begin func(context.Context) error // set for a resumable claim
 	effect := func(ctx context.Context) (result []byte, effectErr error) {
 		defer func() {
 			validationRefused = errors.Is(effectErr, ErrValidationRefused)
@@ -696,6 +706,15 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 		}
 		var cert Certificate
 		var err error
+		// What creates a certificate has to say so first (BeginSigning). An
+		// issuer that does not is taken to create one with its first request.
+		if begin != nil {
+			if s.signingMarkedByIssuer {
+				ctx = context.WithValue(ctx, signingGateKey{}, begin)
+			} else if err := begin(ctx); err != nil {
+				return nil, orchestrator.ConfirmedNoMutation(err)
+			}
+		}
 		if read != nil {
 			cert, err = read(ctx, req, m.VaultRecoverySHA256, crypto.SHA256Hex(m.Payload))
 		} else if verify != nil {
@@ -760,7 +779,13 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 		// The durable certificate check above closes crash-after-record. If the
 		// provider returned ambiguously before record, retain an indeterminate
 		// at-most-once claim rather than risking a second certificate.
-		raw, err = s.idem.DoAtMostOnceEffect(ctx, m.TenantID, externalIssueResultKey(m.IdempotencyKey), effect)
+		// Until the issuer begins to sign, a worker that dies has done nothing
+		// to reconcile, and the next delivery goes on.
+		raw, err = s.idem.DoResumableEffect(ctx, m, externalIssueResultKey(m.IdempotencyKey),
+			func(ctx context.Context, mark func(context.Context) error) ([]byte, error) {
+				begin = mark
+				return effect(ctx)
+			})
 	}
 	if err != nil {
 		failed := preserveOrClassifyExternalIssueError("external_ca_idempotency_failed", "external CA idempotency finalization failed", err)
