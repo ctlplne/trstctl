@@ -3504,7 +3504,7 @@ export interface Certificate {
   created_at?: string;
   custody_summary?: string;
   deployment_location?: string;
-  deployments?: ({ at: string; connector: string; now: "replaced" | "removed" | "still_deployed" | "failed"; target: string; verified: boolean })[];
+  deployments?: ({ at: string; connector: string; now: "replaced" | "removed" | "still_deployed" | "failed" | "files_changed"; target: string; verified: boolean })[];
   der_recovery?: CertificateDERRecoveryRecord;
   enrollment_protocol?: string;
   expected_ephemeral_expiry?: boolean;
@@ -4310,6 +4310,25 @@ export interface ComplianceReportTicket {
   token_ref: string;
 }
 
+export interface CompromiseDeclaration {
+  count: number;
+  decided_by?: string;
+  declared_at: string;
+  event: string;
+  event_id: string;
+  reason: string;
+}
+
+export interface CompromiseExposure {
+  address: string;
+  declared_at: string;
+  endpoint_id: string;
+  exposed_seconds: number;
+  fingerprint: string;
+  last_seen_at: string;
+  stopped_at?: string;
+}
+
 export interface ConnectorCatalog {
   items: ConnectorCatalogItem[];
   relay_plugins?: RelayPluginRuntime[];
@@ -4658,7 +4677,7 @@ export interface CustomerAssuranceReport {
   generated_at: string;
   html: string;
   html_sha256: string;
-  incidents: { in_period: number; items: ({ evidence?: string; evidence_format?: string; evidence_sha256?: string; id: string; kind: "credential_compromise" | "issuer_compromise"; opened_at: string; phase: string; reason?: string; status: string; updated_at: string })[]; open: number; opened_in_period: number };
+  incidents: { compromised_authorities?: number; compromised_certificates?: number; in_period: number; items: ({ evidence?: string; evidence_format?: string; evidence_sha256?: string; id: string; kind: "credential_compromise" | "issuer_compromise"; opened_at: string; phase: string; reason?: string; status: string; updated_at: string })[]; open: number; opened_in_period: number };
   inventory: { active_certificates: number; crypto_assets: number; crypto_assets_unknown_algorithm: number; discovery_inventory_rows: number; owned_certificates: number; ownership_coverage_percent?: number; unowned: CustomerAssuranceCertificate[] };
   limits: string[];
   period_from: string;
@@ -6161,7 +6180,9 @@ export interface EventProtectionStatus {
 }
 
 export interface EvidenceReport {
+  compromises?: CompromiseDeclaration[];
   current_state: Record<string, unknown>;
+  exposure?: CompromiseExposure[];
   format: string;
   kind: "lifecycle_evidence" | "access_evidence" | "rotation_evidence" | "incident_response_evidence" | "qualification_evidence";
   scope: string[];
@@ -6661,6 +6682,7 @@ export interface GraphResponse {
 }
 
 export interface GraphTrustStores {
+  anchors?: { host: string; last_seen_at: string; path: string; store: string }[];
   candidate_host_count?: number;
   candidate_hosts?: GraphNode[];
   candidate_store_count?: number;
@@ -6669,6 +6691,7 @@ export interface GraphTrustStores {
   host_count: number;
   hosts: GraphNode[];
   issuer: string;
+  removed_anchors?: { host: string; last_seen_at: string; path: string; store: string }[];
   store_count: number;
   stores: GraphNode[];
 }
@@ -6762,6 +6785,29 @@ export interface HostDeliveryRetryAccepted {
   status: "queued";
 }
 
+export interface HostFileChange {
+  agent_id: string;
+  certificate_id?: string;
+  connector: string;
+  consequence: string;
+  detected_at: string;
+  difference: string;
+  differences: ("missing" | "content" | "mode" | "owner" | "not_a_file" | "unreadable")[];
+  fingerprint: string;
+  host: string;
+  id: string;
+  path: string;
+  private_key: boolean;
+  put_back: "same_certificate" | "new_key";
+  status: "open" | "resolved" | "handed_over";
+  target?: string;
+  target_id: string;
+}
+
+export interface HostFileChangeList {
+  items: ({ agent_id: string; certificate_id?: string; connector: string; consequence: string; detected_at: string; difference: string; differences: ("missing" | "content" | "mode" | "owner" | "not_a_file" | "unreadable")[]; fingerprint: string; host: string; id: string; path: string; private_key: boolean; put_back: "same_certificate" | "new_key"; status: "open" | "resolved" | "handed_over"; target?: string; target_id: string })[];
+}
+
 export interface HostKeyAttestationPolicy {
   attestation_roots_pem?: string[];
   format?: "tpm";
@@ -6812,6 +6858,7 @@ export interface Identity {
   renewal_blocked?: string;
   renewal_failure?: { attempt: number; cause: string; job_id: number };
   renewal_paused?: IdentityRenewalPause[];
+  replaced_by_identity_id?: string;
   status: string;
   tenant_id?: string;
   terminal_pending?: boolean;

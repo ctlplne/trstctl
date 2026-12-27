@@ -211,6 +211,9 @@ func runOfflinePrepare(kitPath, csrPath, requester, subject, reason string, ttl 
 	if err := signing.VerifyOfflineBreakglassKit(kit); err != nil {
 		return err
 	}
+	if !kit.Policy.KnowsRequester(requester) {
+		return errors.New("the requester must be one of the custodians or listed under requesters in the offline policy")
+	}
 	raw, err := os.ReadFile(csrPath) // #nosec G304 -- operator-selected public CSR input file (CWE-22)
 	if err != nil {
 		return err

@@ -62,6 +62,9 @@ type CustomerAssuranceFacts struct {
 	IncidentsInPeriod       int
 	IncidentsOpenedInPeriod int
 	IncidentsOpen           int
+	// Revocations for compromise in the period, however they were made.
+	CompromisedCertificates int
+	CompromisedAuthorities  int
 }
 
 // AssuranceCertificate names one certificate in a report list.
@@ -300,6 +303,12 @@ func (f *CustomerAssuranceFacts) readIncidents(ctx context.Context, tx pgx.Tx, t
 		  WHERE tenant_id = $1`,
 		tenantID, from, through, closedIncidentStatuses,
 	).Scan(&f.IncidentsInPeriod, &f.IncidentsOpenedInPeriod, &f.IncidentsOpen); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(ctx, `SELECT
+		  (SELECT count(*) FROM certificates WHERE tenant_id = $1 AND revocation_reason IN `+compromiseReasonsSQL+` AND revoked_at >= $2 AND revoked_at < $3),
+		  (SELECT count(*) FROM ca_authorities WHERE tenant_id = $1 AND revocation_reason IN `+compromiseReasonsSQL+` AND revoked_at >= $2 AND revoked_at < $3)`,
+		tenantID, from, through).Scan(&f.CompromisedCertificates, &f.CompromisedAuthorities); err != nil {
 		return err
 	}
 	rows, err := tx.Query(ctx,

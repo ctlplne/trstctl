@@ -8,7 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/orchestrator"
 
 	"github.com/jackc/pgx/v5"
 
@@ -54,6 +57,10 @@ func reconcileVerifiedBreakglassBundles(ctx context.Context, tenantID string, bu
 		}
 		if added {
 			reconciled++
+		}
+		// Keyed by the request, so a repeat after a failure tells nobody twice.
+		if err := tellOfEmergencyCertificate(ctx, tenantID, bundle, st); err != nil {
+			return reconciled, err
 		}
 	}
 	return reconciled, nil
@@ -149,4 +156,30 @@ func breakglassReconcileData(bundle breakglass.Bundle, digest string, issuedAt t
 		Approvals    int    `json:"approvals"`
 		BundleSHA256 string `json:"bundle_sha256"`
 	}{bundle.RequestID, bundle.Subject, bundle.Reason, issuedAt.Format(time.RFC3339), len(bundle.Approvals), digest})
+}
+
+// tellOfEmergencyCertificate tells the team's channels that an emergency
+// certificate was issued, once its bundle is reconciled.
+func tellOfEmergencyCertificate(ctx context.Context, tenantID string, bundle breakglass.Bundle, st *store.Store) error {
+	requester := ""
+	if bundle.OfflineRequest != nil {
+		requester = " Requested by " + bundle.OfflineRequest.Requester + "."
+	}
+	key := "breakglass-told:" + bundle.RequestID
+	payload, err := json.Marshal(notify.Alert{Kind: notify.KindEmergencyCertificate, TenantID: tenantID, OperationID: key,
+		Subject: bundle.Subject, Severity: notify.AlertSeverityCritical,
+		Detail: fmt.Sprintf("An emergency certificate for %s was issued offline at %s. Reason: %s. Approved by %s.%s Replace it with an ordinary certificate before it ends.",
+			bundle.Subject, notify.TimeText(bundle.IssuedAt), bundle.Reason, strings.Join(bundle.Approvals, ", "), requester)})
+	if err != nil {
+		return err
+	}
+	outbox := orchestrator.NewOutbox(st)
+	return st.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		done, err := st.OutboxKeyQueuedTx(ctx, tx, tenantID, key)
+		if err != nil || done {
+			return err
+		}
+		_, err = outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{TenantID: tenantID, Destination: notify.DestinationRevocation, IdempotencyKey: key, Payload: payload})
+		return err
+	})
 }

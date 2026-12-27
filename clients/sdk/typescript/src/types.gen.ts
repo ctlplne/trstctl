@@ -6521,6 +6521,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/hosts/file-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List certificate and key files that an agent installed and that are no longer as it left them */
+        get: operations["listHostFileChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts/file-changes/{id}/put-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put a changed destination's files back: the same certificate where the host still holds its key, a new key and certificate where it does not */
+        post: operations["putBackHostFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts/file-changes/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hand a changed file over to something else: the agent stops watching it until trstctl delivers to it again */
+        post: operations["releaseHostFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/identities": {
         parameters: {
             query?: never;
@@ -19195,7 +19246,7 @@ export interface components {
                  * @description what the destination holds since
                  * @enum {string}
                  */
-                now: "replaced" | "removed" | "still_deployed" | "failed";
+                now: "replaced" | "removed" | "still_deployed" | "failed" | "files_changed";
                 target: string;
                 /** @description whether the destination was seen presenting the certificate after a delivery */
                 verified: boolean;
@@ -20762,6 +20813,27 @@ export interface components {
             table?: "incident" | "change_request" | "sc_task";
             token_ref: string;
         };
+        CompromiseDeclaration: {
+            count: number;
+            decided_by?: string;
+            /** Format: date-time */
+            declared_at: string;
+            event: string;
+            event_id: string;
+            reason: string;
+        };
+        CompromiseExposure: {
+            address: string;
+            /** Format: date-time */
+            declared_at: string;
+            endpoint_id: string;
+            exposed_seconds: number;
+            fingerprint: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            /** Format: date-time */
+            stopped_at?: string;
+        };
         ConnectorCatalog: {
             items: components["schemas"]["ConnectorCatalogItem"][];
             relay_plugins?: components["schemas"]["RelayPluginRuntime"][];
@@ -21263,6 +21335,10 @@ export interface components {
             html: string;
             html_sha256: string;
             incidents: {
+                /** @description CA authorities revoked for compromise in the period. */
+                compromised_authorities?: number;
+                /** @description Certificates revoked for compromise in the period. */
+                compromised_certificates?: number;
                 /** @description Incident runs open or updated in the period. */
                 in_period: number;
                 /** @description At most 10, newest first. */
@@ -23235,9 +23311,11 @@ export interface components {
             state: "not_enabled" | "preparing" | "active";
         };
         EvidenceReport: {
+            compromises?: components["schemas"]["CompromiseDeclaration"][];
             current_state: {
                 [key: string]: number;
             };
+            exposure?: components["schemas"]["CompromiseExposure"][];
             format: string;
             /** @enum {string} */
             kind: "lifecycle_evidence" | "access_evidence" | "rotation_evidence" | "incident_response_evidence" | "qualification_evidence";
@@ -23934,6 +24012,13 @@ export interface components {
             nodes: components["schemas"]["GraphNode"][];
         };
         GraphTrustStores: {
+            anchors?: {
+                host: string;
+                /** Format: date-time */
+                last_seen_at: string;
+                path: string;
+                store: string;
+            }[];
             candidate_host_count?: number;
             candidate_hosts?: components["schemas"]["GraphNode"][];
             candidate_store_count?: number;
@@ -23942,6 +24027,13 @@ export interface components {
             host_count: number;
             hosts: components["schemas"]["GraphNode"][];
             issuer: string;
+            removed_anchors?: {
+                host: string;
+                /** Format: date-time */
+                last_seen_at: string;
+                path: string;
+                store: string;
+            }[];
             store_count: number;
             stores: components["schemas"]["GraphNode"][];
         };
@@ -24107,6 +24199,50 @@ export interface components {
             /** @enum {string} */
             status: "queued";
         };
+        HostFileChange: {
+            agent_id: string;
+            certificate_id?: string;
+            connector: string;
+            consequence: string;
+            /** Format: date-time */
+            detected_at: string;
+            difference: string;
+            differences: ("missing" | "content" | "mode" | "owner" | "not_a_file" | "unreadable")[];
+            fingerprint: string;
+            host: string;
+            id: string;
+            path: string;
+            private_key: boolean;
+            /** @enum {string} */
+            put_back: "same_certificate" | "new_key";
+            /** @enum {string} */
+            status: "open" | "resolved" | "handed_over";
+            target?: string;
+            target_id: string;
+        };
+        HostFileChangeList: {
+            items: {
+                agent_id: string;
+                certificate_id?: string;
+                connector: string;
+                consequence: string;
+                /** Format: date-time */
+                detected_at: string;
+                difference: string;
+                differences: ("missing" | "content" | "mode" | "owner" | "not_a_file" | "unreadable")[];
+                fingerprint: string;
+                host: string;
+                id: string;
+                path: string;
+                private_key: boolean;
+                /** @enum {string} */
+                put_back: "same_certificate" | "new_key";
+                /** @enum {string} */
+                status: "open" | "resolved" | "handed_over";
+                target?: string;
+                target_id: string;
+            }[];
+        };
         HostKeyAttestationPolicy: {
             /** @description Operator roots the TPM attestation key's certificate chains to (PEM) */
             attestation_roots_pem?: string[];
@@ -24213,6 +24349,8 @@ export interface components {
                 job_id: number;
             };
             renewal_paused?: components["schemas"]["IdentityRenewalPause"][];
+            /** @description On lists: the identity whose certificate this site serves now, after a move or another reviewed replacement. This record is history. */
+            replaced_by_identity_id?: string;
             /** @description An accepted X.509 request returns issuing. Read the identity for the current outcome. Issued requires a retained, verifiable public certificate. A failed attempt is issuance_failed. Missing or conflicting evidence is issuance_unconfirmed. */
             status: string;
             /** Format: uuid */
@@ -55157,6 +55295,137 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HomeAttention"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listHostFileChanges: {
+        parameters: {
+            query?: {
+                /** @description only the files of this certificate */
+                certificate_id?: string;
+                /** @description only the files of this destination */
+                target_id?: string;
+                /** @description only the files on this agent's host */
+                agent_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostFileChangeList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putBackHostFile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostFileChange"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    releaseHostFile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostFileChange"];
                 };
             };
             /** @description client error */

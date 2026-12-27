@@ -2208,6 +2208,8 @@ trstctl-cli discovery findings annotate FINDING_ID
 # Correlate one managed issuer to observed trust stores. Authoritative counts use
 # exact certificate/SPKI identity; name-only candidates are returned separately.
 trstctl-cli graph trust-stores iss:<issuer-id>
+# Or ask by the ID of one of your CA authorities: hosts, files, and anchors since removed.
+trstctl-cli graph trust-stores <ca-authority-id>
 
 # Read the canonical tenant-bound readiness dataset, create an action against
 # its current row/owner digest, then download the independently verifiable

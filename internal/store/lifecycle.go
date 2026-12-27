@@ -111,6 +111,7 @@ var expiryAlertSQL = `(` + lastingSQL("c") + ` AND c.alerted_at IS NULL AND CASE
 		          JOIN certificates p ON p.tenant_id = c.tenant_id AND p.id = r.replaces_id WHERE r.step < 50)
 		      SELECT 1 FROM replaced WHERE fingerprint IN (SELECT fingerprint FROM proved))
 		    ELSE false END)
+		  AND NOT (` + foundByScanOnlySQL + ` AND ` + replacedAtItsPlaceSQL + `)
 		  AND CASE WHEN c.fingerprint NOT IN (SELECT fingerprint FROM served UNION ALL SELECT fingerprint FROM proved) AND (` + asksAgainSQL("c") + ` OR c.fingerprint IN (SELECT fingerprint FROM provenance)) AND ` + certificateMeasured("c") + `
 		    THEN c.id IN (SELECT id FROM late) ELSE true END`
 

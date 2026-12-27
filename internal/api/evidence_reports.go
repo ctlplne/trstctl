@@ -137,6 +137,16 @@ var evidenceTemplates = map[string]evidenceTemplate{
 	},
 }
 
+// evidenceKinds names the reports there are, for the error that asks for another.
+func evidenceKinds() []string {
+	kinds := make([]string, 0, len(evidenceTemplates))
+	for kind := range evidenceTemplates {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	return kinds
+}
+
 // EvidenceReport is one evidence template rendered over one window.
 type EvidenceReport struct {
 	Format             string            `json:"format"`
@@ -149,6 +159,9 @@ type EvidenceReport struct {
 	Sections           []EvidenceSection `json:"sections"`
 	CurrentState       map[string]int    `json:"current_state"`
 	Unobserved         []string          `json:"unobserved"`
+	// Compromises and Exposure are set on the incident response report.
+	Compromises []CompromiseDeclaration `json:"compromises,omitempty"`
+	Exposure    []CompromiseExposure    `json:"exposure,omitempty"`
 }
 
 // EvidenceSection is what one section's event types recorded in the window.
@@ -246,7 +259,7 @@ func evidenceFields(data []byte) (outcome, subject string) {
 func (a *API) buildEvidenceReport(ctx context.Context, tenantID, kind string, from, through time.Time) (EvidenceReport, error) {
 	tmpl, ok := evidenceTemplates[kind]
 	if !ok {
-		return EvidenceReport{}, errStatus(http.StatusNotFound, "unknown evidence report "+kind)
+		return EvidenceReport{}, errStatus(http.StatusNotFound, "unknown evidence report "+kind+"; use one of "+strings.Join(evidenceKinds(), ", "))
 	}
 	if a.log == nil {
 		return EvidenceReport{}, errors.New("evidence report: event log is not configured")
@@ -267,6 +280,7 @@ func (a *API) buildEvidenceReport(ctx context.Context, tenantID, kind string, fr
 	for i := range tallies {
 		tallies[i] = tally{byType: map[string]int{}, outcomes: map[string]int{}, seen: map[string]bool{}}
 	}
+	var compromises *compromiseTracker
 	err := a.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
 		head, err := a.log.LastSequence(readCtx)
 		if err != nil {
@@ -283,12 +297,22 @@ func (a *API) buildEvidenceReport(ctx context.Context, tenantID, kind string, fr
 			// which would let a tenant difference other tenants' volume.
 			var tenantEvents uint64
 			report.SourceHeadSequence = 0
+			if kind == incidentResponseEvidenceReportType {
+				compromises = newCompromiseTracker()
+			}
 			defer func() { report.SourceHeadSequence = tenantEvents }()
 			return a.log.ReplayTenantThrough(readCtx, tenantID, 1, head, func(e events.Event) error {
 				if e.TenantID == tenantID {
 					tenantEvents++
 				}
-				if e.TenantID != tenantID || e.Time.Before(from) || e.Time.After(through) {
+				if e.TenantID != tenantID {
+					return nil
+				}
+				inWindow := !e.Time.Before(from) && !e.Time.After(through)
+				if compromises != nil && !e.Time.After(through) {
+					compromises.observe(e, inWindow)
+				}
+				if !inWindow {
 					return nil
 				}
 				for i, section := range tmpl.sections {
@@ -346,6 +370,15 @@ func (a *API) buildEvidenceReport(ctx context.Context, tenantID, kind string, fr
 		}
 		report.Sections = append(report.Sections, out)
 	}
+	if compromises != nil {
+		if err := a.addAuthorityCertificates(ctx, tenantID, compromises); err != nil {
+			return EvidenceReport{}, err
+		}
+		report.Compromises, report.Exposure = compromises.declarations, compromises.exposure(through)
+		report.Unobserved = append(report.Unobserved,
+			"A compromise counts where a revocation in the window gave it as its reason. A secret or key found leaked and not revoked here is not counted.",
+			"Exposure is measured by trstctl's own checks of each site: a site it never checked has no row, and a time is no finer than the interval between checks.")
+	}
 	state, err := a.store.EvidenceCurrentState(ctx, tenantID, kind, through)
 	if err != nil {
 		return EvidenceReport{}, err
@@ -399,6 +432,9 @@ func (a *API) scheduledEvidenceReport(ctx context.Context, tenantID, kind string
 	if err != nil {
 		return nil, err
 	}
+	for i := range report.Compromises {
+		report.Compromises[i].DecidedBy = ""
+	}
 	return json.Marshal(report)
 }
 
@@ -411,12 +447,17 @@ func evidenceReportSchemas() map[string]*Schema {
 	section := &Schema{Type: "object", Properties: map[string]*Schema{"name": str(), "events": integer(), "by_type": list(byType),
 		"outcomes": counts, "subject_ids": list(str()), "truncated": {Type: "boolean"}},
 		Required: []string{"name", "events", "by_type", "outcomes", "subject_ids", "truncated"}}
-	return map[string]*Schema{
+	schemas := compromiseSchemas()
+	for name, schema := range map[string]*Schema{
 		"EvidenceReport": {Type: "object", Properties: map[string]*Schema{
 			"format": str(), "kind": {Type: "string", Enum: []string{lifecycleEvidenceReportType, accessEvidenceReportType, rotationEvidenceReportType,
 				incidentResponseEvidenceReportType, qualificationEvidenceReportType}},
 			"title": str(), "window_from": timestamp(), "window_through": timestamp(), "source_head_sequence": integer(),
 			"scope": list(str()), "sections": list(section), "current_state": counts, "unobserved": list(str()),
+			"compromises": list(ref("CompromiseDeclaration")), "exposure": list(ref("CompromiseExposure")),
 		}, Required: []string{"format", "kind", "title", "window_from", "window_through", "source_head_sequence", "scope", "sections", "current_state", "unobserved"}},
+	} {
+		schemas[name] = schema
 	}
+	return schemas
 }

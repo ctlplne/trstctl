@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,17 +26,14 @@ const (
 	keyCompromiseNoticeLimit  = 500
 )
 
-// runKeyCompromiseNoticesAt mails the person who answers for a certificate, and
-// the deputy, once when the certificate is revoked for key compromise. The team
-// hears of it as of any revocation.
+// runKeyCompromiseNoticesAt tells the team's channels of each declaration of
+// compromise, and mails the person who answers for the certificates, and the
+// deputy. One act is one message, however many certificates it revoked.
 func (s *Server) runKeyCompromiseNoticesAt(ctx context.Context, now time.Time) (int, error) {
 	if s.store == nil || s.outbox == nil || s.notifications == nil {
 		return 0, nil
 	}
 	resolver := s.notifications.ContactResolver(s.store)
-	if !resolver.Mails() {
-		return 0, nil
-	}
 	since := now.Add(-keyCompromiseNoticeWindow)
 	tenants, err := s.store.TenantsWithKeyCompromise(ctx, since)
 	if err != nil {
@@ -47,8 +45,12 @@ func (s *Server) runKeyCompromiseNoticesAt(ctx context.Context, now time.Time) (
 		ready, err := s.lifecycleTenantReady(ctx, tenant, "key compromise notices")
 		if err == nil && ready {
 			var n int
-			n, err = s.queueKeyCompromiseNotices(ctx, tenant, since, resolver)
+			n, err = s.queueCompromiseTeamNotices(ctx, tenant, since, now)
 			queued += n
+			if err == nil && resolver.Mails() {
+				n, err = s.queueKeyCompromiseNotices(ctx, tenant, since, now, resolver)
+				queued += n
+			}
 			if err != nil {
 				err = s.lifecycleTenantError("key compromise notices", tenant, err)
 			}
@@ -60,7 +62,11 @@ func (s *Server) runKeyCompromiseNoticesAt(ctx context.Context, now time.Time) (
 	return queued, errors.Join(errs...)
 }
 
-func (s *Server) queueKeyCompromiseNotices(ctx context.Context, tenant string, since time.Time, resolver *notify.ExpiryOwners) (int, error) {
+// compromiseActTold is how long after its first revocation an act with several certificates is
+// told, so that the message counts more than the first of them.
+const compromiseActTold = time.Minute
+
+func (s *Server) queueKeyCompromiseNotices(ctx context.Context, tenant string, since, now time.Time, resolver *notify.ExpiryOwners) (int, error) {
 	certs, err := sweepPage(s, "key-compromises", tenant, keyCompromiseNoticeLimit,
 		func(after *store.KeyCompromisePosition) ([]store.KeyCompromisedCertificate, error) {
 			return s.store.UntoldKeyCompromises(ctx, tenant, since, after, keyCompromiseNoticeLimit)
@@ -72,7 +78,15 @@ func (s *Server) queueKeyCompromiseNotices(ctx context.Context, tenant string, s
 	}
 	queued := 0
 	var failures store.RowFailures
+	told := map[string]bool{}
 	for _, cert := range certs {
+		if cert.OfAct > 1 {
+			act := cert.OwnerID + ":" + strconv.FormatInt(cert.ActAt.Unix(), 10)
+			if told[act] || now.Sub(cert.ActAt) < compromiseActTold {
+				continue
+			}
+			told[act] = true
+		}
 		n, err := s.queueKeyCompromiseNotice(ctx, tenant, cert, resolver)
 		if err != nil {
 			if stop := failures.Keep(ctx, "certificate "+cert.ID, err); stop != nil {
@@ -85,10 +99,67 @@ func (s *Server) queueKeyCompromiseNotices(ctx context.Context, tenant string, s
 	return queued, failures.Err()
 }
 
-// queueKeyCompromiseNotice queues the messages about one certificate together,
-// so that a certificate is told of completely or not yet. A certificate whose
-// owner nobody can reach is told of once to those who watch.
+// queueCompromiseTeamNotices queues one message to the team's channels for each act.
+func (s *Server) queueCompromiseTeamNotices(ctx context.Context, tenant string, since, now time.Time) (int, error) {
+	acts, err := s.store.CompromiseActs(ctx, tenant, since)
+	if err != nil {
+		return 0, err
+	}
+	queued := 0
+	for _, act := range acts {
+		if act.Certificates > 1 && now.Sub(act.At) < compromiseActTold {
+			continue
+		}
+		key := "compromise-act:" + act.Reason + ":" + strconv.FormatInt(act.At.Unix(), 10) + ":" + act.AuthorityID
+		payload, err := json.Marshal(compromiseTeamNotice(tenant, key, act))
+		if err != nil {
+			return queued, err
+		}
+		if err := s.store.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+			done, err := s.store.OutboxKeyQueuedTx(ctx, tx, tenant, key)
+			if err != nil || done {
+				return err
+			}
+			inserted, err := s.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{TenantID: tenant,
+				Destination: notify.DestinationRevocation, IdempotencyKey: key, Payload: payload})
+			if inserted {
+				queued++
+			}
+			return err
+		}); err != nil {
+			return queued, err
+		}
+	}
+	return queued, nil
+}
+
+func compromiseTeamNotice(tenant, key string, act store.CompromiseAct) notify.Alert {
+	alert := notify.Alert{Kind: notify.KindCompromiseDeclared, TenantID: tenant, OperationID: key, Severity: notify.AlertSeverityCritical}
+	if act.AuthorityID != "" {
+		alert.Subject = act.Example
+		alert.Detail = fmt.Sprintf("The CA %s was revoked at %s for compromise (%s). Replace every certificate it issued and take its root or anchor off the hosts that trust it: run trstctl-cli graph trust-stores %s, or open /ca-hierarchy.",
+			act.Example, notify.TimeText(act.At), act.Reason, act.AuthorityID)
+		return alert
+	}
+	alert.Subject = act.Example
+	what := "The certificate " + act.Example + " was"
+	if act.Certificates > 1 {
+		alert.Subject = fmt.Sprintf("%d certificates", act.Certificates)
+		what = fmt.Sprintf("%d certificates, among them %s, were", act.Certificates, act.Example)
+	}
+	alert.Detail = fmt.Sprintf("%s revoked at %s for compromise (%s). Check that every server presents a certificate with another key, and find out how the old one got out. Open /certificates?status=revoked.",
+		what, notify.TimeText(act.At), act.Reason)
+	return alert
+}
+
+// queueKeyCompromiseNotice queues the messages about one certificate, or about an owner's
+// certificates of one act, together, so that they are told of completely or not yet. Where
+// nobody can be reached, those who watch are told once.
 func (s *Server) queueKeyCompromiseNotice(ctx context.Context, tenant string, cert store.KeyCompromisedCertificate, resolver *notify.ExpiryOwners) (int, error) {
+	prefix := store.KeyCompromiseNoticePrefix + cert.ID + ":"
+	if cert.OfAct > 1 {
+		prefix = store.KeyCompromiseNoticePrefix + "act:" + cert.OwnerID + ":" + strconv.FormatInt(cert.ActAt.Unix(), 10) + ":"
+	}
 	owner, err := s.store.GetOwner(ctx, tenant, cert.OwnerID)
 	if err != nil && !store.IsNotFound(err) {
 		return 0, err
@@ -106,8 +177,12 @@ func (s *Server) queueKeyCompromiseNotice(ctx context.Context, tenant string, ce
 			if !person.Eligible() || queued == 2 {
 				continue
 			}
-			key := store.KeyCompromiseNoticePrefix + cert.ID + ":" + person.PersonRef
-			payload, err := json.Marshal(keyCompromiseNotice(tenant, key, cert, owner, person))
+			key := prefix + person.PersonRef
+			alert := keyCompromiseNotice(tenant, key, cert, owner, person)
+			if cert.OfAct > 1 {
+				alert.Detail = fmt.Sprintf("%d certificates of %s were revoked in the same act. The first: %s", cert.OfAct, owner.Name, alert.Detail)
+			}
+			payload, err := json.Marshal(alert)
 			if err != nil {
 				return err
 			}
@@ -127,7 +202,7 @@ func (s *Server) queueKeyCompromiseNotice(ctx context.Context, tenant string, ce
 		if reached {
 			return nil // told before
 		}
-		key := store.KeyCompromiseNoticePrefix + cert.ID + ":watchers"
+		key := prefix + "watchers"
 		payload, err := json.Marshal(unreachedKeyCompromiseNotice(tenant, key, cert, owner))
 		if err != nil {
 			return err

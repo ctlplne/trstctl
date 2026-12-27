@@ -218,6 +218,9 @@ func (v *OfflineBreakglassVault) Issue(request offline.OfflineRequest, approvals
 	if err := offline.VerifyOfflineApprovals(kit.Policy, request, approvals, time.Now().UTC()); err != nil {
 		return offline.Bundle{}, false, err
 	}
+	if !kit.Policy.KnowsRequester(request.Requester) {
+		return offline.Bundle{}, false, errors.New("signing: the requester must be one of the custodians or listed under requesters in the policy")
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		if err := v.writeOfflineJournal(offlineJournalRecord{Version: 1, OperationID: request.ID, RequestHash: digest, State: "executing"}, false); err != nil {
 			return offline.Bundle{}, false, err

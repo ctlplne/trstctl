@@ -1,3 +1,4 @@
+import { ChangedHostFiles } from "@/components/ChangedHostFiles";
 import { useIdentityNames } from "@/components/identityNames";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
@@ -845,6 +846,7 @@ export function Connectors() {
                 {selectedTargetRecord && selectedConnectorRecord?.target_vantage === "host_agent" && (
                   <EndpointPurge key={`purge-${selectedTargetRecord.id}`} target={selectedTargetRecord} reason={reason} />
                 )}
+                {selectedTargetRecord && <ChangedHostFiles filter={{ target_id: selectedTargetRecord.id }} />}
                 {selectedTargetRecord && <VerificationAddressSuggestions key={`verify-${selectedTargetRecord.id}`} target={selectedTargetRecord} />}
                 {targetRenewalPaused.length > 0 ? (
                   <p role="status" className="text-sm text-status-warning md:col-span-3">

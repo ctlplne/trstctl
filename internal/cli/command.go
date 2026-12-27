@@ -527,6 +527,9 @@ var coreCommandTable = []Command{
 	{Name: []string{"lifecycle", "rotation-runs", "list"}, Method: "GET", Path: "/api/v1/lifecycle/rotation-runs", Query: []string{"limit", "cursor", "identity_id", "attention"}, Summary: "List lifecycle rotation runs"},
 	{Name: []string{"lifecycle", "rotation-runs", "get"}, Method: "GET", Path: "/api/v1/lifecycle/rotation-runs/{id}", Summary: "Get a lifecycle rotation run"},
 
+	{Name: []string{"hosts", "files", "list"}, Method: "GET", Path: "/api/v1/hosts/file-changes", Query: []string{"certificate_id", "target_id", "agent_id"}, Summary: "List installed certificate and key files that are no longer as the agent left them"},
+	{Name: []string{"hosts", "files", "put-back"}, Method: "POST", Path: "/api/v1/hosts/file-changes/{id}/put-back", Summary: "Put a changed destination's files back: the same certificate, or a new key where the host holds it no more"},
+	{Name: []string{"hosts", "files", "release"}, Method: "POST", Path: "/api/v1/hosts/file-changes/{id}/release", Summary: "Hand a changed file over to something else, so the agent stops watching it"},
 	{Name: []string{"incidents", "executions", "execute"}, Method: "POST", Path: "/api/v1/incidents/executions", Body: bodyFile, Summary: "Refuse retired direct remediation and return H2 fleet-planning guidance"},
 	{Name: []string{"incidents", "executions", "list"}, Method: "GET", Path: "/api/v1/incidents/executions", Query: []string{"limit", "cursor", "identity_id"}, Summary: "List incident execution evidence packs"},
 	{Name: []string{"incidents", "executions", "get"}, Method: "GET", Path: "/api/v1/incidents/executions/{id}", Summary: "Get an incident execution evidence pack"},
@@ -785,7 +788,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"compliance", "evidence-pack"}, Method: "GET", Path: "/api/v1/compliance/evidence-packs/{framework}", RawResponse: true, Summary: "Write the exact signed compliance evidence pack bytes to stdout"},
 	{Name: []string{"compliance", "evidence-pack", "verify"}, Summary: "Verify a saved compliance evidence pack offline against the evidence signing key you pinned"},
 	{Name: []string{"reports", "crypto-risk"}, Method: "GET", Path: "/api/v1/reports/crypto-risk", Query: []string{"limit"}, Summary: "Report every weak, distrusted or quantum-vulnerable key with its dependents, NIST IR 8547 deadline and migration plan, in priority order"},
-	{Name: []string{"reports", "evidence"}, Method: "GET", Path: "/api/v1/reports/evidence/{kind}", Query: []string{"from", "through"}, Summary: "Render an evidence report (lifecycle, access, rotation, incident response or qualification) over a window, unsigned, for review before scheduling"},
+	{Name: []string{"reports", "evidence"}, Method: "GET", Path: "/api/v1/reports/evidence/{kind}", Query: []string{"from", "through"}, Summary: "Render an evidence report over a window, unsigned. KIND is lifecycle_evidence, access_evidence, rotation_evidence, incident_response_evidence or qualification_evidence"},
 	{Name: []string{"reports", "crypto-risk", "export"}, Method: "GET", Path: "/api/v1/reports/crypto-risk/export", Summary: "Export the cryptographic risk report as CSV, one row per key"},
 	{Name: []string{"reports", "assurance"}, Method: "GET", Path: "/api/v1/reports/assurance", Query: []string{"days"}, Summary: "Report the tenant's credential assurance in plain language and its white-label brand, with changes since the last scheduled report"},
 

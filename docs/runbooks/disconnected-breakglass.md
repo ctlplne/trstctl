@@ -18,7 +18,10 @@ private key with the workload.
 2. Write a public policy JSON with `tenant_id`, `deployment_id`, an increasing
    `epoch`, `threshold` (at least 2), `max_ttl_seconds`, a SAN allowlist such as
    `permitted_dns_suffixes`, and the `custodians` roster. A request outside these
-   bounds is refused even if custodians sign it.
+   bounds is refused even if custodians sign it. Name under `requesters` every
+   person who may ask for an emergency certificate and is not a custodian; a
+   request from anybody else is not issued. A custodian who asks cannot approve
+   that request, so with a 2-of-3 roster the other two sign it.
 3. On the isolated recovery signer, run
    `trstctl-signer --offline-init-policy <policy.json> --keystore <offline-vault>
    --kek <offline-kek>`. The signer seals a new CA key in the dedicated vault and
@@ -37,8 +40,21 @@ private key with the workload.
    for online ceremonies. Start the control plane and check the recovery route.
    Startup fails if the kit differs from the pin. A self-signed kit alone is not
    a trust anchor.
+5. Give every client that will have to accept an emergency certificate the
+   recovery CA now. The company root does not sign it. It is the CA certificate
+   in `offline-kit.json` (field `ca_cert_der`, base64 DER):
+   `jq -r .ca_cert_der offline-kit.json | base64 -d |
+   openssl x509 -inform der -out <offline-ca.pem>`. Install `offline-ca.pem`
+   in those clients' trust stores the way you install your own root.
 
 ## Issue while disconnected
+
+On a macOS lab machine, add `--allow-insecure-dev-nonlinux` to every
+`trstctl-signer` command below.
+
+An emergency certificate carries no revocation address, so no client can learn
+that it was withdrawn. Ask for the shortest lifetime that bridges the outage,
+and replace it with an ordinary certificate as soon as the control plane is back.
 
 1. Create a PKCS#10 CSR with the workload key. Inspect its common name and
    every SAN with `openssl req -in <csr.pem> -noout -text`. Copy the public CSR
@@ -71,6 +87,17 @@ private key with the workload.
    `openssl s_client -connect <host:port> -servername <name>
    -CAfile <offline-ca.pem> -verify_hostname <name> -verify_return_error`.
 
+## After a use
+
+The emergency CA keeps working after a use. Replace it, and the custodian keys,
+when a custodian leaves, when a custodian key or the vault may have been copied,
+or when your own rules ask for it: generate new custodian keys, raise `epoch`,
+run `--offline-init-policy` into a new vault, pin the new kit and its digest,
+distribute the new CA to the clients, and remove the old one from them.
+Reconcile every bundle from the old kit first: the control plane accepts only
+bundles of the kit that it has pinned, so a bundle that was not reconciled
+before the pin changed can be reconciled only by pinning the old kit again.
+
 ## Recover the control plane
 
 After restoring the API and database, submit the complete bundle with
@@ -82,6 +109,7 @@ It writes an immutable `breakglass.issued` v3 event containing the public proof.
 An exact retry with another HTTP idempotency key records zero new events; a
 different bundle under the same tenant and request ID conflicts. Save the
 incident's stock-client served-certificate readback alongside the audit export.
+The team's alert channels are told of each reconciled emergency certificate.
 
 `--allow-insecure-dev-nonlinux` is only for a local macOS lab. Production
 recovery signers should run on a hardened Linux host with protected KEK storage.

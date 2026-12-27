@@ -86,6 +86,25 @@ func TestCertificateReplacedAtItsPlaceIsSupersededNotLost(t *testing.T) {
 		}
 	}
 
+	// No warning is due for the temporary certificate that a delivery replaced, also before the
+	// next scan says so. Those that nothing replaced are warned about.
+	warned := func() []string {
+		t.Helper()
+		due, err := st.ListAlertableCertificates(ctx, tenantA, time.Now(), time.Now().Add(30*24*time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, c := range due {
+			out = append(out, c.Fingerprint)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got := warned(); slices.Contains(got, temporary) || !slices.Contains(got, lost) {
+		t.Fatalf("warned about %v before the next scan", got)
+	}
+
 	var presence store.CertificatePresence
 	if err := st.WithTenant(ctx, tenantA, func(tx pgx.Tx) (err error) {
 		if presence, err = st.CertificatePresenceAfterRunTx(ctx, tx, tenantA, second); err != nil {
@@ -103,5 +122,8 @@ func TestCertificateReplacedAtItsPlaceIsSupersededNotLost(t *testing.T) {
 		if err != nil || got.Status != want {
 			t.Errorf("certificate %s…: status %q (%v), want %q", fingerprint[:1], got.Status, err, want)
 		}
+	}
+	if got := warned(); slices.Contains(got, temporary) || slices.Contains(got, lost) || slices.Contains(got, twin) {
+		t.Fatalf("warned about %v after the scan found them gone", got)
 	}
 }

@@ -2,6 +2,7 @@ import { ExternalCASetupLink } from "@/components/ExternalCAStatus";
 import { CEREMONY_SERVER_FLOOR, ceremonyStatusText, rootCeremonyRequest } from "@/lib/rootCeremony";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
+import { CATrustingHosts } from "@/pages/cahierarchy/CATrustingHosts";
 import { useCan } from "@/components/rbac";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -2632,6 +2633,7 @@ function AuthorityDetailDialog({
         </dl>
         <CertificatePEMBlock label="Certificate PEM" pem={authority.certificate_pem} />
         <CARolloverDraft authority={authority} />
+        <CATrustingHosts authorityID={authority.id} />
         {offlineRoot && <p className="rounded-control border border-border bg-muted/40 p-3 text-sm">{t("caHierarchy.offline.rootReadOnly")}</p>}
         <footer className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
           {!offlineRoot && (

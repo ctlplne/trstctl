@@ -306,6 +306,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - **Federation: a cluster that imports from a peer renews nothing by itself** until you promote it
   by turning federation off. It refuses to start without the license, and names organizations with
   field protection before it starts.
+- **An offline emergency certificate is issued only for somebody whom the policy names**: a
+  custodian, or a person under `requesters` in the offline policy. Add the names before you need
+  them, so that nobody can approve their own request under another spelling. The team is told when
+  such a certificate is reconciled.
 
 ### Certificates and renewals
 
@@ -930,6 +934,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   never tells you to add it to a group with rights over the machine.
 - An offboarded agent says once what to do and stops asking. It registers again under a new name
   without a reinstallation. The preview of an offboarding says why it cannot name sites.
+- **A certificate or key file that somebody deletes, moves, replaces or opens to more accounts is
+  reported within about a minute**, by mail to the owner and the team, on Home, at the destination
+  and at the certificate. One button, or `trstctl-cli hosts files put-back`, puts it back: the
+  same certificate where the host still holds its key, a new key and certificate where it does
+  not. `hosts files release` hands a file over to something else. A file is watched from its next
+  delivery on after the agent is upgraded.
 
 ### Discovery and inventory
 
@@ -1386,6 +1396,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The sweeps that tell people about failing renewals, compromised keys and leftover DNS records go
   on where they stopped, so that the entries behind the oldest ones are reached.
 - A notice that was delivered keeps the people that it went to on record.
+- **A revocation for compromise is told once for one act**, to the team's channels and to the
+  person who answers for the certificates, also when it takes back thousands.
+- No warning about the end of a temporary certificate that a delivery has replaced.
 
 ### Approvals and access control
 
@@ -1931,6 +1944,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The question why a delivery failed is answered from the receipts of that certificate. Answers
   that stay in the installation name certificates and serial numbers; what goes to a model has
   neither.
+- The incident report counts a compromise by its reason, says who decided and how long each
+  checked site still presented the certificate. The report for customers says so too.
+- `trstctl-cli graph trust-stores` answers for a CA of your own by its ID, with the hosts and the
+  files, and names anchors that a later scan no longer found.
 
 ### Assistant interface (MCP)
 

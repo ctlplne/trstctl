@@ -22,6 +22,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { useCertificateHealth } from "@/lib/useCertificateHealth";
 import { useApiQuery } from "@/lib/query";
 import type { MessageKey } from "@/i18n/messages";
+import { ChangedHostFiles, useHostFileChanges } from "@/components/ChangedHostFiles";
 import { AttentionLines, ChannelProblemLines, OfflineHostLines, WarningsReminder } from "@/pages/dashboard/HomeReminders";
 import { useCapabilityExecution } from "@/lib/capabilities";
 import { effectiveOwnerForRisk, type EffectiveOwner } from "@/lib/effectiveOwnership";
@@ -362,6 +363,7 @@ function DashboardOverview() {
   // KPI feeds, 60s for the audit stream), pause entirely while hidden, and
   // catch up the moment the operator returns (certctl PERF-H1 pattern).
   const health = useCertificateHealth(user);
+  const changedFiles = useHostFileChanges().data?.items.length ?? 0;
   const urgentRisk = useApiQuery(["risk", "contextual-priorities", { limit: topRows }], () => api.contextualRiskPriorities({ limit: topRows }), {
     live: { intervalMs: 30_000 },
   });
@@ -512,6 +514,10 @@ function DashboardOverview() {
   } else if (notInstalled > 0) {
     attentionTitle = t("dashboard.attention.notInstalled", { count: notInstalled });
     attentionDetail = t("dashboard.attention.notInstalledHelp");
+  } else if (attentionCount === 0 && changedFiles > 0) {
+    // A quiet risk score says nothing about files somebody changed on a host.
+    attentionTitle = t("hostFiles.title");
+    attentionDetail = "";
   } else if (attentionCount === 0) {
     attentionTitle = expiryWarning ?? t(expired === null ? "dashboard.attention.quietScores" : "dashboard.attention.healthy");
     attentionDetail = expiryWarning ? t("dashboard.attention.expiredHelp") : expired === null ? "" : t("dashboard.attention.healthyHelp");
@@ -569,6 +575,7 @@ function DashboardOverview() {
       <ProviderHostActions />
       <OwnerRoleRequests />
 
+      <ChangedHostFiles />
       <AttentionLines lines={["ended", "renewals"]} />
       <OfflineHostLines />
       <AttentionLines lines={["revoked"]} />

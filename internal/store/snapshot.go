@@ -583,7 +583,7 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	// Format 119: N9-L2's MDM check-in waves.
 	"mdm_check_in_waves",
 	// Format 123: P9-L1's code-signing key chains attached through the API.
-	"code_signing_key_certificates", "code_signing_key_states", "code_signing_transparency_entries",
+	"code_signing_key_certificates", "code_signing_key_states", "host_file_changes", "code_signing_transparency_entries",
 	// Format 87: P12's factory batches and their birth certificates.
 	"factory_batches", "factory_birth_certificates",
 	// Format 88: P13's incident closures.
@@ -1055,6 +1055,7 @@ SELECT jsonb_build_object(
     'captured_at', $5::timestamptz
   )
 ) || jsonb_build_object(
+  'host_file_changes', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM host_file_changes t),
   -- The fourth object is full (49 tables and the snapshot set, 100
   -- arguments): N1-L2 starts a fifth.
   'tenant_personal_keys', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_personal_keys t),

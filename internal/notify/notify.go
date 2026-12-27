@@ -114,6 +114,9 @@ const (
 	// KindCredentialDrift marks an alert raised because a credential no longer
 	// matches the state the agent/control plane declared.
 	KindCredentialDrift = "credential.drift" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
+	// KindHostFileChanged says that a certificate or key file an agent installed
+	// was deleted, replaced or opened to more accounts.
+	KindHostFileChanged = "host.file_changed"
 	// KindResponseIntegration marks an operator-dispatched incident/remediation
 	// response packet for chat notification integrations.
 	KindResponseIntegration = "response.integration"
@@ -161,6 +164,10 @@ const (
 	// KindKeyCompromised tells the person who answers for a certificate, and the
 	// deputy, that its private key was compromised.
 	KindKeyCompromised = "certificate.key_compromised"
+	// KindCompromiseDeclared tells the team's channels of one revocation for compromise.
+	KindCompromiseDeclared = "compromise.declared"
+	// KindEmergencyCertificate tells the team that an offline emergency certificate was used.
+	KindEmergencyCertificate = "breakglass.certificate_issued"
 	// KindProviderAccess tells a customer's administrators what their provider did or asks.
 	KindProviderAccess = "provider.access"
 	// KindSitesHandedOver tells the person who answers for sites, and the

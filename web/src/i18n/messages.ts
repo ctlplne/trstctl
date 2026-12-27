@@ -19271,6 +19271,39 @@ export const messages = {
     defaultMessage: "Delivered there on {at}. Nothing has checked that the service presents it.",
     description: "A destination that received the certificate without a check, after its name.",
   },
+  "certificates.deployments.filesChanged": {
+    defaultMessage: "Its files on the host changed since. A reload or restart there may fail.",
+    description: "What a destination of this certificate holds since.",
+  },
+  "hostFiles.title": { defaultMessage: "Changed files on hosts", description: "Heading of installed certificate and key files that changed." },
+  "hostFiles.where": { defaultMessage: "{path} on {host}:", description: "Which file on which host changed." },
+  "hostFiles.since": { defaultMessage: "Seen {at}.", description: "When the change was first reported." },
+  "hostFiles.putBack": { defaultMessage: "Put it back", description: "Writes the same certificate and key files again." },
+  "hostFiles.newKey": { defaultMessage: "Issue a new key and certificate", description: "Puts files back where the host no longer holds the key." },
+  "hostFiles.release": { defaultMessage: "Something else manages it now", description: "Stops watching a file that another tool looks after." },
+  "hostFiles.certificate": { defaultMessage: "Certificate", description: "Link to the certificate of a changed file." },
+  "hostFiles.putBackQueued": {
+    defaultMessage: "Queued. The host writes the files and reloads the service; this line closes when the files are right again.",
+    description: "After asking to put changed files back.",
+  },
+  "hostFiles.released": {
+    defaultMessage: "Handed over. The host stops watching the file until trstctl installs to it again.",
+    description: "After handing a changed file to something else.",
+  },
+  "identities.replacedByAnother": {
+    defaultMessage: "Replaced: this site serves the certificate of another identity now. Retire this one when you no longer need it.",
+    description: "An identity whose site moved to a successor identity.",
+  },
+  "caHierarchy.trust.title": { defaultMessage: "Hosts that trust this CA", description: "Heading on a CA's detail." },
+  "caHierarchy.trust.none": {
+    defaultMessage: "No agent has read this CA in a trust store. Hosts that no agent scans, and hosts that only trust its root, are not listed.",
+    description: "No trust store holds this CA.",
+  },
+  "caHierarchy.trust.anchor": { defaultMessage: "{host}: {path} (seen {at})", description: "A trust store that holds the CA." },
+  "caHierarchy.trust.removed": {
+    defaultMessage: "{host}: {path} no longer holds it (last seen {at})",
+    description: "A trust store that held the CA before.",
+  },
   "certificates.deployments.replaced": {
     defaultMessage: "It holds another certificate now.",
     description: "What a destination of this certificate holds since.",

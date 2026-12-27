@@ -122,6 +122,9 @@ func (s *Server) rollbackReceipt(ctx context.Context, tenantID, agentName string
 	receiptReason := "rolled_back"
 	detail := "agent " + agentName + " restored the predecessor certificate serial " + req.PredecessorSerial +
 		" and completed the connector reload."
+	if req.PredecessorSerial == "" {
+		detail = "agent " + agentName + " wrote the delivered certificate and key files again and completed the connector reload."
+	}
 	switch outcome {
 	case transport.JobOutcomeVerified:
 		receiptReason = "rolled_back_and_reverified"

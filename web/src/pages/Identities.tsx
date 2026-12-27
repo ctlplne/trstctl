@@ -902,7 +902,8 @@ export function Identities() {
         header: "Delivery evidence",
         cell: (identity) => (
           <span className="text-muted-foreground">
-            {["x509_certificate", "x509"].includes(identity.kind) && identity.inventory_state && (
+            {identity.replaced_by_identity_id && <span className="block font-medium text-foreground">{t("identities.replacedByAnother")}</span>}
+            {["x509_certificate", "x509"].includes(identity.kind) && identity.inventory_state && !identity.replaced_by_identity_id && (
               <>
                 <StatusBadge className="me-2" vocabulary="inventory" value={identity.inventory_state} />{" "}
               </>
@@ -927,7 +928,7 @@ export function Identities() {
         ),
       },
     ],
-    [canReadOwners, canReadDeliveries, canReadRotations, evidenceNotice, latestDelivery, latestRotation, openDetail, ownerByID],
+    [canReadOwners, canReadDeliveries, canReadRotations, evidenceNotice, latestDelivery, latestRotation, openDetail, ownerByID, t],
   );
 
   const observedSigning = transitionPreview.plan?.observed_status ?? pending?.status;

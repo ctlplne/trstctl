@@ -6008,6 +6008,33 @@ ComplianceReportTicket = TypedDict(
     total=False,
 )
 
+CompromiseDeclaration = TypedDict(
+    'CompromiseDeclaration',
+    {
+        'count': int,
+        'decided_by': str,
+        'declared_at': str,
+        'event': str,
+        'event_id': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+CompromiseExposure = TypedDict(
+    'CompromiseExposure',
+    {
+        'address': str,
+        'declared_at': str,
+        'endpoint_id': str,
+        'exposed_seconds': int,
+        'fingerprint': str,
+        'last_seen_at': str,
+        'stopped_at': str,
+    },
+    total=False,
+)
+
 ConnectorCatalog = TypedDict(
     'ConnectorCatalog',
     {
@@ -8509,7 +8536,9 @@ EventProtectionStatus = TypedDict(
 EvidenceReport = TypedDict(
     'EvidenceReport',
     {
+        'compromises': list[dict[str, Any]],
         'current_state': dict[str, Any],
+        'exposure': list[dict[str, Any]],
         'format': str,
         'kind': str,
         'scope': list[str],
@@ -9213,6 +9242,7 @@ GraphResponse = TypedDict(
 GraphTrustStores = TypedDict(
     'GraphTrustStores',
     {
+        'anchors': list[dict[str, Any]],
         'candidate_host_count': int,
         'candidate_hosts': list[dict[str, Any]],
         'candidate_store_count': int,
@@ -9221,6 +9251,7 @@ GraphTrustStores = TypedDict(
         'host_count': int,
         'hosts': list[dict[str, Any]],
         'issuer': str,
+        'removed_anchors': list[dict[str, Any]],
         'store_count': int,
         'stores': list[dict[str, Any]],
     },
@@ -9356,6 +9387,37 @@ HostDeliveryRetryAccepted = TypedDict(
     total=False,
 )
 
+HostFileChange = TypedDict(
+    'HostFileChange',
+    {
+        'agent_id': str,
+        'certificate_id': str,
+        'connector': str,
+        'consequence': str,
+        'detected_at': str,
+        'difference': str,
+        'differences': list[str],
+        'fingerprint': str,
+        'host': str,
+        'id': str,
+        'path': str,
+        'private_key': bool,
+        'put_back': str,
+        'status': str,
+        'target': str,
+        'target_id': str,
+    },
+    total=False,
+)
+
+HostFileChangeList = TypedDict(
+    'HostFileChangeList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 HostKeyAttestationPolicy = TypedDict(
     'HostKeyAttestationPolicy',
     {
@@ -9420,6 +9482,7 @@ Identity = TypedDict(
         'renewal_blocked': str,
         'renewal_failure': dict[str, Any],
         'renewal_paused': list[dict[str, Any]],
+        'replaced_by_identity_id': str,
         'status': str,
         'tenant_id': str,
         'terminal_pending': bool,

@@ -136,6 +136,11 @@ pipelines on a test installation first.
   or close a site first if it must not be.
 - **The agent writes sshd's files only where they are.** A symbolic link in place of one of them is
   refused with the name of the file behind it; name that file in the agent's settings.
+- **An offline emergency certificate needs a requester whom the policy names**: a custodian, or a
+  person under `requesters` in the offline policy.
+- **A certificate reads `deployed` only when its destination took it.** Scripts that waited for that
+  state right after an issuance wait for the delivery now, and nobody can set it by hand where the
+  site has a destination.
 - **A cross-signing or revocation ceremony takes no settings of its own**, and settings of another
   ceremony that are too long to show to the custodians are refused.
 - **A move takes over a certificate file only when the host proves that it holds the old key.**

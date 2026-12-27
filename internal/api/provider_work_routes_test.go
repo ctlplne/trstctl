@@ -112,7 +112,7 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			"collectADCSDatabase provisionManagedTenant openPAMServiceDependentReview publishSPIFFEUpstreamJWTKey " +
 			"applySwitchingImport watchSwitchingImport cutOverSwitchingWave resumeSwitchingWave " +
 			"rollbackSwitchingWave confirmVerificationAddress rotateWorkloadJWTKey takeBackIdentities " +
-			"takeBackFleetReissuance refreshACMEARI ",
+			"takeBackFleetReissuance refreshACMEARI putBackHostFile releaseHostFile ",
 		"is refused where the token is stored, and one made before ends with the session": "createEnrollmentToken",
 	} {
 		for _, operation := range strings.Fields(operations) {

@@ -382,6 +382,7 @@ func customerAssuranceSchemas() map[string]*Schema {
 				"note": str(),
 			}, "verified_deliveries", "endpoint_observations", "endpoints_matching", "endpoints_mismatched", "endpoints_unreachable", "endpoints_checked_in_period", "changed_credentials", "independently_verified", "recorded_only", "not_verified"),
 			"incidents": object(map[string]*Schema{
+				"compromised_certificates": count("Certificates revoked for compromise in the period."), "compromised_authorities": count("CA authorities revoked for compromise in the period."),
 				"in_period": count("Incident runs open or updated in the period."), "opened_in_period": count(""), "open": count(""),
 				"items": {Type: "array", Items: object(map[string]*Schema{
 					"kind": {Type: "string", Enum: []string{"credential_compromise", "issuer_compromise"}}, "id": uuid(),

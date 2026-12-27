@@ -77,6 +77,13 @@ func (o *localOps) activate(ctx context.Context, c Connector, sb *sandbox, dep D
 		return errors.New("connector: missing local configuration check")
 	}
 	commit = true
+	if o.written != nil {
+		paths := make([]string, len(batch.files))
+		for i, f := range batch.files {
+			paths[i] = f.clean
+		}
+		o.written(paths)
+	}
 	return nil
 }
 

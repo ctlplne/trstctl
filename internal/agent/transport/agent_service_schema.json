@@ -457,6 +457,11 @@
           "go_type": "int64",
           "name": "agent_time_unix_ms",
           "presence": "optional"
+        },
+        {
+          "go_type": "*transport.ManagedFilesReport",
+          "name": "managed_files",
+          "presence": "optional"
         }
       ]
     },
@@ -490,6 +495,11 @@
         {
           "go_type": "*transport.WorkloadEntries",
           "name": "workload",
+          "presence": "optional"
+        },
+        {
+          "go_type": "[]transport.ManagedFileRelease",
+          "name": "release_files",
           "presence": "optional"
         }
       ]

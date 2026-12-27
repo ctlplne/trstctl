@@ -171,6 +171,9 @@ type identityResponse struct {
 	InstalledOn *identityInstallPlaceResponse `json:"installed_on,omitempty"`
 	// InstallRefusal is set while the certificate could not be installed there.
 	InstallRefusal *identityInstallRefusal `json:"install_refusal,omitempty"`
+	// ReplacedByIdentityID is the identity whose certificate the site serves now,
+	// after a move or another reviewed replacement. Set on lists.
+	ReplacedByIdentityID string `json:"replaced_by_identity_id,omitempty"`
 }
 
 type identityInstallPlaceResponse struct {
@@ -958,6 +961,11 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	replacedBy, err := a.store.ReplacingIdentities(r.Context(), tenantID, ids)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	refused, err := a.installRefusals(r.Context(), tenantID, ids)
 	if err != nil {
 		a.writeError(w, err)
@@ -981,6 +989,7 @@ func (a *API) listIdentities(w http.ResponseWriter, r *http.Request) {
 		}
 		e, found := evidence[it.ID]
 		response.InventoryState = inventoryState(response.Status, e, found, open[it.ID])
+		response.ReplacedByIdentityID = replacedBy[it.ID]
 		if place, ok := places[it.ID]; ok {
 			if !namesAgents {
 				place.Server = ""

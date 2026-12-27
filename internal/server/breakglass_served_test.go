@@ -69,7 +69,7 @@ func TestServedBreakglassReconcileRequiresPinnedOfflineCustodians(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := breakglass.OfflinePolicy{TenantID: servedTestTenant, DeploymentID: "served-qa", Epoch: 1,
+	policy := breakglass.OfflinePolicy{Requesters: []string{"incident-commander"}, TenantID: servedTestTenant, DeploymentID: "served-qa", Epoch: 1,
 		Threshold: 2, MaxTTLSeconds: 900, PermittedDNSSuffixes: []string{"example.test"},
 		Custodians: []breakglass.OfflineCustodian{{ID: "alice", PublicKeyDER: pubA}, {ID: "bob", PublicKeyDER: pubB}}}
 	wrapper, err := seal.NewLocalKEK(bytes.Repeat([]byte{0x58}, 32))

@@ -154,7 +154,8 @@ table.report-frame > tbody > tr > td, table.report-frame > tfoot > tr > td { pad
 <h2>Incidents</h2>
 {{if .R.Incidents.Items}}<table><tr><th>Incident</th><th>Status</th><th>Opened</th><th>Updated</th><th>Evidence</th></tr>
 {{range .R.Incidents.Items}}<tr><td>{{incidentKind .Kind}}{{with .Reason}}<br><span class="muted">{{.}}</span>{{end}}</td><td>{{.Status}} ({{.Phase}})</td><td>{{stamp .OpenedAt}}</td><td>{{stamp .UpdatedAt}}</td><td>{{if .EvidenceSHA256}}{{.EvidenceFormat}} <code>sha256:{{short .EvidenceSHA256}}</code>{{else}}<span class="muted">none recorded</span>{{end}}</td></tr>{{end}}
-</table>{{else}}<p>No incident was open or active in this period.</p>{{end}}
+</table>{{else if and (eq .R.Incidents.CompromisedCertificates 0) (eq .R.Incidents.CompromisedAuthorities 0)}}<p>No incident was open or active in this period.</p>{{end}}
+{{if or .R.Incidents.CompromisedCertificates .R.Incidents.CompromisedAuthorities}}<p>Revoked for compromise in this period: {{.R.Incidents.CompromisedCertificates}} certificates and {{.R.Incidents.CompromisedAuthorities}} certificate authorities.</p>{{end}}
 </section>
 
 <section>

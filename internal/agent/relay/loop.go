@@ -335,6 +335,19 @@ func RunOnceWithRoles(
 // from a slow one, and the difference matters to whoever is waiting for the
 // certificate to land.
 func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile connector.LocalOpsConfig, plugins *PluginRuntime, selfUp *SelfUpgrade, hostRollback *HostRollbackStore, job Job) bool {
+	if hostRollback == nil {
+		return dispatchJob(ctx, ch, client, hostProfile, plugins, selfUp, nil, job)
+	}
+	switch job.Kind {
+	case KindConnectorDeploy, KindEndpointRenew, KindConnectorRollback, KindPQCPosture, KindPQCPostureRollback, KindEndpointPurge, KindConnectorTakedown:
+		return runWatched(hostProfile, hostRollback, job, func(profile connector.LocalOpsConfig) bool {
+			return dispatchJob(ctx, ch, client, profile, plugins, selfUp, hostRollback, job)
+		})
+	}
+	return dispatchJob(ctx, ch, client, hostProfile, plugins, selfUp, hostRollback, job)
+}
+
+func dispatchJob(ctx context.Context, ch Channel, client *http.Client, hostProfile connector.LocalOpsConfig, plugins *PluginRuntime, selfUp *SelfUpgrade, hostRollback *HostRollbackStore, job Job) bool {
 	// A5: a self-upgrade redeems nothing — the artifact URL travels in the
 	// payload and its sha256 is the trust anchor. Routed first because it is
 	// the one kind whose executor is about to replace this process.
@@ -877,6 +890,9 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 			for ref, value := range management {
 				material[ref] = value
 			}
+			if hostRollback.Files() != nil {
+				hostRollback.Files().reapplyAccess(intent.TargetID)
+			}
 			stats, execErr := ExecuteOnHost(ctx, hostProfile, DeployIntent{
 				Connector: intent.Connector, Target: intent.Target, TargetID: intent.TargetID,
 				Fingerprint: intent.PredecessorFingerprint, TargetConfig: intent.TargetConfig,
@@ -884,6 +900,10 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 			}, material, client)
 			if execErr != nil {
 				return false, execErr
+			}
+			if hostRollback.Files() != nil {
+				// A file that was gone is new now: give it the owner it had.
+				hostRollback.Files().reapplyAccess(intent.TargetID)
 			}
 			if stats.Denied > 0 {
 				denied = true

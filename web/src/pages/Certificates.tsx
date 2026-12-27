@@ -39,6 +39,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
 import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
 import { Select } from "@/components/ui/select";
+import { ChangedHostFiles } from "@/components/ChangedHostFiles";
 import { CertificateDeployments } from "@/pages/certificates/CertificateDeployments";
 import { TicketsPanel } from "@/components/TicketsPanel";
 import { CertificatePlaces } from "@/pages/certificates/CertificatePlaces";
@@ -2046,6 +2047,7 @@ function CertificateWorkspace() {
                   <dd className="text-status-warning">{t("certificates.retiredStillValid", { date: (detail.not_after ?? "").slice(0, 10) })}</dd>
                 )}
               </div>
+              <ChangedHostFiles filter={{ certificate_id: detail.id }} />
               <CertificatePlaces places={detail.places} notShown={detail.places_not_shown} />
               <div>
                 <dt className="font-medium text-muted-foreground">

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +34,16 @@ type OfflinePolicy struct {
 	// digest and the kit's canonical bytes. Omitted (false) for every policy
 	// that predates it, which therefore serializes and verifies unchanged.
 	SingleCustodian bool `json:"single_custodian,omitempty"`
+	// Requesters names the people, beside the custodians, who may ask for an
+	// emergency certificate. A request from anybody else is not issued, so that
+	// "nobody approves their own request" compares two known names.
+	Requesters []string `json:"requesters,omitempty"`
+}
+
+// KnowsRequester says whether the policy names who asks: a custodian or one of
+// its requesters.
+func (p OfflinePolicy) KnowsRequester(name string) bool {
+	return slices.Contains(p.Requesters, name) || slices.ContainsFunc(p.Custodians, func(c OfflineCustodian) bool { return c.ID == name })
 }
 
 type OfflineCustodian struct {

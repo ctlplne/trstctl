@@ -1220,6 +1220,19 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		}
 		fmt.Printf("trstctl-agent: encrypted host rollback state enabled at %s\n", stateDir)
 	}
+	// The files this host installed are checked beside the heartbeat, so a slow
+	// disk never holds it out, and a difference is sent at once.
+	filesChanged := make(chan struct{}, 1)
+	if hostRollback != nil {
+		watch := hostRollback.Files()
+		ch.managedFiles = watch
+		go watch.Run(otherCtx, managedFilesEvery, func() {
+			select {
+			case filesChanged <- struct{}{}:
+			default:
+			}
+		})
+	}
 	if relayCh != nil {
 		reporter := relayCh.(relayChannel)
 		reporter.connectorPrepared = o.connectorPrepared
@@ -1283,6 +1296,8 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		case <-ctx.Done():
 			fmt.Println("trstctl-agent: shutting down")
 			return nil
+		case <-filesChanged:
+			resetTimer(heartbeatTimer, 0)
 		case <-heartbeatTimer.C:
 			// Heartbeat on the server's requested cadence, with bounded jitter, so a
 			// large fleet does not synchronize on the same second after boot or after a
@@ -1648,6 +1663,9 @@ func reportTrustStoreInventory(ctx context.Context, a *agent.Agent, ch agent.Cha
 	if len(o.inventoryBrowserTrustRoots) > 0 {
 		sources = append(sources, agentdiscovery.NewBrowserTrustStoreSource("configured", "configured", o.inventoryBrowserTrustRoots...))
 	}
+	if len(sources) == 0 {
+		return nil
+	}
 	sink := agentdiscovery.NewMemorySink()
 	rep := agentdiscovery.Discover(ctx, sources, sink)
 	for _, err := range rep.Errors {
@@ -1657,7 +1675,23 @@ func reportTrustStoreInventory(ctx context.Context, a *agent.Agent, ch agent.Cha
 	if len(found) == 0 && len(rep.Errors) > 0 {
 		return rep.Errors[0]
 	}
-	return reportFoundInventory(ctx, a, ch, agentdiscovery.SourceTrustStore, found, 20, "trust-store inventory")
+	findings := foundInventoryFindings(agentdiscovery.SourceTrustStore, found, 20)
+	if len(rep.Errors) > 0 {
+		// Some store could not be read: an anchor that is not listed is not proven gone.
+		for i := range findings {
+			findings[i].Metadata["scan_incomplete"] = "true"
+		}
+	}
+	// An empty report is sent too: it says that the anchors seen before are gone.
+	resp, err := a.ReportInventory(ctx, ch, agentdiscovery.SourceTrustStore, findings)
+	if len(findings) == 0 && status.Code(err) == codes.InvalidArgument {
+		return nil // An older control plane takes no empty report.
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Printf("trstctl-agent: reported %d trust-store inventory findings (run %s, rejected %d)\n", resp.Recorded, resp.RunID, resp.Rejected)
+	return nil
 }
 
 func reportPrivateKeyInventory(ctx context.Context, _ *agent.Agent, ch agent.ChannelClient, roots []string) error {
@@ -2006,6 +2040,8 @@ type channelAdapter struct {
 	sshKRL         func() *sshkrlreceipt.Receipt
 	sshKRLIdentity *mtls.AgentIdentity
 	sshKRLIssuedAt *atomic.Int64
+	// managedFiles is the watch over the files this host installed.
+	managedFiles *relay.ManagedFiles
 }
 
 // executorCensus is what THIS binary ships and which enabling flags this
@@ -2132,9 +2168,15 @@ func (a channelAdapter) Heartbeat(ctx context.Context, req *agent.HeartbeatReque
 			}
 		}
 	}
+	if a.managedFiles != nil {
+		wire.ManagedFiles = a.managedFiles.Report()
+	}
 	resp, err := a.c.Heartbeat(ctx, wire)
 	if err != nil {
 		return nil, err
+	}
+	if a.managedFiles != nil {
+		a.managedFiles.Release(resp.ReleaseFiles)
 	}
 	if applyWorkloadEntries(resp.Workload) {
 		resp.NextHeartbeatSeconds = 1
@@ -2214,6 +2256,9 @@ const (
 )
 
 const defaultHeartbeatInterval = 30 * time.Second
+
+// managedFilesEvery is how often an agent looks at the files it installed.
+const managedFilesEvery = time.Minute
 
 // The relay signs its plugin census in whole Unix seconds. During a rapid
 // restart the previous process may already have used this second. Rebuild

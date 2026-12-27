@@ -9,6 +9,7 @@ const nowCopy: Record<Deployment["now"], MessageKey | null> = {
   replaced: "certificates.deployments.replaced",
   removed: "certificates.deployments.removed",
   failed: "certificates.deployments.failed",
+  files_changed: "certificates.deployments.filesChanged",
 };
 
 /** Where trstctl put a certificate, and whether that place was seen presenting it. */

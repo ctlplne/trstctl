@@ -762,6 +762,9 @@ of the provider, one row each, for the customer to read. It fills from the event
 Migration 0711 adds `acme_upstream_ari.explanation_url`: the page where a CA says why it asks for a
 renewal at a certain time.
 
+Migration 0712 adds `host_file_changes`: installed files that a host agent found changed, with what
+was done about them. It fills from the event history.
+
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 
 The migration runner pins its session to `lock_timeout = 5s`,

@@ -3,7 +3,9 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"time"
 )
 
 // The CA-key retirement checklist (epic H4).
@@ -107,6 +109,7 @@ func (a *API) getCARetirementChecklist(w http.ResponseWriter, r *http.Request) {
 		list.Outstanding = []RetirementDependent{}
 	}
 	list.KeyID = keyID
+	a.explainRevokedDependents(r.Context(), tenantID, list.Outstanding, time.Now().UTC())
 	list.Blocked = len(list.Outstanding) > 0
 	if list.RecoveryAction == "" {
 		list.RecoveryAction = "none"
@@ -119,6 +122,27 @@ func (a *API) getCARetirementChecklist(w http.ResponseWriter, r *http.Request) {
 		list.Guidance = "The failed command still matches the dependency evidence it froze. Review the exact command and grant only one bounded delivery attempt. " + retirementGuidance
 	}
 	a.writeJSON(w, http.StatusOK, list)
+}
+
+// explainRevokedDependents says why a revoked certificate still stands between
+// its CA key and destruction, and until when. A dependent that cannot be read
+// keeps the general detail.
+func (a *API) explainRevokedDependents(ctx context.Context, tenantID string, dependents []RetirementDependent, now time.Time) {
+	if a.store == nil {
+		return
+	}
+	for i, dependent := range dependents {
+		if dependent.Kind != "credential" || !validUUIDText(dependent.Ref) {
+			continue
+		}
+		cert, err := a.store.GetCertificate(ctx, tenantID, dependent.Ref)
+		if err != nil || cert.RevokedAt == nil || cert.NotAfter == nil || !cert.NotAfter.After(now) {
+			continue
+		}
+		dependents[i].Detail = "Revoked, but it still counts until it ends on " + cert.NotAfter.UTC().Format(time.RFC3339) +
+			": until then this CA's revocation list has to name it, and only this key can sign the list. " +
+			"Keep the key until then, or release it and accept that the list cannot be renewed after the key is destroyed."
+	}
 }
 
 // retirementUnavailable reports whether the checklist can be produced at all.

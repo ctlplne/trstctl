@@ -126,6 +126,50 @@ type HeartbeatRequest struct {
 	// (A194). The control plane records how far it is from its own clock and
 	// warns past a threshold; the agent still times renewal by its own clock.
 	AgentTimeUnixMilli int64 `json:"agent_time_unix_ms,omitempty"`
+	// ManagedFiles is what this agent finds in the certificate and key files it
+	// installed itself. Nil means an older agent, or one that manages none yet.
+	ManagedFiles *ManagedFilesReport `json:"managed_files,omitempty"`
+}
+
+// ManagedFilesReport names the installed files that are no longer what the agent
+// left there after its last delivery. It never carries any content of a file.
+type ManagedFilesReport struct {
+	Watched int                 `json:"watched"`
+	Changed []ManagedFileChange `json:"changed,omitempty"`
+}
+
+// The ways a managed file differs from what the agent left there.
+const (
+	ManagedFileMissing    = "missing"
+	ManagedFileContent    = "content"
+	ManagedFileMode       = "mode"
+	ManagedFileOwner      = "owner"
+	ManagedFileType       = "not_a_file"
+	ManagedFileUnreadable = "unreadable"
+)
+
+// ManagedFileChange is one installed file that differs.
+type ManagedFileChange struct {
+	Path        string    `json:"path"`
+	TargetID    string    `json:"target_id"`
+	Connector   string    `json:"connector"`
+	DeliveredAt time.Time `json:"delivered_at"`
+	// Fingerprint is that of the certificate the delivery installed.
+	Fingerprint string   `json:"fingerprint"`
+	PrivateKey  bool     `json:"private_key,omitempty"`
+	Differences []string `json:"differences"`
+	Mode        uint32   `json:"mode,omitempty"`
+	WantMode    uint32   `json:"want_mode,omitempty"`
+	// CanRestore says that this host still holds the delivered certificate and
+	// key, so the same delivery can be written again.
+	CanRestore bool `json:"can_restore,omitempty"`
+}
+
+// ManagedFileRelease names one delivery of one file that somebody else looks
+// after from now on.
+type ManagedFileRelease struct {
+	Path        string    `json:"path"`
+	DeliveredAt time.Time `json:"delivered_at"`
 }
 
 // ExecutorReport is one agent process's executor census.
@@ -247,6 +291,9 @@ type HeartbeatResponse struct {
 	// differs from the one the agent reported. The agent stops serving every
 	// identity that is not in it, or whose digest changed.
 	Workload *WorkloadEntries `json:"workload,omitempty"`
+	// ReleaseFiles are installed files an operator handed over: the agent stops
+	// watching them until it delivers to them again.
+	ReleaseFiles []ManagedFileRelease `json:"release_files,omitempty"`
 }
 
 // WorkloadEntriesReport is what an agent says about the entries it has taken.

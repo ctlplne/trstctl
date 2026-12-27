@@ -15,19 +15,83 @@ type KeyCompromisedCertificate struct {
 	RevokedAt                              time.Time
 	// ReplacementSerial is empty while no successor is recorded.
 	ReplacementSerial string
+	// ActAt is when the owner's first certificate of the same act was revoked, and
+	// OfAct how many of the owner's certificates the act has revoked so far.
+	ActAt time.Time
+	OfAct int
 }
 
 // KeyCompromiseNoticePrefix starts the outbox key of a personal notice about a
 // compromised key, followed by the certificate's ID and the person.
 const KeyCompromiseNoticePrefix = "key-compromise:"
 
+// compromiseReasonsSQL are the revocation reasons that say a key was compromised.
+const compromiseReasonsSQL = `('keyCompromise', 'cACompromise', 'aACompromise')`
+
+// compromiseActGapSQL ends an act: revocations for compromise that follow each other faster
+// are one act, however many there are and however long they take together.
+const compromiseActGapSQL = `interval '10 minutes'`
+
+// compromiseActsLookBack is read before the time asked for, so that an act keeps its first
+// revocation, and with it its name, while the window moves over it.
+const compromiseActsLookBack = 24 * time.Hour
+
+// CompromiseAct is one declaration of compromise: the certificates revoked for
+// one reason in one go, or one CA authority.
+type CompromiseAct struct {
+	Reason string
+	// At is when the first was revoked.
+	At time.Time
+	// Certificates counts the revoked certificates; it is zero for an authority.
+	Certificates int
+	// Example is one certificate's subject, or the authority's name.
+	Example     string
+	AuthorityID string
+}
+
+// CompromiseActs lists the declarations of compromise since the given time.
+func (s *Store) CompromiseActs(ctx context.Context, tenantID string, since time.Time) ([]CompromiseAct, error) {
+	var out []CompromiseAct
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			WITH recent AS (
+			  SELECT revocation_reason, revoked_at, subject, id,
+			         revoked_at - lag(revoked_at) OVER (PARTITION BY revocation_reason ORDER BY revoked_at, id) AS gap
+			    FROM certificates
+			   WHERE tenant_id = $1 AND status = 'revoked' AND revocation_reason IN `+compromiseReasonsSQL+` AND revoked_at >= $3
+			), acts AS (
+			  SELECT revocation_reason, revoked_at, subject,
+			         count(*) FILTER (WHERE gap IS NULL OR gap > `+compromiseActGapSQL+`) OVER (PARTITION BY revocation_reason ORDER BY revoked_at, id) AS act
+			    FROM recent
+			)
+			SELECT revocation_reason, min(revoked_at), count(*)::int, min(subject), ''
+			  FROM acts GROUP BY revocation_reason, act HAVING min(revoked_at) >= $2
+			UNION ALL
+			SELECT revocation_reason, revoked_at, 0, common_name, id::text FROM ca_authorities
+			 WHERE tenant_id = $1 AND revocation_reason IN `+compromiseReasonsSQL+` AND revoked_at >= $2
+			 ORDER BY 2, 1`, tenantID, since, since.Add(-compromiseActsLookBack))
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (CompromiseAct, error) {
+			var a CompromiseAct
+			err := row.Scan(&a.Reason, &a.At, &a.Certificates, &a.Example, &a.AuthorityID)
+			return a, err
+		})
+		return err
+	})
+	return out, err
+}
+
 // TenantsWithKeyCompromise lists the tenants with a certificate revoked for key
 // compromise since the given time.
 func (s *Store) TenantsWithKeyCompromise(ctx context.Context, since time.Time) ([]string, error) {
 	rows, err := s.SystemPool().Query(ctx,
 		//trstctl:system-query — cross-tenant by design: the lifecycle sweep asks which tenants have a fresh key compromise, then reads each under RLS
-		`SELECT DISTINCT tenant_id::text FROM certificates
-		  WHERE status = 'revoked' AND revocation_reason = 'keyCompromise' AND revoked_at >= $1 ORDER BY 1`, since)
+		`SELECT tenant_id::text FROM certificates
+		  WHERE status = 'revoked' AND revocation_reason IN `+compromiseReasonsSQL+` AND revoked_at >= $1
+		 UNION SELECT tenant_id::text FROM ca_authorities
+		  WHERE revocation_reason IN `+compromiseReasonsSQL+` AND revoked_at >= $1 ORDER BY 1`, since)
 	if err != nil {
 		return nil, err
 	}
@@ -52,22 +116,37 @@ func (s *Store) UntoldKeyCompromises(ctx context.Context, tenantID string, since
 	var out []KeyCompromisedCertificate
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
+			WITH recent AS (
+			  SELECT id, owner_id, subject, serial, deployment_location, revoked_at,
+			         revoked_at - lag(revoked_at) OVER (PARTITION BY owner_id ORDER BY revoked_at, id) AS gap
+			    FROM certificates
+			   WHERE tenant_id = $1 AND status = 'revoked' AND revocation_reason IN `+compromiseReasonsSQL+`
+			     AND revoked_at >= $7 AND owner_id IS NOT NULL
+			), numbered AS (
+			  SELECT *, count(*) FILTER (WHERE gap IS NULL OR gap > `+compromiseActGapSQL+`) OVER (PARTITION BY owner_id ORDER BY revoked_at, id) AS act
+			    FROM recent
+			), acts AS (
+			  SELECT *, min(revoked_at) OVER (PARTITION BY owner_id, act) AS act_at, count(*) OVER (PARTITION BY owner_id, act) AS of_act
+			    FROM numbered
+			)
 			SELECT c.id::text, c.owner_id::text, c.subject, coalesce(c.serial, ''), coalesce(c.deployment_location, ''), c.revoked_at,
 			       coalesce((SELECT n.serial FROM certificates n WHERE n.tenant_id = $1 AND n.replaces_id = c.id
-			                  ORDER BY n.created_at DESC LIMIT 1), '')
-			  FROM certificates c
-			 WHERE c.tenant_id = $1 AND c.status = 'revoked' AND c.revocation_reason = 'keyCompromise'
-			   AND c.revoked_at >= $2 AND c.owner_id IS NOT NULL
+			                  ORDER BY n.created_at DESC LIMIT 1), ''), c.act_at, c.of_act::int
+			  FROM acts c
+			 WHERE c.act_at >= $2
 			   AND c.id::text NOT IN (SELECT split_part(o.idempotency_key, ':', 2) FROM outbox o
 			        WHERE o.tenant_id = $1 AND o.idempotency_key LIKE $3)
+			   AND (c.owner_id::text || ':' || floor(extract(epoch FROM c.act_at))::bigint::text)
+			       NOT IN (SELECT split_part(o.idempotency_key, ':', 3) || ':' || split_part(o.idempotency_key, ':', 4) FROM outbox o
+			        WHERE o.tenant_id = $1 AND o.idempotency_key LIKE $3 AND split_part(o.idempotency_key, ':', 2) = 'act')
 			   AND ($5::timestamptz IS NULL OR (c.revoked_at, c.id) > ($5::timestamptz, $6::uuid))
-			 ORDER BY c.revoked_at, c.id LIMIT $4`, tenantID, since, KeyCompromiseNoticePrefix+"%", limit, revokedAt, certificate)
+			 ORDER BY c.revoked_at, c.id LIMIT $4`, tenantID, since, KeyCompromiseNoticePrefix+"%", limit, revokedAt, certificate, since.Add(-compromiseActsLookBack))
 		if err != nil {
 			return err
 		}
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (KeyCompromisedCertificate, error) {
 			var c KeyCompromisedCertificate
-			err := row.Scan(&c.ID, &c.OwnerID, &c.Subject, &c.Serial, &c.Location, &c.RevokedAt, &c.ReplacementSerial)
+			err := row.Scan(&c.ID, &c.OwnerID, &c.Subject, &c.Serial, &c.Location, &c.RevokedAt, &c.ReplacementSerial, &c.ActAt, &c.OfAct)
 			return c, err
 		})
 		return err

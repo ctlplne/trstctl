@@ -70,6 +70,33 @@ upgrading, scan while files are present to establish that coverage.
 A missing file does not prove that a running service reloaded its certificate
 or that the issuer revoked it. Check the live endpoint and issuer separately.
 
+### A managed file that changes on the host
+
+A host agent looks every minute at the certificate and key files that it installed
+itself: whether each is still there, whether its content changed (compared by hash
+when its size or time changed), and whether its permissions, owner or group differ
+from what the agent left after its last delivery. A difference goes with the next
+heartbeat: the path, what differs, and nothing of the content. The control plane
+mails the owner and the team's channels, and shows the change on Home, on the
+destination and beside the certificate until the file is right again.
+
+What trstctl itself writes is no difference: a delivery, renewal, or rollback
+records the files again, and a purge or takedown stops watching them. trstctl
+cannot tell another tool of yours from an intruder, so a change by another tool is
+reported once. If that tool manages the file from now on, choose **Something else
+manages it now**, or run `trstctl-cli hosts files release <id>`; the agent stops
+watching it until trstctl installs to it again.
+
+To put the files back, choose the button on the change, or run
+`trstctl-cli hosts files list` and `trstctl-cli hosts files put-back <id>`. Where
+the host still holds the delivered certificate and key in its encrypted store, it
+writes the same files again and reloads the service. Where it does not, the
+identity is renewed with a new key. If other accounts could read a private key,
+treat it as copied: renew it and revoke the old certificate.
+
+After you upgrade an agent, a file is watched from the next delivery to it.
+On Windows the agent compares existence and content only.
+
 ### Certificates trstctl manages on the host
 
 When the enrolled host agent reports a file at a destination's configured certificate

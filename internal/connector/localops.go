@@ -91,6 +91,8 @@ type CertificateTrustConfig struct {
 }
 
 type LocalOpsConfig struct {
+	// Written, when set, is told which files a write put in place.
+	Written     func(paths []string)
 	IISBindings []IISBinding
 	// ServiceReadGroups binds a service and an exact installed path to a read-only group.
 	ServiceReadGroups []filepolicy.ReadGroup
@@ -247,6 +249,7 @@ type localOps struct {
 	readGroups map[string]filepolicy.ReadGroup
 	roots      []string
 	actions    map[string]LocalAction
+	written    func(paths []string)
 }
 
 var (
@@ -389,7 +392,7 @@ func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 		seenListeners[listener] = true
 		seenStopActions[actionName] = true
 	}
-	ops := &localOps{roots: roots, actions: actions}
+	ops := &localOps{roots: roots, actions: actions, written: cfg.Written}
 	if err := ops.bindReadGroups(cfg.ServiceReadGroups); err != nil {
 		return nil, err
 	}
@@ -527,6 +530,13 @@ func (o *localOps) writeConfined(files []FileWrite) (err error) {
 		if err := syncLocalDirectory(filepath.Dir(f.clean)); err != nil {
 			return atPath(f.clean, err)
 		}
+	}
+	if o.written != nil {
+		paths := make([]string, len(set))
+		for i, f := range set {
+			paths[i] = f.clean
+		}
+		o.written(paths)
 	}
 	return nil
 }

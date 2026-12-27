@@ -883,10 +883,22 @@ func (a *agentService) admittedAgent(ctx context.Context, info mtls.PeerCertInfo
 	return row, err
 }
 
-// recordHeartbeat validates a heartbeat and records it, or, when it says nothing that
+// recordHeartbeat records a heartbeat and what it says about installed files.
+func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.HeartbeatRequest, info mtls.PeerCertInfo, known store.Agent) (*transport.HeartbeatResponse, error) {
+	response, err := a.recordBeat(ctx, req, info, known)
+	if err != nil || req.ManagedFiles == nil {
+		return response, err
+	}
+	if response.ReleaseFiles, err = a.recordManagedFiles(ctx, info, req.ManagedFiles); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// recordBeat validates a heartbeat and records it, or, when it says nothing that
 // the agent's recorded one did not, only moves the agent's row to it. known is that row,
 // empty for an agent whose first heartbeat this is.
-func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.HeartbeatRequest, info mtls.PeerCertInfo, known store.Agent) (*transport.HeartbeatResponse, error) {
+func (a *agentService) recordBeat(ctx context.Context, req *transport.HeartbeatRequest, info mtls.PeerCertInfo, known store.Agent) (*transport.HeartbeatResponse, error) {
 	if req == nil || !validAgentHeartbeatText(req.Version, 128) || !validAgentHeartbeatText(req.Status, 64) {
 		return nil, status.Error(codes.InvalidArgument, "heartbeat version and status must be bounded printable UTF-8")
 	}
@@ -1481,7 +1493,7 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 	// inventory, so an empty one says every configured server is gone.
 	// An explicit scope lets an agent report an empty filesystem after
 	// removing its last certificate. Never infer absence from a legacy batch.
-	if len(req.Findings) == 0 && strings.TrimSpace(req.SourceKind) != agentdiscovery.SourceMCPClientConfig && req.FilesystemScope == "" {
+	if k := strings.TrimSpace(req.SourceKind); len(req.Findings) == 0 && k != agentdiscovery.SourceMCPClientConfig && k != agentdiscovery.SourceTrustStore && req.FilesystemScope == "" {
 		return nil, status.Error(codes.InvalidArgument, "inventory report requires at least one finding")
 	}
 	if len(req.Findings) > agentMaxInventoryFindings {

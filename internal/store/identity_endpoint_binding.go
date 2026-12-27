@@ -396,3 +396,30 @@ func (s *Store) ApplyIdentityRenewalPauseTx(ctx context.Context, tx pgx.Tx, tena
 		WHERE tenant_id = $1 AND id = $2`, tenantID, identityID, identityRenewalPausedAttribute, targetID)
 	return err
 }
+
+// ReplacingIdentities names, for each of ids whose site now serves the certificate of an
+// identity that replaced it, that successor (see handedOverSQL).
+func (s *Store) ReplacingIdentities(ctx context.Context, tenantID string, ids []string) (map[string]string, error) {
+	out := make(map[string]string)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT attributes->>'endpoint_replaces_identity_id', id::text FROM identities
+			WHERE tenant_id = $1 AND attributes->>'endpoint_replaces_identity_id' = ANY($2::text[])
+			  AND status IN ('deployed', 'renewing', 'renewal_failed') ORDER BY created_at, id`, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var old, successor string
+			if err := rows.Scan(&old, &successor); err != nil {
+				return err
+			}
+			out[old] = successor
+		}
+		return rows.Err()
+	})
+	return out, err
+}

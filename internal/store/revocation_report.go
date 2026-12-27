@@ -50,6 +50,9 @@ const (
 	DestinationRemoved       = "removed"
 	DestinationStillDeployed = "still_deployed"
 	DestinationFailed        = "failed"
+	// DestinationFilesChanged: the certificate was delivered and is presumably
+	// still in memory, but its files on the host are not as they were left.
+	DestinationFilesChanged = "files_changed"
 )
 
 // certificateRemovedStatusesSQL are the receipts of a host that serves the certificate no more.

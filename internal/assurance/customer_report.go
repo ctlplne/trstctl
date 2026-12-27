@@ -189,6 +189,9 @@ type CustomerIncidents struct {
 	OpenedInPeriod int                `json:"opened_in_period"`
 	Open           int                `json:"open"`
 	Items          []CustomerIncident `json:"items"`
+	// Credentials revoked for compromise in the period, with or without an incident run.
+	CompromisedCertificates int `json:"compromised_certificates,omitempty"`
+	CompromisedAuthorities  int `json:"compromised_authorities,omitempty"`
 }
 
 // CustomerIncident is one incident run with its evidence bundle.
@@ -289,7 +292,8 @@ func BuildCustomerReport(in CustomerInputs) (CustomerReport, error) {
 		},
 		Incidents: CustomerIncidents{
 			InPeriod: f.IncidentsInPeriod, OpenedInPeriod: f.IncidentsOpenedInPeriod, Open: f.IncidentsOpen,
-			Items: []CustomerIncident{},
+			Items:                   []CustomerIncident{},
+			CompromisedCertificates: f.CompromisedCertificates, CompromisedAuthorities: f.CompromisedAuthorities,
 		},
 		Limits: []string{
 			fmt.Sprintf("Each list names at most %d items; the count beside it is exact.", store.CustomerAssuranceListLimit),
@@ -480,9 +484,13 @@ func customerSummary(r CustomerReport) []string {
 			plural(ver.ChangedCredentials, "credential", "credentials"), ver.IndependentlyVerified,
 			pluralWord(ver.IndependentlyVerified, "was", "were"), r.Brand.ProductName))
 	}
-	if inc.InPeriod == 0 {
+	if inc.CompromisedCertificates+inc.CompromisedAuthorities > 0 {
+		out = append(out, fmt.Sprintf("Revoked for compromise in this period: %s and %s.",
+			plural(inc.CompromisedCertificates, "certificate", "certificates"), plural(inc.CompromisedAuthorities, "certificate authority", "certificate authorities")))
+	}
+	if inc.InPeriod == 0 && inc.CompromisedCertificates+inc.CompromisedAuthorities == 0 {
 		out = append(out, "No incident was open or active in this period.")
-	} else {
+	} else if inc.InPeriod > 0 {
 		out = append(out, fmt.Sprintf("%s opened in this period and %s open; each is listed with its evidence.",
 			plural(inc.OpenedInPeriod, "incident was", "incidents were"), plural(inc.Open, "is", "are")))
 	}

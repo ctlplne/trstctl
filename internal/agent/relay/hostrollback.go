@@ -51,7 +51,11 @@ type HostRollbackStore struct {
 	root     string
 	tenantID string
 	locks    sync.Map // map[tenant\x00connector\x00targetID]*sync.Mutex
+	files    *ManagedFiles
 }
+
+// Files is the watch over the files this agent installed.
+func (s *HostRollbackStore) Files() *ManagedFiles { return s.files }
 
 type hostRollbackSnapshot struct {
 	Fingerprint string `json:"fingerprint"`
@@ -639,7 +643,9 @@ func NewHostRollbackStore(root, tenantID string) (*HostRollbackStore, error) {
 	if len(raw) != 32 {
 		return nil, errors.New("relay: host rollback sealing key has the wrong length")
 	}
-	return &HostRollbackStore{root: clean, tenantID: tenantID}, nil
+	store := &HostRollbackStore{root: clean, tenantID: tenantID}
+	store.files = newManagedFiles(store)
+	return store, nil
 }
 
 // RecordDeploy advances the bounded ledger after a host connector mutated the

@@ -227,11 +227,19 @@ func startBundledPostgresForCache(cfg config.Postgres, extraParams map[string]st
 	removeSocket = false
 	return dsn, db.BinariesPath(), func() error {
 		defer func() { _ = lease.Close() }()
-		if err := db.Stop(); err != nil {
+		if err := db.Stop(); err != nil && postmasterMayRun(filepath.Join(dataDir, "db")) {
 			return err
 		}
 		return os.RemoveAll(socketDir)
 	}, nil
+}
+
+// postmasterMayRun says whether a PostgreSQL still runs on the data directory, or whether that
+// cannot be told. A service manager or Ctrl-C signals every process of the group, so the server
+// can have stopped on its own before it is asked to: that is a clean stop.
+func postmasterMayRun(dataPath string) bool {
+	owner, err := livePostmaster(dataPath)
+	return err != nil || owner.pid != 0
 }
 
 func bundledPGSocketDirectory() (string, error) {

@@ -34,7 +34,7 @@ func TestOfflineVaultSignerCustodyAndColdReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := offline.OfflinePolicy{TenantID: "tenant-a", DeploymentID: "lab-a", Epoch: 3,
+	policy := offline.OfflinePolicy{Requesters: []string{"incident-commander", "commander"}, TenantID: "tenant-a", DeploymentID: "lab-a", Epoch: 3,
 		Threshold: 2, MaxTTLSeconds: 900, PermittedDNSSuffixes: []string{"example.test"},
 		Custodians: []offline.OfflineCustodian{{ID: "alice", PublicKeyDER: pubA}, {ID: "bob", PublicKeyDER: pubB}}}
 	kit, err := vault.Provision(policy, 24*time.Hour)
@@ -149,7 +149,7 @@ func TestOfflineVaultResumesExecutingMarkerAfterCrash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := offline.OfflinePolicy{TenantID: "tenant-a", DeploymentID: "lab-a", Epoch: 1,
+	policy := offline.OfflinePolicy{Requesters: []string{"commander"}, TenantID: "tenant-a", DeploymentID: "lab-a", Epoch: 1,
 		Threshold: 2, MaxTTLSeconds: 900, PermittedDNSSuffixes: []string{"example.test"},
 		Custodians: []offline.OfflineCustodian{{ID: "alice", PublicKeyDER: pubA}, {ID: "bob", PublicKeyDER: pubB}}}
 	kit, err := vault.Provision(policy, 24*time.Hour)

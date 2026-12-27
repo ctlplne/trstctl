@@ -27,8 +27,14 @@ func (s *Store) ListCertificateDeployments(ctx context.Context, tenantID, finger
 	var out []CertificateDeployment
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT d.connector, d.target, d.verified, d.at, l.status, l.fingerprint
-			  FROM (SELECT connector, target, bool_or(status = 'verified') AS verified, max(updated_at) AS at
+			SELECT d.connector, d.target, d.verified, d.at, l.status, l.fingerprint,
+			       EXISTS (SELECT 1 FROM host_file_changes h
+			                LEFT JOIN deployment_targets t ON t.tenant_id = $1 AND t.id::text = h.target_id
+			               WHERE h.tenant_id = $1 AND h.connector = d.connector AND lower(h.fingerprint) = lower($2)
+			                 AND h.resolved_at IS NULL AND h.released_at IS NULL
+			                 AND (h.target_id = ANY(d.target_ids) OR t.name = d.target))
+			  FROM (SELECT connector, target, bool_or(status = 'verified') AS verified, max(updated_at) AS at,
+			               array_agg(coalesce(bound_target_id::text, '')) AS target_ids
 			          FROM connector_delivery_receipts
 			         WHERE tenant_id = $1 AND fingerprint = $2
 			           AND destination IN ('connector.deploy', 'endpoint.renew') AND status IN ('delivered', 'verified')
@@ -44,8 +50,12 @@ func (s *Store) ListCertificateDeployments(ctx context.Context, tenantID, finger
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (CertificateDeployment, error) {
 			var d CertificateDeployment
 			var latest RevocationDelivery
-			err := row.Scan(&d.Connector, &d.Target, &d.Verified, &d.At, &latest.LatestStatus, &latest.LatestPrint)
+			var filesChanged bool
+			err := row.Scan(&d.Connector, &d.Target, &d.Verified, &d.At, &latest.LatestStatus, &latest.LatestPrint, &filesChanged)
 			d.Now = latest.Now(fingerprint)
+			if filesChanged && d.Now == DestinationStillDeployed {
+				d.Now = DestinationFilesChanged
+			}
 			return d, err
 		})
 		return err

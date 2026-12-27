@@ -89,7 +89,7 @@ func mcpNotificationFinding(raw json.RawMessage) (mcpserver.Finding, error) {
 func mcpNoticeKind(kind string) string {
 	switch kind {
 	case notify.KindCertificateExpiry, notify.KindRenewalFailed, notify.KindRenewalRecovered, notify.KindRevokedInService, notify.KindUnexpectedIssuance,
-		notify.KindCredentialDrift, notify.KindResponseIntegration, notify.KindNotificationChannelTest,
+		notify.KindCredentialDrift, notify.KindHostFileChanged, notify.KindCompromiseDeclared, notify.KindEmergencyCertificate, notify.KindResponseIntegration, notify.KindNotificationChannelTest,
 		notify.KindApprovalRequest, notify.KindEmergencyAccess, notify.KindEmergencyRespondersChanged,
 		notify.KindEndpointVerificationFailed, notify.KindEndpointUnreachable, notify.KindCAHorizon,
 		notify.KindCAValidityCompression, notify.KindRevocationHealth, notify.KindOwnershipReattestation,

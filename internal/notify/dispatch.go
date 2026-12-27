@@ -1028,7 +1028,8 @@ func FormatMessage(a Alert) string {
 		// only the internal resource identifier the approval is bound to.
 		return "Approval requested: " + a.Detail
 	}
-	if (a.Kind == KindOwnershipRoleRequest || a.Kind == KindKeyCompromised || a.Kind == KindProviderAccess || a.Kind == KindSitesHandedOver) && a.Detail != "" {
+	if (a.Kind == KindOwnershipRoleRequest || a.Kind == KindKeyCompromised || a.Kind == KindCompromiseDeclared || a.Kind == KindEmergencyCertificate ||
+		a.Kind == KindProviderAccess || a.Kind == KindSitesHandedOver) && a.Detail != "" {
 		// Whole sentences: who asks for what, and what to do.
 		return a.Detail
 	}
@@ -1058,6 +1059,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("Unexpected certificate issuance")
 	case KindCredentialDrift:
 		b.WriteString("Credential drift")
+	case KindHostFileChanged:
+		b.WriteString("An installed certificate or key file changed on a host")
 	case KindHoneyTokenTriggered:
 		b.WriteString("Decoy credential was used")
 	case KindHoneyTokenWatchGap:
@@ -1086,6 +1089,10 @@ func FormatMessage(a Alert) string {
 		b.WriteString("Approval requested")
 	case KindOwnershipRoleRequest:
 		b.WriteString("Responsibility")
+	case KindEmergencyCertificate:
+		b.WriteString("Emergency certificate issued")
+	case KindCompromiseDeclared:
+		b.WriteString("Revoked for compromise")
 	case KindKeyCompromised:
 		b.WriteString("A certificate's private key was compromised")
 	case KindSitesHandedOver:

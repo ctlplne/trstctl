@@ -6611,6 +6611,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSSHTrustFleetStarted:                     {1: true},
 	EventSSHTrustFleetObserved:                    {1: true},
 	EventSSHKRLAdoptionAuthorized:                 {1: true},
+	EventAgentManagedFilesObserved:                {1: true},
+	EventAgentManagedFileReleased:                 {1: true},
 	EventOutboxUncertainDeliveryReleased:          {1: true},
 	EventOutboxUncertainDeliverySettled:           {1: true},
 	EventMCPToolAuthorized:                        {1: true},
@@ -7349,6 +7351,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return err
 	}
 	if handled, err := p.applySSHTrustFleetTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyHostFilesTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applySSHKRLAdoptionTx(ctx, tx, e); handled {

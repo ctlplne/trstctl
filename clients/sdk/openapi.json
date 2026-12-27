@@ -18258,7 +18258,8 @@
                     "replaced",
                     "removed",
                     "still_deployed",
-                    "failed"
+                    "failed",
+                    "files_changed"
                   ],
                   "type": "string"
                 },
@@ -23666,6 +23667,74 @@
         ],
         "type": "object"
       },
+      "CompromiseDeclaration": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "decided_by": {
+            "type": "string"
+          },
+          "declared_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "declared_at",
+          "reason",
+          "event",
+          "event_id",
+          "count"
+        ],
+        "type": "object"
+      },
+      "CompromiseExposure": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "declared_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "endpoint_id": {
+            "type": "string"
+          },
+          "exposed_seconds": {
+            "type": "integer"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "stopped_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint_id",
+          "address",
+          "fingerprint",
+          "declared_at",
+          "last_seen_at",
+          "exposed_seconds"
+        ],
+        "type": "object"
+      },
       "ConnectorCatalog": {
         "properties": {
           "items": {
@@ -25500,6 +25569,14 @@
           },
           "incidents": {
             "properties": {
+              "compromised_authorities": {
+                "description": "CA authorities revoked for compromise in the period.",
+                "type": "integer"
+              },
+              "compromised_certificates": {
+                "description": "Certificates revoked for compromise in the period.",
+                "type": "integer"
+              },
               "in_period": {
                 "description": "Incident runs open or updated in the period.",
                 "type": "integer"
@@ -32396,11 +32473,23 @@
       },
       "EvidenceReport": {
         "properties": {
+          "compromises": {
+            "items": {
+              "$ref": "#/components/schemas/CompromiseDeclaration"
+            },
+            "type": "array"
+          },
           "current_state": {
             "additionalProperties": {
               "type": "integer"
             },
             "type": "object"
+          },
+          "exposure": {
+            "items": {
+              "$ref": "#/components/schemas/CompromiseExposure"
+            },
+            "type": "array"
           },
           "format": {
             "type": "string"
@@ -34972,6 +35061,33 @@
       },
       "GraphTrustStores": {
         "properties": {
+          "anchors": {
+            "items": {
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "last_seen_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "store": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "host",
+                "store",
+                "path",
+                "last_seen_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "candidate_host_count": {
             "type": "integer"
           },
@@ -35004,6 +35120,33 @@
           },
           "issuer": {
             "type": "string"
+          },
+          "removed_anchors": {
+            "items": {
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "last_seen_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "store": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "host",
+                "store",
+                "path",
+                "last_seen_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "store_count": {
             "type": "integer"
@@ -35539,6 +35682,197 @@
         ],
         "type": "object"
       },
+      "HostFileChange": {
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "certificate_id": {
+            "type": "string"
+          },
+          "connector": {
+            "type": "string"
+          },
+          "consequence": {
+            "type": "string"
+          },
+          "detected_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "difference": {
+            "type": "string"
+          },
+          "differences": {
+            "items": {
+              "enum": [
+                "missing",
+                "content",
+                "mode",
+                "owner",
+                "not_a_file",
+                "unreadable"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "private_key": {
+            "type": "boolean"
+          },
+          "put_back": {
+            "enum": [
+              "same_certificate",
+              "new_key"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "resolved",
+              "handed_over"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "host",
+          "target_id",
+          "connector",
+          "path",
+          "fingerprint",
+          "private_key",
+          "differences",
+          "difference",
+          "consequence",
+          "put_back",
+          "detected_at",
+          "status"
+        ],
+        "type": "object"
+      },
+      "HostFileChangeList": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "certificate_id": {
+                  "type": "string"
+                },
+                "connector": {
+                  "type": "string"
+                },
+                "consequence": {
+                  "type": "string"
+                },
+                "detected_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "difference": {
+                  "type": "string"
+                },
+                "differences": {
+                  "items": {
+                    "enum": [
+                      "missing",
+                      "content",
+                      "mode",
+                      "owner",
+                      "not_a_file",
+                      "unreadable"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "fingerprint": {
+                  "type": "string"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "private_key": {
+                  "type": "boolean"
+                },
+                "put_back": {
+                  "enum": [
+                    "same_certificate",
+                    "new_key"
+                  ],
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "open",
+                    "resolved",
+                    "handed_over"
+                  ],
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "target_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "agent_id",
+                "host",
+                "target_id",
+                "connector",
+                "path",
+                "fingerprint",
+                "private_key",
+                "differences",
+                "difference",
+                "consequence",
+                "put_back",
+                "detected_at",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "HostKeyAttestationPolicy": {
         "properties": {
           "attestation_roots_pem": {
@@ -35845,6 +36179,10 @@
               "$ref": "#/components/schemas/IdentityRenewalPause"
             },
             "type": "array"
+          },
+          "replaced_by_identity_id": {
+            "description": "On lists: the identity whose certificate this site serves now, after a move or another reviewed replacement. This record is history.",
+            "type": "string"
           },
           "status": {
             "description": "An accepted X.509 request returns issuing. Read the identity for the current outcome. Issued requires a retained, verifiable public certificate. A failed attempt is issuance_failed. Missing or conflicting evidence is issuance_unconfirmed.",
@@ -106939,6 +107277,213 @@
         ],
         "summary": "Read what will hurt first, as the counts behind the lines of Home; a part the reader may not read is left out",
         "x-trstctl-permission": "identities:read"
+      }
+    },
+    "/api/v1/hosts/file-changes": {
+      "get": {
+        "operationId": "listHostFileChanges",
+        "parameters": [
+          {
+            "description": "only the files of this certificate",
+            "in": "query",
+            "name": "certificate_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "only the files of this destination",
+            "in": "query",
+            "name": "target_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "only the files on this agent's host",
+            "in": "query",
+            "name": "agent_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFileChangeList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List certificate and key files that an agent installed and that are no longer as it left them",
+        "x-trstctl-permission": "connectors:read"
+      }
+    },
+    "/api/v1/hosts/file-changes/{id}/put-back": {
+      "post": {
+        "operationId": "putBackHostFile",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFileChange"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Put a changed destination's files back: the same certificate where the host still holds its key, a new key and certificate where it does not",
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/hosts/file-changes/{id}/release": {
+      "post": {
+        "operationId": "releaseHostFile",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFileChange"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Hand a changed file over to something else: the agent stops watching it until trstctl delivers to it again",
+        "x-trstctl-permission": "connectors:write"
       }
     },
     "/api/v1/identities": {

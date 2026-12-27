@@ -289,6 +289,9 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range issuerMoveSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range hostFileSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range extraSchemas {
 		schemas[name] = schema
 	}
@@ -1355,6 +1358,7 @@ func componentSchemas() map[string]*Schema {
 		"installed_on": object(map[string]*Schema{
 			"server": {Type: "string", Description: "The host agent that installs the certificate."}, "destination": {Type: "string", Description: "The deployment target that holds it."}, "address": {Type: "string", Description: "The address trstctl checks."},
 		}, "destination"),
+		"replaced_by_identity_id": {Type: "string", Description: "On lists: the identity whose certificate this site serves now, after a move or another reviewed replacement. This record is history."},
 		"install_refusal": object(map[string]*Schema{
 			"destination": {Type: "string", Description: "The deployment target whose agent could not install the certificate."},
 			"renewal":     {Type: "boolean", Description: "An earlier certificate is installed there and stays. False: nothing has been installed there yet."},
@@ -2522,7 +2526,7 @@ func componentSchemas() map[string]*Schema {
 		"deployments": {Type: "array", Description: "Destinations that trstctl put this certificate on, the newest delivery first (detail reads only, for a caller with connectors:read).", Items: object(map[string]*Schema{
 			"connector": str(), "target": str(), "at": timestamp(),
 			"verified": {Type: "boolean", Description: "whether the destination was seen presenting the certificate after a delivery"},
-			"now":      {Type: "string", Enum: []string{store.DestinationReplaced, store.DestinationRemoved, store.DestinationStillDeployed, store.DestinationFailed}, Description: "what the destination holds since"},
+			"now":      {Type: "string", Enum: []string{store.DestinationReplaced, store.DestinationRemoved, store.DestinationStillDeployed, store.DestinationFailed, store.DestinationFilesChanged}, Description: "what the destination holds since"},
 		}, "connector", "target", "at", "verified", "now")},
 		"places_not_shown": {Type: "integer", Description: "How many more places hold this certificate than places lists (detail reads only)."},
 		"places": {Type: "array", Description: "The places that hold this certificate now, newest first (detail reads only, for a caller with discovery:read): discovery findings that the last scan of their place still showed, and endpoints where trstctl saw it served. A place that nothing has read since stays, with the time it was last seen.", Items: object(map[string]*Schema{
@@ -7288,7 +7292,10 @@ func componentSchemas() map[string]*Schema {
 	}, "status", "code", "approval_request_id", "approval_status", "intent_digest", "required_approvals", "approval_disposition", "detail")
 	migrationRunActionRequest := object(map[string]*Schema{"reason": str()})
 	// H1: who trusts a CA, and where those stores live.
+	trustAnchorSchema := object(map[string]*Schema{"host": str(), "store": str(), "path": str(), "last_seen_at": timestamp()}, "host", "store", "path", "last_seen_at")
 	graphTrustStores := object(map[string]*Schema{
+		"anchors":          {Type: "array", Items: trustAnchorSchema},
+		"removed_anchors":  {Type: "array", Items: trustAnchorSchema},
 		"issuer":           str(),
 		"stores":           {Type: "array", Items: ref("GraphNode")},
 		"hosts":            {Type: "array", Items: ref("GraphNode")},
