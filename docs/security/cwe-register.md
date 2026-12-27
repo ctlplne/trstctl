@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4392 annotated sites across 37 rules. Each row is
+4396 annotated sites across 37 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1052 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1054 sites)
 
 | Location | Reason |
 |---|---|
@@ -119,12 +119,13 @@ not this file.
 | `ee/enterpriseauth/cr831_scim_scope_served_test.go:92` | fabricated test credential (CWE-798) |
 | `ee/enterpriseauth/cr831_scim_scope_served_test.go:139` | fabricated test credential (CWE-798) |
 | `ee/enterpriseauth/scim_bulk_served_test.go:34` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
-| `ee/enterpriseauth/scim_custom_roles_served_test.go:117` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
-| `ee/enterpriseauth/scim_custom_roles_served_test.go:210` | fabricated fixture credentials (CWE-798) |
+| `ee/enterpriseauth/scim_custom_roles_served_test.go:123` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
+| `ee/enterpriseauth/scim_custom_roles_served_test.go:216` | fabricated fixture credentials (CWE-798) |
 | `ee/enterpriseauth/scim_deleted_user_served_test.go:22` | fabricated test credential (CWE-798) |
 | `ee/enterpriseauth/scim_group_lock_c0212_test.go:19` | fabricated fixture credential (CWE-798) |
 | `ee/enterpriseauth/scim_served_test.go:34` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `ee/enterpriseauth/scim_subject_binding_served_test.go:38` | fabricated local fixture, not a credential (CWE-798) |
+| `ee/enterpriseauth/scim_two_people_served_test.go:19` | fabricated fixture credential; the test needs the shape, no value is real (CWE-798) |
 | `ee/enterpriseauth/scim_writeback_private_test.go:50` | fabricated fixture credential (CWE-798) |
 | `ee/enterpriseauth/scim_writeback_rotation_served_test.go:34` | fabricated fixture credential (CWE-798) |
 | `ee/enterpriseauth/scim_writeback_rotation_served_test.go:35` | fabricated fixture credentials (CWE-798) |
@@ -229,7 +230,7 @@ not this file.
 | `internal/api/acm_target_name_test.go:23` | a test key id and a secret reference, no credential value (CWE-798) |
 | `internal/api/acm_target_name_test.go:40` | a test key id and a secret reference, no credential value (CWE-798) |
 | `internal/api/acm_target_name_test.go:52` | a test key id and a secret reference, no credential value (CWE-798) |
-| `internal/api/acme_dns01.go:671` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/api/acme_dns01.go:675` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/api/agents.go:67` | source-kind label naming where key material was located; no credential value present (CWE-798) |
 | `internal/api/aisurface_contract_test.go:183` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/api/cloud_footprint.go:27` | a kind name, not a credential (CWE-798) |
@@ -492,8 +493,8 @@ not this file.
 | `internal/notify/endpoint_seal_test.go:8` | fabricated URL fixtures, none is a real credential (CWE-798) |
 | `internal/notify/notify.go:80` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/notify/notify.go:116` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/notify/notify.go:223` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/notify/notify.go:226` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/notify/notify.go:225` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
+| `internal/notify/notify.go:228` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `internal/notify/webhook/webhook_test.go:23` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/oauthrevoke/oauthrevoke_test.go:14` | fabricated fixture credential (CWE-798) |
 | `internal/operator/client.go:39` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
@@ -981,6 +982,7 @@ not this file.
 | `internal/server/secret_store_providers_served_test.go:118` | credential references to fabricated fixture values (CWE-798) |
 | `internal/server/secret_store_providers_served_test.go:161` | credential references to fabricated fixture values (CWE-798) |
 | `internal/server/secret_store_providers_served_test.go:162` | credential references to fabricated fixture values (CWE-798) |
+| `internal/server/secret_sync_guess_served_test.go:19` | a made-up value of this test (CWE-798) |
 | `internal/server/secret_sync_hosted_targets_served_test.go:352` | fabricated fixture credential; no value is real (CWE-798) |
 | `internal/server/secret_sync_hosted_targets_served_test.go:409` | fabricated fixture credential; no value is real (CWE-798) |
 | `internal/server/secret_sync_hosted_targets_served_test.go:468` | fabricated fixture credential; no value is real (CWE-798) |
@@ -1081,7 +1083,7 @@ not this file.
 | `internal/sshcollection/command_test.go:12` | public host pin, restricted account and vault-reference fixtures contain no credential value (CWE-798). |
 | `internal/sshcollection/report_test.go:11` | public host pin, restricted account and vault-reference fixtures contain no credential value (CWE-798). |
 | `internal/store/agent_bootstrap_token_test.go:67` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `internal/store/api_token.go:287` | the fixed name of a system actor, not a credential (CWE-798) |
+| `internal/store/api_token.go:290` | the fixed name of a system actor, not a credential (CWE-798) |
 | `internal/store/api_token_revocation_commands.go:60` | SQL column names for an opaque command fence, not a credential. |
 | `internal/store/approved_target_fences.go:230` | SQL column identifiers only; this constant contains no credential material. |
 | `internal/store/audit_feed_replay_cr1015_test.go:20` | fixture environment locator, not credential bytes |
@@ -1096,7 +1098,7 @@ not this file.
 | `internal/store/migration_0673_content_test.go:42` | a statement that reads the test's own rows (CWE-798) |
 | `internal/store/privacy_erasure_preparation.go:28` | this is a bounded privacy evidence label, not a credential. |
 | `internal/store/privacy_erasure_preparation.go:177` | SQL column identifiers only; this constant contains no credential material. |
-| `internal/store/privacy_person_columns.go:253` | names of columns and the reason for each, no credential (CWE-798) |
+| `internal/store/privacy_person_columns.go:255` | names of columns and the reason for each, no credential (CWE-798) |
 | `internal/store/secret_migrations.go:223` | SQL column list, no credential (CWE-798) */ `id::text, project, state, digest, plan, accepted_open, created_by, created_at, staged_at, staged_by, |
 | `internal/store/secret_projects.go:61` | the word that marks the grant, no credential (CWE-798) |
 | `internal/store/secret_rotation_schedule_privacy.go:722` | SQL authority columns are names, not embedded credentials (CWE-798). |
@@ -1284,7 +1286,7 @@ not this file.
 | `internal/server/migration_run_served_test.go:538` | loopback fixture is closed below (CWE-400) |
 | `internal/server/serve_test.go:21` | local test listener owned and torn down by the test (CWE-400) |
 
-### G115 — CWE-190 Integer overflow or wraparound (710 sites)
+### G115 — CWE-190 Integer overflow or wraparound (712 sites)
 
 | Location | Reason |
 |---|---|
@@ -1647,10 +1649,10 @@ not this file.
 | `internal/projections/event_seq_refs.go:161` | value is at most MaxInt64 (CWE-190) |
 | `internal/projections/event_seq_refs.go:169` | DecodeRef returns a positive value (CWE-190) |
 | `internal/projections/full_dr_test.go:700` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/projections/projections.go:9228` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:9245` | sequence was checked against MaxInt64 before conversion. |
-| `internal/projections/projections.go:9258` | checked against MaxInt64 above. |
-| `internal/projections/projections.go:9293` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
+| `internal/projections/projections.go:9231` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:9248` | sequence was checked against MaxInt64 before conversion. |
+| `internal/projections/projections.go:9261` | checked against MaxInt64 above. |
+| `internal/projections/projections.go:9296` | event log sequences are stored as PostgreSQL bigint throughout the projection spine (CWE-190) |
 | `internal/projections/projections_test.go:46` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/projections/secret_integrations.go:270` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
 | `internal/projections/secret_integrations.go:277` | the explicit bound above proves this event sequence fits PostgreSQL bigint. |
@@ -1675,7 +1677,7 @@ not this file.
 | `internal/rotationcommand/identity_test.go:100` | small positive test values (CWE-190) |
 | `internal/scancollect/cilogs.go:245` | bounded by maxLogArchiveExpanded above |
 | `internal/secretmigrate/assess.go:361` | bounded by MaxValueBytes (CWE-190) |
-| `internal/server/agentchannel_served_test.go:938` | fixture sequences are single-digit seconds (CWE-190). |
+| `internal/server/agentchannel_served_test.go:949` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/aud65_test.go:37` | fixture sequences are single-digit seconds (CWE-190). |
 | `internal/server/audit_archive_download_served_test.go:70` | a test fixture count (CWE-190) |
 | `internal/server/backup.go:350` | record counts bounded by the event log (CWE-190) |
@@ -1703,8 +1705,8 @@ not this file.
 | `internal/server/pam_gateway_private_ca_served_test.go:71` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/pam_health.go:100` | a positive interval in nanoseconds, never negative (CWE-190) |
 | `internal/server/pam_served_test.go:755` | bounded fixture/corpus value packing inside a test (CWE-190) |
-| `internal/server/protocol_mounts.go:1162` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
-| `internal/server/protocol_mounts.go:1164` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
+| `internal/server/protocol_mounts.go:1165` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
+| `internal/server/protocol_mounts.go:1167` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
 | `internal/server/protocol_ra.go:606` | certificate, key and handle lengths are far below the uint32 bound (CWE-190) |
 | `internal/server/recovery_projection_factory_test.go:177` | event test sequence is PostgreSQL bigint-bounded. |
 | `internal/server/restore_outbox_pairs.go:105` | positive int64 is representable. |
@@ -1757,12 +1759,12 @@ not this file.
 | `internal/store/audit_checkpoint.go:52` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/audit_checkpoint.go:86` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/audit_checkpoint.go:116` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/audit_feed.go:508` | PostgreSQL bigint event sequence is non-negative by schema (CWE-190) |
-| `internal/store/audit_feed.go:509` | PostgreSQL bigint tenant sequence is non-negative by schema (CWE-190) |
-| `internal/store/audit_feed.go:510` | PostgreSQL bigint tenant sequence is non-negative by schema (CWE-190) |
-| `internal/store/audit_feed.go:511` | PostgreSQL bigint tenant sequence is non-negative by schema (CWE-190) |
-| `internal/store/audit_feed.go:524` | positive PostgreSQL bigint by schema (CWE-190) |
-| `internal/store/audit_feed.go:525` | positive PostgreSQL bigint by schema (CWE-190) |
+| `internal/store/audit_feed.go:512` | PostgreSQL bigint event sequence is non-negative by schema (CWE-190) |
+| `internal/store/audit_feed.go:513` | PostgreSQL bigint tenant sequence is non-negative by schema (CWE-190) |
+| `internal/store/audit_feed.go:514` | PostgreSQL bigint tenant sequence is non-negative by schema (CWE-190) |
+| `internal/store/audit_feed.go:515` | PostgreSQL bigint tenant sequence is non-negative by schema (CWE-190) |
+| `internal/store/audit_feed.go:528` | positive PostgreSQL bigint by schema (CWE-190) |
+| `internal/store/audit_feed.go:529` | positive PostgreSQL bigint by schema (CWE-190) |
 | `internal/store/audit_retention_scope.go:22` | PostgreSQL advisory keys are signed bit patterns. |
 | `internal/store/aws_honey_trail.go:76` | bounded above (CWE-190) |
 | `internal/store/breakglass_authority_receipt.go:36` | MaxInt64 checked above. |
@@ -1882,8 +1884,8 @@ not this file.
 | `internal/store/privacy_person_columns_test.go:174` | a loop index from 0 to 4 (CWE-190) |
 | `internal/store/projection.go:858` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/projection.go:943` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/projection.go:1299` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
-| `internal/store/projection.go:1313` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/projection.go:1301` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/projection.go:1315` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/projection_applied_event_receipts.go:48` | both callers refuse a sequence above MaxInt64 (CWE-190) |
 | `internal/store/projection_checkpoint.go:233` | event sequence fits the PostgreSQL bigint used by the event log (CWE-190) |
 | `internal/store/projection_checkpoint.go:289` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
@@ -1907,6 +1909,8 @@ not this file.
 | `internal/store/provider_psa_tickets.go:82` | bounded by the check above (CWE-190) |
 | `internal/store/provider_rmm_devices.go:76` | bounded by the check above (CWE-190) |
 | `internal/store/rehearsals.go:64` | bounded above (CWE-190) |
+| `internal/store/removed_deciders.go:47` | event sequences fit int64 (CWE-190) |
+| `internal/store/removed_deciders.go:69` | event sequences fit int64 (CWE-190) |
 | `internal/store/restore_raw_history_journal.go:66` | checked against MaxInt64 above. |
 | `internal/store/scanned_certificate_chain.go:23` | event sequences fit int64 (CWE-190) |
 | `internal/store/secret_projects.go:88` | bounded to int64 above (CWE-190) |
@@ -1920,8 +1924,8 @@ not this file.
 | `internal/store/secret_rotation_schedule.go:511` | validateBoundSecretRotationScheduleRun rejects values above MaxInt64 (CWE-190). |
 | `internal/store/single_operator_secret_project_test.go:29` | one of two (CWE-190) |
 | `internal/store/slack_app.go:52` | bounded above (CWE-190) |
-| `internal/store/snapshot.go:1129` | the projection sequence is stored in a PostgreSQL bigint throughout this file (CWE-190) |
-| `internal/store/snapshot.go:1149` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
+| `internal/store/snapshot.go:1136` | the projection sequence is stored in a PostgreSQL bigint throughout this file (CWE-190) |
+| `internal/store/snapshot.go:1156` | event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190) |
 | `internal/store/spiffe_upstream_jwt_key.go:70` | event sequences fit int64 (CWE-190) |
 | `internal/store/spiffe_upstream_jwt_key.go:86` | event sequences fit int64 (CWE-190) |
 | `internal/store/spiffe_upstream_jwt_key.go:100` | event sequences fit int64 (CWE-190) |
@@ -2151,10 +2155,10 @@ not this file.
 | `internal/agent/accessgateway/browser_tunnel.go:157` | CLI loopback uses plain HTTP, so Secure would prevent the required cookie (CWE-614) |
 | `internal/agent/accessgateway/webconsole.go:1233` | the browser is on the CLI's plain-http loopback tunnel, so a Secure cookie would never come back; only template-named script cookies pass (CWE-614) |
 | `internal/agent/accessgateway/webconsole_test.go:79` | test browser connects over plain HTTP loopback, where Secure would suppress the session cookie (CWE-614) |
-| `internal/api/auth.go:942` | short-lived HttpOnly correlation cookies; None is limited to Secure SAML POST state, not authenticated session cookies (CWE-1004) |
-| `internal/api/auth.go:953` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
-| `internal/api/auth.go:977` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
-| `internal/api/auth.go:984` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
+| `internal/api/auth.go:948` | short-lived HttpOnly correlation cookies; None is limited to Secure SAML POST state, not authenticated session cookies (CWE-1004) |
+| `internal/api/auth.go:959` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
+| `internal/api/auth.go:983` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
+| `internal/api/auth.go:990` | HttpOnly and SameSite are set; Secure follows the deployment's TLS mode from config, and the CSRF cookie is deliberately script-readable double-submit (SEC-007) (CWE-1004) |
 | `internal/api/auth_hardening_test.go:21` | test cookie against the test's own local server (CWE-1004) |
 | `internal/api/auth_test.go:237` | test cookie against the test's own local server (CWE-1004) |
 | `internal/api/auth_test.go:238` | test cookie against the test's own local server (CWE-1004) |
@@ -2194,7 +2198,7 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/store/migration_content_test.go:5320` | closed test table list above |
+| `internal/store/migration_content_test.go:5322` | closed test table list above |
 
 ### G202 — CWE-? (unmapped rule) (2 sites)
 
@@ -2793,7 +2797,7 @@ not this file.
 | `internal/protocols/scep/sscep_client_test.go:196` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/acme_adcs_upstream_served_test.go:182` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/acme_adcs_upstream_served_test.go:224` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/agentchannel_served_test.go:1660` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
+| `internal/server/agentchannel_served_test.go:1671` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/c0466_backup_file_mode_test.go:48` | the test plants a looser directory to prove it is tightened (CWE-276) |
 | `internal/server/decoy_failed_login_served_test.go:35` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/decoy_kubernetes_kind_lab_q6o2_test.go:59` | the kind node reads the lab's audit configuration |
@@ -2809,7 +2813,7 @@ not this file.
 | `internal/server/protocols_served_tsa_test.go:192` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
 | `internal/server/secret_third_party_scan_served_test.go:172` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/secrets_rotation_served_test.go:2613` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/server.go:3855` | served CA certificate directory; the PEM is public material (CWE-276) |
+| `internal/server/server.go:3856` | served CA certificate directory; the PEM is public material (CWE-276) |
 | `internal/signing/socket_dir_symlink_test.go:24` | the loose mode IS the attack fixture this test defends against (CWE-276) |
 | `internal/signing/socket_dir_symlink_test.go:58` | the wide mode IS the precondition this test proves gets narrowed (CWE-276) |
 | `internal/stacksettings/stacksettings.go:124` | the folder of the public CA certificate |
@@ -3750,8 +3754,8 @@ not this file.
 | `internal/server/pqc_posture_two_hosts_lab_a176_test.go:115` | the repository's own fixture (CWE-22) |
 | `internal/server/pqc_posture_two_hosts_lab_a176_test.go:135` | the repository's own fixture (CWE-22) |
 | `internal/server/protect_correct102_guard_test.go:122` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/server/protocol_mounts.go:1015` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/protocol_mounts.go:1115` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/protocol_mounts.go:1018` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/protocol_mounts.go:1118` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/protocol_ra.go:419` | sibling of the operator-configured RA key file (CWE-22) |
 | `internal/server/protocol_ra.go:559` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/protocols_served_spiffe_ssh_test.go:602` | test reads its own fixture/tempdir path (CWE-22) |
@@ -3804,8 +3808,8 @@ not this file.
 | `internal/server/serve_test.go:81` | test-owned path under t.TempDir (CWE-22) |
 | `internal/server/serve_test.go:125` | test-owned path under t.TempDir (CWE-22) |
 | `internal/server/server.go:2111` | operator-configured key file path (CWE-22) |
-| `internal/server/server.go:3781` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/server.go:3859` | same operator-configured directory as the target certificate (CWE-22) |
+| `internal/server/server.go:3782` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/server.go:3860` | same operator-configured directory as the target certificate (CWE-22) |
 | `internal/server/signer_authorization_test.go:169` | test-owned temp path (CWE-22) |
 | `internal/server/soar_playbooks_served_test.go:62` | the repository's own SOAR pack (CWE-22) |
 | `internal/server/soar_playbooks_served_test.go:72` | a playbook the repository's own pack names (CWE-22) |
@@ -4142,7 +4146,7 @@ not this file.
 | `internal/server/protocols_served_stock_clients_test.go:588` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/secrets_scan_served_test.go:27` | isolated executable test fixture |
 | `internal/server/secrets_scan_served_test.go:157` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/server.go:3865` | served CA certificate PEM is public material (CWE-276) |
+| `internal/server/server.go:3866` | served CA certificate PEM is public material (CWE-276) |
 | `internal/server/signer_authorization_test.go:133` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/signer_authorization_test.go:159` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/signer_authorization_test.go:245` | fixture file in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
