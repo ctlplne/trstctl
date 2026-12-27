@@ -145,6 +145,10 @@ func TestMCPServeListsTheEverydayToolsAndTwoOfItsOwn(t *testing.T) {
 	if tools[2]["annotations"].(map[string]any)["readOnlyHint"] != false {
 		t.Error("a change tool is marked read-only")
 	}
+	// use_tool can call a tool that changes or destroys, and says so.
+	if use, _ := tools[4]["annotations"].(map[string]any); use == nil || use["readOnlyHint"] != false || use["destructiveHint"] != true {
+		t.Errorf("use_tool annotations = %v", tools[4]["annotations"])
+	}
 }
 
 func TestMCPServeToolsAllAndNamedTools(t *testing.T) {

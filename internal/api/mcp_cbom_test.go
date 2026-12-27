@@ -54,6 +54,10 @@ func TestMCPCBOMUsageAndScope(t *testing.T) {
 		case "crypto_asset":
 			locations[f.Attributes["location"]] = true
 		case "certificate_key":
+			// The record says what it stands for; an address in it is masked.
+			if f.Attributes["subject"] != "[address]" || f.Attributes["quoted_fields"] != "subject" {
+				t.Errorf("the record does not carry its subject: %v", f.Attributes)
+			}
 			if f.Confidence != "recorded" || f.Source != "certificates" || f.Attributes["key_bits"] != "256" || !slices.Contains(f.EvidenceIDs, "certificate:"+id) {
 				t.Fatal("required certificate inventory provenance was lost")
 			}

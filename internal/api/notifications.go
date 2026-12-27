@@ -912,7 +912,7 @@ func (a *API) testNotificationChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req notificationChannelTestRequest
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeOptionalJSON(r, &req); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}

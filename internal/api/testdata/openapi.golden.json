@@ -124019,8 +124019,7 @@
                 "$ref": "#/components/schemas/NotificationChannelTestRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "202": {

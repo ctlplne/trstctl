@@ -920,6 +920,37 @@ func (a *API) runConnectorTargetTest(ctx context.Context, tenantID, targetID, id
 	return http.StatusOK, toConnectorDeliveryResponse(receipt), nil
 }
 
+// deployStateRefusal says why an identity in this state cannot be deployed to the target, or
+// nil for one that has not been issued yet. The check before an assistant's request uses it too.
+func deployStateRefusal(state orchestrator.State, identity store.Identity, target store.DeploymentTarget) error {
+	switch state {
+	case orchestrator.StateRequested:
+		return nil
+	case orchestrator.StateIssued:
+		return errStatus(http.StatusConflict,
+			"trstctl accepted the issuance request but does not retain the private key needed for a new deployment. Check the original request and its bound delivery before planning a renewal or reissue. For this attempt, nothing was queued or changed.")
+	case orchestrator.StateRenewing:
+		return errStatus(http.StatusConflict,
+			"this identity is already renewing; wait for the successor credential and its bound connector delivery instead of queuing a keyless deploy; nothing was queued or changed")
+	case orchestrator.StateRenewalFailed:
+		return errStatus(http.StatusConflict,
+			"the last renewal failed, so there is no successor credential to deploy; retry the renewal after repairing its failure; nothing was queued or changed")
+	case orchestrator.StateRevoked, orchestrator.StateRetired, orchestrator.StateHandedOver:
+		return errStatus(http.StatusConflict,
+			"a revoked or retired identity cannot be deployed; issue an active replacement instead; nothing was queued or changed")
+	case orchestrator.StateDeployed:
+		if identityDeploymentTargetID(identity) != target.ID {
+			return errStatus(http.StatusConflict,
+				"this identity is already deployed to a different target, and trstctl does not retain its private key for copying elsewhere; bind the new target and renew/reissue first; nothing was queued or changed")
+		}
+		return errStatus(http.StatusConflict,
+			"this identity was deployed before, but that historical state does not prove what the target serves now; trstctl does not retain its private key for another deploy. Bind the target and renew or reissue to deliver fresh credential material, then independently verify the listener; nothing was queued or changed")
+	default:
+		return errStatus(http.StatusConflict,
+			"this identity state cannot safely produce a credential-bearing deployment; issue or renew it after binding the target; nothing was queued or changed")
+	}
+}
+
 //trstctl:mutation
 func (a *API) deployConnectorTarget(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
@@ -957,8 +988,10 @@ func (a *API) deployConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		switch state {
-		case orchestrator.StateRequested:
+		if err := deployStateRefusal(state, identity, target); err != nil {
+			return 0, nil, err
+		}
+		if state == orchestrator.StateRequested {
 			if err := requireEndpointIssuancePermission(ctx, tenantID); err != nil {
 				return 0, nil, err
 			}
@@ -983,28 +1016,6 @@ func (a *API) deployConnectorTarget(w http.ResponseWriter, r *http.Request) {
 				transitionRequest{To: string(orchestrator.StateIssued), Reason: reason, ExpectedVersion: &version, reviewedIdentity: &reviewedIdentity}, idempotencyKey); err != nil {
 				return 0, nil, err
 			}
-		case orchestrator.StateIssued:
-			return 0, nil, errStatus(http.StatusConflict,
-				"trstctl accepted the issuance request but does not retain the private key needed for a new deployment. Check the original request and its bound delivery before planning a renewal or reissue. For this attempt, nothing was queued or changed.")
-		case orchestrator.StateRenewing:
-			return 0, nil, errStatus(http.StatusConflict,
-				"this identity is already renewing; wait for the successor credential and its bound connector delivery instead of queuing a keyless deploy; nothing was queued or changed")
-		case orchestrator.StateRenewalFailed:
-			return 0, nil, errStatus(http.StatusConflict,
-				"the last renewal failed, so there is no successor credential to deploy; retry the renewal after repairing its failure; nothing was queued or changed")
-		case orchestrator.StateRevoked, orchestrator.StateRetired, orchestrator.StateHandedOver:
-			return 0, nil, errStatus(http.StatusConflict,
-				"a revoked or retired identity cannot be deployed; issue an active replacement instead; nothing was queued or changed")
-		case orchestrator.StateDeployed:
-			if identityDeploymentTargetID(identity) != target.ID {
-				return 0, nil, errStatus(http.StatusConflict,
-					"this identity is already deployed to a different target, and trstctl does not retain its private key for copying elsewhere; bind the new target and renew/reissue first; nothing was queued or changed")
-			}
-			return 0, nil, errStatus(http.StatusConflict,
-				"this identity was deployed before, but that historical state does not prove what the target serves now; trstctl does not retain its private key for another deploy. Bind the target and renew or reissue to deliver fresh credential material, then independently verify the listener; nothing was queued or changed")
-		default:
-			return 0, nil, errStatus(http.StatusConflict,
-				"this identity state cannot safely produce a credential-bearing deployment; issue or renew it after binding the target; nothing was queued or changed")
 		}
 		identity, err = a.store.GetIdentity(ctx, tenantID, req.IdentityID)
 		if err != nil {

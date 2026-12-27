@@ -103,3 +103,43 @@ func TestServedMCPSecretProjectPlanResults(t *testing.T) {
 		t.Fatal("preview advanced a secret")
 	}
 }
+
+// Whether a secret exists in an environment that the caller may not write is not theirs to
+// learn: a name that exists and one that does not get the same refusal, and nobody is asked.
+func TestServedMCPDoesNotSayWhichRestrictedSecretsExist(t *testing.T) {
+	h := newServedHarness(t, config.Protocols{}, withMCPWriteToolsEnabled(), withSecretsEnabled(t, nil), func(d *Deps) { d.AIRateMax = 48 })
+	registerServedTenant(t, h, "Restricted names")
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "administrator", "secrets:read", "secrets:write", "access:read", "access:write")
+	other := seedScopedTokenSubject(t, h.store, h.tenant, "other", "secrets:read", "secrets:write")
+	send := func(method, path, key string, body any, want int) {
+		t.Helper()
+		if code, raw := doBearer(t, h.ts, method, path, admin, key, body); code != want {
+			t.Fatalf("%s returned %d, want %d: %s", key, code, want, raw)
+		}
+	}
+	send(http.MethodPost, "/api/v1/secrets/projects", "new-project", map[string]any{"slug": "payroll", "admins": []string{"administrator"},
+		"environments": []map[string]any{{"slug": "production", "restricted": true}}}, http.StatusCreated)
+	send(http.MethodPut, "/api/v1/secrets/projects/payroll/members/administrator", "member", map[string]any{"role": "admin", "environments": []string{"production"}}, http.StatusOK)
+	send(http.MethodPost, "/api/v1/secrets/store", "create", map[string]string{"name": "payroll/production/there", "value": "fixture-noncredential"}, http.StatusCreated)
+
+	for _, tool := range []string{"rest_delete_secret", "rest_rotate_secret"} {
+		answers := map[string]string{}
+		for _, name := range []string{"there", "missing"} {
+			args := map[string]any{"path_params": map[string]string{"name": "payroll/production/" + name}}
+			if tool == "rest_rotate_secret" {
+				args["body"] = map[string]string{"value": "fixture-noncredential-next"}
+			}
+			code, raw := doBearer(t, h.ts, http.MethodPost, "/api/v1/mcp/tools/"+tool, other, tool+name, args)
+			if code != http.StatusForbidden {
+				t.Errorf("%s of %q by somebody without the right = %d %s", tool, name, code, raw)
+			}
+			answers[name] = string(raw)
+		}
+		if answers["there"] != answers["missing"] {
+			t.Errorf("%s tells the two apart:\n%s\n%s", tool, answers["there"], answers["missing"])
+		}
+	}
+	if code, raw := doBearer(t, h.ts, http.MethodGet, "/api/v1/approval-requests?status=pending", admin, "", nil); code != http.StatusOK || bytes.Contains(raw, []byte("resource_kind")) {
+		t.Errorf("a person was asked: %d %s", code, raw)
+	}
+}

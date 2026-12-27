@@ -150,6 +150,7 @@ func (a *API) describeForReviewer(ctx context.Context, tenantID, principal strin
 	for i := range items {
 		items[i].Asked = append(askedFromEvidence(append(items[i].EvidenceRefs, items[i].Facts...)), a.migrationAsked(ctx, tenantID, items[i])...)
 		items[i].Asked = append(items[i].Asked, a.keyAsked(ctx, tenantID, items[i])...)
+		items[i].Asked = append(items[i].Asked, a.requestEffects(ctx, tenantID, items[i])...)
 		requester := items[i].Requester
 		if _, known := own[requester]; !known {
 			var err error
@@ -479,6 +480,10 @@ func (a *API) authorizeGenericApprovalDecision(r *http.Request, record ApprovalR
 	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
 	permission, mapped := approvalRecordPermission(record.ResourceKind, record.Action)
 	if !mapped || !a.approvalPermissionAuthorized(r, principal, tenantID, permission) {
+		// What an assistant asked for is decided by a person who is signed in.
+		if record.ResourceKind == store.MCPApprovalKind {
+			return errStatus(http.StatusForbidden, "forbidden: sign in to the console, a person decides here. An access key cannot decide what an assistant asked for")
+		}
 		return errStatus(http.StatusForbidden, "forbidden: approval request belongs to another review domain")
 	}
 	// A236-L1: deciding a change to a restricted environment's secret, or a

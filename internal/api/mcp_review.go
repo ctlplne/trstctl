@@ -139,8 +139,6 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 			refused = rec
 			return nil, errors.New("reviewed operation refused")
 		}
-		intent := m.intent(r, binding)
-		describeMCPReview(r, m.route.OperationID, body, &intent)
 		asked, err := a.askedInPlainWords(ctx, r, m.tenant, m.route.Path, body)
 		if err != nil {
 			return nil, err
@@ -148,7 +146,26 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 		if m.route.OperationID == "erasePrivacySubject" {
 			asked = withoutErasedSubject(asked, body)
 		}
+		intent := m.intent(r, binding)
+		intent.ResourceName = askedHeadline(m.route.OperationID, m.route.Summary, intent.ResourceName, asked)
+		describeMCPReview(r, m.route.OperationID, body, &intent)
 		intent.EvidenceRefs = append(intent.EvidenceRefs, asked...)
+		intent.EvidenceRefs = append(intent.EvidenceRefs, askedObjects(r, m.route.OperationID, m.route.Path, body)...)
+		// A change that has run is past the state it was asked in; only its result is missing.
+		ran, err := a.store.ApprovalConsumedForCall(ctx, m.tenant, intent.Requester, "request:"+binding)
+		if err != nil {
+			return nil, err
+		}
+		if !ran {
+			if err := a.checkMCPChangeState(ctx, r, m.tenant, rt, body); err != nil {
+				return nil, err
+			}
+			effects, err := a.previewMCPChange(r.WithContext(ctx), rt, body)
+			if err != nil {
+				return nil, err
+			}
+			intent.Facts = append(intent.Facts, effectFacts(effects)...)
+		}
 		if m.route.OperationID == "startRehearsalRun" {
 			bound, err := a.bindRehearsalReview(ctx, r, body, m.tenant, &intent)
 			if err != nil {
@@ -263,7 +280,7 @@ func (a *API) writeMCPReviewProposal(w http.ResponseWriter, r *http.Request, p a
 	if review.operationApproval && review.profileChange {
 		text = "The request to run " + tool + " is approved, and a change of a profile needs an approval of its own: request " + id + " waits in the console, under Approvals. The change takes effect when it is approved; nothing has run yet."
 	} else if review.operationApproval {
-		text = "The request to run " + tool + " is approved, and this kind of change needs an approval of its own: request " + id + " waits in the console, under Approvals (for a change of a secret, a second person approves it with POST /api/v1/secrets/store/approvals/{name}, naming the request and its intent digest). Nothing has run. After the approval, repeat the exact request with the same Idempotency-Key."
+		text = "The request to run " + tool + " is approved, and this kind of change needs an approval of its own: request " + id + " waits in the console, under Approvals (for a change of a secret, a second person approves it there or with trstctl-cli). Nothing has run. After the approval, repeat the exact request with the same Idempotency-Key."
 	}
 	ref := "approval_request:" + id
 	res := mcpResult(tool, text, []string{ref}, []mcpserver.Finding{{

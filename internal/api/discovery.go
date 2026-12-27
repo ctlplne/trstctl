@@ -1454,6 +1454,23 @@ func (a *API) runWeakKeyAudit(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// discoveryRetryRefusal says why this run cannot be retried, or nil. The check before an
+// assistant's request uses it too.
+func discoveryRetryRefusal(run store.DiscoveryRun) error {
+	switch run.Status {
+	case "failed", "partial":
+		// Recoverable terminal outcomes intentionally create a new run. The old
+		// row and its immutable completion event remain the failure evidence.
+		return nil
+	case "queued", "running":
+		return errStatus(http.StatusConflict, "This discovery run is still active. Wait for its terminal result before retrying.")
+	case "succeeded":
+		return errStatus(http.StatusConflict, "This discovery run succeeded. Start a new run from the source if you want a fresh scan.")
+	default:
+		return errStatus(http.StatusConflict, "This discovery run does not have a recoverable terminal result.")
+	}
+}
+
 //trstctl:mutation
 func (a *API) retryDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
@@ -1465,16 +1482,8 @@ func (a *API) retryDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		switch original.Status {
-		case "failed", "partial":
-			// Recoverable terminal outcomes intentionally create a new run. The old
-			// row and its immutable completion event remain the failure evidence.
-		case "queued", "running":
-			return 0, nil, errStatus(http.StatusConflict, "This discovery run is still active. Wait for its terminal result before retrying.")
-		case "succeeded":
-			return 0, nil, errStatus(http.StatusConflict, "This discovery run succeeded. Start a new run from the source if you want a fresh scan.")
-		default:
-			return 0, nil, errStatus(http.StatusConflict, "This discovery run does not have a recoverable terminal result.")
+		if err := discoveryRetryRefusal(original); err != nil {
+			return 0, nil, err
 		}
 		run, err := a.orch.QueueDiscoveryRun(ctx, tenantID, store.DiscoveryRun{
 			SourceID: original.SourceID, ScheduleID: original.ScheduleID, RetryOfRunID: original.ID,

@@ -38,8 +38,11 @@ func TestMCPAuditEvidenceIsBoundedAndPublic(t *testing.T) {
 	if err != nil || len(got.Findings) != 2 || got.Sufficient == nil || *got.Sufficient || !got.Truncated || len(got.Citations) != 2 {
 		t.Fatalf("unexpected result: %v", err)
 	}
-	f := got.Findings[0]
-	if f.Attributes["sequence"] != "404" || f.Attributes["event_type"] != "approval.decision.recorded" || f.ObservedAt == nil || f.ObservedAt.Nanosecond() != 123456000 || got.Findings[1].FindingID != "audit_event:406" {
+	if got.Findings[0].FindingID != "audit_event:406" || got.NextCursor != "403" {
+		t.Fatalf("the newest is not first, or the older ones cannot be read: %q", got.NextCursor)
+	}
+	f := got.Findings[1]
+	if f.Attributes["sequence"] != "404" || f.Attributes["event_type"] != "approval.decision.recorded" || f.ObservedAt == nil || f.ObservedAt.Nanosecond() != 123456000 || got.Findings[0].FindingID != "audit_event:406" {
 		t.Fatal("wrong audit coordinates")
 	}
 	data, err := json.Marshal(got)
@@ -76,5 +79,19 @@ func TestMCPAuditEvidenceIsBoundedAndPublic(t *testing.T) {
 	data, err = json.Marshal(got)
 	if err != nil || strings.Contains(string(data), "PRIVATE-TYPE") {
 		t.Fatal("untrusted event name was echoed")
+	}
+}
+
+// Without a window the newest events are read, a cursor reads the ones before them, and a
+// call of the assistant interface names its tool and route.
+func TestAssistantAuditSearchReadsNewestFirstWithToolAndRoute(t *testing.T) {
+	query := map[string]string{"cursor": "403"}
+	mcpAuditDefaults("rest_search_audit", query)
+	if query["window"] != "latest" || query["as_of"] != "403" || query["cursor"] != "" {
+		t.Fatalf("query = %v", query)
+	}
+	got, err := mcpAuditWindow("rest_search_audit", mcpCallRequest{}, []byte(`{"count":1,"events":[{"sequence":7,"type":"mcp.tool.rest","time":"2026-12-20T09:08:15Z","data":{"tool":"rest_list_certificates","method":"GET","path":"/api/v1/certificates","status":200}}]}`))
+	if err != nil || got.Findings[0].Attributes["tool"] != "rest_list_certificates" || got.Findings[0].Attributes["route"] != "GET /api/v1/certificates" {
+		t.Fatalf("the call does not name its tool and route: %v %+v", err, got.Findings)
 	}
 }

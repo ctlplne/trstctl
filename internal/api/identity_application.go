@@ -651,7 +651,7 @@ func (a *API) identityApplicationRest(r *http.Request, tenantID string, view ide
 				LatestRunStatus: item.LatestRunStatus, Blockers: append([]string{}, item.Blockers...)}
 		}
 	}
-	view.Renewal.NextAction = nextAutomatedAction(view.Identity.Status, view.Renewal)
+	view.Renewal.NextAction = applicationNextAction(view.Identity.Status, view.Renewal, view.Identity.InstallRefusal)
 	if view.Identity.InstallRefusal != nil {
 		sayInstallRefused(&view.Renewal, view.Identity.InstallRefusal)
 	}
@@ -889,6 +889,16 @@ func approvalChanges(request store.OperationApprovalRequest, view identityApplic
 		changed = append(changed, "identity")
 	}
 	return changed
+}
+
+// applicationNextAction is what trstctl does next for the certificate: an installation
+// that a host refused is tried again by itself, whatever else would be due. The view
+// and the assistant's reading of it use this one rule.
+func applicationNextAction(status string, renewal applicationRenewal, refused *identityInstallRefusal) string {
+	if refused != nil {
+		return "delivery retry"
+	}
+	return nextAutomatedAction(status, renewal)
 }
 
 // nextAutomatedAction says what the scheduler does next for the identity.

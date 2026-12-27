@@ -25,6 +25,10 @@ func (a *API) auditVerificationKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, err := a.audit.PublicVerificationJWKS()
+	if errors.Is(err, audit.ErrMissingSigner) {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "audit export signing is not configured, so there is no key to verify with"))
+		return
+	}
 	if err != nil {
 		a.writeError(w, err)
 		return

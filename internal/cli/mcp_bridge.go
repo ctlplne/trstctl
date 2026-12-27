@@ -203,6 +203,9 @@ func useToolDefinition() map[string]any {
 			"required":             []string{"name"},
 			"additionalProperties": false,
 		},
+		// The named tool decides what a call does, so this one is annotated as the
+		// most that any of them does. search_tools says it for each tool.
+		"annotations": map[string]bool{"readOnlyHint": false, "destructiveHint": true},
 	}
 }
 

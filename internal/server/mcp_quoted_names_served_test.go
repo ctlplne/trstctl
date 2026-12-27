@@ -114,8 +114,8 @@ func TestServedMCPReadsReturnNamesAsQuotedFields(t *testing.T) {
 	if json.Unmarshal([]byte(viewer.Attributes["permissions"]), &permissions) != nil || !slices.Contains(permissions, "certs:read") || slices.Contains(permissions, "certs:issue") {
 		t.Fatalf("the viewer role does not say what it may do: %v", viewer.Attributes)
 	}
-	if !strings.Contains(got.Text, "GET /api/v1/access/roles") {
-		t.Fatalf("the answer must name the operation that returns the descriptions: %q", got.Text)
+	if !strings.Contains(got.Text, "in the console, under Access") {
+		t.Fatalf("the answer must name where a person reads the descriptions: %q", got.Text)
 	}
 
 	got, body = callMCPTool(t, h, token, "rest_list_members", nil)

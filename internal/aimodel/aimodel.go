@@ -222,15 +222,9 @@ func DefaultRedactor(prompt string) string {
 	out = basicAuth.ReplaceAllString(out, "[REDACTED-SECRET]")
 	out = flagSecret.ReplaceAllString(out, " [REDACTED-SECRET]")
 	out = secretKV.ReplaceAllString(out, "[REDACTED-SECRET]")
-	out = longBase64URL.ReplaceAllStringFunc(out, func(run string) string {
-		if mixedClasses(run) {
-			return "[REDACTED]"
-		}
-		return run
-	})
-	out = longBase64.ReplaceAllString(out, "[REDACTED]")
-	out = longHex.ReplaceAllString(out, "[REDACTED]")
-	return out
+	out = sweepRuns(out, longBase64URL, mixedClasses)
+	out = sweepRuns(out, longBase64, nil)
+	return sweepRuns(out, longHex, nil)
 }
 
 // LocalRedactor is the boundary for an answer that stays in the installation:
@@ -296,15 +290,10 @@ var residualHighEntropy = regexp.MustCompile(`[A-Za-z0-9+/]{24,}={0,2}|\b[0-9a-f
 // never receives a prompt that still matches a high-entropy detector. The
 // [REDACTED] markers themselves are plain words and never match.
 func ResidualSecret(prompt string) bool {
-	if residualHighEntropy.MatchString(prompt) || vendorOpaqueToken.MatchString(prompt) {
+	if vendorOpaqueToken.MatchString(prompt) {
 		return true
 	}
-	for _, run := range longBase64URL.FindAllString(prompt, -1) {
-		if mixedClasses(run) {
-			return true
-		}
-	}
-	return false
+	return sweepRuns(prompt, residualHighEntropy, nil) != prompt || sweepRuns(prompt, longBase64URL, mixedClasses) != prompt
 }
 
 // mixedClasses reports whether s holds a digit, an upper-case and a lower-case

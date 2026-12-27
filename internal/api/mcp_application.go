@@ -105,7 +105,7 @@ func mcpApplicationFinding(v identityApplicationView) (mcpserver.Finding, error)
 		attrs["target_enabled"] = strconv.FormatBool(d.Enabled)
 	}
 	if r := v.Renewal; r.Source != "" || len(r.Blockers) > 0 || r.NotAfter != nil || r.Due {
-		if r.NextAction != nextAutomatedAction(v.Identity.Status, r) {
+		if r.NextAction != applicationNextAction(v.Identity.Status, r, v.Identity.InstallRefusal) {
 			return mcpserver.Finding{}, invalid
 		}
 		attrs["renewal_due"] = strconv.FormatBool(r.Due)

@@ -123,7 +123,7 @@ func mcpImportPreview(_ mcpCallRequest, raw json.RawMessage) (mcpserver.Finding,
 	attrs["new_owners"] = strconv.Itoa(created)
 	attrs["already_known"] = strconv.Itoa(preview.Known)
 	attrs["sample_truncated"] = strconv.FormatBool(preview.ItemsTruncated)
-	text := "Preview only. Review the same export and column mapping or account order at POST /api/v1/switching/imports/preview. Set preview_digest to its current digest. Compare the approval evidence before applying."
+	text := "Preview only. A person reviews the same export and column mapping or account order in the console, under Switching. Set preview_digest to its current digest. Compare the approval evidence before applying."
 	return mcpInventoryRecord("switching_import_preview", "current", "switching_imports", text, time.Now().UTC(), attrs), nil
 }
 
@@ -182,7 +182,7 @@ func mcpWavePreview(req mcpCallRequest, raw json.RawMessage) (mcpserver.Finding,
 		"import_id": p.ImportID, "planned": strconv.Itoa(len(p.Rows)),
 		"excluded": strconv.Itoa(len(p.Excluded)), "approvals_required": strconv.Itoa(approvals),
 	}
-	text := "Preview only. No renewal changed. Check targets, authority and excluded rows at POST /api/v1/switching/imports/{id}/waves/preview using the same name, assignments and issuer. Set preview_digest to its current digest."
+	text := "Preview only. No renewal changed. A person checks targets, authority and excluded rows in the console, under Switching. Set preview_digest to its current digest."
 	return mcpInventoryRecord("switching_wave_preview", p.ImportID, "switching_waves", text, time.Now().UTC(), attrs), nil
 }
 

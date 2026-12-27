@@ -2824,3 +2824,15 @@ func TestEveryListedCommandAnswersHelp(t *testing.T) {
 		t.Fatalf("walked %d commands of at least %d", walked, len(cli.Commands()))
 	}
 }
+
+// A channel test needs nothing but the channel: the command sends no request body.
+func TestNotificationChannelTestNeedsNoBody(t *testing.T) {
+	var captured capture
+	srv := mockServer(t, http.StatusAccepted, `{"status":"queued"}`, &captured)
+	env := cli.Env{Server: srv.URL, Token: "channel-token", Tenant: "tenant-a", HTTPClient: srv.Client()}
+
+	code, _, stderr := run(t, []string{"notifications", "channels", "test", "email"}, env, "")
+	if code != 0 || captured.Method != http.MethodPost || captured.Path != "/api/v1/notification-channels/email/test" || len(captured.Body) != 0 {
+		t.Fatalf("channel test = exit %d stderr=%q %s %s body=%q", code, stderr, captured.Method, captured.Path, captured.Body)
+	}
+}

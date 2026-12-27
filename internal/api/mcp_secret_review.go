@@ -155,7 +155,7 @@ func (a *API) bindRotationReview(r *http.Request, body []byte, tenant string, in
 		Phase          string `json:"rotation_phase"`
 	}
 	if json.Unmarshal(rec.body.Bytes(), &plan) != nil || !plan.EffectFree || !plan.Ready || plan.CurrentVersion < 1 || plan.NextVersion <= plan.CurrentVersion || plan.NextVersion != plan.CurrentVersion+1 || !strings.HasPrefix(plan.Fingerprint, "sha256:") || !mcpPublicFingerprint(strings.TrimPrefix(plan.Fingerprint, "sha256:")) {
-		return ctx, errStatus(http.StatusConflict, "Resolve the blockers in POST /api/v1/secrets/rotations/preview before requesting approval.")
+		return ctx, errStatus(http.StatusConflict, "Resolve what blocks this rotation before requesting approval. A person can see it by previewing the rotation in the console or with trstctl-cli.")
 	}
 	// The database generates this UUID independently of the secret name.
 	// Deleting and replacing a secret cannot inherit approval of its predecessor.

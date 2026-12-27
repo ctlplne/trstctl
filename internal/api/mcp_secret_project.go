@@ -109,6 +109,6 @@ func mcpProjectTotals(operation string, counts map[string]int) mcpserver.Finding
 	if counts["blocked"] != 0 {
 		text += "Resolve blockers before applying any changes. "
 	}
-	text += "Review the affected names and versions using the same request at POST /api/v1/secrets/projects/{project}/" + operation + "s/preview. Use that response's plan_digest after independent review."
+	text += "A person reviews the affected names and versions by previewing the same " + operation + " in the console or with trstctl-cli. Use that response's plan_digest after independent review."
 	return mcpInventoryRecord("secret_"+operation+"_preview", "plan", "secret_projects", text, time.Now().UTC(), attrs)
 }

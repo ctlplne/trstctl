@@ -3,6 +3,8 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- Approving an assistant's request now shows every argument, hides only what may hold a secret, says what the change would do, and refuses impossible changes before anybody is asked. The assistant reads why issuing, renewing, installing, delivering or notifying failed, searches the audit log newest first, and `notifications channels test` needs no request body.
+
 ### Highlights
 
 - A whole fleet of agents upgrades from the console, API or command line. Installers take the

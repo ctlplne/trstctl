@@ -40,7 +40,6 @@ func sayInstallRefused(renewal *applicationRenewal, refused *identityInstallRefu
 	if refused.Renewal {
 		what = "The renewed certificate is not installed on "
 	}
-	renewal.NextAction = "delivery retry"
 	renewal.Blockers = append(renewal.Blockers, what+refused.Destination+": "+refused.Detail+
 		". Repair that on the host; the installation is tried again by itself.")
 }

@@ -392,10 +392,10 @@ var mcpInventoryViews = map[string]mcpInventoryView{
 	},
 	"rest_search_audit": {
 		defaultLimit:      mcpAuditPageSize,
-		keys:              []string{"tool", "type", "feature_id", "action", "since", "until", "as_of", "q", "limit", "window"},
+		keys:              []string{"tool", "type", "feature_id", "action", "since", "until", "as_of", "q", "limit", "window", "cursor"},
 		validateSelectors: mcpAuditSelectors,
 		scoped:            mcpAuditWindow,
-		usage:             "Use query.tool, type, feature_id, action, since, until, as_of, q, limit (1–100, default 50) and window (earliest or latest). Who changed what, and who read a secret (type secret.read_recorded): each record has time, type, actor and object. Give since and until with your time zone offset. Verify the signed export separately.",
+		usage:             "Use query.tool, type, feature_id, action, since, until, as_of, q, limit (1–100, default 50), window (latest, the default, or earliest) and cursor. The newest come first; pass next_cursor as query.cursor for older ones. Who changed what, and who read a secret (type secret.read_recorded): each record has time, type, actor and object. Give since and until with your time zone offset. Verify the signed export separately.",
 	},
 	"rest_ai_query": {
 		validateBody: mcpAIBody, scoped: mcpAIAnswer,

@@ -120,6 +120,10 @@ func mcpCBOMEvidence(inv CBOMInventoryResponse, subject string, continuation boo
 			continue
 		}
 		f := mcpInventoryRecord("certificate_key", k.CertificateID, "certificates", "Certificate inventory record. Verify the live endpoint separately.", time.Time{}, attrs)
+		if k.Subject != "" {
+			f.Attributes["subject"] = mcpQuoted(k.Subject)
+			listQuoted(f.Attributes, []string{"subject"})
+		}
 		f.EvidenceIDs = []string{"certificate:" + k.CertificateID}
 		if mcpPublicFingerprint(k.Fingerprint) {
 			f.EvidenceIDs = append(f.EvidenceIDs, "fingerprint:"+strings.ToLower(k.Fingerprint))

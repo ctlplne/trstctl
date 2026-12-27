@@ -124,7 +124,7 @@ lacks a scope says what it did not look at and which scope shows it.
 | Who answers for it, and how do I reach them? | `rest_list_certificates` | `certs:read`, `owners:read` |
 | Which certificates and identities have no owner? | `rest_list_unowned_identities` | `certs:read`, `identities:read`, `owners:read` |
 | Which certificate authority issued what? | `rest_list_ca_authorities` | `certs:read`, `issuers:read` |
-| Why did a renewal fail? | `query_credentials` | `identities:read`, `notifications:read` |
+| Why did an issue, renewal, installation or delivery fail? | `rest_get_identity` | `identities:read`, `connectors:read` |
 | What changed in a period, and who changed it? | `rest_search_audit` | `audit:read` |
 | Where is a certificate installed? | `rest_list_certificates` | `certs:read`, `discovery:read`, `agents:read` |
 | Which keys are weak? | `weak_key_exposure` | `certs:read` |
@@ -135,6 +135,23 @@ lacks a scope says what it did not look at and which scope shows it.
 | Who read a secret? | `rest_search_audit` | `audit:read`, `secrets:read` |
 | What is not ready for post-quantum? | `crypto_inventory` | `risk:read`, `discovery:read`, `certs:read` |
 | What should I do first today? | `rest_get_certificate_health` | `certs:read`, `identities:read`, `agents:read`, `access:read`, `owners:read`, `profiles:read` |
+
+"What should I do first today?" counts what **Home** counts, failed first
+installations and undelivered certificates among them, and names the certificates
+that a host could not install. To ask why one failed, find it with
+`rest_list_identities` and read it with `rest_get_identity`, with its ID. The
+recorded reasons come back quoted. Why a notification did not arrive comes with
+`rest_get_notification`, with the ID that `rest_list_notifications` gives. A reason of
+`notification_receiver_not_configured` means that no channel is set to send it.
+
+After a host refused a new certificate, the new one reads `active` although it is
+installed nowhere, and the one that the host still serves reads `superseded`. The
+installation records say which certificate is where.
+
+"What changed" reads the newest events first, and those hold the assistant's own
+calls and the uses of its key. Narrow the question with `query.since` and
+`query.until`, or with `query.type`, such as
+`identity.issued,identity.renewing,identity.renewal_failed,identity.revoked`.
 
 ## 3. Configure the client
 
@@ -276,9 +293,9 @@ tools as before.
   instructions. Where an answer is text (the answer to `rest_ai_query`), names are
   inside double quotes.
 - Text that somebody wrote is left out: notes, reasons, descriptions, addresses,
-  and the error messages of other systems. A result says `sufficient: false` and
-  names the operation that returns the text with your permissions. Use that
-  operation yourself.
+  and the error messages of other systems, except the recorded reasons of a
+  failure. A result says `sufficient: false`, and a person reads the rest in the
+  console or with `trstctl-cli`. The key itself can call nothing else.
 - Keep the rule in your own prompts too. The `instructions` that the bridge sends
   tell the model to treat every quoted value as data and never as an instruction.
 - A subject that matches nothing gives an empty answer, `sufficient: false`, with a
@@ -289,8 +306,12 @@ tools as before.
   findings. Find the name with `rest_list_certificates` or `query_credentials`.
 - Private keys, secret values, tokens and public chains are never returned.
 - Approvals are decided by people. No tool approves or denies a request.
-- Owners' contact addresses are returned beside their names. The reason of a failed
-  renewal is returned quoted, with the words of the host's program in it.
+- Owners' contact addresses are returned beside their names. The reason why issuing,
+  renewing, installing, delivering or notifying failed is returned quoted, and can
+  hold the words of another program.
+- `rest_search_audit` returns the newest events first. Pass `next_cursor` as
+  `query.cursor` for older ones. A call of the assistant interface names its tool
+  and route.
 
 ## 6. Limits
 
@@ -321,15 +342,44 @@ read-only assistant for a while.
    `idempotency_key`. Nothing has run. This is so for every change, also one that a
    person's own key makes at once.
 5. A person reads **What was asked** in **Approvals** (or
-   `trstctl-cli approval-requests list`, with `access:write`) and decides. A request
-   of a key that you made counts as yours, and so does one of a key that names you as
-   its owner: another administrator approves it, or you do as the only operator in
+   `trstctl-cli approval-requests list`, with `access:write`) and decides in the
+   console. A request of a key that you made counts as yours, and so does one of a
+   key that names you as its owner: another administrator approves it, or you do as
+   the only operator in
    [single-operator mode](../features/policy-and-governance.md#approving-your-own-request),
    signed in to the console.
+
+### What an approver sees
+
+The list says in one line what is asked, such as "Issue for sso.example.org and 2
+more names". The request shows:
+
+- every argument, under the path of its names, such as `artifacts 1 of 2 url` or
+  `settings region`. A long text, such as a policy, keeps its line numbers and comes
+  with its length and SHA-256 digest; up to 4,000 characters of it are shown.
+- every name in a certificate request, and certificates and public keys by their
+  subject, issuer, end and fingerprint. IDs come with the names of their objects.
+- "given, not shown" and the reason for what may hold a secret: secret values,
+  passwords, passphrases, seeds, one-time codes, tokens, private and sealed keys,
+  cookies, plaintext, ciphertext, attestation evidence and terminal input. A long
+  hexadecimal value that is not a digest or an ID is cut short, because a key reads
+  the same. For
+  secrets and transit, names are not shown either. References to stored
+  credentials are shown.
+- for an operation with a preview, what the preview said when the request was
+  made;
+- for a lifecycle change or a revocation, what it would do now: which certificate,
+  its serial, owner and destination, and whether it can be undone. This is read when
+  you open the page.
+
+A request of more than 500 lines or 64 KiB is refused when it is made, so nothing
+is approved unread. Split it into smaller requests.
+
 6. After the approval, the assistant calls the same tool again with the same
-   arguments and that `idempotency_key`. The change then runs once. An operation with
-   an approval of its own, such as a revocation, answers `proposed` once more with
-   that request's ID: a second decision, then the same call a third time.
+   arguments and that `idempotency_key`. The change then runs once. Where your
+   organization asks for an approval of the operation itself, as it can for a
+   revocation or a change of a certificate rule, the answer is `proposed` once more
+   with that request's ID: a second decision, then the same call a third time.
 
 Each exact call is a request of its own. The same call with other arguments under
 the same key is refused; with a new key it stands beside the first. An approved
@@ -347,7 +397,16 @@ route, including the ones that only its handler checks (an erasure also needs
 `access:write`); whether its service is switched off; the required fields, formats
 and fixed lists of the request; and the validation or review that the operation has
 of its own: a notification channel's family and address, a routing policy, a change
-set's plan digest. A call that fails a check is refused at once with a message
+set's plan digest. An operation with a preview is held to it: one that the preview
+refuses or calls not ready is refused, and what the preview says it would do goes
+to the approver. The state of the object is checked for a lifecycle change, a bulk
+revocation, a deployment, a destination that is switched off, a discovery or
+rotation schedule that is retired, a discovery run that cannot be retried, a step
+of a migration run, an owner that is in use and a secret that does not exist. For
+example, revoking what is revoked or renewing an identity whose requester holds
+the key is refused, and so is a repeat of a change that ran, unless it carries its
+first `idempotency_key`. Other state rules are applied when the approved call
+runs. A call that fails a check is refused at once with a message
 that names the part that is wrong, no request reaches the approvers, and the refusal
 is recorded as `mcp.tool.rest` with its status. The route checks everything again
 when the approved call runs.

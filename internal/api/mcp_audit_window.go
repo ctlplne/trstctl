@@ -32,6 +32,10 @@ func mcpAuditSelectors(req mcpCallRequest) error {
 			if err != nil || n < 1 || n > 100 {
 				return errStatus(http.StatusBadRequest, "use an audit limit between 1 and 100")
 			}
+		case "cursor":
+			if n, err := strconv.ParseUint(val, 10, 64); err != nil || n == 0 || req.Query["as_of"] != "" || req.Query["window"] == "earliest" {
+				return errStatus(http.StatusBadRequest, "pass query.cursor as next_cursor gave it, without as_of or window=earliest")
+			}
 		case "as_of":
 			n, err := strconv.ParseUint(val, 10, 64)
 			if err != nil || n == 0 {
@@ -46,6 +50,22 @@ func mcpAuditSelectors(req mcpCallRequest) error {
 		}
 	}
 	return nil
+}
+
+// mcpAuditDefaults reads the newest events unless the caller asks for the earliest, and
+// turns the cursor of an earlier answer into the window before it.
+func mcpAuditDefaults(tool string, query map[string]string) {
+	if tool != "rest_search_audit" {
+		return
+	}
+	if cursor := query["cursor"]; cursor != "" {
+		query["as_of"] = cursor
+		delete(query, "cursor")
+	}
+	if query["window"] == "" {
+		query["window"] = "latest"
+	}
+	mcpAuditTypes(tool, query)
 }
 
 // mcpAuditTypes widens a question about secret reads to the event that records them: a
@@ -111,6 +131,7 @@ func mcpAuditAttributes(row mcpAuditEvent) map[string]string {
 	}
 	var data map[string]json.RawMessage
 	if json.Unmarshal(row.Data, &data) == nil {
+		mcpAuditCallAttributes(data, attrs)
 		mcpAuditDataAttributes(data, attrs, &quoted)
 		mcpAuditNamedAttributes(data, attrs, &quoted)
 	}
@@ -121,6 +142,29 @@ func mcpAuditAttributes(row mcpAuditEvent) map[string]string {
 	}
 	listQuoted(attrs, quoted)
 	return attrs
+}
+
+// A call of the assistant interface names its tool and the route behind it, both words of
+// trstctl's own.
+var (
+	mcpAuditToolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,99}$`)
+	mcpAuditRoute    = regexp.MustCompile(`^/api/v1/[A-Za-z0-9_./{}-]{1,160}$`)
+)
+
+func mcpAuditCallAttributes(data map[string]json.RawMessage, attrs map[string]string) {
+	if !strings.HasPrefix(attrs["event_type"], "mcp.") {
+		return
+	}
+	var call struct{ Tool, Method, Path string }
+	for key, into := range map[string]*string{"tool": &call.Tool, "method": &call.Method, "path": &call.Path} {
+		_ = json.Unmarshal(data[key], into)
+	}
+	if mcpAuditToolName.MatchString(call.Tool) {
+		attrs["tool"] = call.Tool
+	}
+	if mcpAuditRoute.MatchString(call.Path) && mcpStateWord.MatchString(strings.ToLower(call.Method)) {
+		attrs["route"] = call.Method + " " + call.Path
+	}
 }
 
 func mcpAuditDataAttributes(data map[string]json.RawMessage, attrs map[string]string, quoted *[]string) {
@@ -264,14 +308,27 @@ func mcpAuditWindow(tool string, req mcpCallRequest, body []byte) (mcpCallRespon
 		findings = append(findings, finding)
 		refs = append(refs, finding.EvidenceIDs...)
 	}
+	// The route answers in the order of the events; a reader wants the newest first.
+	newest := req.Query["window"] != "earliest"
+	var older uint64
+	if newest {
+		slices.Reverse(findings)
+		slices.Reverse(refs)
+		if len(page.Events) > 0 {
+			older = page.Events[0].Sequence - 1
+		}
+	}
 	// The endpoint has no total or next cursor. A full page might be the
 	// last page, so report the boundary without claiming another record.
 	limited := len(findings) == limit
 	text := fmt.Sprintf("This window contains %d matching audit events. Verify the signed export separately.", len(findings))
 	if limited {
-		text += " The limit was reached. Narrow the filters or use an earlier as_of with window=latest."
+		text += " The limit was reached; older or later events may remain. Narrow the filters, or pass next_cursor as query.cursor for the events before these."
 	}
 	out := mcpResult(tool, text, refs, findings)
+	if limited && newest && older > 0 {
+		out.NextCursor = strconv.FormatUint(older, 10)
+	}
 	complete := !limited
 	out.Truncated = limited
 	out.Sufficient = &complete

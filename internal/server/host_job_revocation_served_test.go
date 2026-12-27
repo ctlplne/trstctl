@@ -62,8 +62,15 @@ func TestServedRevokedIdentityStopsPendingHostIssuance(t *testing.T) {
 
 func servedHostRevocationFixture(t *testing.T, prepare ...func(*roleHarness)) (*roleHarness, string, string) {
 	t.Helper()
+	return servedHostRevocationFixtureWith(t, func(*Deps) {}, prepare...)
+}
+
+// servedHostRevocationFixtureWith is the fixture on a server with more switched on.
+func servedHostRevocationFixtureWith(t *testing.T, also func(*Deps), prepare ...func(*roleHarness)) (*roleHarness, string, string) {
+	t.Helper()
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost}, []string{agentJobKindEndpointRenew}, func(d *Deps) {
 		d.TenantDNSNamespaces = tenantnames.Grants{servedTestTenant: {"revocation.test"}}
+		also(d)
 	})
 	ctx := t.Context()
 	for _, step := range prepare {

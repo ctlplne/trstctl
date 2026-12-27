@@ -3,8 +3,10 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -15,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/mcpserver"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // The questions that an administrator asks on any day need more than one route. These
@@ -96,14 +99,16 @@ func (a *API) mcpCompleteAnswer(r *http.Request, principal authz.Principal, tool
 	case "rest_list_certificates", "rest_get_certificate":
 		m.certificates()
 	case "rest_list_unowned_identities":
-		// The certificates come with the first page of identities only.
+		// The other records come with the first page of identities only.
 		if req.Query["cursor"] == "" {
-			m.unownedCertificates()
+			m.unownedRecords()
 		}
 	case "rest_list_ca_authorities":
 		m.issuedBy()
-	case "rest_list_identities", "rest_get_identity", "query_credentials":
-		m.renewalFailures()
+	case "rest_list_identities", "rest_get_identity", "query_credentials", "rest_get_identity_application_view":
+		m.failures(tool != "rest_list_identities" && tool != "query_credentials")
+	case "rest_get_notification":
+		m.notificationFailure(req.PathParams["id"])
 	case "rest_get_certificate_health":
 		m.additions = true
 		m.health()
@@ -114,7 +119,7 @@ func (a *API) mcpCompleteAnswer(r *http.Request, principal authz.Principal, tool
 	case "crypto_inventory":
 		m.cryptoRisk()
 	case "rest_list_access_roles":
-		m.notes = append(m.notes, "Role descriptions that people wrote are left out: GET /api/v1/access/roles returns them.")
+		m.notes = append(m.notes, "Role descriptions that people wrote are left out. A person can read them in the console, under Access.")
 	}
 	m.names(tool == "rest_list_certificates" || tool == "rest_get_certificate")
 	m.close()
@@ -222,11 +227,10 @@ func (m *mcpAnswer) agentNames() map[string]string {
 	return names
 }
 
-// certificates marks an expired or replaced certificate as what it is, and for a narrow
+// certificates marks a replaced certificate as what it is, and for a narrow
 // question says where each is installed, as the certificate's page does.
 func (m *mcpAnswer) certificates() {
 	var found []mcpserver.Finding
-	now := time.Now()
 	for i := range m.result.Findings {
 		f := &m.result.Findings[i]
 		id := strings.TrimPrefix(f.FindingID, "certificate:")
@@ -236,9 +240,6 @@ func (m *mcpAnswer) certificates() {
 				continue
 			}
 			id = f.Attributes["id"]
-		}
-		if end, err := time.Parse(time.RFC3339, f.Attributes["not_after"]); err == nil && end.Before(now) && f.Attributes["lifecycle_status"] == "active" {
-			f.Attributes["lifecycle_status"], f.Attributes["status"] = "expired", "expired"
 		}
 		if f.Attributes["lifecycle_status"] == "superseded" {
 			f.Attributes["replaced"] = "true"
@@ -285,41 +286,30 @@ func (m *mcpAnswer) installedAt(id string) {
 	}
 }
 
-// unownedCertificates adds every certificate in use that has no owner. The route lists
-// identities only, and most certificates without an owner were found or imported.
-func (m *mcpAnswer) unownedCertificates() {
-	var bare []certificateResponse
-	m.pages("/api/v1/certificates", "certificates", func(path string) (string, bool) {
-		var page struct {
-			Items      []certificateResponse `json:"items"`
-			NextCursor string                `json:"next_cursor"`
-		}
-		ok := m.read(path, &page, "certificates without an owner", authz.CertsRead)
-		for _, c := range page.Items {
-			if c.OwnerID == nil && c.LifecycleStatus != "revoked" && c.LifecycleStatus != "superseded" {
-				bare = append(bare, c)
-			}
-		}
-		return page.NextCursor, ok
-	})
-	slices.SortFunc(bare, func(x, y certificateResponse) int { return certificateEnd(x).Compare(certificateEnd(y)) })
-	listed := bare[:min(len(bare), mcpEvidenceFindingLimit)]
-	for _, c := range listed {
-		attrs := map[string]string{"subject": c.Subject, "issuer": c.Issuer, "status": c.Status, "source": c.Source}
-		if c.NotAfter != nil {
-			attrs["not_after"] = c.NotAfter.UTC().Format(time.RFC3339)
-		}
-		quoteAttributes(attrs, "subject", "issuer")
-		m.add(mcpInventoryRecord("certificate_without_owner", c.ID, "certificates", "Certificate "+c.ID+" has no owner", c.CreatedAt, attrs))
+// unownedRecords adds every record that no owner answers for, from the same answer that the
+// ownership page and the command line read, so all of them count the same records. The list
+// of identities alone would leave out what was found or imported.
+func (m *mcpAnswer) unownedRecords() {
+	var queue UnownedQueue
+	if !m.read("/api/v1/owners/unowned?limit=1", &queue, "records without an owner", authz.OwnersRead) {
+		return
 	}
-	m.notes = append(m.notes, fmt.Sprintf("%d certificates in use have no owner; %d are listed, the soonest to end first. Revoked and replaced ones are left out. Identities with a gap in ownership are listed separately.", len(bare), len(listed)))
-}
-
-func certificateEnd(c certificateResponse) time.Time {
-	if c.NotAfter == nil {
-		return time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+	listed := queue.Records[:min(len(queue.Records), mcpEvidenceFindingLimit)]
+	for _, record := range listed {
+		kind, attrs := "record_without_owner", map[string]string{"record_id": record.ID, "record_kind": record.Kind, "name": record.Name}
+		quoted := "name"
+		if record.Kind == "certificate" {
+			kind, quoted = "certificate_without_owner", "subject"
+			attrs["subject"] = record.Name
+			delete(attrs, "name")
+		}
+		quoteAttributes(attrs, quoted)
+		m.add(mcpInventoryRecord(kind, record.ID, "ownership", "A record has no owner", time.Time{}, attrs))
 	}
-	return *c.NotAfter
+	m.notes = append(m.notes, fmt.Sprintf("%d records have no owner; %d are listed. The ownership page and trstctl-cli owners unowned count the same ones. Identities with a gap in ownership are listed separately.", queue.RecordsTotal, len(listed)))
+	if queue.RecordsNotice != "" {
+		m.notes = append(m.notes, queue.RecordsNotice)
+	}
 }
 
 // issuedBy counts the inventory by the issuer named in each certificate, which includes
@@ -361,25 +351,79 @@ func (m *mcpAnswer) issuedBy() {
 	}
 }
 
-// renewalFailures adds the sentence that says why a renewal did not complete.
-func (m *mcpAnswer) renewalFailures() {
+// mcpFailureText is the recorded reason of a failure: words of another program, cleaned of
+// keys, addresses of people and characters that hide others.
+func mcpFailureText(reason string) string {
+	return mcpCleanText(mcpEmailAddress.ReplaceAllString(aimodel.DefaultRedactor(reason), "[address]"), mcpAnswerTextSize)
+}
+
+// notificationFailure says why the one notification that was asked about did not arrive.
+func (m *mcpAnswer) notificationFailure(id string) {
+	var row notificationResponse
+	if id == "" || len(m.result.Findings) == 0 || !m.read("/api/v1/notifications/"+url.PathEscape(id), &row, "why a notification failed", authz.NotificationsRead) {
+		return
+	}
+	if reason := mcpFailureText(cmp.Or(row.FailureDetail, row.LastError)); reason != "" {
+		f := &m.result.Findings[0]
+		f.Attributes["failure_reason"] = reason
+		listQuoted(f.Attributes, []string{"failure_reason"})
+	}
+}
+
+// failures adds, beside an identity whose certificate did not get where it should, the
+// reason that was recorded: issuing, renewing, installing or delivering it. With always, the
+// one identity that was asked about is read whatever its row says.
+func (m *mcpAnswer) failures(always bool) {
 	read := 0
 	for i := range m.result.Findings {
 		f := &m.result.Findings[i]
-		if f.Attributes["status"] != "renewal_failed" {
-			continue
-		}
-		id := f.Attributes["id"]
+		id := cmp.Or(f.Attributes["id"], f.Attributes["identity_id"])
 		if _, kindID, ok := strings.Cut(f.FindingID, "identity:"); ok && id == "" {
 			id = kindID
 		}
+		failed := f.Attributes["status"] == "renewal_failed" || f.Attributes["issuance_failure_code"] != "" ||
+			slices.Contains([]string{inventoryDeliveryFailed, inventoryVerifyFailed, store.IdentityIssuanceFailed}, f.Attributes["inventory_state"]) ||
+			f.Attributes["install_refusal.destination"] != ""
+		if _, ok := mcpPublicUUID(id); !ok || !failed && (!always || i != 0) {
+			continue
+		}
 		if read++; read > mcpAnswerDetails*4 {
-			m.notes = append(m.notes, "More renewals failed than are explained here; read each with rest_get_identity.")
+			m.notes = append(m.notes, "More certificates failed than are explained here; read each with rest_get_identity.")
 			return
 		}
-		if reason := m.renewalFailure(id); reason != "" {
-			f.Attributes["renewal_failure"] = reason
-			listQuoted(f.Attributes, []string{"renewal_failure"})
+		m.failure(f, id)
+	}
+}
+
+// failure puts the reasons of one identity into its row. They can hold the words of the
+// host's program, so they are cleaned and marked as quoted.
+func (m *mcpAnswer) failure(f *mcpserver.Finding, identityID string) {
+	var identity identityResponse
+	if !m.read("/api/v1/identities/"+url.PathEscape(identityID), &identity, "why a certificate failed", authz.IdentitiesRead) {
+		return
+	}
+	reasons := map[string]string{"issuance_failure": strings.TrimSpace(identity.IssuanceFailureCode + " " + identity.IssuanceFailureDetail)}
+	if identity.RenewalFailure != nil {
+		reasons["renewal_failure"] = identity.RenewalFailure.Cause
+	}
+	if identity.InstallRefusal != nil {
+		reasons["installation_failure"] = identity.InstallRefusal.Destination + ": " + identity.InstallRefusal.Detail
+	}
+	var deliveries struct {
+		Items []connectorDeliveryResponse `json:"items"`
+	}
+	if m.read("/api/v1/connectors/deliveries?limit=1&identity_id="+url.QueryEscape(identityID), &deliveries, "why a delivery failed", authz.ConnectorsRead) &&
+		len(deliveries.Items) == 1 && deliveries.Items[0].Status == "failed" {
+		last := deliveries.Items[0]
+		reasons["delivery_failure"] = strings.TrimSpace(last.Target + ": " + strings.TrimSpace(last.Reason+" "+last.Detail))
+	}
+	for _, name := range slices.Sorted(maps.Keys(reasons)) {
+		if reason := mcpFailureText(reasons[name]); reason != "" {
+			if f.Attributes == nil {
+				f.Attributes = map[string]string{}
+			}
+			f.Attributes[name] = reason
+			listQuoted(f.Attributes, []string{name})
 		}
 	}
 }
@@ -431,6 +475,10 @@ func (m *mcpAnswer) today() {
 		count("renewals_failed", home.RenewalsFailed)
 		count("renewals_held", home.RenewalsHeld)
 		count("installations_unconfirmed", home.InstallationsUnconfirmed)
+		count("deliveries_failed", home.DeliveriesFailed)
+		attrs["installations_refused"] = strconv.Itoa(len(home.InstallationsRefused))
+		attrs["agents_to_replace"] = strconv.Itoa(len(home.AgentsToReplace))
+		count("sites_of_lapsed_owners", home.LapsedSites)
 		count("revoked_certificates_still_served", home.RevokedServed)
 		count("revocation_lists_failed", home.RevocationListsFailed)
 		count("owners_lapsed", home.OwnersLapsed)
@@ -438,6 +486,15 @@ func (m *mcpAnswer) today() {
 		attrs["certificates_refused_by_rule"] = strconv.Itoa(len(home.RefusedCertificates))
 		attrs["rules_ending_soon"] = strconv.Itoa(len(home.RulesEnding))
 		m.add(mcpInventoryRecord("home", "attention", "home", "What Home shows as needing attention", time.Now().UTC(), attrs))
+		for _, site := range home.InstallationsRefused {
+			refused := map[string]string{"identity_id": site.IdentityID, "name": mcpQuoted(site.Name),
+				"installation_failure": mcpFailureText(site.Destination + ": " + site.Detail)}
+			listQuoted(refused, []string{"name", "installation_failure"})
+			m.add(mcpInventoryRecord("installation_refused", site.IdentityID, "home", "A certificate could not be installed", site.At, refused))
+		}
+		if (home.DeliveriesFailed != nil && *home.DeliveriesFailed > 0) || (home.RenewalsFailed != nil && *home.RenewalsFailed > 0) {
+			m.notes = append(m.notes, "For why one failed, find it with rest_list_identities and read it with rest_get_identity.")
+		}
 	}
 	var waiting struct {
 		Items []struct {

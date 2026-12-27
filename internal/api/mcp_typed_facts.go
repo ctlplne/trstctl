@@ -376,7 +376,7 @@ func (a *API) mcpTypedFacts(tool string, rt mcpserver.RESTTool, status int, body
 		}
 	}
 	if f.withheld {
-		ev.notes = append(ev.notes, "Free text that people wrote (notes, reasons, descriptions, errors) and anything the contract does not type is left out. Call "+route+" with the same permissions to read it.")
+		ev.notes = append(ev.notes, "Free text that people wrote (notes, reasons, descriptions, errors) and anything the contract does not type is left out. "+mcpPersonReads)
 	}
 	empty := mcpFactsMissing(rt.OperationID, top)
 	if empty != "" {
@@ -426,6 +426,10 @@ func mcpFactsMissing(operation string, facts map[string]string) string {
 	return need.missing
 }
 
+// mcpPersonReads says where what an answer leaves out can be read. A key for an assistant
+// opens the assistant interface only, so it is never sent to another address.
+const mcpPersonReads = "A person can read it in the console or with trstctl-cli."
+
 // mcpFactTime is when the evidence was last observed or changed, if it says so.
 func mcpFactTime(facts map[string]string) *time.Time {
 	for _, name := range []string{"observed_at", "updated_at", "created_at"} {
@@ -441,7 +445,7 @@ func mcpFactTime(facts map[string]string) *time.Time {
 func (a *API) mcpReadUsage(rt mcpserver.RESTTool) string {
 	facts := mcpFacts{schemas: a.spec.Components.Schemas}
 	if !facts.typed(a.mcpFactSchema(rt, http.StatusOK), "", mcpFactDepth) {
-		return fmt.Sprintf(" Receipt only. To inspect the response, call %s %s directly with the same permissions.", rt.Method, rt.Path)
+		return " Receipt only. " + mcpPersonReads
 	}
-	return fmt.Sprintf(" Returns counts, states, numbers, times, IDs and the names of the tenant's objects, each quoted as data. Free text that people wrote is left out: call %s %s directly with the same permissions to read it.", rt.Method, rt.Path)
+	return " Returns counts, states, numbers, times, IDs and the names of the tenant's objects, each quoted as data. Free text that people wrote is left out. " + mcpPersonReads
 }

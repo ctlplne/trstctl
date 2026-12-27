@@ -1239,6 +1239,18 @@ func (s *Store) ApprovalKeyNamesAnotherCall(ctx context.Context, tenantID, reque
 	return found, err
 }
 
+// ApprovalConsumedForCall says whether the requester's approval of exactly this call has been
+// spent.
+func (s *Store) ApprovalConsumedForCall(ctx context.Context, tenantID, requester, callRef string) (bool, error) {
+	var found bool
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT EXISTS (
+		SELECT 1 FROM operation_approval_requests
+		 WHERE tenant_id = $1 AND requester = $2 AND resource_kind = $3 AND status = $5
+		   AND evidence_refs ? $4::text)`,
+		[]any{tenantID, requester, MCPApprovalKind, callRef, ApprovalStatusConsumed}, func(row pgx.Row) error { return row.Scan(&found) })
+	return found, err
+}
+
 // IdentityApprovalTargetRead is the question that IdentityApprovalTarget asks (WithUpcomingReads).
 func IdentityApprovalTargetRead(tenantID, identityID string) TenantRead {
 	return TenantRead{sql: identityApprovalTargetSQL, args: []any{tenantID, identityID}}

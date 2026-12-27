@@ -811,7 +811,7 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 			return
 		}
 		req.Query = query
-		mcpAuditTypes(tool, req.Query)
+		mcpAuditDefaults(tool, req.Query)
 	}
 	if !a.ai.rateFor(principal.TenantID).Allow(principal.TenantID + "|" + principal.Subject + "|" + tool) {
 		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.ratelimited", principal.TenantID,
@@ -851,9 +851,23 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 		a.writeMCPReviewProposal(w, r, principal, tool, review)
 		return
 	}
+	// The record carries the status that the caller gets, so an answer is read before it
+	// is recorded.
+	var inventoryResult mcpCallResponse
+	var inventoryErr error
+	if inventory && status >= 200 && status < 300 {
+		req.callerTenant = principal.TenantID
+		if inventoryResult, inventoryErr = view.result(tool, req, rec.body.Bytes()); inventoryErr != nil {
+			status = http.StatusServiceUnavailable
+		}
+	}
 	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.rest", principal.TenantID,
 		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "method": rt.Method, "path": rt.Path, "status": status})); err != nil {
 		a.writeError(w, mcpserver.ErrAuditUnavailable)
+		return
+	}
+	if inventoryErr != nil {
+		a.writeError(w, errStatus(status, "inventory tool result is unavailable; retry"))
 		return
 	}
 	if status < 200 || status >= 300 {
@@ -863,15 +877,9 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 		return
 	}
 	if inventory {
-		req.callerTenant = principal.TenantID
-		result, err := view.result(tool, req, rec.body.Bytes())
-		if err != nil {
-			a.writeError(w, errStatus(http.StatusServiceUnavailable, "inventory tool result is unavailable; retry"))
-			return
-		}
-		review.applyPublicSerials(result.Findings)
-		a.mcpCompleteAnswer(r, principal, tool, req, &result)
-		a.writeJSON(w, http.StatusOK, result)
+		review.applyPublicSerials(inventoryResult.Findings)
+		a.mcpCompleteAnswer(r, principal, tool, req, &inventoryResult)
+		a.writeJSON(w, http.StatusOK, inventoryResult)
 		return
 	}
 	if result, ok := mcpTransitResult(tool, rt.OperationID, status, rec.body.Bytes()); ok {
@@ -1148,7 +1156,7 @@ var mcpTokenOnlyLimits = map[string]string{
 	"handOffExpiryNotice": "Only the person this warning is assigned to can pass it on. A token acts as the person who minted it, so it works only when that person is the one the warning names.",
 	"startIssuerMove":     "Each site keeps its own checks after the approval of this call. The answer lists every site; one that waits for a second person names its request (approval_request_id). When that person has approved, continue the move by its id.",
 	"openPAMSession":      "A session with the method personal needs the requester's own interactive sign-in. A token is refused for it; use another method.",
-	"requestPAMSession":   "The approval of this call only records the request. The access itself is reviewed next by the approvers of the access policy, a second person again. The session starts when you (or the person who requested it) activate it with POST /api/v1/access/sessions; no tool activates or ends a session.",
+	"requestPAMSession":   "The approval of this call only records the request. The access itself is reviewed next by the approvers of the access policy, a second person again. The session starts when you (or the person who requested it) activate it in the console or with trstctl-cli; no tool activates or ends a session.",
 	"requestPAMCheckout":  "The approval of this call only records the request. The check-out itself is reviewed next by the approvers of the access policy. Read it with the check-out tool by its request_id; the answer names request_id and approval_request_id.",
 }
 

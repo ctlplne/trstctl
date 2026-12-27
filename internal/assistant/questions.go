@@ -22,7 +22,7 @@ func Questions() []Question {
 		{"Who answers for it, and how do I reach them?", "rest_list_certificates", []string{"certs:read", "owners:read"}},
 		{"Which certificates and identities have no owner?", "rest_list_unowned_identities", []string{"certs:read", "identities:read", "owners:read"}},
 		{"Which certificate authority issued what?", "rest_list_ca_authorities", []string{"certs:read", "issuers:read"}},
-		{"Why did a renewal fail?", "query_credentials", []string{"identities:read", "notifications:read"}},
+		{"Why did an issue, renewal, installation or delivery fail?", "rest_get_identity", []string{"identities:read", "connectors:read"}},
 		{"What changed in a period, and who changed it?", "rest_search_audit", []string{"audit:read"}},
 		{"Where is a certificate installed?", "rest_list_certificates", []string{"certs:read", "discovery:read", "agents:read"}},
 		{"Which keys are weak?", "weak_key_exposure", []string{"certs:read"}},

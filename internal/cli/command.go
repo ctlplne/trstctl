@@ -500,7 +500,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"notifications", "channels", "get"}, Method: "GET", Path: "/api/v1/notification-channels/{id}", Summary: "Get a tenant-authored notification channel"},
 	{Name: []string{"notifications", "channels", "update"}, Method: "PUT", Path: "/api/v1/notification-channels/{id}", Body: bodyFile, Summary: "Replace a tenant-authored notification channel using secret references"},
 	{Name: []string{"notifications", "channels", "delete"}, Method: "DELETE", Path: "/api/v1/notification-channels/{id}", Summary: "Delete a tenant-authored notification channel"},
-	{Name: []string{"notifications", "channels", "test"}, Method: "POST", Path: "/api/v1/notification-channels/{id}/test", Body: bodyFile, Summary: "Queue a redacted notification channel test through the outbox"},
+	{Name: []string{"notifications", "channels", "test"}, Method: "POST", Path: "/api/v1/notification-channels/{id}/test", Body: bodyOptionalFile, Summary: "Queue a redacted notification channel test through the outbox"},
 	{Name: []string{"notifications", "routing-policies", "create"}, Method: "POST", Path: "/api/v1/notification-routing-policies", Body: bodyFile, Summary: "Create a notification severity-to-channel routing policy"},
 	{Name: []string{"notifications", "routing-policies", "preview"}, Method: "POST", Path: "/api/v1/notification-routing-policies/preview", Body: bodyFile, ReadOnly: true, Summary: "Review and fingerprint an exact routing-policy draft without saving or sending"},
 	{Name: []string{"notifications", "routing-policies", "list"}, Method: "GET", Path: "/api/v1/notification-routing-policies", Summary: "List notification routing policies"},
