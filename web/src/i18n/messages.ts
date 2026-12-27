@@ -15297,6 +15297,31 @@ export const messages = {
     defaultMessage: "The agent reports the certificates and keys it finds and takes no deployment work. Choose this to inventory a host first.",
     description: "Linux agent setup in the wizard and agent enrollment dialog.",
   },
+  "agents.install.packaged": {
+    defaultMessage: "The agent comes from a .deb or .rpm package",
+    description: "Opens the lines for an agent that was installed from a Linux package.",
+  },
+  "agents.install.packagedHost": {
+    defaultMessage:
+      "Put the files where the service reads them, and allow the agent to renew one service without root. Name apache, dovecot, haproxy, nginx, postfix or postgresql in the allow-service line.",
+    description: "Introduction to the commands for a packaged host agent.",
+  },
+  "agents.install.packagedNetwork": {
+    defaultMessage: "Put the files where the service reads them, then start it.",
+    description: "Introduction to the commands for a packaged agent that renews no service on its own host.",
+  },
+  "agents.install.packagedSteps": {
+    defaultMessage: "Commands for a packaged agent",
+    description: "Accessible label of the command block.",
+  },
+  "agents.install.packagedEnv": {
+    defaultMessage: "In the settings file that opens, replace the last line with this one:",
+    description: "Above the settings line for the packaged agent.",
+  },
+  "agents.install.packagedEnvLabel": {
+    defaultMessage: "Settings line for a packaged agent",
+    description: "Accessible label of the settings line.",
+  },
   "agents.install.files": {
     defaultMessage: "Prepare the agent’s private working directory",
     description: "Linux agent setup in the wizard and agent enrollment dialog.",
@@ -30998,6 +31023,14 @@ export const messages = {
   "agents.roles.recorded": {
     defaultMessage: "Role change recorded for {name}. {detail}",
     description: "Confirmation after recording a role change, with the server's account of when it applies.",
+  },
+  "agents.offboard.sites": {
+    defaultMessage: "Only this agent serves these sites ({count}). Nobody renews them once it is offboarded.",
+    description: "Warning in the offboard dialog, above the names of the sites that depend on the agent.",
+  },
+  "agents.offboard.sites.more": {
+    defaultMessage: "And {count} more.",
+    description: "Count of dependent sites that the offboard dialog does not name.",
   },
   "agents.renewal.port": {
     defaultMessage: "The renewal port lets the agent renew its own certificate. These commands leave the server’s job permissions unchanged.",

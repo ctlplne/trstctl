@@ -4,6 +4,7 @@
 set -e
 
 unit="@UNIT@"
+user="@USER@"
 
 case "$1" in
 	remove | deconfigure | 0) ;;
@@ -15,5 +16,25 @@ if command -v systemctl >/dev/null 2>&1; then
 		systemctl stop "$unit" || true
 	fi
 	systemctl disable "$unit" >/dev/null 2>&1 || true
+fi
+
+# What made the agent able to act on this host goes with the agent: the rules for
+# single services, and the drop-in that runs it as root. Its state goes back to its
+# own account, so that a later installation can read it.
+if [ "@KIND@" = agent ]; then
+	for record in /etc/trstctl-agent/services/*; do
+		name="${record##*/}"
+		case "$name" in *.sudo | profile.sha256) continue ;; esac
+		if [ -f "$record" ]; then
+			/usr/lib/trstctl-agent/allow-service "$name" --off ||
+				echo "trstctl: could not switch off $name; see /etc/trstctl-agent/services" >&2
+		fi
+	done
+	if [ -e /etc/systemd/system/trstctl-agent.service.d/root.conf ]; then
+		rm -f /etc/systemd/system/trstctl-agent.service.d/root.conf
+		chown -R "$user:$user" "/var/lib/$user" || true
+		echo "trstctl: removed the drop-in that ran the agent as root."
+	fi
+	rmdir /etc/systemd/system/trstctl-agent.service.d 2>/dev/null || true
 fi
 exit 0

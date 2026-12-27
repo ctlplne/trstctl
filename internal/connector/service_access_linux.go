@@ -5,7 +5,6 @@ package connector
 import (
 	"errors"
 	"os"
-	"strconv"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -17,19 +16,10 @@ func sameFileOwner(a, b os.FileInfo) bool {
 	return xok && yok && x.Uid == y.Uid && x.Gid == y.Gid
 }
 
-// suggestedGID is the group of the file that is there now, when a profile may
-// name it: root's group is never one.
-func suggestedGID(info os.FileInfo) string {
-	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Gid != 0 {
-		return strconv.FormatUint(uint64(st.Gid), 10)
-	}
-	return "<the service's group id>"
-}
-
 // The open staging descriptor still has mode 0600. Never broaden an
 // inherited ACL mask when enabling the owning group's read bit.
 func grantServiceRead(f *os.File, gid int) error {
-	if _, err := unix.Fgetxattr(int(f.Fd()), "system.posix_acl_access", nil); !errors.Is(err, unix.ENODATA) {
+	if _, err := unix.Fgetxattr(int(f.Fd()), "system.posix_acl_access", nil); !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) {
 		if err != nil {
 			return err
 		}

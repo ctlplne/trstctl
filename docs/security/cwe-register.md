@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4280 annotated sites across 37 rules. Each row is
+4282 annotated sites across 37 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1275,7 +1275,7 @@ not this file.
 | `clients/signing/ksp/module.go:369` | RSA and P-256 key sizes fit 32 bits |
 | `clients/signing/ksp/module.go:631` | RSA sizes fit 32 bits |
 | `clients/signing/ksp/module.go:722` | a signature length fits 32 bits |
-| `cmd/trstctl-agent/main.go:711` | the MaxUint32 check above proves the narrowing is exact (CWE-190). |
+| `cmd/trstctl-agent/main.go:721` | the MaxUint32 check above proves the narrowing is exact (CWE-190). |
 | `cmd/trstctl-signer/offline_pcas.go:179` | Count equals len(Records) above: nonnegative and bounded by the 4 MiB input (CWE-190). |
 | `cmd/trstctl-signer/offline_pcas.go:265` | i is a slice index bounded by the 4 MiB input (CWE-190). |
 | `cmd/trstctl/admin_key_backup.go:115` | descriptor owned by the process and consumed by the terminal API (CWE-190) |
@@ -2195,7 +2195,7 @@ not this file.
 | `cmd/trstctl-agent/edgeca_pkcs11_softhsm_container_test.go:33` | fixed docker invocation for the acceptance test (CWE-78) |
 | `cmd/trstctl-agent/edgeca_pkcs11_softhsm_real_test.go:76` | fixed pkcs11-tool invocation inside the SoftHSM test container (CWE-78) |
 | `cmd/trstctl-agent/selfrestart_unix.go:23` | re-exec of this process's OWN executable path with its own args; the staged binary was publisher-signature-verified and digest-verified before replacement (CWE-78) |
-| `cmd/trstctl-agent/sshtrust.go:179` | operator-configured sshd reload command; running it is the feature (CWE-78) |
+| `cmd/trstctl-agent/sshtrust.go:204` | operator-configured sshd reload command; running it is the feature (CWE-78) |
 | `cmd/trstctl-signer/fips_startup_test.go:53` | current local test executable and bounded QA flags |
 | `cmd/trstctl-signer/kms_gate_test.go:39` | fixed local go tool building this repository's signer (CWE-78) |
 | `cmd/trstctl-signer/kms_gate_test.go:80` | the test's own freshly built signer binary (CWE-78) |
@@ -2328,7 +2328,7 @@ not this file.
 | `internal/cli/cli_test.go:2695` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/cli/ssh_krl_host_job_test.go:94` | the repository's own script, with settings in a test directory |
 | `internal/cli/ssh_krl_host_job_test.go:194` | the repository's own script, with settings in a test directory |
-| `internal/connector/localops.go:662` | operator-configured local-ops action command; running it is the feature (CWE-78) |
+| `internal/connector/localops.go:719` | operator-configured local-ops action command; running it is the feature (CWE-78) |
 | `internal/connector/wasm/host/host_test.go:45` | fixed toolchain and package; output confined to the temp dir (CWE-78). |
 | `internal/crypto/kmswrap/external_kms.go:230` | operator-configured external KMS helper command (CWE-78) |
 | `internal/crypto/offline_intermediate_runbook_test.go:42` | openssl and the shell commands of the runbook, in the test's own folder (CWE-78) |
@@ -2784,7 +2784,7 @@ not this file.
 |---|---|
 | `cmd/trstctl-agent/cosign_listener_mtls_test.go:46` | deliberately loose test directory |
 | `cmd/trstctl-agent/cosign_listener_mtls_test.go:149` | deliberately loose, to prove it is tightened (CWE-276) |
-| `cmd/trstctl-agent/main.go:842` | 0700 on a directory: the execute bit is required to traverse it (CWE-276) |
+| `cmd/trstctl-agent/main.go:852` | 0700 on a directory: the execute bit is required to traverse it (CWE-276) |
 | `cmd/trstctl-agent/signapprove_test.go:130` | the test needs a readable key file to prove it is refused |
 | `cmd/trstctl-agent/tomcat_reload_test.go:84` | deliberately public disposable password fixture must be rejected before any request (CWE-276). |
 | `cmd/trstctl-license/main_test.go:147` | regression fixture deliberately starts with an insecure mode to prove signing repairs it (CWE-276) |
@@ -2874,7 +2874,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (1022 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (1024 sites)
 
 | Location | Reason |
 |---|---|
@@ -2926,9 +2926,9 @@ not this file.
 | `cmd/trstctl-agent/factory_test.go:32` | t.TempDir path (CWE-22) |
 | `cmd/trstctl-agent/found_inventory_posture_test.go:17` | a fixed test fixture, named by the test itself (CWE-22) |
 | `cmd/trstctl-agent/inventory_hostcrypto.go:89` | operator-configured keystore password file (CWE-22) |
-| `cmd/trstctl-agent/main.go:891` | configured public enrollment trust (CWE-22) |
-| `cmd/trstctl-agent/main.go:1522` | operator-supplied PIN file path, read at their instruction (CWE-22) |
-| `cmd/trstctl-agent/main.go:2330` | operator-named key file (CWE-22) |
+| `cmd/trstctl-agent/main.go:901` | configured public enrollment trust (CWE-22) |
+| `cmd/trstctl-agent/main.go:1532` | operator-supplied PIN file path, read at their instruction (CWE-22) |
+| `cmd/trstctl-agent/main.go:2340` | operator-named key file (CWE-22) |
 | `cmd/trstctl-agent/observe.go:105` | the operator names the capture file on the command line (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:217` | operator-supplied trust key path (CWE-22) |
 | `cmd/trstctl-agent/pluginruntime.go:487` | operator-supplied runtime configuration path (CWE-22) |
@@ -2958,7 +2958,8 @@ not this file.
 | `cmd/trstctl-agent/sshkrl_watch_test.go:154` | test-only target under t.TempDir |
 | `cmd/trstctl-agent/sshkrl_watch_test.go:333` | test-only path under t.TempDir |
 | `cmd/trstctl-agent/sshkrl_watch_test.go:343` | test-only path under t.TempDir |
-| `cmd/trstctl-agent/sshtrust.go:97` | operator-configured local path from the agent's own config (CWE-22) |
+| `cmd/trstctl-agent/sshtrust.go:99` | operator-configured local path from the agent's own config (CWE-22) |
+| `cmd/trstctl-agent/sshtrust.go:140` | the sshd file the operator configured, opened to copy its access list |
 | `cmd/trstctl-license/aud56_test.go:35` | licensePath is created inside this test's TempDir (CWE-22). |
 | `cmd/trstctl-license/c0201_genkey_test.go:30` | test temp file (CWE-22) |
 | `cmd/trstctl-license/main.go:153` | vendor operator explicitly selects the local CLI output path (CWE-22) |
@@ -2993,7 +2994,7 @@ not this file.
 | `cmd/trstctl/ee_attach.go:471` | operator-supplied path to their own IdP's JWKS (CWE-22) |
 | `cmd/trstctl/ee_attach.go:481` | operator-configured client secret file (CWE-22) |
 | `cmd/trstctl/ee_attach.go:547` | operator-pinned local IdP metadata, validated as configuration. |
-| `cmd/trstctl/main.go:848` | the configured public certificate of this process's own listener (CWE-22) |
+| `cmd/trstctl/main.go:857` | the configured public certificate of this process's own listener (CWE-22) |
 | `cmd/trstctl/main_test.go:42` | the path is constructed from this test's private temporary directory |
 | `cmd/trstctl/main_test.go:55` | read back the same test-owned key path to prove no overwrite occurred |
 | `cmd/trstctl/nats_key_test.go:33` | read the test-owned secret path to prove restart stability (CWE-22) |
@@ -3333,8 +3334,8 @@ not this file.
 | `internal/cli/ci_templates_test.go:111` | test reads the repo's own shipped templates (CWE-22) |
 | `internal/cli/ci_templates_test.go:161` | test reads the repo's own shipped template (CWE-22) |
 | `internal/cli/cli.go:135` | the operator names their own token file (CWE-22) |
-| `internal/cli/cli.go:598` | the operator explicitly names the public trust-bundle path (CWE-22) |
-| `internal/cli/cli.go:1161` | operator-passed local file argument on their own command line (CWE-22) |
+| `internal/cli/cli.go:607` | the operator explicitly names the public trust-bundle path (CWE-22) |
+| `internal/cli/cli.go:1170` | operator-passed local file argument on their own command line (CWE-22) |
 | `internal/cli/cli_test.go:2237` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/cli/doctor/doctor_test.go:98` | test reads its own tempdir receipt (CWE-22) |
 | `internal/cli/doctor/probes_objectstore_test.go:50` | test reads its own tempdir receipt (CWE-22) |
@@ -3383,6 +3384,7 @@ not this file.
 | `internal/config/misspelled_env_test.go:54` | a file of this repository (CWE-22) |
 | `internal/config/object_store.go:165` | the operator's own config file (CWE-22) |
 | `internal/connector/device_proof_census_test.go:47` | fixed in-tree path derived from the census (CWE-22) |
+| `internal/connector/file_access_linux_test.go:105` | the test reads files it made under t.TempDir (CWE-22) |
 | `internal/connector/file_set_test.go:28` | the test's own files (CWE-22) |
 | `internal/connector/localops_sync_other.go:10` | path is the parent of an operator-approved local connector target (CWE-22) |
 | `internal/connector/wasm/host/gen/main.go:37` | a developer tool reading the module the make target just built (CWE-22). |
@@ -4154,7 +4156,7 @@ not this file.
 | `cmd/trstctl-agent/bootstrap_token_test.go:442` | test jitter/shuffle, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/controller_channel.go:71` | reconnect jitter, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/inventory_resend.go:124` | retry jitter, not a secret (CWE-338) |
-| `cmd/trstctl-agent/main.go:1053` | reconnect jitter, not a security decision (CWE-338) |
+| `cmd/trstctl-agent/main.go:1063` | reconnect jitter, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:28` | jitter spread, not a security decision (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:61` | jitter spread (CWE-338) |
 | `cmd/trstctl-agent/rotation_schedule_test.go:77` | jitter spread (CWE-338) |
@@ -4166,7 +4168,7 @@ not this file.
 | `internal/audit/compare_test.go:463` | repeatable test data, not a security decision (CWE-338) |
 | `internal/audit/history_warm_test.go:14` | repeatable test data, not a security decision (CWE-338) |
 | `internal/audit/history_warm_test.go:43` | repeatable test data, not a security decision (CWE-338) |
-| `internal/cli/cli.go:1176` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
+| `internal/cli/cli.go:1185` | idempotency-key uniqueness suffix; deliberately outside the AN-3 boundary, not a secret (CWE-338) |
 | `internal/crypto/scep_property_test.go:176` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/scep_property_test.go:215` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/crypto/sshkeys/property_test.go:100` | deterministic property-test stream, not security randomness (CWE-338) |
@@ -4335,8 +4337,8 @@ not this file.
 | `cmd/trstctl-agent/sshtrust_report_test.go:56` | committed stock KRL fixture bytes written under t.TempDir (CWE-22) |
 | `cmd/trstctl-license/main.go:153` | vendor operator explicitly selects the local CLI output path (CWE-22) |
 | `cmd/trstctl-signer/rewrap_test.go:100` | test-only path under t.TempDir (CWE-22) |
-| `cmd/trstctl/main.go:1306` | the operator's own backup path from the command line (CWE-22) |
-| `cmd/trstctl/main.go:1307` | only takes rights away from the operator's own backup path (CWE-22) |
+| `cmd/trstctl/main.go:1315` | the operator's own backup path from the command line (CWE-22) |
+| `cmd/trstctl/main.go:1316` | only takes rights away from the operator's own backup path (CWE-22) |
 | `cmd/trstctl/ssh.go:189` | operator-selected local proof file is checked for regular type and private permissions before reading |
 | `cmd/trstctl/ssh.go:196` | operator-selected local proof file is matched to the checked private regular inode before reading |
 | `cmd/trstctl/stack.go:171` | a folder that the operator names; a backup name is one path element, checked in runStack (CWE-22) |

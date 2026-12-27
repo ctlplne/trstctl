@@ -194,6 +194,50 @@ The DaemonSet stores the node agent identity under `/var/lib/trstctl-agent` on
 each node through a hostPath. Remove that host directory only if you are fully
 decommissioning the node identity or intentionally forcing future re-enrollment.
 
+## Linux packages
+
+Offboard each agent first, on the server, so that it does not wait for a host that
+is gone. Run the command first without `--force`: it names the sites that only that
+agent serves, and changes nothing. Then offboard it:
+
+```bash
+echo '{}' | trstctl-cli agents offboard <agent-id> -f - --force
+```
+
+In the console: **Agents**, the agent, **Offboard agent**.
+
+Then on the host:
+
+```bash
+sudo apt purge trstctl-agent          # or: sudo dnf remove trstctl-agent
+```
+
+Removing the package stops and disables the service, undoes every
+`allow-service` rule, removes the drop-in that ran the agent as root, and says what
+it kept. Certificates and keys that your services use stay where they are. Nobody
+renews them from now on. To delete the rest:
+
+```bash
+sudo rm -r /var/lib/trstctl-agent /etc/trstctl-agent
+sudo userdel trstctl-agent
+```
+
+`/var/lib/trstctl-agent` holds the agent's identity key and the encrypted earlier
+keys of your services. `/etc/postgresql-tls`, if you used
+`allow-service postgresql`, holds the key that PostgreSQL still reads.
+
+The control plane, after [a backup](disaster-recovery.md#linux-packages) if you may
+need it again:
+
+```bash
+sudo apt purge trstctl                # or: sudo dnf remove trstctl
+sudo rm -r /var/lib/trstctl /var/cache/trstctl /etc/trstctl /var/backups/trstctl
+sudo userdel trstctl
+```
+
+That deletes every certificate authority key, the database and the event log. It
+cannot be undone.
+
 ## Linux
 
 Stop and disable the service, then remove the binaries:

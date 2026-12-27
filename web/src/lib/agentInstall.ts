@@ -6,6 +6,8 @@ export interface AgentInstallPlan {
   /** Available only for a server-issued host grant. The operator must explicitly select it. */
   hostCommand?: string;
   enrollmentTLS?: boolean;
+  /** For an agent from a .deb or .rpm package: the lines that enroll it and run it as a service. */
+  packaged?: { env: string; steps: string };
   /** The command names a loopback address, so it works on the control plane's own computer only. */
   loopbackOnly?: boolean;
   /** The option that also lists the roots this host trusts. A person adds it on purpose: the roots are not services of the host. */
@@ -85,11 +87,47 @@ export function buildAgentInstallPlan({
   ];
   const separator = multiline ? " \\\n  " : " ";
   const command = args.join(separator);
-  const plan = { command, trustStoreOption, enrollmentTLS: !loopbackHTTP, loopbackOnly: loopback };
+  const host = roles.includes("host");
+  const plan = {
+    command,
+    trustStoreOption,
+    enrollmentTLS: !loopbackHTTP,
+    loopbackOnly: loopback,
+    packaged: packagedAgent(args, host),
+  };
   if (!roles.includes("host")) return plan;
   if (!roles.includes("network")) args.push("--relay-claim");
   args.push("--host-exec-profile ./trstctl-host.json");
   return { ...plan, hostCommand: args.join(separator) };
+}
+
+// The package's service reads its arguments from agent.env, split on spaces, and
+// keeps its files in its own folders.
+function packagedAgent(command: string[], host: boolean): { env: string; steps: string } {
+  const files: Record<string, string> = {
+    "--bootstrap-token-file": "/etc/trstctl-agent/bootstrap-token",
+    "--enroll-ca-bundle": "/etc/trstctl-agent/https-ca.pem",
+    "--ca-bundle": "/etc/trstctl-agent/ca-bundle.pem",
+  };
+  const args = command.slice(1).map((arg) => {
+    const [flag, ...value] = arg.split(" ");
+    if (value.length === 0) return flag;
+    return `${flag}=${files[flag] ?? value.join(" ").replace(/^'|'$/g, "")}`;
+  });
+  args.push("--key=/var/lib/trstctl-agent/agent.key", "--cert=/var/lib/trstctl-agent/agent.crt");
+  if (host) {
+    if (!args.includes("--relay-claim")) args.push("--relay-claim");
+    args.push("--host-exec-profile=/etc/trstctl-agent/host-profile.json");
+  }
+  const copies = [
+    "sudo install -m 0640 -g trstctl-agent trstctl-bootstrap-token /etc/trstctl-agent/bootstrap-token",
+    ...(args.some((arg) => arg.startsWith("--enroll-ca-bundle=")) ? ["sudo install -m 0644 trstctl-https-ca.pem /etc/trstctl-agent/https-ca.pem"] : []),
+    "sudo install -m 0644 trstctl-agent-ca.pem /etc/trstctl-agent/ca-bundle.pem",
+    ...(host ? ["sudo /usr/lib/trstctl-agent/allow-service nginx"] : []),
+    "sudoedit /etc/trstctl-agent/agent.env",
+    "sudo systemctl enable --now trstctl-agent",
+  ];
+  return { env: `TRSTCTL_AGENT_ARGS="${args.join(" ")}"`, steps: copies.join("\n") };
 }
 
 /** A command for another computer must not name this computer's loopback address. */

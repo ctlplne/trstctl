@@ -354,24 +354,8 @@ func wipeLedgerFingerprint(ledger *HostRollbackStore, intent PurgeIntent, report
 // allowed roots with zeros of the same length, syncs it, then removes it. A
 // missing file is not an error: the material is already gone.
 func scrubAndRemoveLocalFile(profile connector.LocalOpsConfig, path string) error {
-	current, err := connector.ReadLocalFile(profile, path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer secret.Wipe(current)
 	// A service_read_groups entry reserves its file for installing. The file is
 	// being destroyed here, so the reservation must not keep the key on disk.
 	profile.ServiceReadGroups = nil
-	ops, err := connector.NewLocalOps(profile)
-	if err != nil {
-		return err
-	}
-	zeros := make([]byte, len(current))
-	if err := ops.WriteFile(path, zeros); err != nil {
-		return err
-	}
-	return connector.RemoveLocalFile(profile, path, zeros)
+	return connector.ScrubLocalFile(profile, path)
 }

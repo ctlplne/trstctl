@@ -1,0 +1,316 @@
+#!/bin/sh
+# Lets the trstctl host agent renew one service's certificate without running as root.
+#
+#   sudo /usr/lib/trstctl-agent/allow-service <service>          switch it on
+#   sudo /usr/lib/trstctl-agent/allow-service <service> --off    undo it
+#
+# Services: apache, dovecot, haproxy, nginx, postfix, postgresql.
+#
+# It makes one folder that the agent may write, and allows the agent to start two units:
+# one checks the service's configuration and one reloads it. The agent gets no other
+# right. It uses polkit, or a sudoers rule where polkit is not there.
+set -eu
+umask 022
+
+root=/etc/trstctl-agent
+records="$root/services"
+profile="$root/host-profile.json"
+units=/etc/systemd/system
+dropins="$units/trstctl-agent.service.d"
+account=trstctl-agent
+
+say() { echo "allow-service: $*"; }
+fail() {
+	say "$*" >&2
+	exit 1
+}
+usage() {
+	echo "Usage: $0 apache|dovecot|haproxy|nginx|postfix|postgresql [--off]" >&2
+	exit 2
+}
+
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
+service="$1"
+mode="${2:-on}"
+[ "$mode" = on ] || [ "$mode" = --off ] || usage
+
+# The service's folder, the command that checks its configuration and the one that
+# reloads it. These are the stock commands of the distribution's packages.
+case "$service" in
+	nginx)
+		folder=/etc/nginx/tls
+		program=/usr/sbin/nginx
+		check="/usr/sbin/nginx -t -q"
+		reload="/usr/bin/systemctl reload nginx.service"
+		;;
+	apache)
+		if [ -x /usr/sbin/apache2ctl ]; then
+			folder=/etc/apache2/tls
+			program=/usr/sbin/apache2ctl
+			reload="/usr/bin/systemctl reload apache2.service"
+		else
+			folder=/etc/httpd/tls
+			program=/usr/sbin/apachectl
+			reload="/usr/bin/systemctl reload httpd.service"
+		fi
+		check="$program configtest"
+		;;
+	haproxy)
+		folder=/etc/haproxy/certs
+		program=/usr/sbin/haproxy
+		check="/usr/sbin/haproxy -c -q -f /etc/haproxy/haproxy.cfg"
+		reload="/usr/bin/systemctl reload haproxy.service"
+		;;
+	postfix)
+		folder=/etc/postfix/tls
+		program=/usr/sbin/postfix
+		check="/usr/sbin/postfix check"
+		reload="/usr/sbin/postfix reload"
+		;;
+	dovecot)
+		folder=/etc/dovecot/tls
+		program=/usr/bin/doveconf
+		check="/usr/bin/doveconf -n"
+		reload="/usr/bin/systemctl reload dovecot.service"
+		;;
+	postgresql)
+		folder="$root/postgresql"
+		program=""
+		getent passwd postgres >/dev/null || fail "there is no postgres account on this host; install PostgreSQL first"
+		check=/usr/bin/true
+		reload=/usr/lib/trstctl-agent/publish-postgresql
+		;;
+	*) usage ;;
+esac
+
+[ "$(id -u)" = 0 ] || fail "run this as root: sudo $0 $*"
+[ -d /run/systemd/system ] || fail "this host does not run systemd"
+
+check_unit="trstctl-check-$service.service"
+reload_unit="trstctl-reload-$service.service"
+rule="/etc/polkit-1/rules.d/50-trstctl-agent-$service.rules"
+sudoers="/etc/sudoers.d/trstctl-agent-$service"
+dropin="$dropins/service-$service.conf"
+sudo_dropin="$dropins/zz-sudo.conf"
+record="$records/$service"
+
+# Polkit reads JavaScript rules from version 0.106 on.
+polkit_rules() {
+	[ -d /etc/polkit-1/rules.d ] && command -v pkaction >/dev/null 2>&1 || return 1
+	case "$(pkaction --version 2>/dev/null)" in
+		*" 0.10"[0-5] | *" 0.0"* | "") return 1 ;;
+	esac
+}
+
+# The host profile is written from the services that are switched on. A profile that
+# somebody has changed by hand is left alone.
+write_profile() {
+	new="$(mktemp /etc/trstctl-agent/.host-profile.XXXXXX)"
+	roots="" actions="" sep=""
+	for file in "$records"/*; do
+		[ -f "$file" ] || continue
+		case "$file" in *.sudo | */profile.sha256) continue ;; esac
+		name="${file##*/}"
+		dir="$(sed -n 's/^folder //p' "$file")"
+		roots="$roots${roots:+, }\"$dir\""
+		run="\"command\": \"/usr/lib/trstctl-agent/service-action\", \"args\": [\"$name\"], \"pass_args\": true"
+		case "$name" in
+			nginx) lines="    {\"logical_name\": \"nginx\", $run}" ;;
+			apache) lines="    {\"logical_name\": \"apachectl\", $run}" ;;
+			haproxy)
+				lines="    {\"logical_name\": \"haproxy\", \"logical_args\": [\"-c\", \"-f\", \"/etc/haproxy/haproxy.cfg\"], $run},
+    {\"logical_name\": \"systemctl\", \"logical_args\": [\"reload\", \"haproxy\"], $run}"
+				;;
+			postfix) lines="    {\"logical_name\": \"postfix\", $run}" ;;
+			dovecot) lines="    {\"logical_name\": \"doveconf\", $run},
+    {\"logical_name\": \"doveadm\", $run}" ;;
+			postgresql) lines="    {\"logical_name\": \"pg_ctl\", $run}" ;;
+		esac
+		actions="$actions$sep$lines"
+		sep=",
+"
+	done
+	if [ -e "$profile" ] && [ "$(sha256sum <"$profile")" != "$(cat "$records/profile.sha256" 2>/dev/null)" ]; then
+		rm -f "/etc/trstctl-agent/${new##*/}"
+		say "$profile has changes that were made by hand, so it is left as it is."
+		say "Bring it in line: allowed_roots [$roots] and these actions:"
+		printf '%s\n' "$actions"
+		return
+	fi
+	if [ -z "$roots" ]; then
+		rm -f "/etc/trstctl-agent/${new##*/}" /etc/trstctl-agent/host-profile.json /etc/trstctl-agent/services/profile.sha256
+		return
+	fi
+	printf '{\n  "allowed_roots": [%s],\n  "actions": [\n%s\n  ]\n}\n' "$roots" "$actions" >"$new"
+	chown "root:$account" "$new"
+	chmod 0640 "$new"
+	mv -f "$new" "$profile"
+	sha256sum <"$profile" >"$records/profile.sha256"
+}
+
+restart_agent() {
+	systemctl daemon-reload
+	systemctl try-restart trstctl-agent.service
+}
+
+remove_sudo_dropin() {
+	ls "$records"/*.sudo >/dev/null 2>&1 || rm -f /etc/systemd/system/trstctl-agent.service.d/zz-sudo.conf
+}
+
+if [ "$mode" = --off ]; then
+	[ -f "$record" ] || fail "$service is not switched on"
+	rm -f "/etc/polkit-1/rules.d/50-trstctl-agent-$service.rules" "/etc/sudoers.d/trstctl-agent-$service" \
+		"/etc/systemd/system/trstctl-agent.service.d/service-$service.conf" \
+		"/etc/systemd/system/trstctl-check-$service.service" "/etc/systemd/system/trstctl-reload-$service.service" \
+		"/etc/trstctl-agent/services/$service.sudo"
+	remove_sudo_dropin
+	# Give the files back to whoever had them.
+	while read -r kind uid gid path; do
+		if [ "$kind" = owner ] && [ -e "$path" ] && [ ! -L "$path" ]; then
+			chown -h "$uid:$gid" "$path"
+		fi
+	done <"$record"
+	# Files that the agent added stay with root, which reads them as before.
+	if [ -d "$folder" ]; then
+		find "$folder" -maxdepth 1 -type f -user "$account" -exec chown -h root {} +
+		if grep -q '^made$' "$record"; then
+			if rmdir "$folder" 2>/dev/null; then
+				say "removed the empty folder $folder"
+			else
+				chown -h root:root "$folder"
+				say "$folder still holds files, which $service may be using; it now belongs to root"
+			fi
+		fi
+	fi
+	rm -f "/etc/trstctl-agent/services/$service"
+	write_profile
+	restart_agent
+	say "the agent may no longer write or reload $service"
+	exit 0
+fi
+
+[ -z "$program" ] || [ -x "$program" ] || fail "$program is missing; install $service first"
+if polkit_rules; then
+	how=polkit
+elif command -v sudo >/dev/null 2>&1 && command -v visudo >/dev/null 2>&1; then
+	how=sudo
+else
+	fail "this host has neither polkit nor sudo. Install one, for example: apt install polkitd (or dnf install polkit), then run this again"
+fi
+# A polkit that was installed just now is not known to the message bus until it has
+# read its settings again, and a rule without a running polkit allows nothing.
+if [ "$how" = polkit ]; then
+	systemctl reload dbus.service >/dev/null 2>&1 || true
+	systemctl start polkit.service ||
+		fail "polkit does not start: journalctl -u polkit. Restart this host if polkit was installed just now, then run this again"
+fi
+[ ! -L "$folder" ] || fail "$folder is a symbolic link; the agent needs a real folder"
+
+install -d -m 0755 "$records" "$dropins"
+if [ ! -f "$record" ]; then
+	{
+		echo "folder $folder"
+		if [ -d "$folder" ]; then
+			find "$folder" -maxdepth 1 \( -type d -o -type f \) -exec stat -c 'owner %u %g %n' {} +
+		else
+			echo made
+		fi
+	} >"$record"
+fi
+if [ ! -d "$folder" ]; then
+	install -d -m 0755 "$folder"
+fi
+# The agent keeps a file's owner when it replaces it, so what is there now becomes
+# the agent's. Groups and permissions stay. With -h a link that somebody puts in a file's
+# place meanwhile gets the new owner, and not what it points at.
+find "$folder" -maxdepth 1 \( -type d -o -type f \) -exec chown -h "$account" {} +
+if [ "$service" = postgresql ]; then
+	chmod 0750 "$folder"
+	install -d -m 0750 -o postgres -g postgres /etc/postgresql-tls
+fi
+
+for unit in "$check_unit" "$reload_unit"; do
+	{
+		echo "# Written by /usr/lib/trstctl-agent/allow-service; --off removes it."
+		echo "[Unit]"
+		echo "Description=trstctl agent: ${unit%.service}"
+		echo "StartLimitIntervalSec=0"
+		echo
+		echo "[Service]"
+		echo "Type=oneshot"
+		if [ "$unit" = "$check_unit" ]; then
+			echo "ExecStart=$check"
+			echo "StandardOutput=null"
+		else
+			echo "ExecStart=$reload"
+		fi
+	} >"$units/$unit"
+done
+
+{
+	echo "# Written by /usr/lib/trstctl-agent/allow-service; --off removes it."
+	echo "[Service]"
+	echo "ReadWritePaths=$folder"
+} >"$dropin"
+
+if [ "$how" = polkit ]; then
+	cat >"$rule" <<RULE
+// Written by /usr/lib/trstctl-agent/allow-service; --off removes it.
+polkit.addRule(function (action, subject) {
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        subject.user === "$account" &&
+        action.lookup("verb") === "start" &&
+        ["$check_unit", "$reload_unit"].indexOf(action.lookup("unit")) >= 0) {
+        return polkit.Result.YES;
+    }
+});
+RULE
+	chmod 0644 "$rule"
+	rm -f "/etc/sudoers.d/trstctl-agent-$service" "/etc/trstctl-agent/services/$service.sudo"
+else
+	printf '%s ALL=(root) NOPASSWD: /usr/bin/systemctl start %s, /usr/bin/systemctl start %s\n' \
+		"$account" "$check_unit" "$reload_unit" >"$sudoers.new"
+	chmod 0440 "$sudoers.new"
+	visudo -cqf "$sudoers.new" || {
+		rm -f "/etc/sudoers.d/trstctl-agent-$service.new"
+		fail "sudo refused the rule; nothing was allowed"
+	}
+	mv -f "$sudoers.new" "$sudoers"
+	: >"$records/$service.sudo"
+	chmod 0644 "$records/$service.sudo"
+	# sudo does not work under the unit's usual limits.
+	cat >"$sudo_dropin" <<'DROPIN'
+# Written by /usr/lib/trstctl-agent/allow-service, because this host has no polkit.
+# sudo needs these limits lifted. With polkit installed, run allow-service again.
+[Service]
+NoNewPrivileges=no
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE
+RestrictSUIDSGID=no
+RestrictNamespaces=no
+RestrictRealtime=no
+RestrictAddressFamilies=
+SystemCallArchitectures=
+LockPersonality=no
+PrivateDevices=no
+ProtectKernelTunables=no
+ProtectKernelModules=no
+ProtectKernelLogs=no
+ProtectClock=no
+DROPIN
+fi
+remove_sudo_dropin
+
+write_profile
+restart_agent
+
+say "$account may now write $folder and, through $how, start $check_unit and $reload_unit. Nothing else."
+if [ -e "$dropins/root.conf" ]; then
+	say "the agent still runs as root; to stop that: sudo /usr/lib/trstctl-agent/enable-root --off"
+fi
+case "$service" in
+	nginx | apache) say "point the server's certificate and key settings at $folder/server.crt and $folder/server.key, and give the destination those paths" ;;
+	haproxy) say "point the bind line's crt at $folder/site.pem, and give the destination crt_path $folder/site.pem and config_path /etc/haproxy/haproxy.cfg" ;;
+	postfix | dovecot) say "point the certificate and key settings at files in $folder; the postfix destination needs both postfix and dovecot switched on" ;;
+	postgresql) say "give the destination cert_path $folder/server.crt and key_path $folder/server.key, and set ssl_cert_file and ssl_key_file to /etc/postgresql-tls/server.crt and /etc/postgresql-tls/server.key" ;;
+esac
+say "add this to TRSTCTL_AGENT_ARGS in $root/agent.env if it is not there: --relay-claim --host-exec-profile=$profile"

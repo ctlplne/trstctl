@@ -166,6 +166,35 @@ data, from the `rehearsal` folder only:
 docker compose -f compose.yaml -f rehearsal.yaml down --volumes
 ```
 
+## Linux packages
+
+The `trstctl` package with its bundled database has one command for each step.
+`backup` stops the service, copies its whole state with the settings file into one
+encrypted file, checks the copy and starts the service again:
+
+```bash
+sudo trstctl-service backup
+```
+
+It prints the backup's path in `/var/backups/trstctl` and the recovery key,
+`/root/trstctl-recovery.key`, which it makes the first time. Copy both off the
+host and keep them apart. Name another key file with `--key-file`.
+
+On a new machine, install the same or a newer package and restore before the first
+start. The state folder that the package made must be empty:
+
+```bash
+sudo apt install ./trstctl_<version>_amd64.deb
+sudo trstctl-service restore /path/to/<backup>.trstctl --key-file /path/to/recovery.key
+sudo systemctl start trstctl
+```
+
+The restore also puts the backed-up settings file in place and keeps the one that
+was there as `trstctl.env.before-restore`. Agents reconnect by themselves when the
+server keeps its name. Then read [after a restore](#after-a-restore).
+
+With an external PostgreSQL or event store, use the procedure below instead.
+
 ## Recovery with external storage
 
 trstctl is **event-sourced**. The event log is the source of truth for the

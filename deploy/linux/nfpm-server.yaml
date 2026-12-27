@@ -39,6 +39,10 @@ contents:
     dst: /usr/bin/trstctl-cli
     file_info:
       mode: 0755
+  - src: ${PKG_STAGE}/server-service.sh
+    dst: /usr/bin/trstctl-service
+    file_info:
+      mode: 0755
   - src: ${PKG_STAGE}/trstctl.service
     dst: /usr/lib/systemd/system/trstctl.service
     file_info:

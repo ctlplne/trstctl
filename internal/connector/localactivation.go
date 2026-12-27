@@ -119,6 +119,18 @@ func (a *localActivation) stage(path string, data []byte) error {
 		if !f.prior.Mode().IsRegular() {
 			return refusedPath("connector: cannot replace non-regular file %q", clean)
 		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	} else {
+		f.prior = nil
+	}
+	// Decided before the first link or rename: the agent either can keep the
+	// owner of every file it replaces, or it replaces none.
+	access, err := a.stagedAccess(root, rel, clean, data, f.prior)
+	if err != nil {
+		return err
+	}
+	if f.prior != nil {
 		backup := filepath.Join(filepath.Dir(rel), ".trstctl-previous-"+uuid.NewString())
 		if err := root.Link(rel, backup); err != nil {
 			return fmt.Errorf("connector: preserve previous file: %w", err)
@@ -127,14 +139,8 @@ func (a *localActivation) stage(path string, data []byte) error {
 		if err := f.check(backup, f.prior); err != nil {
 			return err
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
-	gid, err := a.serviceReadGID(a.family, clean, f.prior)
-	if err != nil {
-		return err
-	}
-	f.staged, err = stageCredential(root, rel, data, gid)
+	f.staged, err = stageCredential(root, rel, data, access)
 	if err != nil {
 		return err
 	}

@@ -16102,6 +16102,7 @@ export interface components {
             count: number;
             /** Format: date-time */
             first_ends_at?: string;
+            names?: string[];
         };
         AgentUpgradeCampaign: {
             active: boolean;

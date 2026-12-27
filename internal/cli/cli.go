@@ -429,6 +429,15 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 	}
 	if cmd.Destructive() && !*globalForce && !force {
+		if id, ok := offboardedAgent(cmd, path); ok {
+			tellWhatOffboardingLeaves(ctx, stderr, id, func(page url.Values) (int, []byte, error) {
+				client, err := httpClientForEnv(env, *caFile, cmd.RequestTimeout)
+				if err != nil {
+					return 0, nil, err
+				}
+				return do(ctx, client, *server, http.MethodGet, "/api/v1/agents", page, nil, *token, *tenant, "", "")
+			})
+		}
 		_, _ = fmt.Fprintf(stderr, "error: %s is destructive; rerun with --force after reviewing the command-specific help\n", strings.Join(cmd.Name, " "))
 		return 2
 	}

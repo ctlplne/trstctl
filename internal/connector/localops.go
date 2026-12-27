@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"net"
 	"net/http"
@@ -262,8 +263,9 @@ type ContextExecutor interface {
 }
 
 // NewLocalOps returns real filesystem/process operations constrained by an
-// operator profile. Files default to 0600, with optional Linux service reads
-// during activation. Writes are synced and atomically renamed. Symlinked
+// operator profile. A replaced file keeps its owner, group and permissions, with
+// optional Linux service reads during activation, and a file with a private key
+// is never readable for others. Writes are synced and atomically renamed. Symlinked
 // parents and paths outside the allowlist fail closed.
 // localActionCommandError says why a pinned command was refused. A symbolic
 // link is never followed implicitly because it can be repointed later, so the
@@ -507,7 +509,11 @@ func (o *localOps) writeConfined(files []FileWrite) (err error) {
 		}
 		f := &prepared{handle: handle, clean: file.Path, rel: rel}
 		set = append(set, f)
-		if f.staged, err = stageCredential(handle, rel, file.Data, 0); err != nil {
+		access, err := replacementAccess(handle, rel, file.Path, file.Data)
+		if err != nil {
+			return atPath(file.Path, err)
+		}
+		if f.staged, err = stageCredential(handle, rel, file.Data, access.Apply); err != nil {
 			return atPath(file.Path, err)
 		}
 	}
@@ -525,9 +531,9 @@ func (o *localOps) writeConfined(files []FileWrite) (err error) {
 	return nil
 }
 
-// stageCredential sets any approved group on the open file before sync. The
-// caller owns it only after success and must rename it or remove it.
-func stageCredential(handle *os.Root, rel string, data []byte, gid int) (path string, err error) {
+// stageCredential gives the open file its access before sync. The caller owns it
+// only after success and must rename it or remove it.
+func stageCredential(handle *os.Root, rel string, data []byte, access func(*os.File) error) (path string, err error) {
 	relParent := filepath.Dir(rel)
 	tmpRel := filepath.Join(relParent, ".trstctl-credential-"+uuid.NewString())
 	tmp, err := handle.OpenFile(tmpRel, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
@@ -549,10 +555,8 @@ func stageCredential(handle *os.Root, rel string, data []byte, gid int) (path st
 	if _, err := tmp.Write(data); err != nil {
 		return "", err
 	}
-	if gid != 0 {
-		if err := grantServiceRead(tmp, gid); err != nil {
-			return "", fmt.Errorf("connector: cannot set service_read_groups on staged file: %w", err)
-		}
+	if err := access(tmp); err != nil {
+		return "", ownerRefusal(err)
 	}
 	if err := tmp.Sync(); err != nil {
 		return "", err
@@ -568,10 +572,14 @@ func stageCredential(handle *os.Root, rel string, data []byte, gid int) (path st
 // file. The error text still names the path and the reason.
 var ErrLocalPathRefused = errors.New("connector: local path refused by the operator profile")
 
-type refusedPathError struct{ msg string }
+type refusedPathError struct {
+	msg   string
+	cause error
+}
 
 func (e refusedPathError) Error() string        { return e.msg }
 func (e refusedPathError) Is(target error) bool { return target == ErrLocalPathRefused }
+func (e refusedPathError) Unwrap() error        { return e.cause }
 
 func refusedPath(format string, args ...any) error {
 	return refusedPathError{msg: fmt.Sprintf(format, args...)}
@@ -594,6 +602,55 @@ func RemoveLocalFile(cfg LocalOpsConfig, path string, expected []byte) error {
 		return err
 	}
 	return ops.removeConfined(clean, expected)
+}
+
+// ScrubLocalFile destroys one regular file inside operator-approved roots: it
+// writes zeros over the bytes where they are, syncs them, and removes the file.
+// Nothing is replaced, so it needs no right to give a new file to anybody. A
+// file the agent may not write is removed all the same, and the log says so.
+func ScrubLocalFile(cfg LocalOpsConfig, path string) error {
+	raw, err := NewLocalOps(cfg)
+	if err != nil {
+		return err
+	}
+	ops := raw.(*localOps)
+	clean, err := ops.allowedPath(path)
+	if err != nil {
+		return err
+	}
+	if err := ops.zeroConfined(clean); errors.Is(err, os.ErrPermission) {
+		log.Printf("trstctl-agent: %q is removed without being overwritten first: %v", clean, err)
+	} else if err != nil {
+		return err
+	}
+	return ops.removeConfined(clean, nil)
+}
+
+func (o *localOps) zeroConfined(clean string) (err error) {
+	handle, rel, err := o.openConfined(clean)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = handle.Close() }()
+	f, err := handle.OpenFile(rel, os.O_WRONLY|openNonblock, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return refusedPath("connector: local remove %q is not a regular non-symlink file", clean)
+	}
+	if _, err := f.Write(make([]byte, info.Size())); err != nil {
+		return err
+	}
+	return f.Sync()
 }
 
 // removeConfined removes clean through the root handle after checking, on the

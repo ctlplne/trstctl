@@ -212,11 +212,50 @@ func VerifyStandalone(ctx context.Context, path, keyFile string) (backup.Standal
 	return readStandalone(ctx, nil, path, key)
 }
 
-// RestoreStandalone never writes into an existing installation. Stage
-// privately and publish only after the end marker and layout both verify.
+// emptyHome reports whether home is an existing, private and empty directory of
+// this account, such as the state folder that a system package makes. Nothing is
+// there to replace.
+func emptyHome(home string) bool {
+	st, err := os.Lstat(home)
+	if err != nil || !st.IsDir() || st.Mode().Perm()&0o077 != 0 {
+		return false
+	}
+	owner, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || int(owner.Uid) != os.Geteuid() {
+		return false
+	}
+	entries, err := os.ReadDir(home)
+	return err == nil && len(entries) == 0
+}
+
+// moveIntoStandalone publishes a verified stage inside an empty home, whose own
+// parent this account may not write. It takes back what it moved if a move fails.
+func moveIntoStandalone(stage, home string) error {
+	entries, err := os.ReadDir(stage)
+	if err != nil {
+		return err
+	}
+	for i, entry := range entries {
+		if err := publishStandalone(filepath.Join(stage, entry.Name()), filepath.Join(home, entry.Name())); err != nil {
+			for _, moved := range entries[:i] {
+				err = errors.Join(err, publishStandalone(filepath.Join(home, moved.Name()), filepath.Join(stage, moved.Name())))
+			}
+			return err
+		}
+	}
+	return os.Remove(stage)
+}
+
+// RestoreStandalone never writes into an existing installation: home must not
+// exist, or be empty. Stage privately and publish only after the end marker and
+// layout both verify.
 func RestoreStandalone(ctx context.Context, home, path, keyFile string) (backup.StandaloneSummary, error) {
 	var result backup.StandaloneSummary
-	if err := checkNewStandalonePath(home); err != nil {
+	into := emptyHome(home)
+	beside, publish := filepath.Dir(home), publishStandalone
+	if into {
+		beside, publish = home, moveIntoStandalone
+	} else if err := checkNewStandalonePath(home); err != nil {
 		return result, err
 	}
 	key, err := standaloneKey(keyFile)
@@ -224,7 +263,7 @@ func RestoreStandalone(ctx context.Context, home, path, keyFile string) (backup.
 		return result, err
 	}
 	defer key.Destroy()
-	stage, err := os.MkdirTemp(filepath.Dir(home), ".trstctl-restore-*")
+	stage, err := os.MkdirTemp(beside, ".trstctl-restore-*")
 	if err != nil {
 		return result, err
 	}
@@ -245,7 +284,7 @@ func RestoreStandalone(ctx context.Context, home, path, keyFile string) (backup.
 	if err = errors.Join(err, root.Close(), ctx.Err()); err != nil {
 		return result, err
 	}
-	err = publishStandalone(stage, home)
+	err = publish(stage, home)
 	published = err == nil
 	return result, err
 }

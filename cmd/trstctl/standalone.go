@@ -15,7 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/server"
 )
 
-const standaloneUsage = "Usage: trstctl standalone <backup|verify|preflight|restore> --archive FILE --key-file FILE [--home DIRECTORY]\nBackup needs a stopped evaluation directory. Restore needs a new directory. Verify and preflight read the archive only. Keep the private 32-byte key outside the installation.\n"
+const standaloneUsage = "Usage: trstctl standalone <backup|verify|preflight|restore> --archive FILE --key-file FILE [--home DIRECTORY]\nBackup needs a stopped evaluation directory. Restore needs a new or empty directory. Verify and preflight read the archive only. Keep the private 32-byte key outside the installation.\n"
 
 func runStandalone(ctx context.Context, args []string, out, diagnostic io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {

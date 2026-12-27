@@ -2295,9 +2295,9 @@ service below:
    `ReadWritePaths=/etc/redis/tls`, then restart the agent.
 4. Name each file the service reads in `service_read_groups`, with the service's
    group number (`id -g redis`). The agent then writes it with mode `0640` for that
-   group. Without the entry the file is `0600`, and only the agent can read it. A
-   present file that others can read, and that has no entry, is not replaced: the
-   message names the entry to add.
+   group. Without the entry a replaced file keeps the owner, group and permissions
+   it has, except that a private key is never left readable by others or writable
+   by a group, and a new key gets `0600`.
 
 The profile is the file in `--host-exec-profile`. Keep it owned by root and writable
 by nobody else; the agent refuses a profile with `env` that others can write. If `env`
@@ -2427,8 +2427,7 @@ the `postfix` destination instead.
 ```
 
 Dovecot reads its certificate as root, so an agent that runs as root needs no
-`service_read_groups` entry. A present file that others can read is not replaced, so
-remove the old certificate file once, or add an entry for it. Verify with `openssl s_client -connect mail.example.com:993`.
+`service_read_groups` entry. Verify with `openssl s_client -connect mail.example.com:993`.
 
 ### What a host action can see and say
 
@@ -2466,7 +2465,12 @@ that the action names is tried at once. Restarting the agent also tries again.
 Each block is one profile. Change the paths, the version folders and the names, keep
 it owned by root, and point the agent at it with `--host-exec-profile`.
 
-The agent writes a private key that only its owner can read. `haproxy`, `nginx`,
+A replaced file keeps its owner, group and permissions, and a new private key can
+be read by its owner only. Where the agent may not give a new file to the old
+owner, it replaces nothing and says what to do. For Apache, Dovecot, HAProxy, NGINX,
+Postfix and PostgreSQL on a Linux package, `allow-service` writes the folder, the
+rights and the profile; see [the packages](../install.md#3-let-the-agent-renew-a-service-without-root).
+`haproxy`, `nginx`,
 `apache` and `files` destinations can also give a group read access
 (`service_read_groups`). The others cannot, so for PostgreSQL, RabbitMQ, MySQL and Tomcat
 run the agent as the account of the service (`systemctl edit trstctl-agent`, then

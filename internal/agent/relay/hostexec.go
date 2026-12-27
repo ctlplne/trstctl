@@ -550,6 +550,11 @@ func ExecuteOnHost(
 	if err != nil {
 		return connector.Stats{}, err
 	}
+	// Said before the connector reads or writes anything, so that the operator
+	// gets the reason and what to do, not a bare refusal by the system.
+	if err := keepsOwners(profile, intent.Connector, target); err != nil {
+		return connector.Stats{}, fmt.Errorf("relay: %w", err)
+	}
 	// A held password stops the deploy before it writes anything.
 	if planned, planErr := hostPreflightActions(intent.Connector, target); planErr == nil {
 		names := make([]string, 0, len(planned))
@@ -588,6 +593,26 @@ func ExecuteOnHost(
 		KeyPEM:      keyPEM,
 		Fingerprint: intent.Fingerprint,
 	})
+}
+
+// keepsOwners reports whether every file that the destination replaces can stay
+// with its owner and group.
+func keepsOwners(profile connector.LocalOpsConfig, name string, target HostTargetConfig) error {
+	var paths []string
+	switch name {
+	case "haproxy":
+		paths = []string{target.CRTPath}
+	case "files":
+		paths = []string{target.CertPath, target.KeyPath, target.ChainPath, target.BundlePath}
+	case "postfix":
+		paths = []string{target.PostfixCertPath, target.PostfixKeyPath, target.DovecotCertPath, target.DovecotKeyPath}
+	default:
+		paths = []string{target.CertPath, target.KeyPath}
+	}
+	if !slices.ContainsFunc(paths, func(path string) bool { return path != "" }) {
+		return nil
+	}
+	return connector.PreflightServiceFiles(profile, name, paths...)
 }
 
 // A fixed command can discard the connector's arguments. Refuse a stale
@@ -798,20 +823,9 @@ func DryRunOnHost(
 			})
 			return plan, nil
 		}
-		var paths []string
-		switch intent.Connector {
-		case "haproxy":
-			paths = []string{target.CRTPath}
-		case "nginx", "apache":
-			paths = []string{target.CertPath, target.KeyPath}
-		case "files":
-			paths = []string{target.CertPath, target.KeyPath, target.ChainPath, target.BundlePath}
-		}
-		if len(paths) > 0 {
-			if err := connector.PreflightServiceFiles(profile, intent.Connector, paths...); err != nil {
-				plan.Steps = append(plan.Steps, PlanStep{Name: "host-authority", Status: StepFailed, Detail: err.Error()})
-				return plan, nil
-			}
+		if err := keepsOwners(profile, intent.Connector, target); err != nil {
+			plan.Steps = append(plan.Steps, PlanStep{Name: "host-authority", Status: StepFailed, Detail: err.Error()})
+			return plan, nil
 		}
 		detail := "target directories and logical commands fit inside the operator-owned host exec profile"
 		if intent.Connector == "iis" {

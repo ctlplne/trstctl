@@ -264,6 +264,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   --check-config` says which ones are not. Where two trust sources have the same issuer, a
   registration of an agent ID names its `trust_source`. Import an authority certificate again if a
   scan had seen it before you imported it.
+- A setting that cannot be read stops `trstctl` and `trstctl-agent` with status 78, and the
+  packages' units do not start them again and again then. A file that a renewal replaces keeps its
+  owner, group and permissions; the agent replaces nothing when it cannot keep them, and says what
+  to do.
 
 ### Certificates and renewals
 
@@ -822,6 +826,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   and the chain of a connected external CA check the old certificate of a site, and the proof is
   asked for wherever a scan reported a file of the destination.
 - A purge looks at every file of a destination, and says for each of them what it did.
+- An agent renews Apache, Dovecot, HAProxy, NGINX, Postfix or PostgreSQL without running as root:
+  `sudo /usr/lib/trstctl-agent/allow-service <service>` gives it one folder and two units, one
+  that checks the configuration and one that reloads the service, and `--off` takes both away. An
+  agent that runs as root has full control of its host, and the guides say so.
+- Offboarding an agent names the sites that only it serves, in the console and on the command
+  line. Removing the package undoes what gave the agent rights, and says what stays.
 
 ### Discovery and inventory
 
@@ -2268,6 +2278,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - Another `trstctl` in the directory of a running server no longer stops its bundled database: a
   second start is refused at once, and `trstctl license install-id` asks the running database.
   0.7.5 loses its database in both cases until it is restarted.
+- `trstctl-service` runs commands, backup, preflight and restore of the packaged server with its
+  settings, and a restore goes into the empty state folder of a new host ([upgrade the
+  packages](docs/runbooks/upgrade-packages.md)).
 
 ### Fixes that fit nowhere else
 

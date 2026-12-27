@@ -43,6 +43,10 @@ pipelines on a test installation first.
   SPIFFE ID with punctuation in it.
 - **`trstctl-cli tenant single-operator set --enabled=true` needs `--yes`.** Without it the
   command shows what would change and ends with exit code 2.
+- **A renewed certificate file keeps its owner, group and permissions.** It used to belong to
+  the agent with mode `0600`. A file that the agent cannot give back is not replaced, and the
+  delivery says what to do. A file with a private key loses access for others.
+- **A setting that cannot be read ends the program with status 78**, not 1 or 2.
 - **Requests with an unknown field are refused** (`400`, with the field's name). They were
   accepted, and the field had no effect.
 - **The change history and its exports no longer show sealed values.** Fields such as

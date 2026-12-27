@@ -5,9 +5,10 @@ package connector
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
-	"runtime"
 
+	"trstctl.com/trstctl/internal/connector/native/fileaccess"
 	"trstctl.com/trstctl/internal/connector/native/filepolicy"
 )
 
@@ -33,43 +34,96 @@ func (o *localOps) bindReadGroups(groups []filepolicy.ReadGroup) error {
 	return nil
 }
 
-// Do not infer permission from the previous inode. A service may still have
-// that file loaded while a new configuration check runs as the agent. A file
-// that others could read, and that the profile gives to no group, is refused
-// rather than replaced by one its service can no longer open.
-func (o *localOps) serviceReadGID(family, clean string, previous os.FileInfo) (int, error) {
-	if group, ok := o.readGroups[clean]; ok {
-		if group.Connector != family {
-			return 0, refusedPath("connector: %q is not replaced: service_read_groups reserves it for the %s connector, not %s", clean, group.Connector, family)
-		}
-		return group.GID, nil
+// serviceReadGID is the group that the host profile gives this file to, or 0
+// when it names none and the file keeps the access it has.
+func (o *localOps) serviceReadGID(family, clean string) (int, error) {
+	group, ok := o.readGroups[clean]
+	if !ok {
+		return 0, nil
 	}
-	if runtime.GOOS == "linux" && previous != nil && previous.Mode().Perm()&readableBits(family) != 0 {
-		return 0, refusedPath("connector: %q is not replaced: it is readable beyond its owner (mode %04o) and the host profile gives it to no group, so its service could no longer read the new file. Add to service_read_groups in the host profile: {\"connector\": %q, \"path\": %q, \"gid\": %s}, then restart the agent",
-			clean, previous.Mode().Perm(), family, clean, suggestedGID(previous))
+	if group.Connector != family {
+		return 0, refusedPath("connector: %q is not replaced: service_read_groups reserves it for the %s connector, not %s", clean, group.Connector, family)
 	}
-	return 0, nil
+	return group.GID, nil
 }
 
-// readableBits are the permissions of a present file that a replacement
-// without a service_read_groups entry would take away. A files destination
-// serves a program trstctl does not know, so both count there.
-func readableBits(family string) os.FileMode {
-	switch family {
-	case "haproxy":
-		return 0o040
-	case "files":
-		return 0o044
+// stagedAccess is what the staged replacement of clean is given: the profile's
+// read group, or else the access of the file that is there now.
+func (a *localActivation) stagedAccess(root *os.Root, rel, clean string, data []byte, prior os.FileInfo) (func(*os.File) error, error) {
+	gid, err := a.serviceReadGID(a.family, clean)
+	if err != nil {
+		return nil, err
 	}
-	return 0
+	if gid != 0 {
+		return func(f *os.File) error {
+			if err := grantServiceRead(f, gid); err != nil {
+				return fmt.Errorf("connector: cannot set service_read_groups on staged file: %w", err)
+			}
+			return nil
+		}, nil
+	}
+	access, err := accessOf(root, rel, clean, data, prior)
+	if err != nil {
+		return nil, err
+	}
+	return access.Apply, ownerRefusal(access.Check())
+}
+
+// replacementAccess is stagedAccess for a write outside an activation.
+func replacementAccess(root *os.Root, rel, clean string, data []byte) (fileaccess.Access, error) {
+	prior, err := root.Lstat(rel)
+	if errors.Is(err, os.ErrNotExist) {
+		prior = nil
+	} else if err != nil {
+		return fileaccess.Access{}, err
+	} else if !prior.Mode().IsRegular() {
+		return fileaccess.Access{}, refusedPath("connector: cannot replace non-regular file %q", clean)
+	}
+	access, err := accessOf(root, rel, clean, data, prior)
+	if err != nil {
+		return fileaccess.Access{}, err
+	}
+	return access, ownerRefusal(access.Check())
+}
+
+func accessOf(root *os.Root, rel, clean string, data []byte, prior os.FileInfo) (fileaccess.Access, error) {
+	var file *os.File
+	if prior != nil {
+		// A file the agent may not open keeps its owner and permissions all the
+		// same; only an access list on it could not be copied, and Check refuses
+		// an owner the agent cannot give.
+		opened, err := root.OpenFile(rel, os.O_RDONLY|openNonblock, 0)
+		if err != nil && !errors.Is(err, os.ErrPermission) {
+			return fileaccess.Access{}, err
+		}
+		if err == nil {
+			file = opened
+			defer func() { _ = opened.Close() }()
+		}
+	}
+	access, err := fileaccess.For(clean, file, prior, !fileaccess.Public(data))
+	if err != nil {
+		return fileaccess.Access{}, err
+	}
+	if said := access.Narrowed(); said != "" {
+		log.Printf("trstctl-agent: %s", said)
+	}
+	return access, nil
+}
+
+// ownerRefusal makes an owner that cannot be kept a refusal of the path, so that
+// its sentence reaches the delivery report and the console.
+func ownerRefusal(err error) error {
+	if errors.Is(err, fileaccess.ErrOwner) {
+		return refusedPathError{msg: err.Error(), cause: err}
+	}
+	return err
 }
 
 // PreflightServiceFiles repeats the file access decision without staging a
-// credential. The actual activation checks the previous inode again.
+// credential: whether each file that is there can keep its owner. The actual
+// activation checks the previous inode again.
 func PreflightServiceFiles(cfg LocalOpsConfig, family string, paths ...string) error {
-	if len(cfg.ServiceReadGroups) == 0 && (readableBits(family) == 0 || runtime.GOOS != "linux") {
-		return nil
-	}
 	raw, err := NewLocalOps(cfg)
 	if err != nil {
 		return err
@@ -83,11 +137,26 @@ func PreflightServiceFiles(cfg LocalOpsConfig, family string, paths ...string) e
 		if err != nil {
 			return err
 		}
-		info, err := os.Lstat(clean)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		gid, err := ops.serviceReadGID(family, clean)
+		if err != nil {
 			return err
 		}
-		if _, err := ops.serviceReadGID(family, clean, info); err != nil {
+		if gid != 0 {
+			continue
+		}
+		root, rel, err := ops.openConfined(clean)
+		if err != nil {
+			return err
+		}
+		info, err := root.Lstat(rel)
+		if err == nil && info.Mode().IsRegular() {
+			var access fileaccess.Access
+			if access, err = fileaccess.For(clean, nil, info, true); err == nil {
+				err = ownerRefusal(access.Check())
+			}
+		}
+		_ = root.Close()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

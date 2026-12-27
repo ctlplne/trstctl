@@ -66,6 +66,19 @@ export function AgentInstallInstructions({ plan, deploy = true }: { plan: AgentI
       </pre>
       {plan.loopbackOnly && <p className="text-status-warning">{t("agents.install.loopbackOnly")}</p>}
       <CopyAgentInstallCommand key={command} command={command} />
+      {plan.packaged && (
+        <details className="rounded-control border border-border p-3">
+          <summary className="cursor-pointer text-brand-accent">{t("agents.install.packaged")}</summary>
+          <p className="my-2">{t(hostCommand ? "agents.install.packagedHost" : "agents.install.packagedNetwork")}</p>
+          <pre className="overflow-x-auto rounded-control bg-muted p-3" aria-label={t("agents.install.packagedSteps")}>
+            <code>{plan.packaged.steps}</code>
+          </pre>
+          <p className="my-2">{t("agents.install.packagedEnv")}</p>
+          <pre className="whitespace-pre-wrap break-all rounded-control bg-muted p-3" aria-label={t("agents.install.packagedEnvLabel")}>
+            <code>{plan.packaged.env}</code>
+          </pre>
+        </details>
+      )}
       <p className="text-muted-foreground">{t("agents.install.heartbeat")}</p>
     </div>
   );

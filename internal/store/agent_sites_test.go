@@ -56,6 +56,10 @@ func TestAgentServedSitesMatchTheListOfItsSites(t *testing.T) {
 	if got.Count != 2 || got.FirstEnds == nil || !got.FirstEnds.Equal(soon) {
 		t.Fatalf("web-2 serves %+v, want 2 sites and the first ending at %s", got, soon)
 	}
+	// What an offboarding would leave unrenewed is named, the first to end first.
+	if len(got.Names) != 2 || got.Names[0] != "site-1.example.test" || got.Names[1] != "site-0.example.test" {
+		t.Fatalf("web-2 names %v", got.Names)
+	}
 	if served[otherID].Count != 1 {
 		t.Fatalf("web-3 serves %+v, want 1 site", served[otherID])
 	}

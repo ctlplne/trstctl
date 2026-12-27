@@ -108,7 +108,7 @@ func TestAgentCLIArgumentBoundary(t *testing.T) {
 			}
 			if tc.invalid {
 				var exit *exec.ExitError
-				if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+				if !errors.As(err, &exit) || exit.ExitCode() != exitSettings {
 					t.Fatalf("unexpected argument returned %v; stdout=%q stderr=%q", err, stdout.String(), stderr.String())
 				}
 				if stdout.Len() != 0 || !strings.Contains(stderr.String(), "unexpected") || !strings.Contains(stderr.String(), "--help") {

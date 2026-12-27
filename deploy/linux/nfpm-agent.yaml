@@ -36,6 +36,18 @@ contents:
     dst: /usr/lib/trstctl-agent/enable-root
     file_info:
       mode: 0755
+  - src: ${PKG_STAGE}/agent-allow-service.sh
+    dst: /usr/lib/trstctl-agent/allow-service
+    file_info:
+      mode: 0755
+  - src: ${PKG_STAGE}/agent-service-action.sh
+    dst: /usr/lib/trstctl-agent/service-action
+    file_info:
+      mode: 0755
+  - src: ${PKG_STAGE}/agent-publish-postgresql.sh
+    dst: /usr/lib/trstctl-agent/publish-postgresql
+    file_info:
+      mode: 0755
   - dst: /etc/trstctl-agent
     type: dir
     file_info:

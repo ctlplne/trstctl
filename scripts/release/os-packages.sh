@@ -106,7 +106,10 @@ for arch in $arches; do
 				cp deploy/linux/systemd/trstctl-agent.service "${stage}/trstctl-agent.service"
 				cp deploy/linux/systemd/trstctl-agent-root.conf "${stage}/trstctl-agent-root.conf"
 				cp deploy/linux/scripts/agent-enable-root.sh "${stage}/agent-enable-root.sh"
-				chmod 0755 "${stage}/agent-enable-root.sh"
+				for helper in agent-allow-service agent-service-action agent-publish-postgresql; do
+					cp "deploy/linux/scripts/${helper}.sh" "${stage}/${helper}.sh"
+				done
+				chmod 0755 "${stage}"/agent-*.sh
 				stage_conf deploy/linux/etc/agent.env "${stage}/agent.env"
 				render_scripts "$stage" agent trstctl-agent trstctl-agent.service \
 					/etc/trstctl-agent/agent.env /etc/trstctl-agent
@@ -125,6 +128,8 @@ for arch in $arches; do
 					go build -trimpath -buildvcs=false -ldflags "$ldflags" \
 					-o "${stage}/trstctl-cli" ./cmd/trstctl-cli
 				cp deploy/linux/systemd/trstctl.service "${stage}/trstctl.service"
+				cp deploy/linux/scripts/server-service.sh "${stage}/server-service.sh"
+				sh -n "${stage}/server-service.sh"
 				stage_conf deploy/linux/etc/trstctl.env "${stage}/trstctl.env"
 				cp deploy/evaluation/enterprise.env "${stage}/enterprise.env"
 				cp deploy/evaluation/enterprise.json "${stage}/enterprise.json"

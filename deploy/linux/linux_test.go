@@ -66,7 +66,7 @@ func TestUnitsAreHardenedAndRunUnprivileged(t *testing.T) {
 			"NoNewPrivileges=yes", "ProtectSystem=strict", "ReadWritePaths="+tc.state,
 			"PrivateTmp=yes", "CapabilityBoundingSet=\n", "RestrictSUIDSGID=yes",
 			"EnvironmentFile=-/etc/"+tc.user+"/", "WorkingDirectory="+tc.state,
-			"Restart=on-failure", "WantedBy=multi-user.target",
+			"Restart=on-failure", "RestartPreventExitStatus=78\n", "WantedBy=multi-user.target",
 		)
 		requireAll(t, tc.file, unit, tc.extra...)
 		if strings.Contains(unit, "User=root") {
@@ -95,7 +95,8 @@ func TestUnitsAreHardenedAndRunUnprivileged(t *testing.T) {
 func TestRootDropInRestoresWhatRootNeedsAndKeepsTheUnitStrict(t *testing.T) {
 	dropin := read(t, "systemd/trstctl-agent-root.conf")
 	requireAll(t, "trstctl-agent-root.conf", dropin, "User=root", "Group=root", "ReadWritePaths=", "/var/log/nginx", "/run",
-		"CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH", "CAP_FOWNER", "CAP_KILL", "CAP_NET_BIND_SERVICE")
+		"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH", "CAP_FOWNER", "CAP_KILL", "CAP_NET_BIND_SERVICE",
+		"ReadOnlyPaths=-/run/systemd\n", "InaccessiblePaths=-/run/systemd/private -/run/dbus -/etc/shadow", "full control of this host")
 	for _, widened := range []string{"CAP_SYS_ADMIN", "NoNewPrivileges=no", "ProtectSystem=no", "PrivateTmp=no"} {
 		if strings.Contains(dropin, widened) {
 			t.Errorf("the root drop-in must not widen the unit with %s", widened)
@@ -111,6 +112,19 @@ func TestRootDropInRestoresWhatRootNeedsAndKeepsTheUnitStrict(t *testing.T) {
 	requireAll(t, "trstctl-agent.service", unit, "User=trstctl-agent", "CapabilityBoundingSet=\n")
 }
 
+// Two scripts run as root over folders that an account without rights owns. That account can put a
+// link in a file's place at any moment, so an owner is changed on the link itself, and what
+// PostgreSQL reads is put in its place as postgres.
+func TestRootFollowsNoLinkOfAnAccountWithoutRights(t *testing.T) {
+	for _, line := range strings.Split(read(t, "scripts/agent-allow-service.sh"), "\n") {
+		if strings.Contains(line, "chown ") && !strings.Contains(line, "chown -h ") && !strings.Contains(line, `"$new"`) {
+			t.Errorf("agent-allow-service.sh follows a link: %s", strings.TrimSpace(line))
+		}
+	}
+	requireAll(t, "agent-publish-postgresql.sh", read(t, "scripts/agent-publish-postgresql.sh"),
+		`setpriv --reuid=postgres --regid=postgres --clear-groups mv -f`)
+}
+
 func TestPackagesNeverOverwriteConfigOrDeleteState(t *testing.T) {
 	for _, def := range []string{"nfpm-agent.yaml", "nfpm-server.yaml"} {
 		body := read(t, def)
@@ -124,7 +138,8 @@ func TestPackagesNeverOverwriteConfigOrDeleteState(t *testing.T) {
 	requireAll(t, "nfpm-server.yaml", server, "dst: /usr/bin/trstctl\n", "dst: /usr/bin/trstctl-signer\n", "dst: /usr/bin/trstctl-cli\n")
 	for _, script := range []string{"scripts/preinstall.sh", "scripts/postinstall.sh", "scripts/preremove.sh", "scripts/postremove.sh",
 		"../macos/scripts/preinstall", "../macos/scripts/postinstall"} {
-		body := read(t, script)
+		// What a script prints may name the commands that the administrator runs.
+		body := regexp.MustCompile(`(?m)^\s*echo .*$`).ReplaceAllString(read(t, script), "")
 		for _, bad := range []string{"rm -rf", "rm -r ", "userdel", "deluser", "dropdb", "rmdir \"$state\""} {
 			if strings.Contains(body, bad) {
 				t.Errorf("%s must not contain %q: removal and purge never delete state or the account", script, bad)
@@ -185,4 +200,17 @@ func TestMacOSPackageSignsOnlyWhenGivenIdentities(t *testing.T) {
 	)
 	plist := read(t, "../macos/io.trstctl.agent.plist")
 	requireAll(t, "io.trstctl.agent.plist", plist, "<string>io.trstctl.agent</string>", "<key>KeepAlive</key>", "<key>RunAtLoad</key>")
+}
+
+// The usual way has no root: one command per service, shipped with the agent, that
+// its removal undoes.
+func TestAllowServiceIsShippedAndUndoneByRemoval(t *testing.T) {
+	def := read(t, "nfpm-agent.yaml")
+	requireAll(t, "nfpm-agent.yaml", def, "dst: /usr/lib/trstctl-agent/allow-service",
+		"dst: /usr/lib/trstctl-agent/service-action", "dst: /usr/lib/trstctl-agent/publish-postgresql")
+	script := read(t, "scripts/agent-allow-service.sh")
+	requireAll(t, "agent-allow-service.sh", script, "apache|dovecot|haproxy|nginx|postfix|postgresql", "--off",
+		"polkit.addRule", "NOPASSWD: /usr/bin/systemctl start", "visudo")
+	requireAll(t, "scripts/preremove.sh", read(t, "scripts/preremove.sh"), "allow-service \"$name\" --off",
+		"rm -f /etc/systemd/system/trstctl-agent.service.d/root.conf")
 }

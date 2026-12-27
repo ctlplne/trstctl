@@ -2109,6 +2109,7 @@ AgentSitesServed = TypedDict(
     {
         'count': int,
         'first_ends_at': str,
+        'names': list[str],
     },
     total=False,
 )

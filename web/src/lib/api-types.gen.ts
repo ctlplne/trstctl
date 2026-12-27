@@ -1513,6 +1513,7 @@ export interface AgentRoleGrantRequest {
 export interface AgentSitesServed {
   count: number;
   first_ends_at?: string;
+  names?: string[];
 }
 
 export interface AgentUpgradeCampaign {

@@ -75,9 +75,18 @@ func main() {
 			os.Exit(evaluated.Code) // evaluate's 0/1/2 contract; the report already printed
 		}
 		fmt.Fprintf(os.Stderr, "trstctl: %v\n", err)
+		if errors.Is(err, errSettings) {
+			os.Exit(exitSettings)
+		}
 		os.Exit(1)
 	}
 }
+
+// exitSettings is sysexits' EX_CONFIG. The service unit does not start the program
+// again after it: the same settings would be refused again.
+const exitSettings = 78
+
+var errSettings = errors.New("configuration")
 
 // run is the testable program entry point. It parses args, resolves the
 // effective configuration from getenv (injected for testability), and then
@@ -165,7 +174,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		nameMisspelledSettings(stderr, os.Environ(), config.UnknownFileSettings(getenv))
-		return fmt.Errorf("configuration: %w", err)
+		return fmt.Errorf("%w: %w", errSettings, err)
 	}
 	// TRSTCTL_FIPS asserts the same requirement as --fips, for --check-config
 	// as for serving.

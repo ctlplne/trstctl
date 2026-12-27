@@ -118,6 +118,24 @@ function AgentRoleBadges({ agent }: { agent: Agent }) {
   );
 }
 
+// The sites that only this agent serves, named before the operator confirms.
+function OffboardedSites({ agent }: { agent: Agent }) {
+  const count = agent.sites_served?.count ?? 0;
+  if (count === 0) return null;
+  const names = agent.sites_served?.names ?? [];
+  return (
+    <div className="grid gap-1 text-sm" role="note">
+      <p className="font-medium text-risk-critical">{translateNow("agents.offboard.sites", { count })}</p>
+      <ul className="list-disc pl-5">
+        {names.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+      {names.length > 0 && count > names.length && <p>{translateNow("agents.offboard.sites.more", { count: count - names.length })}</p>}
+    </div>
+  );
+}
+
 export function Agents() {
   const { user, loading, preview } = useAuth();
   return <ScopedAgents key={JSON.stringify([loading, preview, user?.tenant_id, user?.subject, user?.signed_in_at, user?.permissions])} />;
@@ -887,6 +905,7 @@ function ScopedAgents() {
                 {translateNow("source.the.agent.row.remains.as.an.offboarded.tom.42a25faa10")}
               </p>
             </div>
+            <OffboardedSites agent={offboardTarget} />
             <label className="grid gap-1 text-sm font-medium">
               {translateNow("source.reason.f81ab834de")}
               <textarea

@@ -8084,6 +8084,7 @@ func componentSchemas() map[string]*Schema {
 		"can_end":         {Type: "boolean"},
 	}, "job_id", "kind", "held_since", "can_end")
 	agentSites := object(map[string]*Schema{
+		"names":         {Type: "array", Items: str()},
 		"count":         {Type: "integer"},
 		"first_ends_at": timestamp(),
 	}, "count")

@@ -229,3 +229,27 @@ func TestStandaloneRecoveryUpgradeUsesAuthenticatedTime(t *testing.T) {
 		t.Fatal("allowed empty installation")
 	}
 }
+
+// A system package makes the state folder before anything is in it: a restore goes
+// into it, and into nothing that already holds something.
+func TestStandaloneRestoreIntoAnEmptyStateFolder(t *testing.T) {
+	home, path, k := stoppedFixture(t)
+	ctx := t.Context()
+	if _, err := BackupStandalone(ctx, home, path, k); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(filepath.Dir(home), "packaged-state")
+	if err := os.Mkdir(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreStandalone(ctx, empty, path, k); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(empty)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "data" {
+		t.Fatal("restored tree or left staging files", entries, err)
+	}
+	if _, err := RestoreStandalone(ctx, empty, path, k); err == nil {
+		t.Fatal("wrote over an installation")
+	}
+}

@@ -719,8 +719,11 @@ type agentHeldJobResponse struct {
 }
 
 type agentSitesResponse struct {
-	Count       int     `json:"count"`
-	FirstEndsAt *string `json:"first_ends_at,omitempty"`
+	// Names are the sites that only this agent serves, the first to end first. They are left
+	// out for a caller who may not read identities.
+	Names       []string `json:"names,omitempty"`
+	Count       int      `json:"count"`
+	FirstEndsAt *string  `json:"first_ends_at,omitempty"`
 }
 
 // attachServedSites fills what each agent serves.
@@ -732,9 +735,13 @@ func (a *API) attachServedSites(ctx context.Context, tenantID string, items []ag
 	if err != nil {
 		return err
 	}
+	namesSites := applicationSectionAllowed(ctx, tenantID, authz.IdentitiesRead)
 	for i := range items {
 		sites := served[items[i].ID]
 		items[i].SitesServed.Count = sites.Count
+		if namesSites {
+			items[i].SitesServed.Names = sites.Names
+		}
 		if sites.FirstEnds != nil {
 			ends := sites.FirstEnds.UTC().Format(time.RFC3339)
 			items[i].SitesServed.FirstEndsAt = &ends
@@ -1264,8 +1271,13 @@ func (a *API) offboardAgent(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		// The answer names what nobody renews from now on.
+		left := []agentResponse{a.agentResponse(agent)}
+		if err := a.attachServedSites(ctx, tenantID, left); err != nil {
+			return 0, nil, err
+		}
 		return http.StatusOK, agentOffboardResponse{
-			Agent:              a.agentResponse(agent),
+			Agent:              left[0],
 			RevocationEvidence: "offboarded agent certificates are rejected by the served mTLS channel before heartbeat, renewal, or inventory RPCs",
 		}, nil
 	})

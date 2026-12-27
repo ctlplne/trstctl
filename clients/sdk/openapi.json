@@ -8043,6 +8043,12 @@
           "first_ends_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [

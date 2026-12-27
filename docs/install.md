@@ -1089,70 +1089,175 @@ beside it in `/usr/bin`, as its own separate process, and keeps the CA private
 keys there. A signer on its own host (external signer mode) is not packaged yet.
 The service limits locked memory to 256 MiB so the signer can lock key pages.
 
-For a single-node evaluation, start the control plane and read the private
-setup link as its service account. On first start the service downloads
-PostgreSQL over verified HTTPS and provisions trust for its local child signer.
+The rest of this section takes two hosts from the packages to renewed
+certificates: the control plane on `trstctl.example.internal`, and agents on a
+host that runs NGINX and one that runs HAProxy. Use your own names.
 
-```bash
-sudo systemctl start trstctl
-sudo -u trstctl sh -c 'cd /var/lib/trstctl && set -a && . /etc/trstctl/trstctl.env && exec /usr/bin/trstctl setup-link'
-sudo -u trstctl cat /var/lib/trstctl/data/tls/internal-server.crt > trstctl-eval.crt
+### 1. Start the control plane so that other hosts reach it
+
+By default the service listens on `127.0.0.1:8443` and its built-in certificate
+names only this machine. Add these lines with
+`sudoedit /etc/trstctl/trstctl.env`:
+
+```ini
+# Where the console and the API listen.
+TRSTCTL_SERVER_ADDR=:8443
+# The names that the built-in certificate covers, and the address browsers use.
+TRSTCTL_SERVER_TLS_INTERNAL_NAMES=trstctl.example.internal
+TRSTCTL_SERVER_PUBLIC_ORIGIN=https://trstctl.example.internal:8443
+# The channel that agents connect to, and the work they may take from it.
+TRSTCTL_AGENT_CHANNEL_ENABLED=true
+TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS=trstctl.example.internal:9443
+TRSTCTL_AGENT_CHANNEL_SERVER_NAME=trstctl.example.internal
+TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS=connector.deploy,connector.test,connector.rollback,endpoint.renew,endpoint.verify
+# Plain HTTP for revocation: most programs fetch CRL and OCSP only this way.
+TRSTCTL_CA_PUBLICATION_HTTP_ADDR=:8081
+TRSTCTL_CA_PUBLICATION_BASE_URL=http://trstctl.example.internal:8081
+TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL=http://trstctl.example.internal:8081
 ```
 
-If `setup-link` reports that the link file is missing during the initial
-download, run the last two commands again when the control plane has started.
-Trust the public certificate in `trstctl-eval.crt` in your evaluation browser,
-then [claim the install](getting-started.md#claim-the-install)
-and issue your first certificate. If you set `TRSTCTL_SIGNER_AUTO_TRUST=off`,
-follow [manual signer provisioning](getting-started.md#bare-binary-first-boot)
-from the same service account and working directory.
-
-Configure the agent, then start it:
+Open ports 8443, 9443 and 8081 in the host's firewall to the hosts that need them.
+Check the settings, then start:
 
 ```bash
-sudoedit /etc/trstctl-agent/agent.env     # set --enroll-url, --server, --name, ...
+sudo trstctl-service --check-config
+sudo systemctl start trstctl
+sudo trstctl-service setup-link
+```
+
+`trstctl-service` runs `trstctl` as the service's account with the service's
+settings. `--check-config` ends with status 0 when the settings can be read, and
+names each value that it cannot read. On the first start the service downloads
+PostgreSQL over verified HTTPS; if `setup-link` reports that the link file is
+missing, wait and run it again.
+
+Copy the public certificate to your computer and trust it in your browser, then
+[claim the install](getting-started.md#claim-the-install):
+
+```bash
+sudo cat /var/lib/trstctl/data/tls/internal-server.crt > trstctl-https-ca.pem
+```
+
+If you set `TRSTCTL_SIGNER_AUTO_TRUST=off`, follow
+[manual signer provisioning](getting-started.md#bare-binary-first-boot) from the
+service account.
+
+### 2. Enroll each host
+
+On the server, write the certificate that agents trust on their channel:
+
+```bash
+sudo trstctl-service agent-trust-bundle > trstctl-agent-ca.pem
+```
+
+In the console, open **Agents**, add an agent with the role `host`, and copy the
+one-time token into a file named `trstctl-bootstrap-token`. Take the three files to
+the host and install the agent package. Open **The agent comes from a .deb or .rpm
+package** under the command in the console: it shows these commands and the line
+for `agent.env` with your names. For the NGINX host:
+
+```bash
+sudo apt install ./trstctl-agent_<version>_amd64.deb
+sudo install -m 0640 -g trstctl-agent trstctl-bootstrap-token /etc/trstctl-agent/bootstrap-token
+sudo install -m 0644 trstctl-https-ca.pem /etc/trstctl-agent/https-ca.pem
+sudo install -m 0644 trstctl-agent-ca.pem /etc/trstctl-agent/ca-bundle.pem
+sudo /usr/lib/trstctl-agent/allow-service nginx
+sudoedit /etc/trstctl-agent/agent.env
 sudo systemctl enable --now trstctl-agent
 ```
 
-The agent unit makes the operating system read-only to the agent except its own
-state directory. To let it deploy certificates into other directories, add
-them with `sudo systemctl edit trstctl-agent` and
-`[Service]` / `ReadWritePaths=/etc/nginx/tls`.
+The line in `agent.env`:
 
-A web server that runs as root needs the agent to run as root too. `User=root`
-alone does not work: the unit gives the agent no capabilities, so root cannot read the
-state folder that belongs to `trstctl-agent`, bind port 443 for `nginx -t`, or signal
-nginx. The package ships a drop-in that fixes this. Switch it on with one command:
+```ini
+TRSTCTL_AGENT_ARGS="--enroll-url=https://trstctl.example.internal:8443 --enroll-ca-bundle=/etc/trstctl-agent/https-ca.pem --bootstrap-token-file=/etc/trstctl-agent/bootstrap-token --server=trstctl.example.internal:9443 --server-name=trstctl.example.internal --name=web1.example.internal --ca-bundle=/etc/trstctl-agent/ca-bundle.pem --key=/var/lib/trstctl-agent/agent.key --cert=/var/lib/trstctl-agent/agent.crt --relay-claim --host-exec-profile=/etc/trstctl-agent/host-profile.json"
+```
+
+`journalctl -u trstctl-agent` then shows
+`connected to trstctl.example.internal:9443 as web1.example.internal`. Delete the
+token file after the first heartbeat. On the HAProxy host, run the same commands
+with `allow-service haproxy` and that host's own token and name.
+
+### 3. Let the agent renew a service without root
+
+`sudo /usr/lib/trstctl-agent/allow-service <service>` is the usual way. It takes
+`apache`, `dovecot`, `haproxy`, `nginx`, `postfix` or `postgresql`, and
+
+- makes one folder for that service's certificate and key and gives it, with the
+  files already in it, to `trstctl-agent`;
+- writes two systemd units, one that checks the service's configuration and one
+  that reloads it, and lets `trstctl-agent` start exactly those two, with a polkit
+  rule, or with a sudoers rule on a host without polkit;
+- writes the host profile `/etc/trstctl-agent/host-profile.json`.
+
+The same command with `--off` undoes all of it. It prints what to set next:
+
+| Service | Folder | Destination and service settings |
+|---|---|---|
+| `nginx` | `/etc/nginx/tls` | `ssl_certificate` and `ssl_certificate_key` point at `server.crt` and `server.key` there; the destination names the same paths |
+| `apache` | `/etc/apache2/tls` or `/etc/httpd/tls` | `SSLCertificateFile` and `SSLCertificateKeyFile` point there |
+| `haproxy` | `/etc/haproxy/certs` | `bind ... ssl crt /etc/haproxy/certs/site.pem`; `crt_path` is that file and `config_path` is `/etc/haproxy/haproxy.cfg` |
+| `postfix` and `dovecot` | `/etc/postfix/tls`, `/etc/dovecot/tls` | switch both on; the `postfix` destination writes a pair for each |
+| `postgresql` | `/etc/trstctl-agent/postgresql` | `cert_path` and `key_path` are `server.crt` and `server.key` there. PostgreSQL takes a key only from its own account or root, so the reload unit copies the pair to `/etc/postgresql-tls`, owned by `postgres`; set `ssl_cert_file` and `ssl_key_file` to those copies |
+
+For a destination that was NGINX or HAProxy before, create it in the console under
+**Destinations** with `executor` `agent` and the paths above, then
+[bind a certificate to it](features/deployment-connectors.md).
+
+A renewal keeps the owner, the group and the permissions of each file that it
+replaces. A file with a private key is never left readable by others or writable by
+a group; a new certificate gets mode `0644` and a new key `0600`. Where the agent
+may not give a new file to the old owner, it replaces nothing and says which file
+and what to do.
+
+Polkit is missing on a minimal Debian installation. `apt install polkitd` adds it.
+Without it the command writes a sudoers rule, and has to lift several limits of the
+agent's unit so that `sudo` can run.
+
+### Where root is still needed
+
+Run the agent as root where files must stay with accounts that the agent cannot act
+for (for example an Exim key that belongs to `root:Debian-exim`), or for a service
+that `allow-service` does not name:
 
 ```bash
 sudo /usr/lib/trstctl-agent/enable-root
 ```
 
-It moves the state folder to root, installs the drop-in
-(`/etc/systemd/system/trstctl-agent.service.d/root.conf`, from
-`/usr/share/trstctl-agent/root.conf`) and restarts the agent. The drop-in opens
-`/etc/nginx/tls`, `/var/log/nginx`, `/var/lib/nginx` (those that exist) and `/run` for writing and
-gives the agent only `CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH`, `CAP_FOWNER`,
-`CAP_KILL` and `CAP_NET_BIND_SERVICE`. Add the folders your certificates go to
-with another drop-in. `sudo /usr/lib/trstctl-agent/enable-root --off` undoes it.
+**An agent that runs as root has full control of the host.** The unit's limits
+narrow mistakes: a read-only file system apart from a few folders, a short list of
+capabilities, no systemd or D-Bus socket and no password hashes. They are not a
+boundary against a program that has been taken over, which can change what root
+runs later. If the host profile runs `systemctl`, for example to reload HAProxy, or
+runs `apachectl` on Red Hat and Fedora, which calls `systemctl`,
+use `enable-root --with-systemctl`, which leaves the sockets open. Add the folders
+your certificates go to with `sudo systemctl edit trstctl-agent`
+(`[Service]`, `ReadWritePaths=`). After an upgrade, run `enable-root` again to take
+the new unit limits. `enable-root --off` undoes it.
 
-The drop-in is made for NGINX. For Apache or HAProxy, open the folders their
-check and reload write, with `sudo systemctl edit trstctl-agent`. Use the lines
-for your host, and name your own certificate folder where it differs:
+Remove the packages as [uninstall](uninstall.md#linux-packages) describes.
 
-| Web server | Lines under `[Service]` |
-|---|---|
-| Apache on Debian and Ubuntu | `ReadWritePaths=/etc/apache2/tls /var/log/apache2` |
-| Apache on Red Hat and Fedora | `ReadWritePaths=/etc/httpd/tls /var/log/httpd` |
-| HAProxy | `ReadWritePaths=/etc/haproxy/certs` |
+### Upgrade, back up and restore
 
-`/run`, which holds the process ID files and the service manager's socket, is
-already open. Apache's control program opens its logs for writing;
-`haproxy -c` writes nothing. Create a folder before you name it, or the service
-does not start, then run `sudo systemctl restart trstctl-agent`.
+[Upgrading the Linux packages](runbooks/upgrade-packages.md)
+has the order for packaged hosts and the way back, and
+[backup and restore](disaster-recovery.md#linux-packages) the commands.
 
-Remove with `sudo apt remove trstctl-agent` or `sudo dnf remove trstctl-agent`
-(`apt purge` also deletes the settings file). Neither touches state.
+An upgrade without a terminal stops if you edited a settings file and the new
+package brings a new default for it. Keep yours and continue:
+
+```bash
+sudo apt-get install -y -o Dpkg::Options::=--force-confold ./trstctl_<version>_amd64.deb
+```
+
+For `unattended-upgrades`, add the same option in
+`/etc/apt/apt.conf.d/50unattended-upgrades`:
+`Dpkg::Options { "--force-confdef"; "--force-confold"; };`. The new default is left
+beside yours as `.dpkg-dist` (`.rpmnew` with `dnf`, which never stops), and its
+first lines say what is new in it.
+
+A setting that cannot be read ends the service with status 78, and systemd does not
+start it again. Fix the value, check it, and start the service. Every other failure
+is tried again after 5 seconds.
 
 Not covered by these packages or their tests: repository metadata (there is no
 apt or dnf repository yet; install from the downloaded file), package signing,

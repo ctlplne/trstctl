@@ -26,6 +26,9 @@ WorkingDirectory=/var/lib/trstctl
 ExecStart=/usr/bin/trstctl
 Restart=on-failure
 RestartSec=5s
+# 78 means a setting that cannot be read: starting again would be refused again.
+# Every other failure can pass by itself and is tried again.
+RestartPreventExitStatus=78
 TimeoutStopSec=120s
 UMask=0077
 

@@ -20,3 +20,18 @@ describe("agent command options", () => {
     expect(command()).toContain(" \\\n  --inventory-os-trust-roots /etc/ssl/certs");
   });
 });
+
+it("gives an agent from a package its settings line and the command that needs no root", () => {
+  const plan = buildAgentInstallPlan({
+    origin: "https://trstctl.example:8443",
+    agentName: "web1.example",
+    roles: ["host"],
+    agentServer: "trstctl.example:9443",
+    agentServerName: "trstctl.example",
+  });
+  expect(plan.packaged?.steps).toContain("sudo /usr/lib/trstctl-agent/allow-service nginx");
+  expect(plan.packaged?.env).toContain('TRSTCTL_AGENT_ARGS="--enroll-url=https://trstctl.example:8443 ');
+  expect(plan.packaged?.env).toContain("--bootstrap-token-file=/etc/trstctl-agent/bootstrap-token");
+  expect(plan.packaged?.env).toContain("--host-exec-profile=/etc/trstctl-agent/host-profile.json");
+  expect(plan.packaged?.env).not.toContain("./");
+});
