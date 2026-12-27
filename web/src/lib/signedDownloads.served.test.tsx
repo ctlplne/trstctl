@@ -14,7 +14,8 @@ import { AccessReviewSignedResult } from "@/pages/policy/AccessReviewActs";
 import { CBOMCycloneDXExport } from "@/pages/posture/CBOMCycloneDXExport";
 
 // Run by the server test TestConsoleDownloadsVerifyOffline: it starts a control plane, names it
-// here, and checks every file that this test saves with the command line's verifier.
+// here, and checks every file that this test saves with the command line's verifier. Other runs
+// leave this file out (web/vite.config.ts).
 const served = process.env.TRSTCTL_CONSOLE_DOWNLOADS
   ? (JSON.parse(process.env.TRSTCTL_CONSOLE_DOWNLOADS) as {
       server: string;
