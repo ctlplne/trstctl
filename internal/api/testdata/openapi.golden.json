@@ -21685,6 +21685,10 @@
             "description": "True for a CA certificate that a served CA signed for a key held outside trstctl. trstctl cannot renew it; revoking it ends everything below it.",
             "type": "boolean"
           },
+          "came_back_unowned": {
+            "description": "This certificate came back from the CA after a restore and has no owner: nobody renews it. Assign an owner",
+            "type": "boolean"
+          },
           "certificate_bytes_held": {
             "description": "Whether trstctl holds the certificate itself, not only what was recorded about it. A row without its bytes cannot take part in cross-authority reconciliation until they are recovered.",
             "type": "boolean"
@@ -22855,6 +22859,36 @@
             },
             "type": "array"
           },
+          "approval_covers": {
+            "description": "What the approval protects: names means the names the rule covers, whichever rule or way asks for them; rule means only requests under this rule. A new rule that needs approval gets names; one from before keeps rule until you change it",
+            "enum": [
+              "names",
+              "rule"
+            ],
+            "type": "string"
+          },
+          "approval_exceptions": {
+            "description": "Requesters who may have some protected names without a second person. Changing them is a change to the rule, which a second person decides",
+            "items": {
+              "properties": {
+                "by": {
+                  "type": "string"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "by",
+                "names"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "default_owner_id": {
             "description": "ID of the team that answers for certificates this profile issues to clients that enroll by themselves. It applies when nothing else names an owner; a renewal keeps the owner of the certificate before it. The team must exist in this tenant, and it cannot be deleted while a profile names it.",
             "format": "uuid",
@@ -23066,6 +23100,9 @@
                 "fingerprint": {
                   "type": "string"
                 },
+                "identity_id": {
+                  "type": "string"
+                },
                 "newer_certificate_id": {
                   "type": "string"
                 },
@@ -23082,6 +23119,9 @@
                     "already_in_inventory",
                     "refused"
                   ],
+                  "type": "string"
+                },
+                "owner_id": {
                   "type": "string"
                 },
                 "proof": {
@@ -44569,6 +44609,10 @@
           },
           "profile_version": {
             "type": "integer"
+          },
+          "protected_by": {
+            "description": "Which rule protects the asked names, when one does, and who decides: somebody else who may issue certificates",
+            "type": "string"
           },
           "ready": {
             "type": "boolean"
@@ -70362,6 +70406,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "open_ways": {
+            "description": "For a rule that needs approval and does not protect its names: the other rules and ways that give the same names to one person alone. Set approval_covers to names to close them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "spec": {
             "$ref": "#/components/schemas/CertificateProfileSpec"

@@ -22478,6 +22478,8 @@ export interface components {
             already_known?: boolean;
             /** @description True for a CA certificate that a served CA signed for a key held outside trstctl. trstctl cannot renew it; revoking it ends everything below it. */
             ca_signed_for_outside_key?: boolean;
+            /** @description This certificate came back from the CA after a restore and has no owner: nobody renews it. Assign an owner */
+            came_back_unowned?: boolean;
             /** @description Whether trstctl holds the certificate itself, not only what was recorded about it. A row without its bytes cannot take part in cross-authority reconciliation until they are recovered. */
             certificate_bytes_held?: boolean;
             /** @description Only on a successful getCertificate with include_public_chain=true. Public certificate first, followed by any issuer certificates saved with this exact issuance. Never includes a private key. */
@@ -22885,6 +22887,16 @@ export interface components {
             allowed_subject_names?: string[];
             allowed_uri_prefixes?: string[];
             /**
+             * @description What the approval protects: names means the names the rule covers, whichever rule or way asks for them; rule means only requests under this rule. A new rule that needs approval gets names; one from before keeps rule until you change it
+             * @enum {string}
+             */
+            approval_covers?: "names" | "rule";
+            /** @description Requesters who may have some protected names without a second person. Changing them is a change to the rule, which a second person decides */
+            approval_exceptions?: {
+                by: string;
+                names: string[];
+            }[];
+            /**
              * Format: uuid
              * @description ID of the team that answers for certificates this profile issues to clients that enroll by themselves. It applies when nothing else names an owner; a renewal keeps the owner of the certificate before it. The team must exist in this tenant, and it cannot be deleted while a profile names it.
              */
@@ -22965,12 +22977,14 @@ export interface components {
                 certificate_id?: string;
                 detail?: string;
                 fingerprint: string;
+                identity_id?: string;
                 newer_certificate_id?: string;
                 newer_serial?: string;
                 /** Format: date-time */
                 not_after?: string;
                 /** @enum {string} */
                 outcome: "taken_back" | "already_in_inventory" | "refused";
+                owner_id?: string;
                 proof?: string;
                 revocation_reason?: string;
                 /** Format: date-time */
@@ -29114,6 +29128,8 @@ export interface components {
             profile_limited_ttl_seconds?: number;
             profile_name?: string;
             profile_version?: number;
+            /** @description Which rule protects the asked names, when one does, and who decides: somebody else who may issue certificates */
+            protected_by?: string;
             ready: boolean;
             /** @description Lifetime the selected rule asks for: its default lifetime, or 30 days. */
             requested_ttl_seconds?: number;
@@ -36399,6 +36415,8 @@ export interface components {
             /** @description Name of the private CA the active version issues from. Empty when the rule uses the deployment's own CA or an external one. Only the list carries it. */
             issuing_ca?: string;
             name: string;
+            /** @description For a rule that needs approval and does not protect its names: the other rules and ways that give the same names to one person alone. Set approval_covers to names to close them */
+            open_ways?: string[];
             spec?: components["schemas"]["CertificateProfileSpec"];
             /** @description Where the active version of the rule is used: the deployment default, SCEP challenge policies, ACME external account keys and identities that name it. At most 10 identities are listed; identity_count counts them all. Identities are left out for a caller without identities:read. Only the list carries it. */
             used_by?: {

@@ -811,6 +811,7 @@ function RequestCredentialForm({ replacementID, setupIssuer, foundID }: { replac
                         <div>
                           <dt className="text-caption text-muted-foreground">{t("request.preview.approval")}</dt>
                           <dd>{t("request.preview.approvalValue", { permission: preview.approval_permission })}</dd>
+                          {preview.protected_by ? <dd className="text-risk-warning">{preview.protected_by}</dd> : null}
                         </div>
                       </dl>
                       <div>

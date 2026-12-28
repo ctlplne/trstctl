@@ -92,7 +92,8 @@ func managedServedSQL(scope certificateScope) string {
 }
 
 // certificateNeedsActionSQL holds for an active certificate c, joined to served and late
-// (certificateRenewalJoinSQL), that a person has to look at. One that its own client
+// (certificateRenewalJoinSQL), that a person has to look at. One that was taken back after a
+// restore and that nobody owns is such: nothing renews it. One that its own client
 // renews is such when its client has not renewed it, see clientRenewalSQL. Any other has
 // expired, its renewal failed, or nothing renews it and it ends within 30 days. A certificate that
 // trstctl issued with a shorter life than 90 days leaves a person its last third, so one that was
@@ -100,10 +101,10 @@ func managedServedSQL(scope certificateScope) string {
 // issuance of ours to measure, so its warning starts 30 days before its end, whatever its life. One whose end nobody recorded has no date to act by. now is the
 // position of the time among the parameters.
 func certificateNeedsActionSQL(now int) string {
-	return fmt.Sprintf(`coalesce(CASE WHEN %[2]s AND %[3]s THEN late.id IS NOT NULL
+	return fmt.Sprintf(`((c.taken_back_at IS NOT NULL AND c.owner_id IS NULL) OR coalesce(CASE WHEN %[2]s AND %[3]s THEN late.id IS NOT NULL
 	  ELSE c.not_after < $%[1]d::timestamptz OR coalesce(served.failed, false)
 	       OR (served.fingerprint IS NULL AND c.not_after < $%[1]d::timestamptz
-	           + CASE WHEN %[3]s AND c.issuance_idempotency_key <> '' THEN least(interval '30 days', (c.not_after - %[4]s) / 3) ELSE interval '30 days' END) END, false)`,
+	           + CASE WHEN %[3]s AND c.issuance_idempotency_key <> '' THEN least(interval '30 days', (c.not_after - %[4]s) / 3) ELSE interval '30 days' END) END, false))`,
 		now, clientRenewedSQL, certificateMeasured("c"), certificateBegan("c"))
 }
 

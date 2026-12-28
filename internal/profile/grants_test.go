@@ -64,13 +64,14 @@ func TestEveryRuleFieldIsCompared(t *testing.T) {
 		AllowedDNSSuffixes: []string{"shop.example.test"}, AllowedIPCIDRs: []string{"192.0.2.0/28"}, AllowedEmailDomains: []string{"shop.example.test"},
 		AllowedURIPrefixes: []string{"spiffe://shop.example.test/"}, AllowedSubjectNames: []string{"Shop"},
 		HostKeyAttestation: HostKeyAttestationPolicy{Required: true, Format: HostKeyAttestationFormatTPM, AttestationRootsPEM: []string{"root"}},
-		ManagedCAID:        "ca-1", EndsAt: &ends}
+		ManagedCAID:        "ca-1", EndsAt: &ends, ApprovalCovers: ApprovalCoversNames}
 	wider := CertificateProfile{AllowedKeyAlgorithms: []string{"ECDSA", "RSA"}, MinRSABits: 2048, MinECDSABits: 256,
 		AllowedEKUs: []string{"serverAuth", "codeSigning"}, MaxValidity: Duration(25 * time.Hour), AllowedProtocols: []string{"acme", "est"},
 		AllowWildcards: true, ACMEAuthMode: " " + ACMEAuthModeTrustAuthenticated,
 		AllowedDNSSuffixes: []string{"bank.example.test"}, AllowedIPCIDRs: []string{"192.0.2.0/24"}, AllowedEmailDomains: []string{"bank.example.test"},
 		AllowedURIPrefixes: []string{"spiffe://bank.example.test/"}, AllowedSubjectNames: []string{"Bank"},
-		ACMEDeviceAttestation: ACMEDeviceAttestationPolicy{Enabled: true}, UpstreamExternalCA: "other", ManagedCAID: "ca-2"}
+		ACMEDeviceAttestation: ACMEDeviceAttestationPolicy{Enabled: true}, UpstreamExternalCA: "other", ManagedCAID: "ca-2",
+		ApprovalCovers: ApprovalCoversRule, ApprovalExceptions: []ApprovalException{{By: "alice", Names: []string{"shop.example.test"}}}}
 	// These say who or what, and let a requester have nothing.
 	grantsNothing := []string{"Name", "Version", "PublicTLS", "DefaultOwnerID"}
 	// DefaultValidity counts only beside a rule without a maximum; it has its own case below.

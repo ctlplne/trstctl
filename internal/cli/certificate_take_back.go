@@ -43,6 +43,8 @@ func certificateTakeBackUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "\nRecords again the certificates that this installation signed and no longer knows, for example after a restore")
 	_, _ = fmt.Fprintln(w, "from a backup, so that OCSP answers for them and you can revoke them. It says what happened to each one.")
 	_, _ = fmt.Fprintln(w, "Running it again changes nothing.")
+	_, _ = fmt.Fprintln(w, "A certificate that the answer gives no owner_id is nobody's: nobody renews it until you assign an owner")
+	_, _ = fmt.Fprintln(w, "and create its identity. List them with: trstctl-cli certificates list --needs-action true")
 	_, _ = fmt.Fprintln(w, "\n  --cert FILE          one or many PEM certificates; repeat for more files")
 	_, _ = fmt.Fprintln(w, "  --audit-export FILE  a signed audit export (jws) from before the loss; repeat for each part")
 	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli certificates take-back --audit-export audit.json --cert lost.pem")

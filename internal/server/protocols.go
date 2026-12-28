@@ -210,6 +210,9 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		idempotencyKey = protocolName + ":" + fingerprintOf(csrDER)
 	}
 	idemKey := "protocol-issue:" + idempotencyKey
+	if previous := renewedLeaf(ctx, tenantID, protocolName, csrDER); previous != nil {
+		ctx = context.WithValue(ctx, previousLeafKey{}, previous)
+	}
 	route, err := p.profileRoute(ctx, tenantID, selectedProfile)
 	if err != nil {
 		return nil, nil, err
@@ -642,9 +645,21 @@ func (p *protocolIssuer) enforceRoutedProfileUse(ctx context.Context, tenantID, 
 	// No enrollment adapter carries an approval bound to the exact request.
 	// Check the profile version used for signing on every issuer route, even
 	// when the profile changed after the device or account authenticated.
-	if prof.RequiresApproval && !approvedPKIRule(ctx, rec.Name, rec.Version) {
-		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "exact approval intent required")
-		return crypto.LeafProfile{}, 0, appliedProfile{}, profile.ErrApprovalRequired
+	// A rule that protects a name asks here too, whichever rule this request goes under.
+	if !approvedPKIRule(ctx, rec.Name, rec.Version) {
+		asked := protocolAskedNames(csrInfo)
+		asked.Add(dnsNames...)
+		verdict, err := p.nameVerdict(ctx, tenantID, rec.Name, asked)
+		if err != nil {
+			return crypto.LeafProfile{}, 0, appliedProfile{}, err
+		}
+		if verdict.RequiresApproval(prof.RequiresApproval) {
+			p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "exact approval intent required")
+			if verdict.Rule == "" {
+				return crypto.LeafProfile{}, 0, appliedProfile{}, profile.ErrApprovalRequired
+			}
+			return crypto.LeafProfile{}, 0, appliedProfile{}, &profile.NameProtectedError{Verdict: verdict, By: protocolRequester(ctx)}
+		}
 	}
 	prof.Name, prof.Version = rec.Name, rec.Version
 	lifetime := prof.LifetimeFor(ttl)
@@ -728,6 +743,9 @@ func (a protocolCAAdapter) Issue(ctx context.Context, req ca.IssueRequest) (ca.C
 	}
 	if len(req.RenewsLeafDER) > 0 {
 		ctx = context.WithValue(ctx, acmeRenewsLeafKey{}, req.RenewsLeafDER)
+	}
+	if req.Requester != "" {
+		ctx = context.WithValue(ctx, protocolRequesterKey{}, req.Requester)
 	}
 	leafDER, upstreamChain, err := a.issuer.issueProtocolLeafChainWithOriginProfile(ctx, tenant, "acme", issuanceKey, req.CSR, req.TTL, custody.OriginRequester, selectedProfile)
 	if err != nil {

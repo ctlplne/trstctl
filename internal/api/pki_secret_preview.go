@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/pkisecret"
 	"trstctl.com/trstctl/internal/policy"
+	"trstctl.com/trstctl/internal/profile"
 )
 
 type pkiSecretPrerequisite struct {
@@ -195,7 +196,14 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 		roleName, roleVersion = role.name, role.version
 		warnings = pkiLifetimeNote(role, pkiSecondsTTL(req.TTLSeconds), plan.EffectiveTTL)
 	}
-	approvalRequired, err := a.pkiNeedsSecondPerson(r.Context(), tenantID, role)
+	asked := profile.AskedFromNames(plan.DNSNames...)
+	if names, ok := askedCSRNames(csrDER); ok {
+		asked = names
+	}
+	if len(asked.All()) == 0 {
+		asked.Add(plan.CommonName)
+	}
+	approvalRequired, _, err := a.pkiNeedsSecondPerson(r.Context(), tenantID, role, asked)
 	if err != nil {
 		a.writeError(w, err)
 		return

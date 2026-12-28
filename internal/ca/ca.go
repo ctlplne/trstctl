@@ -23,9 +23,11 @@ import (
 // read the names from the CSR and may ignore it.
 type IssueRequest struct {
 	TenantID string
-	CSR      []byte // PKCS#10 DER
-	DNSNames []string
-	TTL      time.Duration
+	// Requester names the protocol account that asks, for the rules that except one.
+	Requester string
+	CSR       []byte // PKCS#10 DER
+	DNSNames  []string
+	TTL       time.Duration
 
 	// ProviderIdempotencyKey is the deterministic, provider-safe token derived
 	// from the platform Idempotency-Key. External CA implementations that support

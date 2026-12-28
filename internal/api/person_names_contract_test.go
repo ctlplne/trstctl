@@ -24,6 +24,7 @@ var sentByACaller = []string{
 	"change.plan.report.assignee", "change.report.assignee", "change.plan.report.approval.by",
 	"change.plan.report.exception.by", "change.report.approval.by", "change.report.exception.by",
 	"secret_projects.members.subject", "normalized_request.subject",
+	"approval_exceptions.by",     // the requester as a certificate rule excepts them, kept as the rule was written
 	"approved_request.principal", // what started the ceremony, kept as it was sent
 }
 
@@ -38,6 +39,7 @@ var namesNoPerson = map[string]string{
 	"denied_by":           "the rule that denies access",
 	"ends_by":             "what ends an identity",
 	"held_by":             "who else holds a name, or the holder of a workload identity",
+	"protected_by":        "a sentence about the rule that protects the asked names",
 	"last_swept_by":       "the collector that last swept a network segment",
 	"principal_id":        "the ID of a cloud principal",
 	"renew_by":            "a date",

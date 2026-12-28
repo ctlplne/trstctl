@@ -62,6 +62,10 @@ type CertificateTakeBackItem struct {
 	// names, signed later: one of the two is offered for revocation.
 	NewerCertificateID string `json:"newer_certificate_id,omitempty"`
 	NewerSerial        string `json:"newer_serial,omitempty"`
+	// OwnerID and IdentityID say who answers for a certificate that was taken back, where the
+	// restored records or an export still say it. Without an owner nobody renews it.
+	OwnerID    string `json:"owner_id,omitempty"`
+	IdentityID string `json:"identity_id,omitempty"`
 }
 
 // CertificateTakeBackResult answers for every certificate of the request.

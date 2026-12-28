@@ -16,7 +16,7 @@ import (
 // waits for review.
 func (p CertificateProfile) GrantsWithin(e CertificateProfile, now time.Time) bool {
 	return !e.EndedAt(now) &&
-		(p.RequiresApproval || !e.RequiresApproval) &&
+		(p.RequiresApproval || !e.RequiresApproval) && p.protectsWithin(e) &&
 		p.ManagedCAID == e.ManagedCAID && p.UpstreamExternalCA == e.UpstreamExternalCA &&
 		p.keysWithin(e) &&
 		subsetOf(p.EffectiveEKUs(), e.EffectiveEKUs()) &&
@@ -28,6 +28,14 @@ func (p CertificateProfile) GrantsWithin(e CertificateProfile, now time.Time) bo
 		(!p.ACMEDeviceAttestation.Enabled || reflect.DeepEqual(p.ACMEDeviceAttestation, e.ACMEDeviceAttestation)) &&
 		(!e.HostKeyAttestation.Required || reflect.DeepEqual(p.HostKeyAttestation, e.HostKeyAttestation)) &&
 		(e.EndsAt == nil || p.EndsAt != nil && !p.EndsAt.After(*e.EndsAt))
+}
+
+// protectsWithin compares what the approvals hold for: a rule that protects its names grants
+// no more only when it does too and excepts nobody else.
+func (p CertificateProfile) protectsWithin(e CertificateProfile) bool {
+	return (!e.ProtectsNames() || p.ProtectsNames()) && !slices.ContainsFunc(p.ApprovalExceptions, func(x ApprovalException) bool {
+		return !slices.ContainsFunc(e.ApprovalExceptions, func(y ApprovalException) bool { return reflect.DeepEqual(x, y) })
+	})
 }
 
 // lifetimeWithin compares the ceilings, and what a request really gets when it names no

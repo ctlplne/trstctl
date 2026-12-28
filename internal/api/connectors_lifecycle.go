@@ -1446,7 +1446,7 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	if err := validateEndpointSubjectChoice(subjectAlgorithm, target); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
-	profileRequirement, err := a.endpointIssuanceRequirement(ctx, tenantID, existingResp, req.ProfileName)
+	profileRequirement, err := a.endpointIssuanceRequirement(ctx, tenantID, existingResp, req.ProfileName, req.IdentityName)
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}

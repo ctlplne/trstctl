@@ -1123,8 +1123,8 @@ func (o *Orchestrator) AttachApprovalCSR(ctx context.Context, tenantID, requestI
 
 // RecordRefusedSelfApproval puts on record that a requester tried to approve their own
 // request at the gate of this path.
-func (o *Orchestrator) RecordRefusedSelfApproval(ctx context.Context, tenantID, approver, gate string) error {
-	payload, err := json.Marshal(projections.ApprovalSelfRefused{Approver: approver, Gate: gate})
+func (o *Orchestrator) RecordRefusedSelfApproval(ctx context.Context, tenantID, approver, gate string, names []string) error {
+	payload, err := json.Marshal(projections.ApprovalSelfRefused{Approver: approver, Gate: gate, Names: names})
 	if err != nil {
 		return err
 	}

@@ -419,6 +419,8 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		}
 	}
 	profileName := attrs.Profile
+	// A rule that protects one of the names asks for a second person, whichever rule is chosen.
+	protected := false
 	if a.orch != nil {
 		// The profile the next issuance applies, resolved as issuance resolves
 		// it: the identity's own, the one retained from its first issuance,
@@ -426,11 +428,11 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		// it is what "changed" compares with; reading the identity's attribute
 		// alone said every approval under the served default had a changed
 		// profile (found with A245-L5).
-		requirement, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile)
+		requirement, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile, "", "")
 		var notActive *orchestrator.ProfileNotActiveError
 		switch {
 		case err == nil:
-			profileName = requirement.ProfileName
+			profileName, protected = requirement.ProfileName, requirement.ProtectedBy != ""
 		case errors.As(err, &notActive), errors.Is(err, errRuleNotChosen):
 			profileName = ""
 		default:
@@ -445,7 +447,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 			}
 			_ = json.Unmarshal(rec.Spec, &spec)
 			view.Profile = &applicationProfile{Name: profileName, Version: rec.Version,
-				SpecDigest: store.ProfileSpecDigest(rec.Spec), RequiresApproval: spec.RequiresApproval,
+				SpecDigest: store.ProfileSpecDigest(rec.Spec), RequiresApproval: spec.RequiresApproval || protected,
 				EnrollmentMethods: append([]string{}, spec.AllowedProtocols...)}
 		} else if !store.IsNotFound(err) {
 			return identityApplicationView{}, store.Identity{}, err

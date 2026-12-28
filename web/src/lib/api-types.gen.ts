@@ -4327,6 +4327,7 @@ export interface CapabilityViewStage {
 export interface Certificate {
   already_known?: boolean;
   ca_signed_for_outside_key?: boolean;
+  came_back_unowned?: boolean;
   certificate_bytes_held?: boolean;
   certificate_pem?: string;
   client_renewal?: string;
@@ -4547,6 +4548,8 @@ export interface CertificateProfileSpec {
   allowed_protocols?: string[];
   allowed_subject_names?: string[];
   allowed_uri_prefixes?: string[];
+  approval_covers?: "names" | "rule";
+  approval_exceptions?: { by: string; names: string[] }[];
   default_owner_id?: string;
   default_validity?: string;
   ends_at?: string;
@@ -4593,7 +4596,7 @@ export interface CertificateTakeBackRequest {
 
 export interface CertificateTakeBackResult {
   already_in_inventory: number;
-  items: ({ ca_id?: string; certificate_id?: string; detail?: string; fingerprint: string; newer_certificate_id?: string; newer_serial?: string; not_after?: string; outcome: "taken_back" | "already_in_inventory" | "refused"; proof?: string; revocation_reason?: string; revoked_at?: string; sans: string[]; serial: string; subject: string })[];
+  items: ({ ca_id?: string; certificate_id?: string; detail?: string; fingerprint: string; identity_id?: string; newer_certificate_id?: string; newer_serial?: string; not_after?: string; outcome: "taken_back" | "already_in_inventory" | "refused"; owner_id?: string; proof?: string; revocation_reason?: string; revoked_at?: string; sans: string[]; serial: string; subject: string })[];
   refused: number;
   taken_back: number;
 }
@@ -8608,6 +8611,7 @@ export interface IssuanceRequestPreview {
   profile_limited_ttl_seconds?: number;
   profile_name?: string;
   profile_version?: number;
+  protected_by?: string;
   ready: boolean;
   requested_ttl_seconds?: number;
   requester: string;
@@ -14106,6 +14110,7 @@ export interface Profile {
   identity_count?: number;
   issuing_ca?: string;
   name: string;
+  open_ways?: string[];
   spec?: CertificateProfileSpec;
   used_by?: ({ id?: string; kind: "deployment_default" | "scep_challenge_policy" | "acme_external_account_key" | "identity"; name?: string })[];
   version: number;

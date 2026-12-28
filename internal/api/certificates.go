@@ -146,6 +146,9 @@ type certificateResponse struct {
 	// certificate. It is the rule of the health tiles and the alerts; a client shows it and does not
 	// compute another.
 	NeedsAction *bool `json:"needs_action,omitempty"`
+	// CameBack marks an active certificate that was taken back after a restore and that
+	// nobody owns, so nobody renews it.
+	CameBack bool `json:"came_back_unowned,omitempty"`
 	// ReplacesID and ReplacedByID link a certificate to the one before it and the one after it,
 	// when the client's renewal is known.
 	ReplacesID   *string `json:"replaces_id,omitempty"`
@@ -709,6 +712,7 @@ func (a *API) addCertificateFacts(ctx context.Context, tenantID string, certs []
 		if c.Status == "active" {
 			needsAction := facts.NeedsAction[c.ID]
 			item.NeedsAction = &needsAction
+			item.CameBack = facts.CameBack[c.ID]
 		}
 	}
 	return a.addRenewalWaits(ctx, tenantID, certs, items, at)

@@ -64,7 +64,7 @@ func (s *Server) TakeBackCertificates(ctx context.Context, tenantID string, req 
 	if s.log == nil || s.store == nil {
 		return api.CertificateTakeBackResult{}, errors.New("server: taking certificates back requires the event log and store")
 	}
-	candidates, revocations, err := s.takeBackCandidates(tenantID, req)
+	candidates, revocations, owners, err := s.takeBackCandidates(tenantID, req)
 	if err != nil {
 		return api.CertificateTakeBackResult{}, err
 	}
@@ -81,6 +81,9 @@ func (s *Server) TakeBackCertificates(ctx context.Context, tenantID string, req 
 		item, err := s.takeBackOne(ctx, tenantID, candidate, issuers, organizations > 1)
 		if err == nil && item.Outcome != api.TakeBackRefused {
 			err = s.keepRevocation(ctx, tenantID, revocations, &item)
+		}
+		if err == nil && item.Outcome == api.TakenBack && item.RevokedAt == nil {
+			err = s.nameResponsible(ctx, tenantID, owners[item.Fingerprint], &item)
 		}
 		if err != nil {
 			return api.CertificateTakeBackResult{}, err
@@ -100,9 +103,9 @@ func (s *Server) TakeBackCertificates(ctx context.Context, tenantID string, req 
 
 // takeBackCandidates reads the certificates of the request, each once, and the
 // revocations that its audit exports record.
-func (s *Server) takeBackCandidates(tenantID string, req api.CertificateTakeBackRequest) ([]takeBackCandidate, recordedRevocations, error) {
+func (s *Server) takeBackCandidates(tenantID string, req api.CertificateTakeBackRequest) ([]takeBackCandidate, recordedRevocations, recordedOwners, error) {
 	var out []takeBackCandidate
-	revocations := recordedRevocations{}
+	revocations, owners := recordedRevocations{}, recordedOwners{}
 	seen := map[string]int{}
 	add := func(der []byte, issued bool) {
 		// A chain file and an export also hold CA certificates, which are no lost leaves.
@@ -120,7 +123,7 @@ func (s *Server) takeBackCandidates(tenantID string, req api.CertificateTakeBack
 	for rest := []byte(req.CertificatesPEM); len(bytes.TrimSpace(rest)) != 0; {
 		block, next := pem.Decode(rest)
 		if block == nil || block.Type != "CERTIFICATE" {
-			return nil, nil, fmt.Errorf("%w: certificates_pem holds something that is not a PEM certificate; give certificates only, never a key", api.ErrTakeBackInput)
+			return nil, nil, nil, fmt.Errorf("%w: certificates_pem holds something that is not a PEM certificate; give certificates only, never a key", api.ErrTakeBackInput)
 		}
 		add(block.Bytes, false)
 		rest = next
@@ -128,16 +131,17 @@ func (s *Server) takeBackCandidates(tenantID string, req api.CertificateTakeBack
 	for n, export := range req.AuditExports {
 		bundle, err := s.verifiedAuditExport(export)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: audit export %d: %v", api.ErrTakeBackInput, n+1, err)
+			return nil, nil, nil, fmt.Errorf("%w: audit export %d: %v", api.ErrTakeBackInput, n+1, err)
 		}
 		if bundle.TenantID != tenantID {
-			return nil, nil, fmt.Errorf("%w: audit export %d belongs to another organization", api.ErrTakeBackInput, n+1)
+			return nil, nil, nil, fmt.Errorf("%w: audit export %d belongs to another organization", api.ErrTakeBackInput, n+1)
 		}
 		for _, record := range bundle.Records {
 			if record.TenantID != tenantID {
-				return nil, nil, fmt.Errorf("%w: audit export %d holds a record of another organization", api.ErrTakeBackInput, n+1)
+				return nil, nil, nil, fmt.Errorf("%w: audit export %d holds a record of another organization", api.ErrTakeBackInput, n+1)
 			}
 			revocations.read(record)
+			owners.read(record)
 			issued := recordsAnIssuance(record)
 			for _, der := range certificatesInRecord(record.Data) {
 				add(der, issued)
@@ -145,13 +149,13 @@ func (s *Server) takeBackCandidates(tenantID string, req api.CertificateTakeBack
 		}
 	}
 	if len(out) == 0 {
-		return nil, nil, fmt.Errorf("%w: the request holds no certificate that a CA issued to someone; send PEM certificates, or a signed audit export that records them (CA certificates are left out)", api.ErrTakeBackInput)
+		return nil, nil, nil, fmt.Errorf("%w: the request holds no certificate that a CA issued to someone; send PEM certificates, or a signed audit export that records them (CA certificates are left out)", api.ErrTakeBackInput)
 	}
 	if len(out) > api.MaxTakeBackCertificates {
-		return nil, nil, fmt.Errorf("%w: %d certificates in one request; send at most %d, for example one export part at a time",
+		return nil, nil, nil, fmt.Errorf("%w: %d certificates in one request; send at most %d, for example one export part at a time",
 			api.ErrTakeBackInput, len(out), api.MaxTakeBackCertificates)
 	}
-	return out, revocations, nil
+	return out, revocations, owners, nil
 }
 
 // verifiedAuditExport reads a saved export, the whole file or the signed bundle alone, and
@@ -387,6 +391,19 @@ func (s *Server) takenBackRevocationAuthority(ctx context.Context, certificate s
 		return "", orchestrator.ErrCertificateRevocationUnsupported
 	}
 	return fact.CAID, nil
+}
+
+// recordedOwners holds, by fingerprint, the owner that an export recorded on a certificate.
+type recordedOwners map[string]string
+
+func (o recordedOwners) read(record audit.Record) {
+	if record.Type != projections.EventCertificateRecorded {
+		return
+	}
+	var fact projections.CertificateRecorded
+	if json.Unmarshal(record.Data, &fact) == nil && fact.OwnerID != nil && *fact.OwnerID != "" {
+		o[fact.Fingerprint] = *fact.OwnerID
+	}
 }
 
 // recordedRevocation is a revocation that an audit export records.

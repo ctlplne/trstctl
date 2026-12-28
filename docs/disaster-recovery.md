@@ -1392,6 +1392,22 @@ answers `good` until you revoke it, so run `trstctl-cli revocation compare` with
 certificate as any other, and OCSP answers `revoked` and the CRL names it. The command says what happened to each
 certificate, and a second run changes nothing.
 
+**Who answers for it now.** A certificate gets its owner back where something still says who that was: an identity
+of one of its names that the backup held, or the owner that the audit export recorded on the certificate. The answer
+names it in `owner_id` and `identity_id`. Identities that were created after the backup are not restored, so renewal
+does not come back with the certificate. A certificate without an owner is on the list of what needs work
+(**Certificates**, or `trstctl-cli certificates list --needs-action true`) as one that came back from the CA and that
+nobody renews. To answer for one or many, select them in the console and choose **Assign owner and manage**: they get
+the owner and an identity each. On the command line, assign the owner, then create the identity:
+
+```bash
+trstctl-cli owners assign -f assign.json        # {"owner_id":"…","inventory_ids":["certificate/…"],"reason":"…"}
+trstctl-cli identities create -f identity.json # {"kind":"x509_certificate","name":"pay.example.com","owner_id":"…"}
+```
+
+An identity renews nothing by itself. Issue its next certificate, with a new request from the server that uses it, or
+move the server to a managed destination; from then on it is renewed like any other.
+
 Organizations that share the built-in CA can take back only their own certificates. A signed audit export of
 the organization proves it. A certificate file alone proves it when all its names are DNS names that
 `ca.tenant_dns_namespaces` assigns to the organization, or when the installation has one organization.

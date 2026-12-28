@@ -504,7 +504,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/csr_sha256", opaque),
 		privacyRule("/decided_by", exact), privacyRule("/reason", clear),
 		privacyRule("/identity_id", opaque), privacyRule("/decided_at", opaque),
-		privacyRule("/sole_operator", opaque),
+		privacyRule("/sole_operator", opaque), privacyRule("/names/*", token),
 	)
 	issuanceRequestPrepared := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/identity_id", opaque),
@@ -1106,7 +1106,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventApprovalDecisionRecorded, 1}:                approvalDecision,
 		{EventApprovalStatusChanged, 1}:                   approvalStatus,
 		{EventApprovalCSRAttached, 1}:                     privacyRules(privacyRule("/request_id", opaque), privacyRule("/subject_csr_pem", clear)),
-		{EventApprovalSelfRefused, 1}:                     privacyRules(privacyRule("/approver", exact), privacyRule("/gate", clear)),
+		{EventApprovalSelfRefused, 1}:                     privacyRules(privacyRule("/approver", exact), privacyRule("/gate", clear), privacyRule("/names/*", token)),
 		{EventIssuanceRequestOpened, 1}:                   issuanceRequestOpened,
 		{EventIssuanceRequestDecided, 1}:                  issuanceRequestDecided,
 		{EventIssuanceRequestPrepared, 1}:                 issuanceRequestPrepared,

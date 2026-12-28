@@ -2093,6 +2093,7 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	cert, err := s.ca.Issue(r.Context(), ca.IssueRequest{
 		CSR: csr, DNSNames: dnsNames, TTL: o.requestedLifetime(time.Now()),
 		ProviderIdempotencyKey: o.issuanceKey,
+		Requester:              "acme:" + o.accountURL,
 		// A55/A56: the profile the order selected; empty keeps the mount default.
 		ProfileName: o.profile, Protocol: "acme",
 		// A131: a device-bound attested key becomes a device-bound custody
@@ -2104,6 +2105,11 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 		if detail := crypto.SubjectKeyRefusalDetail(err); detail != "" {
 			// RFC 8555 §7.4: an unacceptable CSR, here its key, is badCSR.
 			s.problemWithError(w, r, http.StatusBadRequest, "badCSR", detail, err)
+			return
+		}
+		var protected *profile.NameProtectedError
+		if errors.As(err, &protected) {
+			s.problemWithError(w, r, http.StatusForbidden, "unauthorized", protected.Error(), err)
 			return
 		}
 		if errors.Is(err, profile.ErrApprovalRequired) {

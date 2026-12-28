@@ -10363,6 +10363,20 @@
       "type": "array of string"
      },
      {
+      "name": "approval_covers",
+      "type": "string",
+      "enum": [
+       "names",
+       "rule"
+      ],
+      "description": "What the approval protects: names means the names the rule covers, whichever rule or way asks for them; rule means only requests under this rule"
+     },
+     {
+      "name": "approval_exceptions",
+      "type": "array of object",
+      "description": "Requesters who may have some protected names without a second person"
+     },
+     {
       "name": "default_owner_id",
       "type": "string (uuid)",
       "description": "ID of the team that answers for certificates this profile issues to clients that enroll by themselves"

@@ -67,6 +67,7 @@ import { ErrorState, LoadingState, PermissionDeniedState } from "@/components/St
 import { StatusBadge } from "@/components/StatusBadge";
 import { PageHeader } from "@/components/PageHeader";
 import { RevocationGapNotice } from "@/components/RevocationGapNotice";
+import { CameBackNotice, manageCameBack } from "@/pages/certificates/CameBack";
 import { describeStatus, expiryBadgeFor, validityBandForDates } from "@/lib/statusVocab";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import {
@@ -751,6 +752,7 @@ function CertificateWorkspace() {
   const [ctResult, setCTResult] = useState<CTSubmission | null>(null);
   const [ctDialogOpen, setCTDialogOpen] = useState(false);
   const [assignmentIDs, setAssignmentIDs] = useState<string[]>([]);
+  const [manageError, setManageError] = useState<string | null>(null);
   const canReadOwners = hasPermission(user, "owners:read");
   const canWriteCertificates = hasPermission(user, "certs:write");
   const directoryTenant = user?.tenant_id;
@@ -1482,6 +1484,7 @@ function CertificateWorkspace() {
                   routingPolicies={notificationRoutingPolicies}
                 />
               )}
+              <CameBackNotice certificates={attention ?? []} onManage={canAssignOwner ? setAssignmentIDs : undefined} error={manageError} />
               <BulkActionBar count={selectedIds.size} onClear={() => setSelectedIds(new Set())} className="sticky top-0 z-10 mb-3 shadow-elevation1">
                 {user && hasPermission(user, "certs:read") && (
                   <CertificateSelectionExport key={JSON.stringify([...selectedIds])} ids={[...selectedIds]} account={user} />
@@ -1764,7 +1767,16 @@ function CertificateWorkspace() {
           )}
           owners={owners}
           onClose={() => setAssignmentIDs([])}
-          onAssigned={() => {
+          onAssigned={(ownerID) => {
+            // A certificate that came back from the CA is managed from now on: it gets an identity.
+            const came = [...certificates, ...(attention ?? [])].filter(
+              (cert, i, all) => cert.came_back_unowned && assignmentIDs.includes("certificate/" + cert.id) && all.findIndex((c) => c.id === cert.id) === i,
+            );
+            void manageCameBack(came, ownerID).then((failed) => {
+              setManageError(failed ? t("certificates.cameBack.identityFailed", { count: failed }) : null);
+              refreshIdentities();
+              refreshCounts();
+            });
             setAssignmentIDs([]);
             setSelectedIds(new Set());
             void inventory.refresh();
@@ -2520,6 +2532,8 @@ function certificateColumns(
           <span className="text-muted-foreground">{translateNow(meantToEndText(c, "expectedExpiry"))}</span>
         ) : c.status === "active" && clientKeepsUp(c) ? (
           <span className="text-muted-foreground">{translateNow("certificates.clientRenewal.renews", { client: c.client_renewal ?? "" })}</span>
+        ) : c.came_back_unowned ? (
+          <span className="block max-w-[18rem] whitespace-normal text-xs text-status-warning">{translateNow("certificates.cameBack.row")}</span>
         ) : c.status === "active" ? (
           // The server decides what needs a person; the days alone would mark every certificate that lives a short while.
           <StatusBadge vocabulary="expiry" {...expiryBadgeFor(c.needs_action, c.not_before, c.not_after)} />

@@ -340,12 +340,15 @@ ca:
 - **Request size.** Allow request bodies of 16 MB. Taking certificates back with a signed audit export is the
   largest request; a balancer's smaller default answers `413`.
 - **A balancer without active health checks.** Open-source nginx cannot ask `/readyz`. It only stops sending to a
-  replica after failed requests, so set that up, and watch `/readyz` with your monitoring:
+  replica after a request to it failed. Do not let it set a replica aside for a while after that (`max_fails=0`):
+  in a rolling restart the second replica stops soon after the first came back, and nginx, still setting the first one
+  aside, would answer `502` with `no live upstreams`. Instead it tries the next replica for each request that the
+  first one could not take. Watch `/readyz` with your monitoring:
 
   ```nginx
   upstream trstctl {
-    server 10.0.5.11:8443 max_fails=1 fail_timeout=5s;
-    server 10.0.5.12:8443 max_fails=1 fail_timeout=5s;
+    server 10.0.5.11:8443 max_fails=0;
+    server 10.0.5.12:8443 max_fails=0;
   }
   server {
     listen 443 ssl;
@@ -355,6 +358,7 @@ ca:
     client_max_body_size 16m;
     location / {
       proxy_pass https://trstctl;
+      proxy_connect_timeout 2s;
       proxy_next_upstream error timeout http_502 http_503;
       proxy_ssl_trusted_certificate /etc/nginx/replicas-ca.pem;
       proxy_ssl_verify on;

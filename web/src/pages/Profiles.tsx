@@ -1,6 +1,7 @@
 import { durationSeconds } from "@/lib/duration";
 import { useIdentityNames } from "@/components/identityNames";
 import { RuleChanges } from "@/components/RuleChanges";
+import { OpenWays } from "@/pages/profiles/OpenWays";
 import { diffProfileSpecs, isPlainObject } from "@/lib/profileDiff";
 import { useAuth } from "@/auth/AuthProvider";
 import { Select } from "@/components/ui/select";
@@ -148,6 +149,7 @@ function UsedByCell({ profile }: { profile: Profile }) {
 
 function approvalSetting(profile: Profile) {
   if (!profile.spec) return translateNow("profiles.approval.unavailable");
+  if (profile.spec.requires_approval && profile.spec.approval_covers === "names") return translateNow("profiles.approval.coversNames");
   return translateNow(profile.spec.requires_approval ? "profiles.approval.required" : "profiles.approval.standard");
 }
 
@@ -365,6 +367,18 @@ export function Profiles() {
       {items && items.length > 0 && (
         <DataGrid ariaLabel="Certificate rule versions" rows={profileGroups} columns={profileColumns} getRowId={(group) => group.name} state="ready" />
       )}
+
+      {profileGroups.map((group) => (
+        <OpenWays
+          key={group.name}
+          rule={group.active}
+          canWrite={canWrite}
+          onSaved={(id) => {
+            setPending(id ? { name: group.name, id } : null);
+            void load();
+          }}
+        />
+      ))}
 
       {detailLoading && <LoadingState>{translateNow("source.loading.profile.version.dc6b63b7c9")}</LoadingState>}
       {detailError && <ErrorState title={translateNow("source.profile.version.unavailable.ec6a0646c4")}>{detailError}</ErrorState>}

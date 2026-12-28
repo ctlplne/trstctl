@@ -158,7 +158,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	}
 	var profileReq orchestrator.ProfileApprovalRequirement
 	if (state == orchestrator.StateIssued || state == orchestrator.StateRenewing) && a.orch != nil {
-		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile)
+		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile, csrPEM, state)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -171,7 +171,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	} else if state == orchestrator.StateDeployed && a.orch != nil {
 		// A deployment is judged against the profile the identity was issued
 		// under, read where issuance recorded it, not the served-path default.
-		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile)
+		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile, csrPEM, state)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -264,6 +264,9 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 				if err := a.orch.AttachApprovalCSR(ctx, tenantID, ge.approval.RequestID, csrPEM); err != nil {
 					return 0, nil, err
 				}
+			}
+			if ge.approval != nil && profileReq.ProtectedBy != "" {
+				ge.detail += ". " + profileReq.ProtectedBy
 			}
 			denial := errStatus(ge.status, ge.detail)
 			denial.ext = approvalRefusalExtension("identity_approval_required", ge.approval, map[string]any{"identity_id": id})

@@ -1079,8 +1079,11 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 		if err != nil {
 			return CAIssuedLeaf{}, err
 		}
-		gate = gateWithProfileApproval(gate, profileRequirement)
 	}
+	if err := a.protectNames(ctx, tenantID, &profileRequirement, askedInfoNames(csr.Info), false); err != nil {
+		return CAIssuedLeaf{}, err
+	}
+	gate = gateWithProfileApproval(gate, profileRequirement)
 	if gate.Policy != nil && strings.TrimSpace(gate.Profile) == "" {
 		return CAIssuedLeaf{}, errStatus(http.StatusBadRequest, "managed CA issuance requires an active certificate profile")
 	}
@@ -1128,6 +1131,9 @@ func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caI
 	if err != nil {
 		var denial *gateError
 		if errors.As(err, &denial) {
+			if denial.approval != nil && profileRequirement.ProtectedBy != "" {
+				denial.detail += ". " + profileRequirement.ProtectedBy
+			}
 			problem := errStatus(denial.status, denial.detail)
 			problem.ext = approvalRefusalExtension("ca_leaf_approval_required", denial.approval, nil)
 			return CAIssuedLeaf{}, problem

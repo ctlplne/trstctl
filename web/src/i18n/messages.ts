@@ -10856,6 +10856,47 @@ export const messages = {
     description: "Durable-readback confirmation after editing a member's roles.",
   },
   "admin.access.people": { defaultMessage: "People", description: "Overview count label for tenant members." },
+  "certificates.cameBack.row": {
+    defaultMessage: "This certificate came back from the CA; nobody renews it",
+    description: "Needs-attention text of a certificate that was taken back after a restore and has no owner.",
+  },
+  "certificates.cameBack.heading": {
+    defaultMessage: "Came back from the CA and nobody renews them: {count}",
+    description: "Heading of the notice about certificates taken back after a restore without an owner.",
+  },
+  "certificates.cameBack.body": {
+    defaultMessage:
+      "They were taken back after a restore. Choose who answers for them: each gets that owner and an identity, from which you issue the next certificate.",
+    description: "Body of the notice about certificates taken back after a restore without an owner.",
+  },
+  "certificates.cameBack.action": {
+    defaultMessage: "Assign owner and manage",
+    description: "Button that assigns an owner to certificates that came back and creates their identities.",
+  },
+  "certificates.cameBack.identityFailed": {
+    defaultMessage: "The owner is set, but {count} identities could not be created. Create them under Identities.",
+    description: "Error after assigning an owner to certificates that came back.",
+  },
+  "profiles.approval.coversNames": {
+    defaultMessage: "Needs a second person for its names",
+    description: "Approval column: the rule protects the names it covers, whoever asks.",
+  },
+  "profiles.openWays.heading": {
+    defaultMessage: "Other ways to the names of {name}",
+    description: "Heading above the ways that give the names of an approval rule without a second person.",
+  },
+  "profiles.openWays.close": {
+    defaultMessage: "Require a second person for these names",
+    description: "Button that makes the rule protect its names.",
+  },
+  "profiles.openWays.failed": {
+    defaultMessage: "The rule could not be changed",
+    description: "Error title when protecting the names of a rule fails.",
+  },
+  "admin.access.peopleSources": {
+    defaultMessage: "{members} with a member record, {provider} signed in through an identity provider",
+    description: "Overview count: from where the people who can act come.",
+  },
   "admin.access.activePeople": { defaultMessage: "{count} active", description: "Overview active-member count." },
   "admin.access.roles": { defaultMessage: "Roles", description: "Overview count label for served roles." },
   "admin.access.tenantBoundary": { defaultMessage: "Access boundary", description: "Overview tenant-boundary label." },
@@ -19398,6 +19439,10 @@ export const messages = {
     defaultMessage: "Certificate rules",
     description: "Primary navigation item.",
   },
+  "revocationGap.headingBefore": {
+    defaultMessage: "Set a revocation address before you issue certificates",
+    description: "Heading of the revocation address advice on an installation without certificates.",
+  },
   "revocationGap.heading": {
     defaultMessage: "Some certificates cannot be checked for revocation",
     description: "Heading of the notice that certificates name no revocation address.",
@@ -19455,7 +19500,7 @@ export const messages = {
   },
   "profiles.approval.hint": {
     defaultMessage:
-      "Require review to activate the first version, issue certificates and revoke them. Changes to an active rule always require review. Some protocols cannot pause for approval.",
+      "A second person approves every certificate for the names this rule allows, whichever rule or way asks for them. Renewing a certificate with the same names needs no new approval.",
     description: "Explain the scope and operational impact of governing a rule.",
   },
   "profiles.approval.column": {

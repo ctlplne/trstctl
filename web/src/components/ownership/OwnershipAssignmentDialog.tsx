@@ -22,7 +22,7 @@ type Props = {
   /** Names of the owners that the selected records have now, one per distinct owner; empty when none has one. */
   currentOwners?: string[];
   onClose: () => void;
-  onAssigned: () => void;
+  onAssigned: (ownerID: string) => void;
   onCreateOwner?: () => void;
 };
 
@@ -97,7 +97,7 @@ export function OwnershipAssignmentDialog(props: Props) {
             ? t("owners.cockpit.assignment.success.one", { owner: owner?.name ?? result.owner_id })
             : t("owners.cockpit.assignment.success", { count: String(result.assigned.length), owner: owner?.name ?? result.owner_id }),
       });
-      props.onAssigned();
+      props.onAssigned(result.owner_id);
     } catch (err) {
       setAssignmentError(err instanceof Error ? err.message : String(err));
     } finally {

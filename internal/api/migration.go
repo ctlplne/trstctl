@@ -750,15 +750,10 @@ func (a *API) buildMigrationMember(
 	if ident.Status != string(orchestrator.StateDeployed) {
 		return migration.RunMember{}, nil, errors.New("migration members must already be deployed")
 	}
-	profileRequirement, err := a.orch.ProfileApprovalRequirement(ctx, tenantID, identityID)
+	// A move to another CA is a new issuance, not a renewal.
+	profileRequirement, err := a.issuanceProfileRequirement(ctx, tenantID, identityID, a.gate.Profile, "", "")
 	if err != nil {
 		return migration.RunMember{}, nil, err
-	}
-	if profileRequirement.ProfileName == "" && a.gate.Profile != "" {
-		profileRequirement, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, a.gate.Profile)
-		if err != nil {
-			return migration.RunMember{}, nil, err
-		}
 	}
 	issuance := profileRequirement.IssuanceBinding()
 	var gated *migrationGatedMember

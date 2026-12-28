@@ -136,8 +136,18 @@ func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer,
 			// The name an identity of the platform CA has in the lifecycle rule's input.
 			asked.Issuer.ID = store.PlatformIssuerID
 		}
+		ctx = context.WithValue(ctx, protocolRequesterKey{}, principal.Subject)
+		ctx = context.WithValue(ctx, previousLeafKey{}, clientLeafDER)
+		judge := &protocolIssuer{store: s.store}
+		verdict, err := judge.nameVerdict(ctx, tenantID, selectedProfile, protocolAskedNames(csrInfo))
+		if err != nil {
+			return nil, err
+		}
+		if verdict.Rule != "" {
+			return nil, &profile.NameProtectedError{Verdict: verdict, By: principal.Subject}
+		}
 		if err := s.protocolGate.CheckProtocolIssue(policy.WithRequest(ctx, asked), principal, tenantID, subject, issuerID,
-			selectedProfile, requirement.RequiresApproval); err != nil {
+			selectedProfile, verdict.RequiresApproval(requirement.RequiresApproval)); err != nil {
 			return nil, err
 		}
 		if len(clientLeafDER) > 0 {

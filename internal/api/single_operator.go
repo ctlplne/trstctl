@@ -267,7 +267,7 @@ func (a *API) recordSelfApprovalRefusal(ctx context.Context, tenantID string, r 
 		return
 	}
 	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
-	if recordErr := a.orch.RecordRefusedSelfApproval(ctx, tenantID, principal.Subject, r.URL.Path); recordErr != nil {
+	if recordErr := a.orch.RecordRefusedSelfApproval(ctx, tenantID, principal.Subject, r.URL.Path, a.namesAtGate(ctx, tenantID, r.URL.Path)); recordErr != nil {
 		slog.ErrorContext(ctx, "a refused self-approval could not be recorded",
 			slog.String("tenant_id", tenantID), slog.String("error", recordErr.Error()))
 	}

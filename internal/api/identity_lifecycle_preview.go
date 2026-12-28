@@ -191,7 +191,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 	var profileRefusal error
 	var lifetime orchestrator.ProfileApprovalRequirement
 	if to == orchestrator.StateIssued && (identity.Kind == store.KindX509Certificate || identity.Kind == "x509") {
-		requirement, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile)
+		requirement, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile, req.SubjectCSRPEM, to)
 		lifetime = requirement
 		if err == nil {
 			err = a.validateIdentityProfileLifetime(ctx, tenantID, identity, requirement, req.SubjectCSRPEM)
@@ -256,7 +256,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			}
 			return identityLifecyclePreviewResponse{}, err
 		}
-		profile, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile)
+		profile, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile, "", to)
 		if err != nil {
 			return identityLifecyclePreviewResponse{}, err
 		}

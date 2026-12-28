@@ -19,7 +19,18 @@ import (
 // the revision that will actually govern signing; a configured label without a
 // stored revision is an error, never approval evidence, so it fails before any
 // approval request could advertise authority the dispatcher must reject.
-func (a *API) issuanceProfileRequirement(ctx context.Context, tenantID, identityID, servedProfile string) (orchestrator.ProfileApprovalRequirement, error) {
+// It asks the rules that protect names about the certificate that the command would make;
+// csrPEM is the request that comes with the command, and to the state it moves to.
+func (a *API) issuanceProfileRequirement(ctx context.Context, tenantID, identityID, servedProfile, csrPEM string, to orchestrator.State) (orchestrator.ProfileApprovalRequirement, error) {
+	req, err := a.selectedIssuanceRequirement(ctx, tenantID, identityID, servedProfile)
+	if err != nil {
+		return req, err
+	}
+	return req, a.protectIdentityNames(ctx, tenantID, identityID, csrPEM, to, &req)
+}
+
+// selectedIssuanceRequirement reads the chosen rule by itself.
+func (a *API) selectedIssuanceRequirement(ctx context.Context, tenantID, identityID, servedProfile string) (orchestrator.ProfileApprovalRequirement, error) {
 	req, err := a.orch.ProfileApprovalRequirement(ctx, tenantID, identityID)
 	if err != nil || req.ProfileName != "" {
 		return req, err
@@ -104,7 +115,7 @@ func (a *API) gateOperatorTransition(ctx context.Context, p authz.Principal, ten
 func (a *API) gateTransitionDecision(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State, approvalCarried bool) error {
 	gate := a.gate
 	if (to == orchestrator.StateIssued || to == orchestrator.StateRenewing || to == orchestrator.StateDeployed) && a.orch != nil {
-		profileReq, err := a.issuanceProfileRequirement(ctx, tenantID, identityID, gate.Profile)
+		profileReq, err := a.issuanceProfileRequirement(ctx, tenantID, identityID, gate.Profile, "", to)
 		if err != nil {
 			return err
 		}

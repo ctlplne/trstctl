@@ -72,6 +72,9 @@ vi.mock("@/lib/api", async (original) => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
+const { ssoPeopleMock } = vi.hoisted(() => ({ ssoPeopleMock: vi.fn() }));
+vi.mock("@/lib/ssoPeopleApi", async (original) => ({ ...(await original<typeof import("@/lib/ssoPeopleApi")>()), listSSOPeople: ssoPeopleMock }));
+
 function useMemberEditorFixture() {
   authFixture.subject = "member-editor";
   authFixture.grants = ["access:read", "access:write", "access:role.assign", "audit:read"];
@@ -107,6 +110,7 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
     authFixture.readSessions = false;
     authFixture.grants = undefined;
     for (const mock of Object.values(apiMock)) mock.mockReset();
+    ssoPeopleMock.mockReset().mockResolvedValue({ items: [] });
     apiMock.accessRoles.mockResolvedValue({
       items: [
         { name: "operator", permissions: ["access:read", "access:write", "access:role.assign"] },
@@ -156,6 +160,21 @@ describe("DESIGN-ROUTE-040 People and roles", () => {
       token: "reveal-once-value",
       created_at: "2026-08-20T11:00:00Z",
     });
+  });
+
+  it("counts people who signed in through a provider and says where each comes from", async () => {
+    const person = (subject: string, access_removed = false) => ({
+      subject,
+      access_removed,
+      roles: ["admin"],
+      method: "oidc",
+      last_signed_in_at: "2026-12-23T10:00:00Z",
+    });
+    ssoPeopleMock.mockResolvedValue({ items: [person("a"), person("b"), person("gone", true)] });
+    apiMock.members.mockResolvedValue({ items: [member] });
+    renderPage();
+    expect(await screen.findByText("1 with a member record, 2 signed in through an identity provider")).toBeInTheDocument();
+    expect(screen.queryByText("No people have been added yet.")).not.toBeInTheDocument();
   });
 
   it("answers first with one Add person action and no eager administrative form or optional read", async () => {

@@ -86,6 +86,8 @@ type ApprovalSelfRefused struct {
 	Approver string `json:"approver"`
 	// Gate is the path of the approval that was refused; it names what was to be approved.
 	Gate string `json:"gate"`
+	// Names are the certificate names behind the gate, where it is about a certificate.
+	Names []string `json:"names,omitempty"`
 }
 
 type ApprovalStatusChanged struct {

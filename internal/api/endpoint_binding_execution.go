@@ -48,7 +48,7 @@ type endpointEnrollmentPrepared struct {
 	Target   store.DeploymentTarget
 }
 
-func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, existing *identityResponse, selectedProfile string) (orchestrator.ProfileApprovalRequirement, error) {
+func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, existing *identityResponse, selectedProfile string, newNames ...string) (orchestrator.ProfileApprovalRequirement, error) {
 	if existing != nil {
 		req, err := a.orch.ProfileApprovalRequirement(ctx, tenantID, existing.ID)
 		if err != nil {
@@ -59,7 +59,7 @@ func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, 
 			return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, selectedProfile)
 		}
 		if req.ProfileName == "" {
-			req, err = a.issuanceProfileRequirement(ctx, tenantID, existing.ID, a.gate.Profile)
+			req, err = a.issuanceProfileRequirement(ctx, tenantID, existing.ID, a.gate.Profile, "", "")
 			if err != nil {
 				return req, err
 			}
@@ -76,7 +76,11 @@ func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, 
 	if err != nil {
 		return orchestrator.ProfileApprovalRequirement{}, err
 	}
-	return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, selectedProfile)
+	req, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, selectedProfile)
+	if err != nil {
+		return req, err
+	}
+	return req, a.protectNames(ctx, tenantID, &req, profile.AskedFromNames(newNames...), false)
 }
 
 // refuseUnboundEndpointIssuance takes, at the review, the policy decision that enrolling
@@ -330,7 +334,7 @@ func (a *API) validateEndpointEnrollmentSnapshot(ctx context.Context, tenantID s
 	if !reflect.DeepEqual(issuer, reviewedIssuer) {
 		return errStatus(http.StatusConflict, "endpoint issuer changed after review; preview again")
 	}
-	profile, err := a.endpointIssuanceRequirement(ctx, tenantID, snapshot.Preview.ExistingIdentity, req.ProfileName)
+	profile, err := a.endpointIssuanceRequirement(ctx, tenantID, snapshot.Preview.ExistingIdentity, req.ProfileName, req.IdentityName)
 	if err != nil {
 		return err
 	}

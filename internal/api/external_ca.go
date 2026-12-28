@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/policy"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -276,13 +277,21 @@ func (a *API) checkExternalCAOwner(ctx context.Context, tenantID, ownerID string
 
 func (a *API) admitExternalCAIssue(ctx context.Context, tenantID string, principal authz.Principal, id string, request ExternalCAIssueRequest) error {
 	gate := a.gate
+	requirement := orchestrator.ProfileApprovalRequirement{ProfileName: request.ProfileName}
 	if request.ProfileName != "" && a.orch != nil {
-		requirement, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, request.ProfileName)
-		if err != nil {
+		var err error
+		if requirement, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, request.ProfileName); err != nil {
 			return err
 		}
-		gate = gateWithProfileApproval(gate, requirement)
 	}
+	asks := profile.AskedFromNames(request.DNSNames...)
+	if names, ok := askedCSRNames(request.CSRDER); ok {
+		asks.Add(names.All()...)
+	}
+	if err := a.protectNames(ctx, tenantID, &requirement, asks, false); err != nil {
+		return err
+	}
+	gate = gateWithProfileApproval(gate, requirement)
 	gate.Profile = request.ProfileName
 	if gate.Policy != nil && gate.Profile == "" {
 		return errStatus(http.StatusBadRequest, "external CA issuance requires an active certificate profile")
@@ -299,6 +308,9 @@ func (a *API) admitExternalCAIssue(ctx context.Context, tenantID string, princip
 	}
 	var denial *gateError
 	if errors.As(err, &denial) {
+		if requirement.ProtectedBy != "" {
+			denial.detail += ". " + requirement.ProtectedBy
+		}
 		return errStatus(denial.status, denial.detail)
 	}
 	return err

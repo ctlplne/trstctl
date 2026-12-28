@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -135,6 +136,7 @@ type issuanceRequestPreviewResponse struct {
 	KeyOrigin                string                 `json:"key_origin"`
 	ApprovalRequired         bool                   `json:"approval_required"`
 	ApprovalPermission       string                 `json:"approval_permission"`
+	ProtectedBy              string                 `json:"protected_by,omitempty"`
 	IssuancePermissions      []string               `json:"issuance_permissions"`
 	PreviewWrites            []string               `json:"preview_writes"`
 	PreviewExternalEffects   []string               `json:"preview_external_effects"`
@@ -471,6 +473,9 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 	} else {
 		preview.Warnings = append(preview.Warnings,
 			"No certificate profile was pinned. This compatibility request has no versioned certificate rule; normal console requests should select one.")
+	}
+	if err := a.previewNameProtection(ctx, tenantID, &preview, csrPEM); err != nil {
+		return issuanceRequestPreviewResponse{}, err
 	}
 	preview.Ready = len(preview.Blockers) == 0
 	return preview, nil
@@ -1002,6 +1007,14 @@ func (a *API) observeIssueApprovals(ctx context.Context, tenantID string, items 
 			requirement, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, row.Profile)
 			var inactive *orchestrator.ProfileNotActiveError
 			if err != nil && !errors.As(err, &inactive) {
+				return err
+			}
+			asked := profile.AskedFromNames(row.Subject)
+			if csr := row.CSRIdentifiers; csr != nil && len(csr.DNSNames)+len(csr.IPAddresses)+len(csr.EmailAddresses)+len(csr.URIs) > 0 {
+				asked = profile.AskedFromNames(slices.Concat(csr.DNSNames, csr.IPAddresses, csr.EmailAddresses, csr.URIs)...)
+			}
+			requirement.ProfileName = row.Profile
+			if err := a.protectNames(ctx, tenantID, &requirement, asked, false); err != nil {
 				return err
 			}
 			governed = requirement.RequiresApproval

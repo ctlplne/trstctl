@@ -591,6 +591,9 @@ func (s *agentBrokerService) sign(tenantID, agentID string, authorize, claim fun
 		if err != nil {
 			return nil, err
 		}
+		if err := refuseProtectedWorkloadName(ctx, s.store, tenantID, spiffeID); err != nil {
+			return nil, fmt.Errorf("%w: %w", api.ErrBrokerRejected, err)
+		}
 		if err := refuseCompromisedPublicKey(ctx, s.store, tenantID, pubDER); err != nil {
 			return nil, err
 		}

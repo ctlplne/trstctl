@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -112,6 +113,15 @@ func (s *Server) builtInCAShared(ctx context.Context) (bool, error) {
 	}
 	count, err := s.store.TenantCountUpToTwo(ctx)
 	return count > 1, err
+}
+
+// builtInCAIsOneOrganizations is true only when the store says so: in doubt a list keeps
+// its scope.
+func (s *Server) builtInCAIsOneOrganizations() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	shared, err := s.builtInCAShared(ctx)
+	return err == nil && !shared
 }
 
 // inspectSubjectCSR verifies possession before returning any attributes used by

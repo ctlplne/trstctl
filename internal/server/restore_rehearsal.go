@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -30,11 +31,14 @@ var errRehearsalUnavailable = errors.New("the restore could not be rehearsed her
 // rehearseRestore restores the backup in dir into a throwaway target. nil means
 // that the database half went in under every constraint and trigger.
 func rehearseRestore(ctx context.Context, cfg *config.Config, dir string, extraMigrations []fs.FS, factories ...EditionProjectionOptionsFactory) error {
-	err := rehearseRestoreWith(ctx, cfg, dir, false, extraMigrations, factories)
+	// Where a signer of its own could only refuse to start, its refusal on the terminal
+	// reads like a failed check, so the running signer is asked at once.
+	running := !childSignerCanStart(cfg.Signer) && cfg.Signer.Mode == config.SignerExternal && externalSignerAnswers(ctx, cfg.Signer)
+	err := rehearseRestoreWith(ctx, cfg, dir, running, extraMigrations, factories)
 	// A signer with a key of its own, as in the Compose stack, cannot be run on
 	// the restored copy of its store here. The running signer holds those keys,
 	// so the second attempt asks it, and writes into the throwaway folder only.
-	if errors.Is(err, errSignerCustodyUnavailable) && cfg.Signer.Mode == config.SignerExternal && externalSignerAnswers(ctx, cfg.Signer) {
+	if !running && errors.Is(err, errSignerCustodyUnavailable) && cfg.Signer.Mode == config.SignerExternal && externalSignerAnswers(ctx, cfg.Signer) {
 		err = rehearseRestoreWith(ctx, cfg, dir, true, extraMigrations, factories)
 	}
 	// The host's limits, and a signer that cannot open the key store here, are no
@@ -45,6 +49,12 @@ func rehearseRestore(ctx context.Context, cfg *config.Config, dir string, extraM
 		return fmt.Errorf("%w: %v", errRehearsalUnavailable, err)
 	}
 	return err
+}
+
+// childSignerCanStart reports whether the signing process starts here: it refuses a system
+// whose memory it cannot protect unless the settings allow that for development.
+func childSignerCanStart(signer config.Signer) bool {
+	return runtime.GOOS == "linux" || signer.AllowInsecureDevNonLinux
 }
 
 func rehearseRestoreWith(ctx context.Context, cfg *config.Config, dir string, runningSigner bool, extraMigrations []fs.FS, factories []EditionProjectionOptionsFactory) error {

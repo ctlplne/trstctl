@@ -99,6 +99,12 @@ type revocationService struct {
 	// no distribution point, and OpenSSL 3 refuses a scoped list for it when it checks every
 	// list of a chain. Parts and deltas keep their scope.
 	rootFullList bool
+	// wholeFullList says whether the complete list of the installation's own CA covers
+	// everything it ever signed, which is so while one organization uses it. Such a list of a
+	// root carries no scope either: LibreSSL, and with it the curl of macOS, checks the root
+	// too and refuses a scoped list for it. A list that covers one of several organizations
+	// keeps its scope.
+	wholeFullList func() bool
 
 	// catchUpMu/lastCatchUp debounce the projection catch-up on the OCSP serving
 	// path. See catchUp.
@@ -845,7 +851,7 @@ func (s *revocationService) completeListScope(tenantID string) ([]string, bool) 
 	if len(urls) == 0 {
 		return nil, false
 	}
-	if s.rootFullList {
+	if s.rootFullList || (s.wholeFullList != nil && s.wholeFullList()) {
 		return nil, true
 	}
 	return urls, true

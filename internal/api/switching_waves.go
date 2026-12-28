@@ -339,7 +339,7 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 				return switchingWavePreview{}, nil, err
 			}
 		}
-		requirement, err := a.endpointIssuanceRequirement(ctx, tenantID, existing, as.ProfileName)
+		requirement, err := a.endpointIssuanceRequirement(ctx, tenantID, existing, as.ProfileName, names...)
 		if err == nil && requirement.ProfileName != "" && out.Issuer == nil && rowIssuer.Source == endpointIssuerExternal {
 			rowIssuer, err = a.resolveEndpointIssuer(ctx, tenantID, endpointIssuerRequest{Source: rowIssuer.Source, ID: rowIssuer.ID})
 		}

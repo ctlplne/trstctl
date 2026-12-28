@@ -45,6 +45,9 @@ type profileResponse struct {
 	// IdentityCount counts every identity under the rule; used_by links the first of them.
 	IdentityCount int    `json:"identity_count,omitempty"`
 	IssuingCA     string `json:"issuing_ca,omitempty"`
+	// OpenWays says which other rules and ways give the names of a rule that needs approval
+	// without a second person. It is filled in the list.
+	OpenWays []string `json:"open_ways,omitempty"`
 	// Warnings are what the author of a new version should know although it was saved.
 	Warnings []string `json:"warnings,omitempty"`
 }
@@ -212,6 +215,10 @@ func (a *API) listProfiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	withProfileUsage(items, recs, uses, counts, issuers)
+	if err := a.withOpenWays(r.Context(), tenantID, items); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	a.writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 

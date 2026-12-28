@@ -19,6 +19,7 @@ type CertificateFacts struct {
 	RevocationRefused map[string]RevocationRefusal                 // by fingerprint
 	OwnerAcceptance   map[string]string                            // by owner record
 	NeedsAction       map[string]bool                              // by certificate, the active ones
+	CameBack          map[string]bool                              // by certificate: taken back and nobody's
 	ClientRenewal     map[string]string                            // by certificate: how its own client enrolled
 	ReplacedBy        map[string]string                            // by certificate
 	LastSeen          map[string]CertificateLastSeen               // by fingerprint in lower case, of those no scan finds any more
@@ -30,6 +31,7 @@ func (s *Store) CertificateFacts(ctx context.Context, tenantID string, certs []C
 	facts := CertificateFacts{
 		Identities: map[string][]string{}, RevocationPending: map[string]bool{}, OwnerAcceptance: map[string]string{},
 		RevocationRefused: map[string]RevocationRefusal{},
+		CameBack:          map[string]bool{},
 		NeedsAction:       map[string]bool{}, ReplacedBy: map[string]string{}, LastSeen: map[string]CertificateLastSeen{},
 		Provenance: map[string][]KubernetesCertificateProvenance{},
 	}
@@ -66,7 +68,7 @@ func (s *Store) CertificateFacts(ctx context.Context, tenantID string, certs []C
 	steps = append(steps, pendingRevocationsRead(tenantID, fingerprints, facts.RevocationPending), successorsRead(tenantID, ids, facts.ReplacedBy),
 		revocationRefusalsRead(tenantID, fingerprints, facts.RevocationRefused))
 	if len(active) > 0 {
-		steps = append(steps, needsActionRead(tenantID, active, now, facts.NeedsAction))
+		steps = append(steps, needsActionRead(tenantID, active, now, facts.NeedsAction, facts.CameBack))
 	}
 	if len(reportable) > 0 {
 		steps = append(steps, kubernetesProvenanceRead(tenantID, reportable, facts.Provenance))
@@ -146,18 +148,18 @@ func pendingRevocationsRead(tenantID string, fingerprints []string, out map[stri
 // needsActionRead asks, for the active certificates among ids, which ones a person has to
 // look at at time now. It is the one rule of the list filter, the health tiles and the alerts
 // (certificateNeedsActionSQL), so a page shows no other answer than they do.
-func needsActionRead(tenantID string, ids []string, now time.Time, out map[string]bool) readStep {
+func needsActionRead(tenantID string, ids []string, now time.Time, out, cameBack map[string]bool) readStep {
 	return readStep{TenantRead{sql: `
 		WITH ` + needsActionWithSQL(3, certificateScope{ids: 2}) + `
-		SELECT c.id::text, ` + certificateNeedsActionSQL(3) + `
+		SELECT c.id::text, ` + certificateNeedsActionSQL(3) + `, c.taken_back_at IS NOT NULL AND c.owner_id IS NULL
 		  FROM certificates c ` + certificateRenewalJoinSQL + `
 		 WHERE c.tenant_id = $1 AND c.status = 'active' AND c.id = ANY($2::uuid[]) AND ` + lastingSQL("c"),
 		args: []any{tenantID, ids, now.UTC()}},
 		func(rows pgx.Rows) error {
 			var id string
-			var needs bool
-			_, err := pgx.ForEachRow(rows, []any{&id, &needs}, func() error {
-				out[id] = needs
+			var needs, back bool
+			_, err := pgx.ForEachRow(rows, []any{&id, &needs, &back}, func() error {
+				out[id], cameBack[id] = needs, back
 				return nil
 			})
 			return err

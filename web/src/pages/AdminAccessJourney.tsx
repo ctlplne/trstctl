@@ -78,6 +78,7 @@ import { TenantSignInPanel } from "@/components/TenantSignInPanel";
 import { OwnProfileDialog } from "@/pages/access/OwnProfileDialog";
 import { PersonalKeyRule } from "@/pages/access/PersonalKeyRule";
 import { SSOPeoplePanel } from "@/pages/access/SSOPeoplePanel";
+import { listSSOPeople } from "@/lib/ssoPeopleApi";
 import type { StatusTone } from "@/lib/statusVocab";
 import { who } from "@/lib/people";
 
@@ -226,6 +227,8 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
   const formatPolicy = useMemo<FormatPolicy>(() => ({ locale, timeZone }), [locale, timeZone]);
   const [roles, setRoles] = useState<RoleList | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
+  // People who sign in through a provider have no member record and can act all the same.
+  const [providerPeople, setProviderPeople] = useState<{ count: number; more: boolean }>({ count: 0, more: false });
   const [memberCursor, setMemberCursor] = useState<string>();
   const [memberSearch, setMemberSearch] = useState("");
   const [rosterShown, setRosterShown] = useState(false);
@@ -507,12 +510,23 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
     setOverviewLoading(true);
     setOverviewError(null);
     try {
-      const [roleCatalog, page] = await Promise.all([api.accessRoles(), api.members({ includeOffboarded: true, limit: 50 })]);
+      const [roleCatalog, page, provider] = await Promise.all([
+        api.accessRoles(),
+        api.members({ includeOffboarded: true, limit: 50 }),
+        // The list below says why it cannot be read; the count then shows member records alone.
+        Promise.resolve()
+          .then(() => listSSOPeople({ limit: 50 }))
+          .catch(() => null),
+      ]);
       if (generation !== rosterGeneration.current.value) return;
       if (!validMemberPage(page.items, rosterTenant, [], page.next_cursor, memberPages.current)) throw new Error("Invalid member page");
       if (page.next_cursor) memberPages.current.add(page.next_cursor);
       setRoles(roleCatalog);
       setMembers(page.items);
+      setProviderPeople({
+        count: provider?.items?.filter((person) => !person.access_removed).length ?? 0,
+        more: Boolean(provider?.next_cursor),
+      });
       setMemberCursor(page.next_cursor);
     } catch (err) {
       if (generation !== rosterGeneration.current.value) return;
@@ -1191,9 +1205,13 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
           <dl className="grid gap-3 sm:grid-cols-3">
             <OverviewFact
               icon={<Users className="h-4 w-4" aria-hidden="true" />}
-              label={t(memberCursor ? "admin.access.loadedPeople" : "admin.access.people")}
-              value={<Num>{members.length}</Num>}
-              detail={t("admin.access.activePeople", { count: activeMembers.length })}
+              label={t(memberCursor || providerPeople.more ? "admin.access.loadedPeople" : "admin.access.people")}
+              value={<Num>{members.length + providerPeople.count}</Num>}
+              detail={
+                providerPeople.count > 0
+                  ? t("admin.access.peopleSources", { members: activeMembers.length, provider: providerPeople.count })
+                  : t("admin.access.activePeople", { count: activeMembers.length })
+              }
             />
             <OverviewFact
               icon={<ShieldCheck className="h-4 w-4" aria-hidden="true" />}
@@ -1214,7 +1232,7 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
             />
           </dl>
         ) : null}
-        {!overviewLoading && !overviewError && members.length === 0 ? <UnavailableState title={t("admin.access.noPeople")} /> : null}
+        {!overviewLoading && !overviewError && members.length + providerPeople.count === 0 ? <UnavailableState title={t("admin.access.noPeople")} /> : null}
         {notice ? (
           <p role="status" className="rounded-control border border-status-success/30 bg-status-success/10 px-3 py-2 text-sm text-status-success">
             {notice}

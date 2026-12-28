@@ -53,6 +53,8 @@ type CertificateProfile struct {
 	Version int    `json:"version"`
 
 	RequiresApproval      bool                        `json:"requires_approval,omitempty"`       // dual control for profile changes, issuance and operator revocation
+	ApprovalCovers        string                      `json:"approval_covers,omitempty"`         // names, or rule; empty on an older rule means rule
+	ApprovalExceptions    []ApprovalException         `json:"approval_exceptions,omitempty"`     // who may have which protected names alone
 	AllowedKeyAlgorithms  []string                    `json:"allowed_key_algorithms"`            // e.g. ["ECDSA","RSA"]; empty = any
 	MinRSABits            int                         `json:"min_rsa_bits"`                      // floor for RSA keys; 0 = DefaultMinRSABits
 	MinECDSABits          int                         `json:"min_ecdsa_bits"`                    // floor for ECDSA curve size
@@ -326,6 +328,9 @@ func (p CertificateProfile) ValidateDefinition() error {
 		return fmt.Errorf("%s: ends_at must be a date", id)
 	}
 	if err := p.validateDefaultValidity(id); err != nil {
+		return err
+	}
+	if err := p.validateApprovalScope(id); err != nil {
 		return err
 	}
 	if err := p.ACMEDeviceAttestation.validate(id); err != nil {

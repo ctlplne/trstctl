@@ -6902,6 +6902,13 @@ OpenSSL:
 openssl verify -CAfile ca.pem -CRLfile ca.crl.pem -crl_check leaf.pem
 ```
 
+**LibreSSL, and `/usr/bin/curl` on macOS** with `--crlfile`, check every certificate of the chain, the root too. A root
+names no list address, so they accept a root's list only while it carries no scope (no issuing distribution point).
+The lists of your organization's own roots carry none, and so does the built-in CA's while one organization uses it.
+Once a second organization shares the built-in CA, each organization's list covers only its own certificates and keeps
+its scope; these clients then answer `different CRL scope` for a good certificate as well. OpenSSL and NGINX accept the
+list. Where such clients matter, issue from a CA of your organization.
+
 NGINX, for client certificates:
 
 ```nginx

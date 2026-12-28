@@ -116,7 +116,7 @@ func writeAuditExportParts(send func(url.Values) (int, []byte, error), query url
 	}
 	summary, _ := json.MarshalIndent(map[string]any{"parts": files, "record_count": total}, "", "  ")
 	_, _ = stdout.Write(append(summary, '\n'))
-	_, _ = fmt.Fprintf(stderr, "This range is too large for one signed bundle, so it was written as %d signed parts.\nVerify them together: trstctl-cli audit verify --audit-jwks audit.jwks.json%s\n", len(files), artifactFlags(files))
+	_, _ = fmt.Fprintf(stderr, "This range is too large for one signed bundle, so it was written as %d signed parts.\nFetch the keys that verify them once: trstctl-cli audit verification-keys > audit.jwks.json\nVerify them together: trstctl-cli audit verify --audit-jwks audit.jwks.json%s\n", len(files), artifactFlags(files))
 	return 0
 }
 

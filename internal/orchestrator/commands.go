@@ -196,6 +196,8 @@ type ProfileApprovalRequirement struct {
 	// RequestedTTLSeconds; it is empty when it is not, and no part of an approval.
 	LifetimeReason   string
 	RequiresApproval bool
+	// ProtectedBy says why a rule that protects names asks for a second person; empty otherwise.
+	ProtectedBy string
 }
 
 // DefaultIdentityIssuanceTTL is the validity the identity lifecycle command asks
@@ -495,6 +497,9 @@ func (o *Orchestrator) CreateProfileAtVersion(ctx context.Context, tenantID, nam
 		return store.ProfileRecord{}, err
 	}
 	if err := rule.ValidateDefinition(); err != nil {
+		return store.ProfileRecord{}, err
+	}
+	if spec, err = o.scopeNewApproval(ctx, tenantID, name, rule, spec); err != nil {
 		return store.ProfileRecord{}, err
 	}
 	return o.createProfileVersionWithOptions(ctx, tenantID, name, spec, profileVersionOptions{ExpectedActiveVersion: expected})

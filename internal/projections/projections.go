@@ -1358,6 +1358,8 @@ type IssuanceRequestDecided struct {
 	DecidedAt  time.Time `json:"decided_at"`
 	// SoleOperator marks the requester's own approval under single-operator mode.
 	SoleOperator bool `json:"sole_operator,omitempty"`
+	// Names are the certificate names that were decided on.
+	Names []string `json:"names,omitempty"`
 }
 
 // IssuanceRequestPrepared links an approved business request to the exact

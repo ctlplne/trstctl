@@ -186,7 +186,7 @@ func verifyImportedAuthority(t *testing.T, path string) {
 		}
 		const profile = "operator-approved-handoff"
 		status, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/profiles", token, "imported-approval-profile", map[string]any{"name": profile, "spec": map[string]any{
-			"requires_approval": true, "max_validity": "72h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"import.example.test"},
+			"requires_approval": true, "approval_covers": "rule", "max_validity": "72h", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"import.example.test"},
 		}})
 		var parked struct {
 			ApprovalID string `json:"approval_id"`

@@ -68,6 +68,51 @@ different operator's approval even when the setting is off. Clearing the checkbo
 leaves deployment-wide requirements in force. Check the enrollment method before applying the rule to an unattended
 client. A protocol that cannot wait for approval may refuse enrollment.
 
+### What the approval protects
+
+A rule that needs approval protects **the names it is for** (`approval_covers: "names"`, what a new rule says). One
+person does not get a certificate for such a name, whichever rule, way or protocol they choose. Say in the rule which
+names these are, for example by DNS suffix. The approval of a rule without such a list holds only for requests under
+it (`approval_covers: "rule"`): protecting every name would stop every automatic renewal; to have two people decide
+every request, see the installation setting below. A rule from before this setting also protects only the
+requests under it (`approval_covers: "rule"`), so that no automation stops at its next renewal. The rule list in the
+console and in `trstctl-cli profiles list` (`open_ways`) says who else gets its names, and one change closes it:
+
+```bash
+trstctl-cli profiles protect-names production-web
+```
+
+**Renewals.** A certificate with the same names, under the same rule, needs no new approval: a renewal of an identity,
+and an ACME, EST, SCEP or CMP renewal that proves the certificate it replaces. Adding a name does need one. Where the
+requester holds the private key, the next certificate is a new request, and a protected name then waits for a second
+person again.
+
+**Exceptions.** Write one into the protecting rule. Changing it is a change to the rule, so a second person decides it.
+`by` is the requester as a refusal names them: an ACME account as `acme:<account URL>`, else the signed-in subject or
+enrollment client. An excepted requester may get and renew exactly the listed names.
+
+```json
+"approval_exceptions": [{"by": "acme:https://pki.example.com/acme/acct/7", "names": ["shop.example.com"]}]
+```
+
+**Ways to a certificate, and what protects a name on each.**
+
+| Way | What a protected name meets |
+|---|---|
+| Request page, issuance requests, identities (console, CLI, API, assistant, change sets) | Waits for a second person |
+| Endpoint enrollment, switching waves, migration to another CA | Waits for a second person |
+| A CA of the organization (also the Kubernetes issuer), the PKI secrets engine and Vault routes | Waits for a second person |
+| An external CA called directly | Refused: ask on the request page |
+| ACME, EST, SCEP, CMP | Refused, except a renewal or an exception |
+| Workload identities from attestation or the broker | Refused only where a rule lists their URI prefix |
+| Renewal of a certificate with the same names | No new approval |
+| Offline emergency issuance, SSH certificates | Their own quorum and rules; this setting does not apply |
+
+**The installation setting.** `ca.policy.require_approval` asks a second person for **every** issuance and revocation
+made through the console, CLI and API, whatever the rules say; exceptions and the renewal rule above do not lift it.
+The setting of a rule is narrower: it asks for the names of that rule, and it also holds where the installation setting
+is off. Use the rule to protect some names, and the installation setting when nobody may act alone at all.
+
 A submission that returns HTTP 202 is waiting for review. Keep the request ID
 shown on the page. Open **Requests waiting for approval** to find the proposed
 rule and compare its name, settings and ID. In standard mode a different

@@ -34,6 +34,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   after the full window, a removal that would give more is not made, and a case ends only its own
   legal holds. See [recurring access reviews](docs/features/recurring-access-reviews.md) and
   [privileged access cases](docs/features/privileged-access-cases.md).
+- A certificate rule that needs approval now protects the names it covers, whichever rule or way asks for them; renewals
+  with the same names need no new approval. Rules from before keep what they did and say which other ways are open.
+- Certificates taken back after a restore get their owner again where it is still known; the others are listed as work.
+- The revocation list of the built-in CA is accepted by the curl of macOS while one organization uses that CA; with
+  several organizations on it, use an organization's own CA for such clients.
+- The documented NGINX block no longer answers 502 during a rolling restart.
+- The page of people counts those who sign in through an identity provider; `audit export` names the command that
+  fetches the verification keys.
 - Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
   [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
   license it needs and what stays when a license ends. The support status now says what is offered,

@@ -401,7 +401,7 @@ same file; run them with the same environment as the replicas.
 
    ```sh
    umask 077
-   trstctl token create --tenant "$second" --subject payments-bootstrap --scopes '*' > payments-token
+   trstctl token create --tenant "$second" --tenant-name "Payments" --subject payments-bootstrap --scopes '*' > payments-token
    ```
 
    Now a request for a name that is not assigned to the organization is refused when it is

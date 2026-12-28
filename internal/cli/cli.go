@@ -199,6 +199,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runAccessAgent(ctx, rest[2:], env, stdin, stdout, stderr, *server, *token, *tenant, *caFile)
 	}
+	if len(rest) == 3 && hasPrefix(rest, []string{"profiles", "protect-names"}) {
+		if commandHelpRequested(rest[2:]) {
+			_, _ = fmt.Fprintln(stdout, "Usage: trstctl-cli profiles protect-names <rule>\nMakes a rule that needs approval cover its names, whichever other rule or way asks for them.")
+			return 0
+		}
+		return runProfileProtectNames(ctx, rest[2], env, stdout, stderr, *server, *token, *tenant, *caFile, *idem)
+	}
 	if takesBackFromFiles(rest) {
 		return runCertificateTakeBack(ctx, rest[2:], env, stdout, stderr, *server, *token, *tenant, *caFile, *idem)
 	}
@@ -442,6 +449,10 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		if len(group) > 0 && printGroupUsage(stdout, group) {
 			return 0
+		}
+		if hasPrefix(rest, []string{"audit", "jwks"}) {
+			_, _ = fmt.Fprintln(stderr, "error: the keys that verify audit exports come from 'trstctl-cli audit verification-keys > audit.jwks.json'")
+			return 2
 		}
 		_, _ = fmt.Fprintf(stderr, "error: unknown command %q (try 'trstctl-cli version' or --help)\n", strings.Join(rest, " "))
 		return 2

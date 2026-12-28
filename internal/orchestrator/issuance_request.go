@@ -313,6 +313,7 @@ func (o *Orchestrator) decideIssuanceRequestLocked(ctx context.Context, tenantID
 	payload, err := json.Marshal(projections.IssuanceRequestDecided{
 		ID: id, Status: to, DecidedBy: decidedBy, Reason: reason,
 		IdentityID: identityID, DecidedAt: at, CSRSHA256: csrDigest, SoleOperator: soleOperator,
+		Names: o.issuanceRequestNames(current),
 	})
 	if err != nil {
 		return store.IssuanceRequest{}, err

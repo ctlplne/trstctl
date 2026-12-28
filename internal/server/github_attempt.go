@@ -98,6 +98,9 @@ func (s *attestedIssuerService) issueGitHubAttempt(ctx context.Context, tenantID
 	if err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("%w: %v", api.ErrAttestedIssuanceInvalid, err)
 	}
+	if err := refuseProtectedWorkloadName(ctx, s.store, tenantID, spiffeID); err != nil {
+		return api.AttestedSVID{}, fmt.Errorf("%w: %w", api.ErrAttestedIssuanceRejected, err)
+	}
 	if err := crypto.RefuseWeakSubjectKey(publicKey); err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("%w: invalid workload public key", api.ErrAttestedIssuanceInvalid)
 	}

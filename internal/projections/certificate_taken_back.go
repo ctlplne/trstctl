@@ -84,6 +84,9 @@ func (p *Projector) applyCertificateTakenBackTx(ctx context.Context, tx pgx.Tx, 
 	}); err != nil {
 		return err
 	}
+	if err := p.store.MarkCertificateTakenBackTx(ctx, tx, e.TenantID, pl.Fingerprint, e.Time); err != nil {
+		return err
+	}
 	if err := p.store.RecordIssuedCertEventTx(ctx, tx, e, pl.CAID, pl.Serial, info.NotBefore); err != nil {
 		return err
 	}

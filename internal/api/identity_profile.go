@@ -116,7 +116,9 @@ func (a *API) presentProfileAsksForReview(ctx context.Context, tenantID string, 
 	if err != nil || revocation {
 		return revocation, err
 	}
-	issuance, err := a.issuanceProfileRequirement(ctx, tenantID, identity.ID, a.gate.Profile)
+	// The chosen rule by itself: a rule that protects names holds them whichever rule the
+	// identity follows, so leaving for another rule takes nothing from it.
+	issuance, err := a.selectedIssuanceRequirement(ctx, tenantID, identity.ID, a.gate.Profile)
 	var inactive *orchestrator.ProfileNotActiveError
 	if errors.As(err, &inactive) {
 		return true, nil // a retired profile must not end its own review

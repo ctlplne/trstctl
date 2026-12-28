@@ -2901,6 +2901,8 @@ func (s *Server) configureRevocationSurface(ctx context.Context, d Deps) (func(c
 			s.revoc.fullCRLURLs = func(tenantID string) []string {
 				return platformFullCRLScopes(s.leafProfile, tenantID)
 			}
+			root := crypto.IsSelfSignedCA(s.caCertDER)
+			s.revoc.wholeFullList = func() bool { return root && s.builtInCAIsOneOrganizations() }
 		}
 	}
 	if s.revoc == nil {

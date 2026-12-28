@@ -10910,3 +10910,10 @@ Commands that need to open the embedded log directly require the service to
 stop first. Check the [storage and recovery limits](install.md#storage-and-recovery)
 before using backup or restore. Deployments with external storage have
 separate operating procedures.
+
+## LibreSSL and the shared built-in CA's revocation list
+
+Where two or more organizations share the built-in CA, each organization's revocation list carries a scope. Clients
+built on LibreSSL, `/usr/bin/curl` on macOS among them, refuse such a list for the root itself (`different CRL
+scope`), also for a good certificate. Issue from a CA of the organization where those clients check revocation. See
+[Check revocation with standard software](configuration.md#check-revocation-with-standard-software).

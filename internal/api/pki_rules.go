@@ -318,21 +318,29 @@ func pkiPolicyContext(ctx context.Context, ask pkiAsk) context.Context {
 	return policy.WithRequest(ctx, asked)
 }
 
-// pkiNeedsSecondPerson reports whether the installation, the rule of the request
-// or the installation's default rule asks for one.
-func (a *API) pkiNeedsSecondPerson(ctx context.Context, tenantID string, role *pkiRole) (bool, error) {
-	if a.gate.RequireApproval || (role != nil && role.requiresApproval) {
-		return true, nil
+// pkiNeedsSecondPerson reports whether the installation, the rule of the request, a rule
+// that protects one of its names or the installation's default rule asks for one. The reason
+// is set when a protected name is why.
+func (a *API) pkiNeedsSecondPerson(ctx context.Context, tenantID string, role *pkiRole, names profile.AskedNames) (bool, string, error) {
+	requirement := orchestrator.ProfileApprovalRequirement{}
+	if role != nil {
+		requirement.ProfileName, requirement.RequiresApproval = role.name, role.requiresApproval
+	}
+	if err := a.protectNames(ctx, tenantID, &requirement, names, false); err != nil {
+		return false, "", err
+	}
+	if a.gate.RequireApproval || requirement.RequiresApproval {
+		return true, requirement.ProtectedBy, nil
 	}
 	if a.orch == nil || a.gate.Profile == "" || (role != nil && role.name == a.gate.Profile) {
-		return false, nil
+		return false, "", nil
 	}
 	standing, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, a.gate.Profile)
 	var inactive *orchestrator.ProfileNotActiveError
 	if err != nil && !errors.As(err, &inactive) {
-		return false, err
+		return false, "", err
 	}
-	return standing.RequiresApproval, nil
+	return standing.RequiresApproval, "", nil
 }
 
 const noRuleForPolicyGuidance = ". This organization has no certificate rule: ask an administrator to create one, then name it in the request"
@@ -344,7 +352,7 @@ func (a *API) authorizePKIRequest(ctx context.Context, tenantID string, role *pk
 	if !ok {
 		return false, errStatus(http.StatusForbidden, "permission denied")
 	}
-	needsSecond, err := a.pkiNeedsSecondPerson(ctx, tenantID, role)
+	needsSecond, protectedBy, err := a.pkiNeedsSecondPerson(ctx, tenantID, role, askedInfoNames(ask.info))
 	if err != nil {
 		return false, err
 	}
@@ -379,6 +387,9 @@ func (a *API) authorizePKIRequest(ctx context.Context, tenantID string, role *pk
 		// Only this request, under this key, can have spent it.
 		if denial.approval.Disposition == ApprovalDispositionConsumed {
 			return true, a.pkiSpentApproval(ctx, tenantID, role, denial.approval.RequestID)
+		}
+		if protectedBy != "" {
+			denial.detail += ". " + protectedBy
 		}
 		refusal := errStatus(denial.status, denial.detail)
 		if denial.approval.Disposition == ApprovalDispositionPending {
