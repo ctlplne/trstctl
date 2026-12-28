@@ -409,6 +409,22 @@ export async function apiAsSubject(subject, method, path, body, idem, request = 
   return request(method, path, body, idem, [], tokenFor(subject));
 }
 
+// Attesting an owner is a person's decision. This is the key that demo-person made while signed
+// in as the demo's administrator; it signs in once this seed has registered the organization.
+async function personKey() {
+  const file = process.env.TRSTCTL_DEMO_PERSON_KEY_FILE || "/seed-state/person.token";
+  for (let second = 0; ; second += 1) {
+    try {
+      return readFileSync(file, "utf8").trim();
+    } catch (error) {
+      if (error.code !== "ENOENT" || second >= 180) {
+        throw new Error(`the demo administrator's access key is not at ${file}; see the log of demo-person`);
+      }
+    }
+    await sleep(1000);
+  }
+}
+
 async function api(method, path, body, idem, okStatuses = [], actorBearer = bearer) {
   const headers = { authorization: `Bearer ${actorBearer}` };
   if (body !== undefined) {
@@ -700,6 +716,8 @@ async function ensureOwner(owner, ownerItems) {
       `/api/v1/owners/${resolved.id}/attest`,
       undefined,
       stableKey(`owner-${owner.key}-attest`),
+      [],
+      await personKey(),
     );
   }
   if (!resolved.ownership_complete || !resolved.ownership_current) {

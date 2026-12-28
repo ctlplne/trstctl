@@ -516,6 +516,33 @@ services:
           console.log("signer LocalStack loopback proxy listening on 127.0.0.1:4566");
         });
 
+  demo-person:
+    # Signs in as the demo's administrator and makes that person's own access key for the seed:
+    # attesting an owner is a person's decision. This one-shot service alone reads the password.
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.node
+    image: trstctl-node-hardened:local
+    depends_on:
+      trstctl:
+        condition: service_healthy
+      demo-oidc:
+        condition: service_started
+      oidc-loopback:
+        condition: service_started
+    environment:
+      TRSTCTL_SERVER: "https://trstctl:8443"
+      TRSTCTL_DEMO_IDP: "http://demo-oidc:19081"
+      OIDC_CREDENTIALS_FILE: /demo-oidc-credentials/operator-credentials.json
+      TRSTCTL_DEMO_PERSON_KEY_FILE: /seed-state/person.token
+      NODE_EXTRA_CA_CERTS: /public-trust/control-plane.crt
+    command: ["node", "/local/person.mjs"]
+    volumes:
+      - demoidpcredentials:/demo-oidc-credentials:ro
+      - publictrust:/public-trust:ro
+      - seedstate:/seed-state
+      - ./person.mjs:/local/person.mjs:ro
+
   demo-seed:
     build:
       context: ../..
@@ -532,6 +559,9 @@ services:
       trstctl:
         condition: service_healthy
       demo-oidc:
+        condition: service_started
+      # Runs beside the seed: it waits for the organization, and the seed for its key.
+      demo-person:
         condition: service_started
       localstack:
         condition: service_started
