@@ -363,3 +363,5 @@ ff41832eee49ea79666867e372aa3b26aab76368:internal/server/rollback_predecessor_ad
 03ea72f5e64efe9d196385ca9421214578eb329b:internal/connector/support_matrix.go:generic-api-key:299
 # The words that the stand-in of a firewall looks for to refuse a key without a passphrase.
 03cae62a32331247a4bfa85ef9fb1f37c9230d81:tools/dodcensus/substrates/connector_target.py:private-key:305
+# The name of a key object on a BIG-IP in a test of removal, not a key.
+3cf9a25768390cc1af6cdfa9d012307d54002c56:internal/server/appliance_hsm_served_test.go:generic-api-key:108
