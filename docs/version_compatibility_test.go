@@ -17,12 +17,35 @@ import (
 // and the version here, when a release is published.
 const lastRelease, lastReleaseAgentProtocol = "0.7.5", 1
 
+// nothingUnreleased says whether the changelog's list of unreleased changes is empty or missing.
+func nothingUnreleased(changelog string) bool {
+	_, list, found := strings.Cut(changelog, "## [Unreleased]")
+	if !found {
+		return true
+	}
+	list, _, _ = strings.Cut(list, "\n## [")
+	return strings.TrimSpace(list) == ""
+}
+
+func TestAnEmptyListOfUnreleasedChangesIsNotAnUnreleasedChange(t *testing.T) {
+	for changelog, want := range map[string]bool{
+		"## [Unreleased]\n\n## [0.7.6] - 2026-12-29\n\n- A change.\n":              true,
+		"## [0.7.6] - 2026-12-29\n\n- A change.\n":                                 true,
+		"## [Unreleased]\n\n### Fixed\n\n- A change.\n\n## [0.7.6] - 2026-12-29\n": false,
+		"## [Unreleased]\n\n- A change.\n":                                         false,
+	} {
+		if got := nothingUnreleased(changelog); got != want {
+			t.Errorf("%q: nothing unreleased is %v, want %v", changelog, got, want)
+		}
+	}
+}
+
 func TestTheLastReleaseKeepsWorkingAsTheVersionTableSays(t *testing.T) {
 	changelog := read(t, "../CHANGELOG.md")
 	releases := regexp.MustCompile(`(?m)^## \[(\d+\.\d+\.\d+)\]`).FindAllStringSubmatch(changelog, 2)
-	// The commit that is tagged names its own release on top and nothing unreleased. The first
-	// entry after it asks for the renewal.
-	if len(releases) == 2 && !strings.Contains(changelog, "## [Unreleased]") {
+	// The commit that is tagged names its own release on top, above it at most an empty list of
+	// unreleased changes. The first entry after it asks for the renewal.
+	if len(releases) == 2 && nothingUnreleased(changelog) {
 		releases = releases[1:]
 	}
 	if len(releases) == 0 || releases[0][1] != lastRelease {
