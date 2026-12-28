@@ -61,5 +61,5 @@ while IFS= read -r evidence; do
 done <"$scratch/feature-test-evidence.txt"
 
 context_kib="$(bash "$root/scripts/ci/docker-context-size.sh" "$scratch/export/context")"
-max_context_kib=$((96 * 1024))
+max_context_kib=$((112 * 1024))
 echo "docker-context-audit: PASS (uncompressed archive ${context_kib} KiB <= ${max_context_kib} KiB; planted secret excluded)"

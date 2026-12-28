@@ -154,6 +154,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 - the intermediates of each certificate are installed as their own object and set as the profile's chain; an operator's chain object is not deleted
 - uploaded files are removed from /var/config/rest/downloads after the install, also after a failure; an account that may not run rm overwrites them with one byte instead, and if both fail the deployment fails and names the rm command
+- a key that the BIG-IP holds in its FIPS card or a network HSM (securityType fips or nethsm) is never replaced: nothing is changed. Where the device does not tell, only an administrator's permission for the destination allows a software key
 - proven against a stand-in; no BIG-IP has confirmed it
 - an HA pair keeps control-plane keys: each BIG-IP keeps its own crypto objects, so each peer would generate a different key for one certificate
 - the HA peer shares the pair's synced admin credential; a pair with per-peer credentials is not modeled

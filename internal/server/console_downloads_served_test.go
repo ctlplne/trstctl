@@ -31,9 +31,14 @@ type consoleEvidenceSigner struct {
 }
 
 func (s consoleEvidenceSigner) ExportEvidencePack(ctx context.Context, tenantID string, framework api.ComplianceFramework) (api.ComplianceEvidencePack, error) {
+	pack := api.ComplianceEvidencePack{Format: api.ComplianceEvidencePackFormat, Framework: string(framework),
+		PublicKeyDER: s.key.Public().DER,
+		Custody:      custody.CertificateSummary{UnrecordedCertificates: []custody.UnrecordedCertificate{}},
+		ADCS:         api.ADCSComplianceEvidence{Observations: []api.ADCSComplianceObservation{}, Drift: []api.ADCSComplianceDrift{}}}
 	manifest, err := json.Marshal(map[string]any{
 		"tenant_id": tenantID, "framework": framework, "generated_at": time.Now().UTC(),
 		"controls": []map[string]any{{"id": "CC6.1", "title": "Access <reviewed> & approved", "status": "gap"}},
+		"custody":  pack.Custody, "adcs": pack.ADCS, "crypto_readiness": pack.CryptoReadiness,
 	})
 	if err != nil {
 		return api.ComplianceEvidencePack{}, err
@@ -42,11 +47,8 @@ func (s consoleEvidenceSigner) ExportEvidencePack(ctx context.Context, tenantID 
 	if err != nil {
 		return api.ComplianceEvidencePack{}, err
 	}
-	signed, err := json.Marshal(map[string]any{"manifest": json.RawMessage(manifest), "signature": signature})
-	return api.ComplianceEvidencePack{Format: api.ComplianceEvidencePackFormat, Framework: string(framework),
-		SignedExport: signed, PublicKeyDER: s.key.Public().DER,
-		Custody: custody.CertificateSummary{UnrecordedCertificates: []custody.UnrecordedCertificate{}},
-		ADCS:    api.ADCSComplianceEvidence{Observations: []api.ADCSComplianceObservation{}, Drift: []api.ADCSComplianceDrift{}}}, err
+	pack.SignedExport, err = json.Marshal(map[string]any{"manifest": json.RawMessage(manifest), "signature": signature})
+	return pack, err
 }
 
 // Every signed file that the console saves verifies with the command line, offline. The console

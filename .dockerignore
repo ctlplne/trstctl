@@ -138,6 +138,7 @@ kubeconfig
 # the web capability-contract generator as existence evidence. The context
 # audit verifies that each cited path survives this filter.
 **/*_test.go
+cmd/trstctl/testdata/
 !cmd/trstctl-agent/bootstrap_token_test.go
 !cmd/trstctl/dod_connector_right_size_runtime_test.go
 !cmd/trstctl/main_test.go

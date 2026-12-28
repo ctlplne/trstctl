@@ -88,6 +88,13 @@ func TestServedOnlyAPersonDecides(t *testing.T) {
 		"person-deny-rule", map[string]any{"reason": "no"}); status != http.StatusForbidden {
 		t.Errorf("rule refused with a host key = %d %s, want 403", status, body)
 	}
+	// A paid feature without its license decides nothing for a person either: the answer
+	// names the license, so that nobody signs in for nothing.
+	everything, _ := mintHostToken(t, h, "license-bot", "*")
+	if status, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/estate/conflicts/decide", everything, "person-unlicensed",
+		map[string]any{}); status != http.StatusForbidden || !strings.Contains(string(body), "needs an Enterprise license") {
+		t.Errorf("a decision of an unlicensed feature = %d %s, want 403 naming the license", status, body)
+	}
 	got, err := h.store.GetOperationApproval(ctx, h.tenant, queued.ID)
 	if err != nil || got.ApprovalCount != 0 || got.Status != store.ApprovalStatusPending {
 		t.Fatalf("a credential that is no person changed the request: %+v, err=%v", got, err)
