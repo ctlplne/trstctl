@@ -584,6 +584,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"breakglass", "issue-ceremony"}, Method: "POST", Path: "/api/v1/breakglass/issue-ceremonies", Body: bodyFile, Summary: "Start an exact-request-bound online break-glass ceremony"},
 	{Name: []string{"breakglass", "issue"}, Method: "POST", Path: "/api/v1/breakglass/issue", Body: bodyFile, Summary: "Issue and audit a ceremony-approved online break-glass certificate"},
 	{Name: []string{"breakglass", "offline-certificates"}, Method: "GET", Path: "/api/v1/breakglass/offline-certificates", Summary: "List reconciled emergency certificates of the disconnected signer, with who asked and whether the policy named them"},
+	{Name: []string{"breakglass", "revoke-offline-certificate"}, Method: "POST", Path: "/api/v1/breakglass/offline-certificates/{id}/revocation", Body: bodyFile, Summary: "Ask the custodians to revoke a reconciled emergency certificate; they sign the list that names it, outside this server"},
 	{Name: []string{"breakglass", "issues", "list"}, Method: "GET", Path: "/api/v1/breakglass/issues", Query: []string{"limit", "cursor"}, Summary: "List recent online emergency certificate receipts without bundles"},
 	{Name: []string{"breakglass", "issues", "get"}, Method: "GET", Path: "/api/v1/breakglass/issues/{id}", RawResponse: true, Summary: "Recover the signed online emergency bundle by ceremony ID"},
 	{Name: []string{"breakglass", "rotation-ceremony"}, Method: "POST", Path: "/api/v1/breakglass/rotation-ceremonies", Body: bodyFile, Summary: "Start an exact break-glass CA rotation ceremony"},

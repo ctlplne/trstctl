@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import { paidConsole } from "@paid-console";
 import { afterEach, describe, expect, it } from "vitest";
 import { CommandPalette } from "@/components/CommandPalette";
 import { IntlProvider } from "@/i18n/I18nProvider";
@@ -68,9 +69,9 @@ describe("search answers questions", () => {
   });
 
   it("has everyday words for every page", () => {
-    const without = consoleRoutePaths.filter((path) => !["/login", "/styleguide", "/platform"].includes(path) && !pageWords[path]);
     // Pages that only the paid console adds are reached by their own names.
-    expect(without.filter((path) => path !== "/provider")).toEqual([]);
+    const others = ["/login", "/styleguide", "/platform", ...paidConsole.routes.map((route) => route.path)];
+    expect(consoleRoutePaths.filter((path) => !others.includes(path) && !pageWords[path])).toEqual([]);
   });
 
   it("lists every place once", () => {

@@ -112,7 +112,8 @@ The control plane cannot sign for the emergency CA. To withdraw one of its
 certificates, the custodians sign a list of that CA on the recovery signer.
 
 1. In the console, open the reconciled certificate under **Incidents** and choose
-   **Mark to be revoked**. This records who asked and why, and shows the serial.
+   **Mark to be revoked** (command line: `trstctl-cli breakglass revoke-offline-certificate <request ID> -f reason.json`
+   with `{"reason":"..."}`). This records who asked and why, and shows the serial.
 2. On the signer: `trstctl-signer --offline-prepare-kit <offline-kit.json>
    --offline-prepare-crl <serial,serial> --offline-prepare-requester <requester>
    --offline-prepare-reason <reason> --offline-output <list-request.json>`. Give
