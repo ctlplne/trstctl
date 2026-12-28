@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -120,7 +121,7 @@ var installationFailureHelp = map[string]string{
 	"unreadable_files":  "The host agent could not read the configured certificate or key files. Check the paths in the destination and the host profile's allowed directory, then check again.",
 	"material_mismatch": "The installed files do not hold this certificate with its matching private key, or the server name is not in the certificate. Install the downloaded leaf next to the key you created, then check again.",
 	"listener_mismatch": "The listener did not serve this certificate and chain on three fresh connections. Reload the service so every worker serves the installed files, confirm the verification address and server name, then check again.",
-	"host_refused":      "The host agent refused the check. Read the agent's log on the host and its host profile, then check again.",
+	"host_refused":      "The host agent refused the check. Read " + transport.AgentLog + " and its host profile, then check again.",
 }
 
 func toInstallationCheckResponse(c store.InstallationCheck, identityStatus string) installationCheckResponse {

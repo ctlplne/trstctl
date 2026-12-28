@@ -25,7 +25,7 @@ const (
 	RenewalCauseCAFinalize       = "The certificate authority refused to finalize the new certificate."
 	RenewalCauseNoCertificate    = "There is no certificate to renew: none that is still valid is on record for this site. It keeps what it serves. Issue a new certificate for this destination, or retire the identity."
 	RenewalCauseProfileRefused   = "The certificate profile refuses this certificate, so the job ended without retrying: the audit log's profile decision names the rule. Change the profile or the request, then retry the renewal."
-	RenewalCauseCAUnconfirmed    = "An earlier attempt left an unconfirmed result at the certificate authority, so this job cannot finish. Retry the renewal to start a new one."
+	RenewalCauseCAUnconfirmed    = "An earlier attempt left an unconfirmed result at the certificate authority, so this job cannot finish. The renewal starts again on its own; Retry renewal starts it now."
 	RenewalCauseCADidNotIssue    = "The certificate authority did not issue the new certificate. The renewal retries on its own while the authority is unavailable."
 	RenewalCauseEnded            = "The attempt was ended before the certificate authority answered. Retry the renewal to start a new one."
 	RenewalCauseIssuedNotServing = "The new certificate was issued, but the endpoint is not serving it: the host did not install it, or the endpoint did not present it when checked."
@@ -103,26 +103,29 @@ func renewalCauseForCAClass(class string) string {
 func hostRenewalFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (cause, authority string, err error) {
 	job := strconv.FormatInt(jobID, 10)
 	var status, class, key, authorityID string
+	// An order that the CA answered, or whose answer was lost, keeps its claim: its further
+	// attempts end before they reach the CA.
+	var held bool
 	err = tx.QueryRow(ctx,
-		`SELECT status, COALESCE(last_error, ''), idempotency_key, COALESCE(convert_from(payload, 'UTF8')::jsonb ->> 'authority_id', '') FROM outbox
+		`SELECT status, COALESCE(last_error, ''), idempotency_key, COALESCE(convert_from(payload, 'UTF8')::jsonb ->> 'authority_id', ''),
+		        status <> 'processing' AND EXISTS (SELECT 1 FROM idempotency_keys k
+		          WHERE k.tenant_id = $1 AND k.key = 'external-ca.issue:' || idempotency_key AND k.status = 'pending')
+		   FROM outbox
 		  WHERE tenant_id = $1 AND destination = 'external-ca.issue'
 		    AND split_part(idempotency_key, ':', 1) = 'agentcsr'
 		    AND (split_part(idempotency_key, ':', 2) = $2
 		      OR (split_part(idempotency_key, ':', 2) = 'v2' AND split_part(idempotency_key, ':', 3) = $3::text))
-		  ORDER BY id DESC LIMIT 1`, tenantID, job, agentCSRRefArg(tenantID, jobID)).Scan(&status, &class, &key, &authorityID)
+		  ORDER BY id DESC LIMIT 1`, tenantID, job, agentCSRRefArg(tenantID, jobID)).Scan(&status, &class, &key, &authorityID, &held)
 	switch {
 	case err == nil && status == "delivered":
 		cause, err = hostInstallFailureCauseTx(ctx, tx, tenantID, jobID)
 		return cause, "", err
 	case err == nil:
-		var outage *caOutage
-		// An unconfirmed request is not tried again by itself, whatever the CA said last.
-		if class != "external_ca_idempotency_failed" {
-			outage, err = caOutageTx(ctx, tx, tenantID, authorityID, key)
-		}
+		outage, err := caOutageTx(ctx, tx, tenantID, authorityID, key)
 		if err != nil || outage == nil {
 			return renewalCauseForCAClass(class), "", err
 		}
+		outage.held = held
 		cause, err = outage.sentenceTx(ctx, tx, tenantID, jobID, time.Now())
 		return cause, outage.authority, err
 	case !errors.Is(err, pgx.ErrNoRows):

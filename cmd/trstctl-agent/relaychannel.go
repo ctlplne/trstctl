@@ -83,6 +83,11 @@ func (r relayChannel) RecordJobApplianceReference(ctx context.Context, jobID int
 
 var _ relay.ApplianceReferenceRecorder = relayChannel{}
 
+// RecoverPendingReport sends a report that the control plane has not taken yet.
+func (r relayChannel) RecoverPendingReport(ctx context.Context) error {
+	return r.recoverPendingReport(ctx)
+}
+
 func (r relayChannel) ClaimJobs(ctx context.Context, kinds []string, limit, leaseSeconds int) ([]relay.Job, error) {
 	if err := r.recoverPendingReport(ctx); err != nil {
 		return nil, err

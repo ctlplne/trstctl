@@ -60,6 +60,12 @@ type SelfUpgrade struct {
 	// DownloadWait, DownloadStall and DownloadLimit bound a download; zero
 	// takes the defaults. Tests shorten them.
 	DownloadWait, DownloadStall, DownloadLimit time.Duration
+	// Fetch, when set, runs the download beside the agent's other jobs.
+	Fetch *UpgradeFetch
+	// Now and WindowPoll time the wait for a maintenance window; zero takes
+	// the wall clock and half a minute. Tests replace them.
+	Now        func() time.Time
+	WindowPoll time.Duration
 }
 
 // source picks the address and client for one artifact. A build served by the
@@ -149,7 +155,26 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 
 	address, client := su.source(artifact.URL)
 	artifact.URL = address
-	staged, err := su.fetchWhileClaimed(ctx, ch, job, client, artifact)
+	order := upgradeOrder{job: job, intent: intent, artifact: artifact}
+	if su.Fetch != nil {
+		su.Fetch.start(su, client, order)
+		return false
+	}
+	maintainer, _ := ch.(JobLeaseMaintainer)
+	staged, err := su.fetchWhileClaimed(ctx, maintainer, client, order)
+	return su.handOver(ctx, ch, order, staged, err)
+}
+
+// upgradeOrder is one claimed order whose build is to be fetched.
+type upgradeOrder struct {
+	job      Job
+	intent   fleet.UpgradeIntent
+	artifact fleet.Artifact
+}
+
+// handOver reports on a fetched build and gives it to the upgrade guard.
+func (su *SelfUpgrade) handOver(ctx context.Context, ch Channel, order upgradeOrder, staged string, err error) bool {
+	job, intent := order.job, order.intent
 	if err != nil {
 		// The error detail stays local (stderr); the report carries a closed
 		// phrase. A download error can echo URLs with embedded tokens, and
@@ -167,7 +192,7 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 
 	report(ctx, ch, job, OutcomeExecuted, "checked "+intent.TargetVersion+"; the upgrade guard installs it")
 	err = su.Guard.Submit(upgradeguard.Request{CampaignID: intent.CampaignID, Round: intent.Round,
-		Version: intent.TargetVersion, Signature: artifact.Signature, ControlPlane: su.ControlPlane,
+		Version: intent.TargetVersion, Signature: order.artifact.Signature, ControlPlane: su.ControlPlane,
 		Previous: intent.PreviousVersion})
 	if err == nil && su.Start != nil {
 		err = su.Start()
@@ -180,21 +205,60 @@ func runSelfUpgrade(ctx context.Context, ch Channel, su *SelfUpgrade, job Job) b
 	return true
 }
 
-// fetchWhileClaimed downloads the build and keeps the job's claim alive all the
-// while, so that the control plane sees a machine at work and not a silent one.
-func (su *SelfUpgrade) fetchWhileClaimed(ctx context.Context, ch Channel, job Job, client *http.Client, artifact fleet.Artifact) (string, error) {
+// maxWindowWait is longer than the longest gap between two maintenance windows,
+// which name days of a week.
+const maxWindowWait = 8 * 24 * time.Hour
+
+// fetchWhileClaimed downloads the build and then waits for the rollout's
+// maintenance window, keeping the job's claim alive all the while, so that the
+// control plane sees a machine at work and not a silent one.
+func (su *SelfUpgrade) fetchWhileClaimed(ctx context.Context, maintainer JobLeaseMaintainer, client *http.Client, order upgradeOrder) (string, error) {
 	limit := orElse(su.DownloadLimit, fleet.DownloadLimit)
-	work, cancel := context.WithTimeout(ctx, limit)
+	work, cancel := context.WithTimeout(ctx, limit+maxWindowWait)
 	defer cancel()
-	if maintainer, ok := ch.(JobLeaseMaintainer); ok {
-		claim, err := maintainClaim(work, maintainer, job, limit)
+	if maintainer != nil {
+		claim, err := maintainClaim(work, maintainer, order.job, limit+maxWindowWait)
 		if err != nil {
 			return "", err
 		}
 		defer claim.stop()
 		work = claim.ctx
 	}
-	return su.downloadUpgradeArtifact(work, client, artifact, su.Guard.Staged())
+	download, stop := context.WithTimeout(work, limit)
+	defer stop()
+	staged, err := su.downloadUpgradeArtifact(download, client, order.artifact, su.Guard.Staged())
+	if err != nil {
+		return "", err
+	}
+	return staged, su.awaitWindow(work, maintainer, order)
+}
+
+// awaitWindow holds a fetched build back while the rollout's maintenance
+// windows are closed. Before it lets go, it asks the control plane once more,
+// which refuses when the rollout was halted or paused in the meantime.
+func (su *SelfUpgrade) awaitWindow(ctx context.Context, maintainer JobLeaseMaintainer, order upgradeOrder) error {
+	now := su.Now
+	if now == nil {
+		now = time.Now
+	}
+	waited := false
+	for !fleet.WindowOpen(order.intent.Windows, now()) {
+		if !waited {
+			fmt.Printf("trstctl-agent: self-upgrade: %s is fetched; it is installed in the next maintenance window\n", order.intent.TargetVersion)
+			waited = true
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for the maintenance window: %w", ctx.Err())
+		case <-time.After(orElse(su.WindowPoll, 30*time.Second)):
+		}
+	}
+	if waited && maintainer != nil {
+		if _, err := maintainer.ExtendJobClaim(ctx, order.job.JobID, order.job.Attempt); err != nil {
+			return fmt.Errorf("the control plane no longer gives this order: %w", err)
+		}
+	}
+	return nil
 }
 
 // upgradePublisherRefusal is the closed phrase for an artifact that is the

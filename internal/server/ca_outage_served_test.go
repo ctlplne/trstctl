@@ -61,10 +61,12 @@ func TestServedAnOutageOfTheCAIsToldAsOne(t *testing.T) {
 		name   string
 		answer int32
 		want   string
+		next   string
 	}{
-		{"no connection", -1, "No connection to the CA. Nothing listens at this address and port"},
-		{"too many requests", http.StatusTooManyRequests, "The CA answered HTTP 429: the account may not order now"},
-		{"credentials refused", http.StatusUnauthorized, "The CA answered HTTP 401: the account may not order now"},
+		{"no connection", -1, "No connection to the CA. Nothing listens at this address and port", "attempt is "},
+		// The CA has this order: its further attempts do not reach the CA, so none is promised.
+		{"too many requests", http.StatusTooManyRequests, "The CA answered HTTP 429: the account may not order now", "the renewal starts again by itself"},
+		{"credentials refused", http.StatusUnauthorized, "The CA answered HTTP 401: the account may not order now", "the renewal starts again by itself"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := &contractCA{}
@@ -77,7 +79,7 @@ func TestServedAnOutageOfTheCAIsToldAsOne(t *testing.T) {
 				t.Fatalf("the outage did not fail the renewal: %q %q", channel.lastOutcome, channel.lastDetail)
 			}
 			want := []string{"The certificate authority contract-ca did not issue the certificate. " + tc.want,
-				"The host is fine and needs no repair.", "stays in service until", "attempt", "is in time", "external-cas check contract-ca"}
+				"The host is fine and needs no repair.", "stays in service until", tc.next, "is in time", "external-cas check contract-ca"}
 			said := func(where, text string) {
 				t.Helper()
 				for _, part := range want {

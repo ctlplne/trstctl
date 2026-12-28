@@ -75,6 +75,9 @@ func prepareUpgradeFolders(layout upgradeguard.Layout, account string) error {
 	return os.Chown(layout.Inbox(), uid, gid)
 }
 
+// guardNotify is nil: the guard's lines are in the journal or the log already.
+func guardNotify() func(upgradeguard.Notice) { return nil }
+
 // prepareFoldersAtStart does nothing: setup, run as root, makes the folders.
 func prepareFoldersAtStart(upgradeguard.Layout) error { return nil }
 

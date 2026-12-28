@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/discovery"
 	adcsdiscovery "trstctl.com/trstctl/internal/discovery/adcs"
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
@@ -1182,8 +1183,8 @@ type InventoryCoverage struct {
 }
 
 const (
-	filesystemIncomplete = "Certificate scan incomplete. Check the agent log for malformed certificates, unreadable files or scan limits, then rescan. Missing files remain unconfirmed."
-	privateKeyIncomplete = "Private-key scan incomplete. Check the agent log for unreadable or unparsable files, then rescan. Missing files remain unconfirmed."
+	filesystemIncomplete = "Certificate scan incomplete. Check " + transport.AgentLog + " for malformed certificates, unreadable files or scan limits, then rescan. Missing files remain unconfirmed."
+	privateKeyIncomplete = "Private-key scan incomplete. Check " + transport.AgentLog + " for unreadable or unparsable files, then rescan. Missing files remain unconfirmed."
 )
 
 // RecordAgentInventoryWithCoverage commits the scope and success of the

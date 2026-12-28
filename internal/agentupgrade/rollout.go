@@ -157,6 +157,9 @@ type Machine struct {
 	// Working: the machine holds the order's job claim and keeps it alive,
 	// which it does while it fetches the build.
 	Working bool
+	// WindowClosed: the rollout's maintenance windows are closed now, or opened
+	// too recently for a machine to have taken its order again.
+	WindowClosed bool
 	// HandedOverAt is when the machine answered the order: from then on its
 	// upgrade guard installs the build.
 	HandedOverAt time.Time
@@ -231,9 +234,14 @@ func Classify(m Machine, target string, quietSince time.Time) Standing {
 	case m.ReportedFailed:
 		s.State, s.Reason = MachineFailed, "reported that the upgrade failed"
 	case m.Dispatched && m.Claimed:
-		if old && !m.Working {
+		switch {
+		case m.awaitsWindow() && !m.Working && quiet:
+			s.State, s.Reason = MachineOff, "switched off before it installed; upgrades when it returns"
+		case m.awaitsWindow():
+			s.State, s.Reason = MachineUpgrading, "has taken the order and installs it in the next maintenance window"
+		case old && !m.Working:
 			s.State, s.Reason = MachineSilent, "took the update and has not come back on the new release"
-		} else {
+		default:
 			s.State = MachineUpgrading
 		}
 	case m.Dispatched:
@@ -253,6 +261,14 @@ func Classify(m Machine, target string, quietSince time.Time) Standing {
 		s.State = MachineQueued
 	}
 	return s
+}
+
+// awaitsWindow says that a machine has fetched an order which it may not
+// install now. It has changed nothing yet, so a claim that lapsed, as one does
+// over a restart, is not held against it: it takes the order again in the next
+// window.
+func (m Machine) awaitsWindow() bool {
+	return m.Dispatched && m.Claimed && m.WindowClosed && m.HandedOverAt.IsZero()
 }
 
 // orderedSince is when the wait for the new release began: at the order, or
@@ -291,7 +307,7 @@ func Decide(ring Ring, standings []Standing, batch int, windowOpen bool) Plan {
 	current := slices.Index(Rings, ring)
 	p := Plan{Outcome: RingOutcome{Ring: ring}}
 	var queued []string
-	var upgrading, ringOpen, ringOff, ringUpgraded, ringNewer, ringSize int
+	var upgrading, waiting, ringOpen, ringOff, ringUpgraded, ringNewer, ringSize int
 	for _, s := range standings {
 		at := slices.Index(Rings, s.Ring)
 		if at < 0 || at > current {
@@ -309,6 +325,9 @@ func Decide(ring Ring, standings []Standing, batch int, windowOpen bool) Plan {
 			}
 		case MachineUpgrading:
 			upgrading++
+			if s.awaitsWindow() {
+				waiting++
+			}
 			if mine {
 				ringOpen++
 			}
@@ -355,7 +374,7 @@ func Decide(ring Ring, standings []Standing, batch int, windowOpen bool) Plan {
 	case ringSize == 0:
 		p.Blocked = "Halted: the " + string(ring) + " ring has no agents assigned. An empty ring proves nothing, " +
 			"and advancing through it would skip the stage whose failure is supposed to stop this rollout."
-	case ringOpen > 0 && !windowOpen && upgrading == 0:
+	case ringOpen > 0 && !windowOpen && upgrading == waiting:
 		p.Wait = "Waiting for the next maintenance window."
 	case ringOpen > 0:
 		p.Wait = fmt.Sprintf("%d machines of the %s ring are still to finish.", ringOpen, ring)

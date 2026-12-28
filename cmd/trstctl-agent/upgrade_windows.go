@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"trstctl.com/trstctl/internal/agent/servicelog"
 	"trstctl.com/trstctl/internal/agent/upgradeguard"
 	"trstctl.com/trstctl/internal/agent/winservice"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
@@ -97,17 +98,34 @@ func restartService(ctx context.Context) error {
 }
 
 // prepareUpgradeFolders makes the guard's folders, which only Local System and
-// Administrators may write. The service runs as Local System.
+// Administrators may write. The service runs as Local System, so a folder that
+// an administrator's setup just made is handed to Administrators: owned by the
+// administrator's own account, the service would refuse it.
 func prepareUpgradeFolders(layout upgradeguard.Layout, _ string) error {
 	for _, dir := range []string{layout.Root, layout.Inbox(), layout.Outbox(), layout.State()} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		if err := secretfile.GiveToAdministrators(dir); err != nil {
 			return err
 		}
 		if err := secretfile.SecurePrivateDirectory(dir); err != nil {
 			return err
 		}
 	}
+	// The platform's folder above them also holds the consent and the log.
+	if layout == upgradeguard.DefaultLayout() {
+		return secretfile.GiveToAdministrators(filepath.Dir(layout.Root))
+	}
 	return nil
+}
+
+// guardNotify writes what the guard does to the Windows event log.
+func guardNotify() func(upgradeguard.Notice) {
+	_ = servicelog.RegisterSource()
+	return func(n upgradeguard.Notice) {
+		servicelog.Report(servicelog.Upgrade(n.Status, n.From, n.To, n.Reason))
+	}
 }
 
 func prepareFoldersAtStart(layout upgradeguard.Layout) error {

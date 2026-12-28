@@ -38,6 +38,8 @@ func TestAgentBootstrapMSIRequiresConfiguredFirstBootProperties(t *testing.T) {
 		`<Custom Action="RestoreEnrollUrl" After="AppSearch">CMDLINE_ENROLLURL</Custom>`,
 		`>Installed OR ENROLLURL</Condition>`,
 		`<ComponentRef Id="AgentSettings" />`,
+		`Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\trstctl-agent"`,
+		`<ComponentRef Id="AgentEventSource" />`,
 	} {
 		if !strings.Contains(wxs, want) {
 			t.Errorf("trstctl-agent.wxs missing %q", want)

@@ -58,7 +58,7 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(ci), &workflow); err != nil {
 		t.Fatal(err)
 	}
-	const want = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates) && !inputs.beta_installers"
+	const want = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates) && !inputs.beta_installers && !inputs.windows_agent_only"
 	manual := workflow.On.Dispatch.Inputs
 	full := manual["release_gates"]
 	if full.Type != "boolean" || full.Default == nil || *full.Default {
@@ -66,6 +66,11 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	}
 	if _, ok := manual["release_gates_only"]; ok {
 		t.Fatal("manual endurance qualification must retain the complete CI suite")
+	}
+	// One manual input runs the Windows agent proofs alone; no other caller sets it.
+	const windowsOnly = "!inputs.windows_agent_only"
+	if only := manual["windows_agent_only"]; only.Type != "boolean" || only.Default == nil || *only.Default {
+		t.Fatal("manual CI must offer the Windows agent proofs alone, switched off by default")
 	}
 	env := workflow.Jobs["captured-soak"].Env
 	const shape = "${{ (github.event_name == 'schedule' || inputs.release_gates) && '%s' || '%s' }}"
@@ -116,9 +121,18 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	gates := map[string]bool{"captured-soak": true, "spine-burst": true, "perf-live": true}
 	for id, job := range all.Jobs {
 		skips := strings.Contains(job.If, "!inputs.release_gates_only")
+		if id == windowsAgentOnlyJob {
+			if job.If != "${{ !inputs.release_gates_only }}" {
+				t.Errorf("the Windows agent proofs must run in ordinary and in Windows-only runs, got %s", job.If)
+			}
+			continue
+		}
+		if !strings.Contains(job.If, windowsOnly) {
+			t.Errorf("ci.yml job %s must carry %s in its if:, or a Windows-only run starts it", id, windowsOnly)
+		}
 		switch {
 		case id == "helm" || id == "compose-e2e":
-			if job.If != "${{ !inputs.release_gates_only || inputs.beta_installers }}" {
+			if job.If != "${{ (!inputs.release_gates_only || inputs.beta_installers) && !inputs.windows_agent_only }}" {
 				t.Errorf("installer or Compose lane %s must run on beta tags and ordinary CI, got %s", id, job.If)
 			}
 		case gates[id] && strings.Contains(job.If, "release_gates_only"):

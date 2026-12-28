@@ -61,7 +61,15 @@ import (
 // cannot use. The service unit does not start it again after it.
 const exitSettings = 78
 
+// exit ends the program with code, after a service has written down why.
+func exit(code int) {
+	endServiceLog(code)
+	os.Exit(code)
+}
+
 func main() {
+	beginServiceLog(os.Args[1:])
+	defer endServiceLog(0)
 	// The runtime distrust list guards the process default transport too (eMudhra, Part 2).
 	netsec.HardenProcessDefaults()
 	if len(os.Args) > 1 && os.Args[1] == "upgrade-keys" {
@@ -79,7 +87,7 @@ func main() {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -88,7 +96,7 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "module" {
 		if err := moduleCommand(os.Stdout, os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -316,61 +324,61 @@ func main() {
 	if err := flag.CommandLine.Parse(os.Args[1:]); errors.Is(err, flag.ErrHelp) {
 		return
 	} else if err != nil {
-		os.Exit(exitSettings)
+		exit(exitSettings)
 	}
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: unexpected command or argument; use --help for usage")
-		os.Exit(exitSettings)
+		exit(exitSettings)
 	}
 	if err := validInventoryRescanEvery(*inventoryRescanEvery); err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-		os.Exit(exitSettings)
+		exit(exitSettings)
 	}
 	if *sshKRLResetKeygen {
 		if err := runSSHKRLResetKeygen(*sshKRLResetKey, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
 	if *sshKRLResetSign != "" {
 		if err := runSSHKRLResetSign(*sshKRLResetKey, *sshKRLTenant, *sshKRLResetSign, *sshKRLResetLifetime, os.Stdout, time.Now()); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
 	if *signApproverKeygen {
 		if err := runSignApproverKeygen(*signApproverKey, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
 	if *signApproverPolicy != "" {
 		if err := runSignApprover(*signApproverPolicy, *signApproverKey, *signApproverLog, os.Stdin, os.Stdout, time.Now()); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
 	connectorPrepared, err := applyConnectorIsolation(*connectorIsolation, *relayClaim)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-		os.Exit(exitSettings)
+		exit(exitSettings)
 	}
 	if err := setupMCPValidity(); err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-		os.Exit(exitSettings)
+		exit(exitSettings)
 	}
 	if err := installAgentDistrust(*distrustFile); err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-		os.Exit(1)
+		exit(1)
 	}
 	tpmPersistentHandleBase, err := checkedTPMPersistentHandleBase(*edgeTPMHandleBase)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-		os.Exit(1)
+		exit(1)
 	}
 
 	edgeOpts := edgeCAOptions{
@@ -392,14 +400,14 @@ func main() {
 	if *workloadGenesisProof {
 		if err := printWorkloadGenesisProof(os.Stdout, *workloadPredecessorKey, *workloadTenant, *workloadIdentity, *workloadDeployment); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
 	if handled, err := runEdgeCAOps(edgeOpts, *commonName); handled {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -411,7 +419,7 @@ func main() {
 	if *showDeployFailures {
 		if err := printDeployFailures(os.Stdout, deployFailureLogPath(*deployFailureLog, *keyPath)); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -430,7 +438,7 @@ func main() {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -439,7 +447,7 @@ func main() {
 	}); handled {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		fmt.Println("Tomcat acknowledged TLS reload; the connector must verify the served certificate")
 		return
@@ -448,7 +456,7 @@ func main() {
 	if *prepareIdentityDirPath != "" {
 		if err := prepareIdentityDir(*prepareIdentityDirPath, *prepareIdentityUID, *prepareIdentityGID); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -459,7 +467,7 @@ func main() {
 	// flag off this is a no-op and the agent proceeds normally.
 	if (*sshTrustFleet && (*sshTrustAddCA || *sshKRLApply)) || (*sshTrustAddCA && (*sshKRLApply || *sshKRLWatch)) || (*sshKRLApply && *sshKRLWatch) {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: choose one SSH operation mode at a time")
-		os.Exit(exitSettings)
+		exit(exitSettings)
 	}
 	sshCtx, sshStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	sshTrustConfigOptions := sshTrustOptions{fleet: *sshTrustFleet, addCA: *sshTrustAddCA, confirm: *sshTrustConfirm, caKeyPath: *sshTrustCAKey, tenantID: *sshTrustTenant, sshdConfig: *sshTrustConfig, trustedKeys: *sshTrustKeysFile, reloadCmd: *sshTrustReloadCmd, validateCmd: *sshTrustValidateCmd, healthCmd: *sshTrustHealthCmd}
@@ -467,7 +475,7 @@ func main() {
 		sshStop()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -481,7 +489,7 @@ func main() {
 		krlStop()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -491,12 +499,12 @@ func main() {
 		privateCIDRs, err := parseKRLPrivateCIDRs(*sshKRLAllowPrivateCIDRs)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(exitSettings)
+			exit(exitSettings)
 		}
 		resetKeys, err := readSSHKRLResetKeys(*sshKRLResetKeys)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(exitSettings)
+			exit(exitSettings)
 		}
 		watch := sshKRLWatchOptions{
 			Enabled: true, Confirm: *sshKRLConfirm, URL: *sshKRLURL, CAFile: *caBundle,
@@ -512,7 +520,7 @@ func main() {
 			krlAgentWatch, err = newSSHKRLAgentWatch(watch, checks)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-				os.Exit(exitSettings)
+				exit(exitSettings)
 			}
 		} else {
 			watchCtx, watchStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -520,7 +528,7 @@ func main() {
 			watchStop()
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-				os.Exit(1)
+				exit(1)
 			}
 			return
 		}
@@ -534,7 +542,7 @@ func main() {
 		defer stop()
 		if err := runCSITrust(ctx, *csiTrustSocket, *k8sTrustRollouts); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -547,7 +555,7 @@ func main() {
 		defer stop()
 		if err := runCSISecrets(ctx, *csiSecretsSocket, *csiSecretsConfig); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -557,7 +565,7 @@ func main() {
 		defer stop()
 		if err := runSecretRender(ctx, *secretRenderConfig); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -566,7 +574,7 @@ func main() {
 		mappings, err := secretinject.ParseMappings(*secretInjectMap)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(exitSettings)
+			exit(exitSettings)
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
@@ -579,7 +587,7 @@ func main() {
 		})
 		if err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -606,7 +614,7 @@ func main() {
 			PeerUID:               *workloadCoSignPeerUID,
 		}); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -676,26 +684,26 @@ func main() {
 	}
 	if o.inlineToken != "" && !o.allowInsecureDevBootstrapTokenArg {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: inline bootstrap tokens are development-only because process arguments expose bearer credentials; write the token to a 0600 file and use --bootstrap-token-file")
-		os.Exit(exitSettings)
+		exit(exitSettings)
 	}
 
 	// Uninstalling a service needs no connection settings; everything else does.
 	if *service != "uninstall" && *taskExecutionAction == "" {
 		if o.enrollURL == "" || o.caBundle == "" || o.serverAddr == "" || o.commonName == "" {
 			fmt.Fprintln(os.Stderr, "trstctl-agent: --enroll-url, --ca-bundle, --server, and --name are required on every start. An enrolled agent keeps --enroll-url because it renews an expired certificate there; the bootstrap token file is needed only for the first enrollment")
-			os.Exit(exitSettings)
+			exit(exitSettings)
 		}
 	}
 
 	if *taskExecutionAction != "" {
 		if *service != "" || *setAsidePendingReport {
 			fmt.Fprintln(os.Stderr, "trstctl-agent: task execution recovery requires its own stopped-agent invocation")
-			os.Exit(2)
+			exit(2)
 		}
 		raw, err := runTaskExecutionCommand(o, taskRecoveryCommand{Action: *taskExecutionAction, JobID: *taskExecutionJob, StepID: *taskExecutionStep, Instance: *taskExecutionInstance, Reason: *taskExecutionReason})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		fmt.Println(string(raw))
 		return
@@ -708,7 +716,7 @@ func main() {
 		moved, err := setAsideAllPendingReportsFor(o)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		if moved == "" {
 			fmt.Println("trstctl-agent: no pending job report that this registration cannot open; nothing was set aside")
@@ -721,7 +729,7 @@ func main() {
 	if *service != "" {
 		if err := handleService(*service, o); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -742,7 +750,7 @@ func main() {
 	}
 	if err := run(ctx, o); err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-		os.Exit(1)
+		exit(1)
 	}
 }
 
@@ -810,6 +818,9 @@ type agentOptions struct {
 	// this machine's operator's decision, made here, not implied by a
 	// control-plane campaign alone.
 	selfUpgrade bool
+	// upgradeFetch runs a download beside the other jobs; nil downloads inside
+	// the job.
+	upgradeFetch *relay.UpgradeFetch
 	// upgradeDir and upgradeConsentFile override the platform's places.
 	upgradeDir, upgradeConsentFile string
 	// upgradePublisherKeyFile pins the publisher key an artifact's signature must
@@ -904,6 +915,11 @@ func runAgent(ctx context.Context, o agentOptions) error {
 	if waitsAsOffboarded(o) {
 		return waitOffboarded(ctx, os.Stderr, o)
 	}
+	// A download of a new build outlives the reconnect after a renewal.
+	fetching, stopFetching := context.WithCancel(ctx)
+	o.upgradeFetch = relay.NewUpgradeFetch(fetching)
+	defer o.upgradeFetch.Wait()
+	defer stopFetching()
 	for {
 		err := runAgentUntilRotation(ctx, o)
 		if errors.Is(err, errAgentIdentityRotated) {
@@ -1278,6 +1294,11 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	// A5: this agent's own upgrade executor. Built once per session, and nil
 	// means the claim loop never asks for the kind.
 	selfUp := upgrades.executor(o)
+	if selfUp != nil && o.upgradeFetch != nil && relayCh != nil {
+		selfUp.Fetch = o.upgradeFetch
+		// Closed before the connection is: see the deferred Close above.
+		defer o.upgradeFetch.Connect(relayCh.(relayChannel))()
+	}
 
 	// B3: the SPIFFE Workload API, served on this host for the workloads that
 	// run on it. Its own goroutine because it is a listener rather than a

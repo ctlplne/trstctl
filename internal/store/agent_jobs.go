@@ -510,6 +510,23 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 	return out, err
 }
 
+// stoppedWindowedOrderTx says whether an upgrade order with maintenance
+// windows belongs to a rollout that no longer gives it out: paused, halted or
+// superseded.
+func stoppedWindowedOrderTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (bool, error) {
+	var stopped bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM outbox AS o
+		 WHERE o.tenant_id=$1 AND o.id=$2
+		   AND (convert_from(o.payload, 'UTF8')::jsonb) ? 'maintenance_windows'
+		   AND NOT split_part(o.idempotency_key, ':', 2) = ANY(ARRAY(
+		       SELECT newest.id::text FROM (
+		              SELECT u.id, u.status FROM agent_upgrade_campaigns AS u
+		               WHERE u.tenant_id=$1 ORDER BY u.created_at DESC, u.id DESC LIMIT 1) AS newest
+		        WHERE newest.status IN ('running', 'complete'))))`, tenantID, jobID).Scan(&stopped)
+	return stopped, err
+}
+
 // ExtendAgentJobClaim pushes a lease out while the agent is still working. It
 // only moves a lease the caller actually holds: an agent cannot extend another
 // agent's claim, which is what keeps "the holder is alive" a real statement.
@@ -528,6 +545,15 @@ func (s *Store) ExtendAgentJobClaim(ctx context.Context, tenantID, agentID strin
 		}
 		if err != nil {
 			return err
+		}
+		if destination == "agent.upgrade" {
+			// An agent that waits for a maintenance window holds its order for
+			// days. A rollout that was paused or halted meanwhile takes it back:
+			// the claim is not extended, and the agent installs nothing.
+			stopped, err := stoppedWindowedOrderTx(ctx, tx, tenantID, jobID)
+			if err != nil || stopped {
+				return err
+			}
 		}
 		if destination == "connector.rollback" {
 			// Lock identity/certificate before the outbox row, matching enqueue.

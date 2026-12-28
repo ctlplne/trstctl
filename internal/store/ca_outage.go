@@ -39,6 +39,8 @@ func notSignedPhrase(said string) bool {
 // side: no connection, refused credentials, too many requests or a failing CA.
 type caOutage struct {
 	authority, problem string
+	// held: this order asks the CA no more; the next renewal makes a new one.
+	held bool
 }
 
 // caOutageTx reads the outage of the order with operationKey at authority, if the note of
@@ -64,7 +66,7 @@ func caOutageTx(ctx context.Context, tx pgx.Tx, tenantID, authority, operationKe
 // which CA, what went wrong, that the host is fine, how long the old certificate lasts,
 // when the next try is and until when a repair is in time.
 func (o caOutage) sentenceTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64, now time.Time) (string, error) {
-	timeline, err := renewalTimelineTx(ctx, tx, tenantID, jobID, "A repair of the CA", now)
+	timeline, err := renewalTimelineTx(ctx, tx, tenantID, jobID, "A repair of the CA", o.held, now)
 	if err != nil {
 		return "", err
 	}
@@ -74,8 +76,9 @@ func (o caOutage) sentenceTx(ctx context.Context, tx pgx.Tx, tenantID string, jo
 }
 
 // renewalTimelineTx says how long the certificate that the host job replaces lasts, when
-// the job is tried again and until when the repair is in time.
-func renewalTimelineTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64, repair string, now time.Time) (string, error) {
+// the job is tried again and until when the repair is in time. held says that this job's
+// order reaches the CA no more.
+func renewalTimelineTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64, repair string, held bool, now time.Time) (string, error) {
 	var status string
 	var next, notBefore, notAfter *time.Time
 	var payload []byte
@@ -112,6 +115,8 @@ func renewalTimelineTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID in
 		text += " The certificate installed there stays in service until " + outageTime(*notAfter) + "."
 	}
 	switch {
+	case held && (status == "pending" || status == "processing"):
+		text += " This request is not repeated; the renewal starts again by itself, and Retry renewal starts it now."
 	case status == "pending" && next != nil && next.After(now):
 		text += " The next attempt is at " + outageTime(*next) + "."
 	case status == "pending" || status == "processing":

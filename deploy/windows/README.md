@@ -133,6 +133,17 @@ right they need, which fails the install with error 1939.
 The token file is single-use. After enrollment succeeds and the service persists
 its certificate, rotate or delete the token file.
 
+## Log and events
+
+The service writes to `C:\ProgramData\trstctl\logs\agent.log` (10 MB, one older file) and,
+for start, stop, failure and upgrades, to the Application event log under the source
+`trstctl-agent`. The MSI and `--service=install` register the source; uninstalling removes it
+and leaves the log. A service account that cannot write there logs to the folder `logs` beside its
+identity key.
+
+`--service=install` keeps every other flag that you give it, except secrets, which would be
+readable in the service's command line.
+
 ## Certificate store destination
 
 The agent installs certificates into a Windows system store — for example the

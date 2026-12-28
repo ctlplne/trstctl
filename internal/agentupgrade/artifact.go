@@ -45,6 +45,9 @@ type UpgradeIntent struct {
 	// from. A machine that runs one newer than it and than the target is left
 	// alone. An older agent ignores it.
 	PreviousVersion string `json:"previous_version,omitempty"`
+	// Windows are the rollout's maintenance windows. An agent installs only
+	// inside one, however long its download took. An older agent ignores them.
+	Windows []Window `json:"maintenance_windows,omitempty"`
 }
 
 // NewerThanRollout says whether a machine on release current is ahead of the

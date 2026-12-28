@@ -170,11 +170,11 @@ func TestWebCoverageShardRetainsFailureReport(t *testing.T) {
 // umbrellas (whose lanes are all skipped by design in that call) skip too. In
 // every other event the input is unset and the umbrella still runs after a
 // failed or skipped lane.
-const ciGatesOnlyAlways = "${{ always() && !inputs.release_gates_only }}"
+const ciGatesOnlyAlways = "${{ always() && !inputs.release_gates_only && !inputs.windows_agent_only }}"
 
 // ciGatesOnlySkip is the job-level condition every ordinary ci.yml job carries so
 // the release's gates-only call skips it; it is true whenever the input is unset.
-const ciGatesOnlySkip = "${{ !inputs.release_gates_only }}"
+const ciGatesOnlySkip = "${{ !inputs.release_gates_only && !inputs.windows_agent_only }}"
 
 // ciRunsAlways reports whether an umbrella's `if:` keeps it running after a
 // failed lane: bare always(), or always() narrowed only by release_gates_only.
@@ -458,7 +458,7 @@ func TestEditionsGateTestsThePackagesTheTagChanges(t *testing.T) {
 func TestScheduledCIRunsHaveTheirOwnConcurrencyGroup(t *testing.T) {
 	const cancel = "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1') }}"
 	for _, tc := range []struct{ file, group string }{
-		{"ci.yml", "ci-${{ github.event_name == 'workflow_dispatch' && inputs.release_gates && 'full-release' || github.event_name }}-${{ github.ref }}"},
+		{"ci.yml", "ci-${{ github.event_name == 'workflow_dispatch' && (inputs.windows_agent_only && 'windows-agent' || inputs.release_gates && 'full-release') || github.event_name }}-${{ github.ref }}"},
 		{"codeql.yml", "codeql-${{ github.event_name }}-${{ github.ref }}"},
 		{"security.yml", "security-${{ github.event_name }}-${{ github.ref }}"},
 	} {

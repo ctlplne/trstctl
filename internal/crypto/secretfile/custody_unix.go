@@ -39,3 +39,6 @@ func publicFilePermissions(_ string, info os.FileInfo) (bool, error) {
 	}
 	return true, nil
 }
+
+// Only Windows judges a service's files apart from the caller's.
+func tamperSafeForService(string) (bool, error) { return false, nil }

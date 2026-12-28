@@ -249,6 +249,12 @@ func TestUpgradeGuardIsShippedConsentedAndRemoved(t *testing.T) {
 		"ReadWritePaths=-/var/lib/trstctl-agent-upgrade/inbox\n")
 	requireAll(t, "postinstall.sh", read(t, "scripts/postinstall.sh"), "TRSTCTL_AGENT_UPGRADES", "upgrade-setup --allow", "^allow=yes")
 	requireAll(t, "preremove.sh", read(t, "scripts/preremove.sh"), "trstctl-agent-upgrade.path", "find /var/lib/trstctl-agent-upgrade -type f -delete")
+	// The state folder may refuse to run programs, so the script tries the copy
+	// beside the agent first.
+	for name, copyPath := range map[string]string{"scripts/agent-upgrade-guard.sh": "/usr/bin/.trstctl-agent-guard",
+		"../macos/trstctl-agent-upgrade-guard": "/usr/local/bin/.trstctl-agent-guard"} {
+		requireAll(t, name, read(t, name), "for copy in "+copyPath+` "$state/guard"; do`)
+	}
 	requireAll(t, "os-packages.sh", read(t, "../../scripts/release/os-packages.sh"),
 		"trstctl-agent-upgrade.service", "agent-upgrade-guard", "officialPublisherKeysB64")
 	requireAll(t, "macos-pkg.sh", read(t, "../../scripts/release/macos-pkg.sh"),

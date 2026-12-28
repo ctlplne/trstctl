@@ -192,18 +192,24 @@ func windowsTrustedWriters(user *windows.SID) map[string]struct{} {
 }
 
 func publicWindowsPathTamperSafe(path string) (bool, error) {
-	_, owner, dacl, err := windowsPathSecurity(path)
-	if err != nil {
-		return false, err
-	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return false, err
 	}
-	if dacl == nil || !windowsTrustedOwner(owner, user.User.Sid) {
+	return tamperSafeFor(path, user.User.Sid)
+}
+
+// tamperSafeFor judges path as a process of account would; nil leaves only
+// Local System and Administrators.
+func tamperSafeFor(path string, account *windows.SID) (bool, error) {
+	_, owner, dacl, err := windowsPathSecurity(path)
+	if err != nil {
+		return false, err
+	}
+	if dacl == nil || !windowsTrustedOwner(owner, account) {
 		return false, nil
 	}
-	allowedWriters := windowsTrustedWriters(user.User.Sid)
+	allowedWriters := windowsTrustedWriters(account)
 	allowedWriters["S-1-3-4"] = struct{}{} // Owner Rights: the owner was just checked.
 	aces, err := windowsAllowedACEs(dacl)
 	if err != nil || len(aces) == 0 {
@@ -282,3 +288,50 @@ func windowsMaskMayWrite(mask windows.ACCESS_MASK) bool {
 	// delete, DACL/owner changes, and any future mask this verifier does not know.
 	return uint32(mask)&^readOnly != 0
 }
+
+// OwnedByTrustedAccount refuses a path that another account than this one,
+// Local System or Administrators owns: an owner can always open it again.
+func OwnedByTrustedAccount(path string) error {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	_, owner, _, err := windowsPathSecurity(path)
+	if err != nil {
+		return fmt.Errorf("secretfile: inspect %s owner: %w", path, err)
+	}
+	if !windowsTrustedOwner(owner, user.User.Sid) {
+		return fmt.Errorf("secretfile: %s is owned by another account", path)
+	}
+	return nil
+}
+
+// GiveToAdministrators hands a folder that an administrator just made to the
+// Administrators group, so that a service running as Local System accepts it.
+// A process without elevation leaves it, and a folder of another account is
+// left to the checks that refuse it.
+func GiveToAdministrators(path string) error {
+	token := windows.GetCurrentProcessToken()
+	if !token.IsElevated() {
+		return nil
+	}
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	_, owner, _, err := windowsPathSecurity(path)
+	if err != nil {
+		return fmt.Errorf("secretfile: inspect %s owner: %w", path, err)
+	}
+	if owner == nil || !owner.Equals(user.User.Sid) {
+		return nil
+	}
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION, admins, nil, nil, nil)
+}
+
+func tamperSafeForService(path string) (bool, error) { return tamperSafeFor(path, nil) }

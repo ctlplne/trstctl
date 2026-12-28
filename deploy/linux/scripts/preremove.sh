@@ -29,6 +29,8 @@ if [ "@KIND@" = agent ]; then
 		fi
 		systemctl disable trstctl-agent-upgrade.path trstctl-agent-upgrade.service >/dev/null 2>&1 || true
 	fi
+	# The guard's copy of the previous build, left by an upgrade that did not end.
+	rm -f /usr/bin/.trstctl-agent-guard /usr/bin/.trstctl-agent-check
 	if [ -d /var/lib/trstctl-agent-upgrade ]; then
 		find /var/lib/trstctl-agent-upgrade -type f -delete || true
 		find /var/lib/trstctl-agent-upgrade -depth -type d -exec rmdir {} + 2>/dev/null || true

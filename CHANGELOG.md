@@ -18,6 +18,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Highlights
 
+- The agent's Windows service now says what it does: a log in
+  `C:\ProgramData\trstctl\logs\` and events in the Application log, also why it did not start.
+  `--service install` keeps the upgrade settings and the other flags that you give it.
+- An agent goes on renewing and working while it downloads a new release, and installs it only
+  inside the rollout's maintenance window. On Windows, `upgrade-setup` refuses a publisher key
+  that the service would refuse later, and recovery after a power cut also works where `/var`
+  allows no programs to run.
+
 - Taking a move to another CA back leaves the site renewed from its old CA. Earlier, a
   replacement that was rolled back could leave the site with no renewal at all; such sites are
   repaired at the next lifecycle check, and revoking the replacement no longer revokes the

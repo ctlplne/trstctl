@@ -140,7 +140,8 @@ func (m *machine) expect(version, status string) {
 	if !ok || r.Status != status || r.CampaignID != "c1" || r.Round != 2 {
 		m.t.Fatalf("result = %+v (found %v), want status %s", r, ok, status)
 	}
-	for _, left := range []string{m.layout.journalFile(), m.layout.RequestFile(), m.layout.GuardCopy(), m.layout.Staged()} {
+	for _, left := range []string{m.layout.journalFile(), m.layout.RequestFile(), m.layout.GuardCopy(), m.layout.Staged(),
+		m.guard().runnableGuardCopy()} {
 		if _, err := os.Stat(left); err == nil {
 			m.t.Fatalf("%s was left behind", left)
 		}
@@ -187,6 +188,30 @@ func TestOutageOfTheControlPlaneDoesNotCondemnABuild(t *testing.T) {
 	g.Reachable = func(context.Context, string) bool { return false }
 	m.run(g)
 	m.expect("v1.0.0", ResultRolledBack)
+}
+
+// The state folder may lie where no program may run. While an upgrade is
+// unsettled, the previous build is also beside the installed program.
+func TestPreviousBuildStaysRunnableBesideTheAgent(t *testing.T) {
+	m := newMachine(t)
+	m.stage("v1.1.0", "good")
+	g := m.guard()
+	looked := false
+	g.cut = func(at string) {
+		if at == phaseWatching {
+			looked = true
+			if got := m.read(g.runnableGuardCopy())[0]; got != "v1.0.0" {
+				t.Errorf("the copy beside the agent is %s", got)
+			}
+		}
+	}
+	var heard []string
+	g.Notify = func(n Notice) { heard = append(heard, n.Status+" "+n.From+" "+n.To) }
+	m.run(g)
+	m.expect("v1.1.0", ResultUpgraded)
+	if !looked || strings.Join(heard, "; ") != "begun v1.0.0 v1.1.0; upgraded v1.0.0 v1.1.0" {
+		t.Fatalf("looked %v, heard %v", looked, heard)
+	}
 }
 
 type powerCut struct{}

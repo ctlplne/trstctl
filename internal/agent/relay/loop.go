@@ -223,9 +223,12 @@ func RunOnceSelfUpgradeOnly(ctx context.Context, ch Channel, selfUp *SelfUpgrade
 	}
 	// A71: the post-upgrade self-check is claimed beside the upgrade itself,
 	// so the same agent that took the order answers whether it still works.
-	jobs, err := ch.ClaimJobs(ctx, []string{KindAgentUpgrade, KindAgentSelfCheck}, limit, leaseSeconds)
+	jobs, handed, err := claimBesideFetch(ctx, ch, selfUp, []string{KindAgentUpgrade, KindAgentSelfCheck}, limit, leaseSeconds)
 	if err != nil {
 		return 0, fmt.Errorf("relay: claim: %w", err)
+	}
+	if handed {
+		return 1, nil
 	}
 	executed := 0
 	for _, job := range jobs {
@@ -314,9 +317,12 @@ func RunOnceWithRoles(
 	if selfUp != nil {
 		kinds = append(kinds, KindAgentUpgrade)
 	}
-	jobs, err := ch.ClaimJobs(ctx, kinds, limit, leaseSeconds)
+	jobs, handed, err := claimBesideFetch(ctx, ch, selfUp, kinds, limit, leaseSeconds)
 	if err != nil {
 		return 0, fmt.Errorf("relay: claim: %w", err)
+	}
+	if handed {
+		return 1, nil
 	}
 	executed := 0
 	for _, job := range jobs {

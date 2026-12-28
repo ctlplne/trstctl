@@ -56,14 +56,22 @@ func ownedByAdministrator(string, os.FileInfo) error { return nil }
 // checkKeyFile refuses a publisher key that another account than
 // Administrators, Local System or the one running this may change. It may lie
 // anywhere, so its own access list is read.
-func checkKeyFile(path string) error {
-	safe, err := secretfile.PublicFileTamperSafe(path)
+func checkKeyFile(path string) error { return keyFileVerdict(path, secretfile.PublicFileTamperSafe) }
+
+// checkKeyFileForService leaves out the account running this: setup runs as an
+// administrator, and the service that reads the key later runs as Local System.
+func checkKeyFileForService(path string) error {
+	return keyFileVerdict(path, secretfile.TamperSafeForService)
+}
+
+func keyFileVerdict(path string, check func(string) (bool, error)) error {
+	safe, err := check(path)
 	if err != nil {
 		return err
 	}
 	if !safe {
-		return fmt.Errorf("%s is not used: others may write it; run: icacls \"%s\" /setowner *S-1-5-32-544 and then "+
-			"icacls \"%s\" /inheritance:r /grant:r *S-1-5-32-544:F *S-1-5-18:F", path, path, path)
+		return fmt.Errorf("%s is not used: an account other than Administrators and Local System owns it or may write it; run: "+
+			"icacls \"%s\" /setowner *S-1-5-32-544 and then icacls \"%s\" /inheritance:r /grant:r *S-1-5-32-544:F *S-1-5-18:F", path, path, path)
 	}
 	return nil
 }

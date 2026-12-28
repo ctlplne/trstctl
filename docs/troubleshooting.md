@@ -147,8 +147,32 @@ The **Install an agent** step polls for the agent to appear. If it does not:
   that is not in `--ca-bundle`.
 - Confirm the bootstrap token was used **once** — tokens are one-time. Generate a
   fresh one (`trstctl-cli agents enroll-token`) and re-run enrollment.
-- Check the agent's own logs; an enrollment rejection (`403`) means the token is
-  unknown or already used.
+- Check the agent's own log (Linux: `journalctl -u trstctl-agent`; macOS:
+  `/var/log/trstctl-agent.log`; Windows: `C:\ProgramData\trstctl\logs\agent.log`); an
+  enrollment rejection (`403`) means the token is unknown or already used.
+
+## The agent's Windows service does not start
+
+`sc.exe query trstctl-agent` shows `STOPPED` with `WIN32_EXIT_CODE : 1`, or starting it
+reports that the service did not respond. The agent says why in two places:
+
+```powershell
+Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'trstctl-agent' } -MaxEvents 10
+Get-Content C:\ProgramData\trstctl\logs\agent.log -Tail 30
+```
+
+For a service account that cannot write there, the log is in the folder `logs` beside
+the identity key. The usual reasons:
+
+- **A file can be changed by other accounts, or is owned by one.** The service runs as Local
+  System and refuses a CA bundle, token file or key that another account may write, which is
+  every file under a user's profile. Move the files to `C:\ProgramData\trstctl`, close the
+  folder with the commands in [Windows (agent)](install.md#windows-agent), and start the
+  service again.
+- **`--enroll-url, --ca-bundle, --server, and --name are required`.** The service was
+  installed without them. Install it again with all four.
+- **The control plane cannot be reached or verified.** The message names the address and what
+  failed. See the next two sections.
 
 ## An agent enrolled but never connected
 

@@ -202,9 +202,15 @@ func (o *Orchestrator) DispatchAgentUpgradeRing(
 	if err != nil {
 		return err
 	}
+	var windows []fleet.Window
+	if len(c.WindowsJSON) > 0 {
+		if err := json.Unmarshal(c.WindowsJSON, &windows); err != nil {
+			return fmt.Errorf("orchestrator: campaign %s carries undecodable maintenance windows: %w", c.ID, err)
+		}
+	}
 	intent, err := json.Marshal(fleet.UpgradeIntent{
 		CampaignID: c.ID, Ring: string(ring), Round: round,
-		TargetVersion: c.TargetVersion, Artifacts: artifacts, PreviousVersion: c.PreviousVersion,
+		TargetVersion: c.TargetVersion, Artifacts: artifacts, PreviousVersion: c.PreviousVersion, Windows: windows,
 	})
 	if err != nil {
 		return err
@@ -348,6 +354,13 @@ func (o *Orchestrator) AutoAssignAgentUpgradeRings(ctx context.Context, tenantID
 // The sweep and the operator's view share it, so that both say the same.
 func UpgradeMachines(c store.AgentUpgradeCampaign, rows []store.UpgradeMachine, quietSince time.Time) []fleet.Machine {
 	generation := max(c.Generation, 1)
+	var windows []fleet.Window
+	// Windows that cannot be read are refused where orders are sent; here they
+	// only word a reason.
+	if len(c.WindowsJSON) > 0 {
+		_ = json.Unmarshal(c.WindowsJSON, &windows)
+	}
+	windowClosed := !fleet.WindowOpen(windows, time.Now()) || !fleet.WindowOpen(windows, quietSince)
 	out := make([]fleet.Machine, 0, len(rows))
 	for _, row := range rows {
 		m := fleet.Machine{ID: row.ID, Name: row.Name, Ring: fleet.Ring(row.Ring), Version: row.Version, LastSeen: row.LastSeen,
@@ -356,6 +369,7 @@ func UpgradeMachines(c store.AgentUpgradeCampaign, rows []store.UpgradeMachine, 
 			m.Dispatched, m.DispatchedAt, m.Claimed = true, row.DispatchedAt, row.Claimed
 			m.ReportedFailed = row.ReceiptOutcome == "failed"
 			m.Working = row.Working
+			m.WindowClosed = windowClosed
 			if row.HandedOverAt != nil {
 				m.HandedOverAt = *row.HandedOverAt
 			}

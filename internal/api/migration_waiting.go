@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -122,7 +123,7 @@ func (a *API) explainMigrationWait(wait *migrationWait, job store.MigrationJob, 
 	switch {
 	case job.Status == "failed":
 		wait.Reason, wait.Detail = waitDeliveryFailed,
-			"the job stopped after repeated failures. Check the agent's log, then roll the run back"
+			"the job stopped after repeated failures. Check "+transport.AgentLog+", then roll the run back"
 	case agentID == "":
 		wait.Reason, wait.Detail = waitControlPlane, "the control plane is doing this step; if it stays, check the server log"
 	case a.agentJobClaimable != nil && !a.agentJobClaimable(job.Destination):

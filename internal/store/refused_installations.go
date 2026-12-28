@@ -41,7 +41,7 @@ type RefusedInstallation struct {
 // HostSaid is what a person can act on in the detail of a failed agent delivery:
 // the first line that the host added, or else the phrase of its report.
 func HostSaid(detail string) string {
-	const unknown = "the agent's log on the host names the reason"
+	const unknown = transport.AgentLog + " names the reason"
 	_, reported, found := strings.Cut(detail, "; delivery is not confirmed: ")
 	if !found || strings.HasPrefix(reported, "withheld:") {
 		return unknown
@@ -134,7 +134,7 @@ func sayNotSignedTx(ctx context.Context, tx pgx.Tx, tenantID string, jobs []int6
 			return err
 		}
 		if authority == "" {
-			timeline, err := renewalTimelineTx(ctx, tx, tenantID, jobs[i], "A repair", time.Now())
+			timeline, err := renewalTimelineTx(ctx, tx, tenantID, jobs[i], "A repair", false, time.Now())
 			if err != nil {
 				return err
 			}

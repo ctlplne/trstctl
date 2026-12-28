@@ -101,6 +101,18 @@ func (c Consent) Write(path string) error {
 	return writeAtomic(path, 0o644, func(w io.Writer) error { _, err := io.WriteString(w, text); return err })
 }
 
+// CheckKeyForService refuses, at setup, a publisher key that the agent's
+// service would refuse later.
+func (c Consent) CheckKeyForService() error {
+	if c.PublisherKeyFile == "" {
+		return nil
+	}
+	if err := checkKeyFileForService(c.PublisherKeyFile); err != nil {
+		return fmt.Errorf("publisher key: %w", err)
+	}
+	return nil
+}
+
 // Keys returns the publisher keys that this machine trusts: the one the owner
 // named, and otherwise the official release keys of this build.
 func (c Consent) Keys() ([][]byte, error) {

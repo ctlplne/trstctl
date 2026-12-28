@@ -222,6 +222,9 @@ func windowsProofIndependent(job windowsProofJob, i int) string {
 	return fmt.Sprintf("its condition names step %q, which is not an earlier step of the job", m[1])
 }
 
+// windowsAgentOnlyJob is the job that the input windows_agent_only runs alone.
+const windowsAgentOnlyJob = "a268-windows-native"
+
 // checkWindowsProofStep requires that step i of jobID runs on every CI run and
 // fails its job when the proof fails.
 func checkWindowsProofStep(t *testing.T, jobID string, job windowsProofJob, i int, proof string) {
@@ -230,9 +233,15 @@ func checkWindowsProofStep(t *testing.T, jobID string, job windowsProofJob, i in
 	if job.Needs != nil {
 		t.Errorf("CR-150: job %s, which runs %s, needs %v; a failed or skipped need would skip the whole native proof job", jobID, proof, job.Needs)
 	}
-	// The only condition allowed is the release's gates-only call, which skips
-	// every job but the three load gates; the input is unset on every CI run.
-	if cond := strings.TrimSpace(job.If); cond != "" && cond != ciGatesOnlySkip {
+	// The only conditions allowed are the release's gates-only call, which skips
+	// every job but the three load gates, and the manual run of the Windows
+	// agent proofs alone, which skips every job but theirs. Both inputs are
+	// unset on every other CI run.
+	allowed := ciGatesOnlySkip
+	if jobID == windowsAgentOnlyJob {
+		allowed = "${{ !inputs.release_gates_only }}"
+	}
+	if cond := strings.TrimSpace(job.If); cond != "" && cond != allowed {
 		t.Errorf("CR-150: job %s, which runs %s, has a job-level condition %q; a native proof job must run on every CI run", jobID, proof, job.If)
 	}
 	if job.ContinueOnError != nil || step.ContinueOnError != nil {

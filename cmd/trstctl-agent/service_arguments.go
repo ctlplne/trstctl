@@ -3,6 +3,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -105,3 +106,52 @@ func serviceArguments(o agentOptions) []string {
 	}
 	return args
 }
+
+// notKept are the flags that do not go into the service's command line: the one
+// about the installation itself, and the values that are secrets, since every
+// account can read that command line.
+var notKept = []string{"service", "bootstrap-token", "inventory-java-trust-store-password"}
+
+// withGivenFlags adds to args every flag that the person who installs the
+// service gave and that args does not carry, so that the service runs with all
+// of them.
+func withGivenFlags(args []string, given [][2]string) []string {
+	for _, f := range given {
+		name, value := f[0], f[1]
+		if slices.Contains(notKept, name) {
+			continue
+		}
+		carried := slices.ContainsFunc(args, func(a string) bool {
+			return a == "--"+name || strings.HasPrefix(a, "--"+name+"=")
+		})
+		if !carried {
+			args = append(args, "--"+name+"="+value)
+		}
+	}
+	return args
+}
+
+// argumentValue reads one flag from a command line that is not parsed yet.
+func argumentValue(args []string, name, fallback string) string {
+	value := fallback
+	for i, a := range args {
+		if a == "--" {
+			break
+		}
+		if !strings.HasPrefix(a, "-") {
+			continue
+		}
+		flagName, given, found := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		switch {
+		case flagName != name:
+		case found:
+			value = given
+		case i+1 < len(args):
+			value = args[i+1]
+		}
+	}
+	return value
+}
+
+// runsAsService says whether the Service Control Manager's arguments are these.
+func runsAsService(args []string) bool { return argumentValue(args, "service", "") == "run" }

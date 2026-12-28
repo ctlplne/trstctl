@@ -1335,9 +1335,9 @@ writable by nobody else. `upgrade-setup` refuses it otherwise and prints the com
 repairs it, for example `chown root /etc/trstctl-agent/publisher.pub`.
 
 **How a machine replaces its agent.** The agent, which keeps running without root on Linux,
-only checks the signature, downloads the build and hands it over. While it downloads, it keeps
-sending heartbeats and keeps its claim on the order, so a machine on a slow line does not look
-switched off. The *upgrade guard*, a small
+only checks the signature, downloads the build and hands it over. The download runs beside its
+other work: it keeps sending heartbeats, renews its certificate, takes its other jobs and keeps
+its claim on the order, so a machine on a slow line does not look switched off. The *upgrade guard*, a small
 unit of its own (`trstctl-agent-upgrade.path` and `.service`; on macOS the daemon
 `io.trstctl.agent.upgrade`; on Windows a separate process and a start-up task), checks the
 signature again with the key in the administrator's file, runs the checked copy once with
@@ -1346,13 +1346,16 @@ restarts the agent. A build that calls itself another release, or that does not 
 machine, is refused with that reason before anything changes. It installs only a build newer
 than the installed one, or one that this machine ran before. It takes nothing else from the
 agent. On Windows the guard writes what it does to
-`%ProgramData%\trstctl\upgrade\state\guard.log`.
+`%ProgramData%\trstctl\upgrade\state\guard.log`, and it records each upgrade in the
+Application event log.
 
 **Healthy** means that the new build started, read its identity, reached the control plane over
 its mutually authenticated channel and had its heartbeats accepted for one minute in one
 process. A build that is not healthy within 3 minutes is replaced by the previous one, which
 reports it, and the rollout halts. While the control plane does not answer at all, the guard
-waits, up to 30 minutes. The guard itself is always the build that worked before. It writes
+waits, up to 30 minutes. The guard itself is always the build that worked before; while an upgrade is unsettled a copy
+of it also lies beside the installed program, so that recovery works where `/var` allows no
+programs to run. It writes
 down every step first: after a power cut it finishes or undoes the upgrade at the next start,
 and after three starts without a healthy build it goes back.
 
@@ -1360,7 +1363,9 @@ The identity key, certificate and local state stay where they are. Every release
 format that the release before it reads, so the previous build can read what the new one wrote.
 
 **During a rollout** the broad ring goes out in batches (`batch_size`, 50 unless you say), only
-inside the maintenance windows if you set them (`maintenance_windows`, in UTC). A machine that
+inside the maintenance windows if you set them (`maintenance_windows`, in UTC). A machine whose
+download ends after the window has closed installs in the next one, and the rollout says so;
+pausing or halting the rollout takes that order back. A machine that
 was switched off when its turn came is counted apart and upgrades when it returns. A machine
 that took the update and went quiet, and every failure, halts the rollout. The page and
 `upgrade-campaign show` name each machine that is not on the target version and why.
@@ -1670,9 +1675,15 @@ signer using GitHub OIDC and verifies Authenticode on both files before upload.
 Without a signer, the tag still builds the agent, checks both files and
 publishes build provenance. Its Windows agent downloads are omitted.
 
-Install it (elevated PowerShell):
+Install it (elevated PowerShell). The service runs as Local System and refuses a file
+that another account may change, so keep its files in a folder that only
+Administrators and Local System can write:
 
 ```powershell
+New-Item -ItemType Directory -Force C:\ProgramData\trstctl | Out-Null
+icacls C:\ProgramData\trstctl /setowner "*S-1-5-32-544" | Out-Null
+icacls C:\ProgramData\trstctl /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+# Copy ca-bundle.pem into the folder (see below), then:
 $token = (trstctl-cli agents enroll-token | ConvertFrom-Json).token
 Set-Content -Path C:\ProgramData\trstctl\bootstrap-token.txt -Value $token -NoNewline
 
@@ -1696,6 +1707,26 @@ endpoint, and server name. The token is single-use; after the service enrolls an
 persists its certificate, rotate or delete the file. See
 `deploy/windows/README.md` for Authenticode signing, direct service install, and
 the WiX/msitools build details.
+
+### The agent's log on Windows
+
+A service has no console, so the agent writes the lines that the Linux journal shows to
+`C:\ProgramData\trstctl\logs\agent.log`, which Administrators can read. The file stays
+under 10 MB; the older lines are in `agent.log.1`. A crash is written to
+`agent-crash.log` beside it. If you run the service under an account that cannot write
+there, such as one without administrator rights, the log is in the folder `logs` beside the
+agent's identity key (`--key`); the "started" event names the file.
+
+The Application event log has the events that matter, under the source `trstctl-agent`:
+started (with the release, the control plane and the log file), stopped, ended with an
+error and why, upgrade begun, upgraded, rolled back and why.
+
+```powershell
+Get-Content C:\ProgramData\trstctl\logs\agent.log -Tail 50
+Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'trstctl-agent' } -MaxEvents 20
+```
+
+Uninstalling removes the event source and leaves the log.
 
 On Windows, a host profile's local action commands and the native TLS probe's
 OpenSSL must be drive-letter paths to a regular `.exe`: scripts (`.bat`, `.cmd`,

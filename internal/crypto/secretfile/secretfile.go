@@ -296,6 +296,24 @@ func PublicFileTamperSafe(path string) (bool, error) {
 	return publicFilePermissions(path, info)
 }
 
+// TamperSafeForService is PublicFileTamperSafe as a Windows service running
+// as Local System sees it. An administrator's own account is trusted by
+// PublicFileTamperSafe in that administrator's shell and not by the service, so
+// setup asks this. Elsewhere the two are the same.
+func TamperSafeForService(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return false, nil
+	}
+	if runtime.GOOS == "windows" {
+		return tamperSafeForService(path)
+	}
+	return publicFilePermissions(path, info)
+}
+
 func processHasGroup(gid int) bool {
 	if gid == os.Getegid() {
 		return true

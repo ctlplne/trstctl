@@ -64,3 +64,7 @@ func checkKeyFile(path string) error {
 	}
 	return nil
 }
+
+// checkKeyFileForService adds nothing here: the service and the guard take a
+// file of root, as checkKeyFile does when setup runs as root.
+func checkKeyFileForService(path string) error { return checkKeyFile(path) }

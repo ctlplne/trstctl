@@ -25,3 +25,5 @@ func publicFilePermissions(string, os.FileInfo) (bool, error) {
 func errorsUnsupportedCustody() error {
 	return fmt.Errorf("secretfile: filesystem custody is unsupported on this platform")
 }
+
+func tamperSafeForService(string) (bool, error) { return false, errorsUnsupportedCustody() }

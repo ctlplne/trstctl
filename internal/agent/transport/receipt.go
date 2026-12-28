@@ -263,6 +263,11 @@ const (
 // profile (B6-1); the control plane carries it into the migration finding.
 const RenewRefusedNoPQCProbe = "PQC host migration requires tls_probe_openssl in the host execution profile before deployment"
 
+// AgentLog says where an agent's log is, for the sentences that send a person
+// to read it.
+const AgentLog = `the agent's log on that host (Linux: journalctl -u trstctl-agent; macOS: /var/log/trstctl-agent.log; ` +
+	`Windows: C:\ProgramData\trstctl\logs\agent.log)`
+
 // The host install phrases name which step failed after a certificate was
 // issued (B6-2): the identity has a live certificate the estate is not
 // serving, and the repair differs by step. The agent's own log carries the
@@ -297,7 +302,7 @@ func HostRefusalAdvice(text string) string {
 	case strings.HasSuffix(text, RenewInstallRefusedWrite), strings.HasSuffix(text, HostRenewNoExecProfileDetail):
 		return "Add the directory of the target's certificate and key files to allowed_roots in the host profile of the agent, check that no part of the path is a symlink and that the agent may write there, then choose Try again, or for a renewal, retry the renewal."
 	case strings.HasSuffix(text, RenewInstallRefusedMaterial):
-		return "Read the agent's log for the reason, correct it on the host, then choose Try again, or for a renewal, retry the renewal."
+		return "Read " + AgentLog + " for the reason, correct it on the host, then choose Try again, or for a renewal, retry the renewal."
 	case strings.HasSuffix(text, RenewRefusedNoPQCProbe):
 		return "Install the present version of the agent on this host: it checks an ML-DSA certificate itself. An older version, and any version for a composite certificate, needs tls_probe_openssl in its host profile, set to the absolute path of an OpenSSL that supports ML-DSA (the path itself, not a symbolic link), restart the agent, then retry the renewal of the identity."
 	}

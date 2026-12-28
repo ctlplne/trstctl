@@ -190,9 +190,17 @@ func upgradeGuardCommand(ctx context.Context, args []string, out io.Writer) erro
 			_, _ = fmt.Fprintf(out, "trstctl-agent upgrade-guard: "+format+"\n", a...)
 		},
 	}
+	guard.Notify = guardNotify()
 	err = guard.Run(ctx)
 	if err == nil {
 		guardFinished(ctx)
+		return nil
+	}
+	// The guard's process has no console on Windows: the reason goes where an
+	// operator looks.
+	guard.Logf("failed: %v", err)
+	if guard.Notify != nil {
+		guard.Notify(upgradeguard.Notice{Status: "failed", Reason: err.Error()})
 	}
 	return err
 }
@@ -254,6 +262,10 @@ func upgradeSetupCommand(args []string, out io.Writer) error {
 	consent := upgradeguard.Consent{Allow: *allow, PublisherKeyFile: *key}
 	if *allow {
 		if _, err := consent.Keys(); err != nil {
+			return fmt.Errorf("upgrade-setup: %w", err)
+		}
+		// The service reads this key as another account than this one.
+		if err := consent.CheckKeyForService(); err != nil {
 			return fmt.Errorf("upgrade-setup: %w", err)
 		}
 		if err := prepareUpgradeFolders(layout, *account); err != nil {

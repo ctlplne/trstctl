@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector/native/fileaccess"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/store"
@@ -77,7 +78,7 @@ func writtenAnchors(runs []migration.Run, fingerprints []string) map[anchorPlace
 			case migration.VerdictVerified:
 				file.State, file.Detail = anchorRemoved, "The host removed the file and read it back as gone."
 			case migration.VerdictFailed:
-				file.State, file.Detail = anchorFailed, firstNonEmpty(removal.Cause, "The host could not remove it. Read the agent's log, then try again.")
+				file.State, file.Detail = anchorFailed, firstNonEmpty(removal.Cause, "The host could not remove it. Read "+transport.AgentLog+", then try again.")
 			default:
 				file.State = anchorRemoving
 			}

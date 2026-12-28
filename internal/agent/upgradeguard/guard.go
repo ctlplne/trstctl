@@ -65,8 +65,21 @@ type Guard struct {
 
 	Window, Settle, OutageWindow, Poll time.Duration
 	Logf                               func(format string, args ...any)
+	// Notify, when set, hears that an upgrade began and how it ended.
+	Notify func(Notice)
 	// cut lets a test stop the guard as a power failure would, at each step.
 	cut func(step string)
+}
+
+// Notice is one step of an upgrade: "begun", or the status of its Result.
+type Notice struct {
+	Status, From, To, Reason string
+}
+
+func (g *Guard) notify(n Notice) {
+	if g.Notify != nil {
+		g.Notify(n)
+	}
 }
 
 func (g *Guard) logf(format string, args ...any) {
@@ -191,13 +204,17 @@ func (g *Guard) begin(ctx context.Context) error {
 		return g.refuse(req, current, reason)
 	}
 	// Keep the working build twice: one to put back, one to run the guard
-	// from should the machine stop before this upgrade is settled.
+	// from should the machine stop before this upgrade is settled. The second
+	// lies once more beside the installed program, a folder that programs run
+	// from, which the guard's own folder need not be.
 	previous, err := copyFile(g.Binary, g.Layout.Previous(), 0o755)
 	if err != nil {
 		return g.refuse(req, current, "the installed program cannot be copied aside")
 	}
-	if _, err := copyFile(g.Binary, g.Layout.GuardCopy(), 0o755); err != nil {
-		return g.refuse(req, current, "the installed program cannot be copied aside")
+	for _, keep := range []string{g.Layout.GuardCopy(), g.runnableGuardCopy()} {
+		if _, err := copyFile(g.Binary, keep, 0o755); err != nil {
+			return g.refuse(req, current, "the installed program cannot be copied aside")
+		}
 	}
 	if err := g.remember(current); err != nil {
 		return err
@@ -206,7 +223,18 @@ func (g *Guard) begin(ctx context.Context) error {
 	if err := g.save(&j); err != nil {
 		return err
 	}
+	g.notify(Notice{Status: "begun", From: current, To: req.Version})
 	return g.install(ctx, &j)
+}
+
+// runnableGuardCopy is the guard's program where the installed one lies. The
+// packages' guard script runs it while an upgrade is unsettled.
+func (g *Guard) runnableGuardCopy() string {
+	// Windows runs programs from the guard's own folder, and its task does.
+	if runtime.GOOS == "windows" {
+		return g.Layout.GuardCopy()
+	}
+	return filepath.Join(filepath.Dir(g.Binary), ".trstctl-agent-guard")
 }
 
 // trial is where a checked build is run once before it replaces anything:
@@ -443,7 +471,11 @@ func (g *Guard) report(r Result, req Request) error {
 	if err := os.MkdirAll(g.Layout.Outbox(), 0o755); err != nil { // #nosec G301 -- the agent reads the result (CWE-276)
 		return err
 	}
-	return writeDocument(g.Layout.resultFile(), 0o644, r)
+	if err := writeDocument(g.Layout.resultFile(), 0o644, r); err != nil {
+		return err
+	}
+	g.notify(Notice{Status: r.Status, From: r.PreviousVersion, To: r.Version, Reason: r.Reason})
+	return nil
 }
 
 func (g *Guard) finish(r Result, req Request) error {
@@ -460,5 +492,6 @@ func (g *Guard) clear() error {
 	}
 	_ = os.Remove(g.Layout.incoming())
 	_ = os.Remove(g.Layout.GuardCopy())
+	_ = os.Remove(g.runnableGuardCopy())
 	return syncDir(g.Layout.State())
 }

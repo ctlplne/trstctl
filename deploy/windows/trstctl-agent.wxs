@@ -103,6 +103,18 @@
       </Component>
     </DirectoryRef>
 
+    <!-- The name under which the service writes to the Application event log.
+         Uninstalling removes it; the log file in ProgramData stays. -->
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="AgentEventSource" Guid="*">
+        <RegistryKey Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\trstctl-agent">
+          <RegistryValue Name="EventMessageFile" Type="expandable" Value="%SystemRoot%\System32\EventCreate.exe" KeyPath="yes" />
+          <RegistryValue Name="CustomSource" Type="integer" Value="1" />
+          <RegistryValue Name="TypesSupported" Type="integer" Value="7" />
+        </RegistryKey>
+      </Component>
+    </DirectoryRef>
+
     <DirectoryRef Id="TRSTCTLDATA">
       <Component Id="AgentUpgradeConsent" Guid="*">
         <Condition>ALLOWUPGRADES = "1"</Condition>
@@ -148,6 +160,7 @@
     <Feature Id="AgentFeature" Title="trstctl agent" Level="1">
       <ComponentGroupRef Id="AgentComponents" />
       <ComponentRef Id="AgentSettings" />
+      <ComponentRef Id="AgentEventSource" />
       <ComponentRef Id="AgentUpgradeConsent" />
     </Feature>
   </Product>

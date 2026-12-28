@@ -6,6 +6,10 @@ package main
 
 import "fmt"
 
+// A service manager on these platforms keeps the standard streams itself.
+func beginServiceLog([]string) {}
+func endServiceLog(int)        {}
+
 // handleService reports that service mode is Windows-only. On Linux and macOS
 // the agent runs as a foreground process (interactive, or under systemd /
 // launchd, which manage it externally).
