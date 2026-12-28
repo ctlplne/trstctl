@@ -44,7 +44,7 @@ func TestServedHighRiskSessionNeedsAFreshSignInA277(t *testing.T) {
 	adminDSNRef := pamPostgresAdminFileRef(t, pgDSN)
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		wirePAMPostgresProvider(d, adminDSNRef, time.Minute)
-		d.PAM = PAMConfig{Enabled: true, MaxTTL: 10 * time.Minute, Attestors: []attest.Attestor{servedPAMAttestor{}}}
+		d.PAM = PAMConfig{GatewayRecordingOptional: true, Enabled: true, MaxTTL: 10 * time.Minute, Attestors: []attest.Attestor{servedPAMAttestor{}}}
 		d.OIDC = config.OIDC{
 			Enabled: true, Issuer: idp.issuer, ClientID: clientID,
 			AuthEndpoint: idp.issuer + "/authorize", TokenEndpoint: idp.issuer + "/token",
