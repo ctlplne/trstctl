@@ -69,6 +69,8 @@ func TestDeployRedactsSecretsEchoedByAppliance(t *testing.T) {
 		case "/axapi/v3/file/ssl-cert/oper":
 			_, _ = io.WriteString(w, `{"ssl-cert":{"oper":{"file-list":[]}}}`)
 		case "/axapi/v3/logoff":
+		case "/axapi/v3/slb/template/client-ssl/payments-client-ssl":
+			_, _ = io.WriteString(w, `{"client-ssl":{"name":"payments-client-ssl"}}`)
 		case "/axapi/v3/file/ssl-cert":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write(bytes.Join([][]byte{[]byte(password), []byte(token), a10Cert, a10Key}, []byte("|")))

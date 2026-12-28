@@ -164,6 +164,16 @@ func (o *conformanceTargetOps) Request(req *http.Request) (*http.Response, error
 		data = `{"securityType":"normal"}`
 	case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/v1/projects/") && strings.Contains(req.URL.Path, "/certificates/"):
 		data = `{"name":"projects/example/locations/global/operations/1","done":true,"response":{}}`
+	case strings.Contains(req.URL.Path, "/hsm-local/"):
+		resp.StatusCode = http.StatusNotFound
+		return resp, nil
+	case req.URL.Path == "/api/":
+		data = `<response status="success"><result></result></response>`
+	case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/certificates/"):
+		resp.StatusCode = http.StatusNotFound
+		return resp, nil
+	case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/axapi/v3/slb/template/client-ssl/"):
+		return resp, nil
 	case strings.HasPrefix(req.URL.Path, "/api/v2/"):
 		data = `{"status":"success"}`
 	case req.Method == http.MethodPost && req.URL.Path == "/accessv2":

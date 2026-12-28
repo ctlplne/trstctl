@@ -119,7 +119,7 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 	key, stats, err := connector.RunApplianceKey(ctx, built, ops, connector.ApplianceKeyRequest{
 		ObjectName: object, CommonName: intent.SubjectCommonName,
 		DNSNames: intent.SubjectDNSNames, IPAddresses: intent.SubjectIPAddresses,
-		Reference: job.ApplianceReference, SoftwareKeyAllowed: intent.SoftwareKeyAllowed,
+		Reference: job.ApplianceReference, Target: intent.Target, SoftwareKeyAllowed: intent.SoftwareKeyAllowed,
 	})
 	if stats.Denied > 0 {
 		report(ctx, ch, job, OutcomeFailed, "connector attempted an operation outside its declared capabilities")

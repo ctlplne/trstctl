@@ -180,6 +180,9 @@ func runTakedown(ctx context.Context, ch Channel, client *http.Client, job Job) 
 		result.State = TakedownBound
 	case errors.Is(execErr, connector.ErrTakedownNotInstalled):
 		result.State = TakedownNotInstalled
+	case errors.Is(execErr, connector.ErrKeyStorageRefused):
+		report(ctx, ch, job, OutcomeFailed, transport.TakedownKeyNotRemoved)
+		return false
 	case execErr != nil:
 		// The connector's error can carry whatever the appliance echoed,
 		// including the credential. Never forwarded.

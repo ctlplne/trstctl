@@ -247,7 +247,11 @@ func ours(list []entry, template string) (int, error) {
 
 // bind replaces this destination's entry in the template's certificate list and
 // reads the list back. The template's other settings are not written at all.
-func (s *session) bind(template, certFile, keyFile, chainFile string) error {
+func (s *session) bind(template, certFile, keyFile, chainFile string, softwareAllowed bool) error {
+	// Asked again directly before the change.
+	if err := s.refuseKeyChange(template, softwareAllowed); err != nil {
+		return err
+	}
 	list, found, err := s.certificates(template)
 	if err != nil {
 		return err
@@ -328,6 +332,9 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 		return err
 	}
 	defer done()
+	if err := s.refuseKeyChange(dep.Target, dep.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 	leaf, chain := connector.SplitChain(dep.CertPEM)
 	chainFile := ""
 	if chain != nil {
@@ -342,7 +349,7 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	if err := s.importFile(keyKind, base+".key", dep.KeyPEM); err != nil {
 		return fmt.Errorf("a10: upload key: %w", err)
 	}
-	if err := s.bind(dep.Target, base+".crt", base+".key", chainFile); err != nil {
+	if err := s.bind(dep.Target, base+".crt", base+".key", chainFile, dep.SoftwareKeyAllowed); err != nil {
 		return fmt.Errorf("a10: bind client-ssl template %q: %w", dep.Target, err)
 	}
 	return nil
@@ -354,7 +361,7 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 	if strings.TrimSpace(rb.PredecessorFingerprint) == "" || strings.TrimSpace(rb.Target) == "" {
 		return connector.ErrNoPredecessorInstalled
 	}
-	return c.rebind(ctx, sb, rb.Target, connector.RollbackObjectName(rb.Target, rb.PredecessorFingerprint))
+	return c.rebind(ctx, sb, rb.Target, connector.RollbackObjectName(rb.Target, rb.PredecessorFingerprint), rb.SoftwareKeyAllowed)
 }
 
 // RollbackLegacy puts back the files a pre-fingerprint deploy uploaded under
@@ -363,15 +370,18 @@ func (c *Connector) RollbackLegacy(ctx context.Context, sb connector.Sandbox, rb
 	if strings.TrimSpace(rb.Target) == "" {
 		return connector.ErrNoPredecessorInstalled
 	}
-	return c.rebind(ctx, sb, rb.Target, connector.LegacyObjectName(rb.Target))
+	return c.rebind(ctx, sb, rb.Target, connector.LegacyObjectName(rb.Target), rb.SoftwareKeyAllowed)
 }
 
-func (c *Connector) rebind(ctx context.Context, sb connector.Sandbox, template, base string) error {
+func (c *Connector) rebind(ctx context.Context, sb connector.Sandbox, template, base string, softwareAllowed bool) error {
 	s, done, err := c.open(ctx, sb)
 	if err != nil {
 		return err
 	}
 	defer done()
+	if err := s.refuseKeyChange(template, softwareAllowed); err != nil {
+		return err
+	}
 	certs, err := s.files(certKind)
 	if err != nil {
 		return fmt.Errorf("a10: %w", err)
@@ -388,7 +398,7 @@ func (c *Connector) rebind(ctx context.Context, sb connector.Sandbox, template, 
 	if certs[base+".chain"] {
 		chainFile = base + ".chain"
 	}
-	if err := s.bind(template, base+".crt", base+".key", chainFile); err != nil {
+	if err := s.bind(template, base+".crt", base+".key", chainFile, softwareAllowed); err != nil {
 		return fmt.Errorf("a10: re-bind client-ssl template %q to predecessor: %w", template, err)
 	}
 	return nil
@@ -409,15 +419,20 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, target s
 	if !found {
 		return connector.Installed{}, nil
 	}
+	// A read of the HSM settings that fails must not hide what is served.
+	key, err := s.keyStorage(target)
+	if err != nil {
+		key.Storage, key.Why = connector.KeyUnknown, connector.KeyReadFailed
+	}
 	if len(list) == 0 {
-		return connector.Installed{ObjectName: target}, nil
+		return connector.Installed{ObjectName: target, Key: &key}, nil
 	}
 	at, err := ours(list, target)
 	if err != nil {
 		at = 0
 	}
 	name := list[at].text("cert")
-	return connector.Installed{Fingerprint: connector.FingerprintFromObjectName(name), ObjectName: name, Bound: true}, nil
+	return connector.Installed{Fingerprint: connector.FingerprintFromObjectName(name), ObjectName: name, Bound: true, Key: &key}, nil
 }
 
 // bound reports whether any client-SSL template names one of the files.

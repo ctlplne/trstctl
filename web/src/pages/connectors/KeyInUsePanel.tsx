@@ -30,7 +30,8 @@ export function KeyInUsePanel({ target, onChanged }: { target: DeploymentTarget;
     }
   };
   const held = {
-    software: t("connectors.keyInUse.software"),
+    // An A10 names no place for a key; a template without HSM settings is all it says.
+    software: target.connector === "a10" ? t("connectors.keyInUse.noHsmNamed") : t("connectors.keyInUse.software"),
     hardware: t("connectors.keyInUse.hardware"),
     unknown: t("connectors.keyInUse.unknown"),
     none: t("connectors.keyInUse.none"),

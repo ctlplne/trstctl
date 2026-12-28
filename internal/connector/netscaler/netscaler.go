@@ -116,6 +116,9 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	if err := c.requireClean(ctx, sb, token); err != nil {
 		return err
 	}
+	if err := c.refuseKeyChange(ctx, sb, token, dep.Target, dep.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 	// D4: the uploaded FILE names carry the certificate's fingerprint, so a
 	// second deployment does not overwrite the first. The sslcertkey object
 	// name stays dep.Target — that is what vservers are bound to, and changing
@@ -136,7 +139,7 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	if err := c.upload(ctx, sb, token, keyFile, dep.KeyPEM); err != nil {
 		return fmt.Errorf("netscaler: upload key: %w", err)
 	}
-	if err := c.rebind(ctx, sb, token, dep.Target, certFile, keyFile, issuers); err != nil {
+	if err := c.rebind(ctx, sb, token, dep.Target, certFile, keyFile, issuers, dep.SoftwareKeyAllowed); err != nil {
 		return fmt.Errorf("netscaler: rebind certkey %q: %w", dep.Target, err)
 	}
 	return nil
@@ -160,6 +163,9 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 	defer secret.Wipe(token)
 	defer func() { _ = c.logout(ctx, sb, token) }()
 
+	if err := c.refuseKeyChange(ctx, sb, token, rb.Target, rb.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 	base := connector.RollbackObjectName(rb.Target, rb.PredecessorFingerprint)
 	certFile := base + ".crt"
 	keyFile := base + ".key"
@@ -181,7 +187,7 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 		} else if !found {
 			return fmt.Errorf("netscaler: predecessor appliance key %q: %w", object, connector.ErrNoPredecessorInstalled)
 		}
-		if err := c.rebind(ctx, sb, token, rb.Target, certFile, object+".key", issuers); err != nil {
+		if err := c.rebind(ctx, sb, token, rb.Target, certFile, object+".key", issuers, rb.SoftwareKeyAllowed); err != nil {
 			return fmt.Errorf("netscaler: re-bind certkey %q to the predecessor and its appliance key: %w", rb.Target, err)
 		}
 		return nil
@@ -195,7 +201,7 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 	if err := c.mustExistFile(ctx, sb, token, keyFile); err != nil {
 		return fmt.Errorf("netscaler: predecessor key file %q: %w", keyFile, err)
 	}
-	if err := c.rebind(ctx, sb, token, rb.Target, certFile, keyFile, issuers); err != nil {
+	if err := c.rebind(ctx, sb, token, rb.Target, certFile, keyFile, issuers, rb.SoftwareKeyAllowed); err != nil {
 		return fmt.Errorf("netscaler: re-bind certkey %q to predecessor: %w", rb.Target, err)
 	}
 	return nil
@@ -218,7 +224,17 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, target s
 	defer secret.Wipe(token)
 	defer func() { _ = c.logout(ctx, sb, token) }()
 
-	return c.readInstalled(ctx, sb, token, target)
+	installed, err := c.readInstalled(ctx, sb, token, target)
+	if err != nil {
+		return installed, err
+	}
+	// A key read that fails must not hide what the certkey serves.
+	key, err := c.certkeyStorage(ctx, sb, token, target)
+	if err != nil {
+		key.Storage, key.Why = connector.KeyUnknown, connector.KeyReadFailed
+	}
+	installed.Key = &key
+	return installed, nil
 }
 
 func (c *Connector) readInstalled(ctx context.Context, sb connector.Sandbox, token []byte, target string) (connector.Installed, error) {
@@ -355,8 +371,12 @@ func (c *Connector) fileRef(name string) string {
 	return path.Join(c.fileLocation, name)
 }
 
-func (c *Connector) rebind(ctx context.Context, sb connector.Sandbox, token []byte, certkey, certFile, keyFile string, issuers []byte) error {
+func (c *Connector) rebind(ctx context.Context, sb connector.Sandbox, token []byte, certkey, certFile, keyFile string, issuers []byte, softwareAllowed bool) error {
 	if err := c.requireClean(ctx, sb, token); err != nil {
+		return err
+	}
+	// Asked again directly before the change.
+	if err := c.refuseKeyChange(ctx, sb, token, certkey, softwareAllowed); err != nil {
 		return err
 	}
 	// Changing the files of a certkey is NITRO's "change" operation. The
@@ -542,6 +562,9 @@ func (c *Connector) RollbackLegacy(ctx context.Context, sb connector.Sandbox, rb
 	}
 	defer secret.Wipe(token)
 	defer func() { _ = c.logout(ctx, sb, token) }()
+	if err := c.refuseKeyChange(ctx, sb, token, rb.Target, rb.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 	base := connector.LegacyObjectName(rb.Target)
 	certFile := base + ".crt"
 	keyFile := base + ".key"
@@ -551,7 +574,7 @@ func (c *Connector) RollbackLegacy(ctx context.Context, sb connector.Sandbox, rb
 	if err := c.mustExistFile(ctx, sb, token, keyFile); err != nil {
 		return fmt.Errorf("netscaler: legacy key file %q: %w", keyFile, err)
 	}
-	if err := c.rebind(ctx, sb, token, rb.Target, certFile, keyFile, nil); err != nil {
+	if err := c.rebind(ctx, sb, token, rb.Target, certFile, keyFile, nil, rb.SoftwareKeyAllowed); err != nil {
 		return fmt.Errorf("netscaler: re-bind certkey %q to legacy files: %w", rb.Target, err)
 	}
 	return nil

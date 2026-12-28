@@ -82,7 +82,7 @@ func (s *Store) ApplyDeploymentTargetUpsertedTx(ctx context.Context, tx pgx.Tx, 
 			software_key_reason = CASE WHEN software_key_address_sha256 = $3 THEN software_key_reason ELSE '' END,
 			software_key_allowed_at = CASE WHEN software_key_address_sha256 = $3 THEN software_key_allowed_at END,
 			software_key_address_sha256 = CASE WHEN software_key_address_sha256 = $3 THEN software_key_address_sha256 ELSE '' END
-		WHERE tenant_id = $1 AND id = $2`, d.TenantID, d.ID, KeyAddressDigest(d.Type, d.Config))
+		WHERE tenant_id = $1 AND id = $2`, d.TenantID, d.ID, TargetKeyAddress(d))
 	return err
 }
 

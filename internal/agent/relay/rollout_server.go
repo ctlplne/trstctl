@@ -27,13 +27,15 @@ import (
 // balancer with the connector that serves it. Every phase first asks the
 // listener what it serves, so a repeated job changes nothing twice.
 type serverDestination struct {
-	profile     connector.LocalOpsConfig
-	ledger      *HostRollbackStore
-	client      *http.Client
-	target      orderedrollout.JobTarget
-	credentials Material
-	job         Job
-	tenantID    string
+	// softwareKeyAllowed is the permission the step was claimed with.
+	softwareKeyAllowed bool
+	profile            connector.LocalOpsConfig
+	ledger             *HostRollbackStore
+	client             *http.Client
+	target             orderedrollout.JobTarget
+	credentials        Material
+	job                Job
+	tenantID           string
 	// copiesTo names the agents that the key made here is to be copied to.
 	copiesTo []orderedrollout.Recipient
 }
@@ -71,7 +73,8 @@ func (d *serverDestination) Run(ctx context.Context, _ connector.Sandbox, reques
 func (d *serverDestination) intent(fingerprint string) DeployIntent {
 	return DeployIntent{Connector: d.target.Connector, Target: d.target.TargetName, TargetID: d.target.TargetID,
 		Revision: d.target.TargetRevision, TargetConfig: d.target.Config, CredentialRefs: d.target.CredentialRefs,
-		Fingerprint: fingerprint, VerifyAddress: d.target.VerifyAddress, VerifyServerName: d.target.VerifyName}
+		Fingerprint: fingerprint, VerifyAddress: d.target.VerifyAddress, VerifyServerName: d.target.VerifyName,
+		SoftwareKeyAllowed: d.softwareKeyAllowed}
 }
 
 func refusedUnit(unit *orderedrollout.Unit, why, next string) {
@@ -80,6 +83,16 @@ func refusedUnit(unit *orderedrollout.Unit, why, next string) {
 
 func failedUnit(unit *orderedrollout.Unit, why, next string) {
 	unit.State, unit.Why, unit.Next = orderedrollout.UnitFailed, why, next
+}
+
+// loadBalancerRefusal says why a load balancer did not take a change, naming
+// the key in use where that is what stopped it.
+func loadBalancerRefusal(err error, otherwise string) string {
+	var refusal *connector.KeyStorageError
+	if errors.As(err, &refusal) {
+		return refusal.Reading.Words()
+	}
+	return otherwise
 }
 
 // served is the fingerprint of the leaf that the listener presents now.
@@ -288,7 +301,7 @@ func (d *serverDestination) switchTo(ctx context.Context, request orderedrollout
 		material["credential.cert_pem"] = serving
 		if stats, err := Execute(ctx, d.client, intent, material); err != nil || stats.Denied > 0 {
 			log.Printf("trstctl-agent: job %d: rollout switch at %s was not taken (denied operations: %d)", d.job.JobID, intent.Target, stats.Denied)
-			failedUnit(unit, "the load balancer did not take the certificate", "Read the agent's log, fix the cause and retry.")
+			failedUnit(unit, loadBalancerRefusal(err, "the load balancer did not take the certificate"), "Read the agent's log, fix the cause and retry.")
 			return nil
 		}
 		material["credential.cert_pem"] = leaf
@@ -349,10 +362,11 @@ func (d *serverDestination) undo(ctx context.Context, request orderedrollout.Req
 	} else {
 		stats, err := Rollback(ctx, d.client, RollbackIntent{Connector: d.target.Connector, Target: d.target.TargetName,
 			TargetID: d.target.TargetID, TargetConfig: d.target.Config, CredentialRefs: d.target.CredentialRefs,
-			PredecessorFingerprint: old, SuccessorFingerprint: newFingerprint, AllowLegacyObject: true}, d.credentials)
+			PredecessorFingerprint: old, SuccessorFingerprint: newFingerprint, AllowLegacyObject: true,
+			SoftwareKeyAllowed: d.softwareKeyAllowed}, d.credentials)
 		if err != nil || stats.Denied > 0 {
 			log.Printf("trstctl-agent: job %d: rollout way back at %s was not taken", d.job.JobID, d.target.TargetName)
-			failedUnit(unit, "the load balancer did not bind the old certificate again", "Bind it on the device, then retry.")
+			failedUnit(unit, loadBalancerRefusal(err, "the load balancer did not bind the old certificate again"), "Bind it on the device, then retry.")
 			return nil
 		}
 	}

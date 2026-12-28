@@ -49,6 +49,13 @@ func (c *Connector) GenerateApplianceKey(ctx context.Context, sb connector.Sandb
 	defer secret.Wipe(token)
 	defer func() { _ = c.logout(ctx, sb, token) }()
 
+	// The key made here is a software key. The certkey that would take it is
+	// only known at installation, so this asks about the one the request names.
+	if req.Target != "" {
+		if err := c.refuseKeyChange(ctx, sb, token, req.Target, req.SoftwareKeyAllowed); err != nil {
+			return connector.ApplianceKey{}, err
+		}
+	}
 	keyFile, csrFile := object+".key", object+".csr"
 	csrPEM, found, err := c.readPublicFile(ctx, sb, token, csrFile)
 	if err != nil {
@@ -112,6 +119,9 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 	if err := c.requireClean(ctx, sb, token); err != nil {
 		return err
 	}
+	if err := c.refuseKeyChange(ctx, sb, token, dep.Target, dep.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 	certFile := connector.DeployedObjectName(dep.Target, dep.Fingerprint) + ".crt"
 	leaf, issuers := connector.SplitChain(dep.CertPEM)
 	if issuers != nil {
@@ -122,7 +132,7 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 	if err := c.upload(ctx, sb, token, certFile, leaf); err != nil {
 		return fmt.Errorf("netscaler: upload certificate: %w", err)
 	}
-	if err := c.rebind(ctx, sb, token, dep.Target, certFile, object+".key", issuers); err != nil {
+	if err := c.rebind(ctx, sb, token, dep.Target, certFile, object+".key", issuers, dep.SoftwareKeyAllowed); err != nil {
 		return fmt.Errorf("netscaler: rebind certkey %q to the appliance key: %w", dep.Target, err)
 	}
 	return nil

@@ -425,6 +425,9 @@ func (c *Connector) Takedown(ctx context.Context, sb connector.Sandbox, td conne
 			return connector.ErrTakedownObjectBound
 		}
 	}
+	if err := c.refuseKeyRemoval(ctx, sb, keyName, job); err != nil {
+		return err
+	}
 	certFound, err := c.deleteObject(ctx, sb, "/mgmt/tm/sys/crypto/cert/"+url.PathEscape(certName))
 	if err != nil {
 		return fmt.Errorf("f5: remove certificate object %q: %w", certName, err)
@@ -453,6 +456,30 @@ func (c *Connector) Takedown(ctx context.Context, sb connector.Sandbox, td conne
 		return connector.ErrTakedownNotInstalled
 	}
 	return c.saveConfiguration(ctx, sb)
+}
+
+// refuseKeyRemoval reads each key object a takedown would delete. Deleting one
+// that is in the FIPS card deletes the key in the card, and one whose place the
+// device does not tell may be there, so only a software key, or none, goes.
+func (c *Connector) refuseKeyRemoval(ctx context.Context, sb connector.Sandbox, keyName, job string) error {
+	names := []string{keyName}
+	if job != "" {
+		names = append(names, job+".key")
+	}
+	for _, name := range names {
+		reading, err := c.boundKey(ctx, sb, c.profile, profileState{Chains: []binding{{Key: name}}})
+		if err != nil {
+			return err
+		}
+		reading.Binding = ""
+		if reading.Why == connector.KeyReadNotFound {
+			continue
+		}
+		if err := connector.CheckKeyStorage(reading, false); err != nil {
+			return fmt.Errorf("f5: the key object was not deleted: %w", err)
+		}
+	}
+	return nil
 }
 
 // deleteObject issues one DELETE. It reports whether the object existed and

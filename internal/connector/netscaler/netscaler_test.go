@@ -150,6 +150,8 @@ func TestDeployRedactsSecretsEchoedByAppliance(t *testing.T) {
 		switch r.URL.Path {
 		case "/nitro/v1/config/login":
 			_, _ = io.WriteString(w, `{"sessionid":"`+session+`","errorcode":0}`)
+		case "/nitro/v1/config/sslcertkey/" + certkey:
+			_, _ = io.WriteString(w, `{"errorcode":0,"sslcertkey":[{"certkey":"`+certkey+`","cert":"a.crt","key":"a.key"}]}`)
 		case "/nitro/v1/config/systemfile":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write(bytes.Join([][]byte{[]byte(pass), []byte(session), sampleCert, sampleKey}, []byte("|")))

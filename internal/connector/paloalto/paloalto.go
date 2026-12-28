@@ -157,6 +157,17 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 			return errors.New("paloalto: certificate object name must be 1-63 letters, digits, spaces, '.', '_' or '-'")
 		}
 	}
+	// Material that cannot be imported is refused before the firewall is asked
+	// anything. Without a key only the certificate is imported, beside the key
+	// that the firewall or its HSM already holds.
+	if err := checkMaterial(dep.CertPEM, dep.KeyPEM); err != nil {
+		return fmt.Errorf("paloalto: import certificate %q: %w", name, err)
+	}
+	if len(dep.KeyPEM) != 0 {
+		if err := c.refuseKeyChange(ctx, sb, dep.Target, dep.SoftwareKeyAllowed); err != nil {
+			return err
+		}
+	}
 
 	if err := c.importCertificate(ctx, sb, importTarget{Name: name}, dep.CertPEM, dep.KeyPEM); err != nil {
 		return fmt.Errorf("paloalto: import certificate %q: %w", name, err)
@@ -164,7 +175,7 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	if c.sslTLSProfile == "" {
 		return nil
 	}
-	if err := c.bindAndCommit(ctx, sb, name); err != nil {
+	if err := c.bindAndCommit(ctx, sb, name, dep.SoftwareKeyAllowed); err != nil {
 		return fmt.Errorf("paloalto: bind SSL/TLS service profile %q to %q: %w", c.sslTLSProfile, name, err)
 	}
 	return nil
@@ -183,8 +194,11 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 	if strings.TrimSpace(rb.PredecessorFingerprint) == "" {
 		return connector.ErrNoPredecessorInstalled
 	}
+	if err := c.refuseKeyChange(ctx, sb, rb.Target, rb.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 	if object := strings.TrimSpace(rb.PredecessorKeyObject); object != "" {
-		return c.rollbackToApplianceKey(ctx, sb, object, rb.PredecessorFingerprint)
+		return c.rollbackToApplianceKey(ctx, sb, object, rb.PredecessorFingerprint, rb.SoftwareKeyAllowed)
 	}
 	name := connector.RollbackObjectName(certName(rb.Target), rb.PredecessorFingerprint)
 	if !panObjectName.MatchString(name) {
@@ -197,31 +211,38 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 	if !present {
 		return fmt.Errorf("paloalto: predecessor certificate %q: %w", name, connector.ErrNoPredecessorInstalled)
 	}
-	if err := c.bindAndCommit(ctx, sb, name); err != nil {
+	if err := c.bindAndCommit(ctx, sb, name, rb.SoftwareKeyAllowed); err != nil {
 		return fmt.Errorf("paloalto: re-bind SSL/TLS service profile %q to predecessor %q: %w", c.sslTLSProfile, name, err)
 	}
 	return nil
 }
 
-// Readback reports the certificate the configured SSL/TLS service profile is
-// set to, as the firewall's configuration states it (A44).
+// Readback reports the certificate the profile names and where its key lives.
 func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, _ string) (connector.Installed, error) {
+	installed, err := c.boundCertificate(ctx, sb)
+	if err != nil || installed.ObjectName == "" {
+		return installed, err
+	}
+	// A read of the HSM mark that fails must not hide what the profile names.
+	key, err := c.objectStorage(ctx, sb, connector.KeyReading{Storage: connector.KeyNone, Device: connector.PlainKeyName(c.host),
+		Binding: connector.PlainKeyName("the SSL/TLS service profile " + c.sslTLSProfile)}, installed.ObjectName)
+	if err != nil {
+		key.Storage, key.Why = connector.KeyUnknown, connector.KeyReadFailed
+	}
+	installed.Key = &key
+	return installed, nil
+}
+
+// boundCertificate is the certificate the configured SSL/TLS service profile is
+// set to, as the firewall's configuration states it (A44).
+func (c *Connector) boundCertificate(ctx context.Context, sb connector.Sandbox) (connector.Installed, error) {
 	if c.sslTLSProfile == "" {
 		return connector.Installed{}, connector.ErrReadbackNotConfigured
 	}
 	if err := c.bindingConfigured(); err != nil {
 		return connector.Installed{}, err
 	}
-	q := url.Values{}
-	q.Set("type", "config")
-	q.Set("action", "show")
-	q.Set("xpath", "/config/shared/ssl-tls-service-profile/entry[@name='"+c.sslTLSProfile+"']")
-	body, err := c.api(ctx, sb, q)
-	if err != nil {
-		return connector.Installed{}, fmt.Errorf("paloalto: read back SSL/TLS service profile %q: %w", c.sslTLSProfile, err)
-	}
-	defer secret.Wipe(body)
-	name, err := activeProfileCertificate(body, c.sslTLSProfile)
+	name, err := c.profileCertificate(ctx, sb)
 	if err != nil {
 		return connector.Installed{}, err
 	}
@@ -261,8 +282,12 @@ func (c *Connector) certificateEntryExists(ctx context.Context, sb connector.San
 // bindAndCommit sets the shared SSL/TLS service profile's certificate and
 // checks the administrator-scoped job and then the active profile. The
 // listener still requires independent verification.
-func (c *Connector) bindAndCommit(ctx context.Context, sb connector.Sandbox, name string) error {
+func (c *Connector) bindAndCommit(ctx context.Context, sb connector.Sandbox, name string, softwareAllowed bool) error {
 	if err := c.bindingConfigured(); err != nil {
+		return err
+	}
+	// Asked again directly before the profile changes.
+	if err := c.refuseKeyChange(ctx, sb, "", softwareAllowed); err != nil {
 		return err
 	}
 	if !panObjectName.MatchString(name) {
@@ -297,7 +322,7 @@ func (c *Connector) bindAndCommit(ctx context.Context, sb connector.Sandbox, nam
 		}
 	}
 	// Even the "no changes" response to a retry must match the active profile.
-	installed, err := c.Readback(ctx, sb, "")
+	installed, err := c.boundCertificate(ctx, sb)
 	if err != nil {
 		return fmt.Errorf("verify active profile: %w", err)
 	}

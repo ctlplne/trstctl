@@ -164,11 +164,21 @@ func (d *issuanceDispatcher) handleControlPlaneConnectorRollback(ctx context.Con
 		payload.TargetRevision = configured.RevisionID
 		payload.TargetConfig = append(json.RawMessage(nil), configured.Config...)
 	}
+	if err := d.controlPlaneDeliveryKey(ctx, &payload); err != nil {
+		return err
+	}
 	effect := func(ctx context.Context) ([]byte, error) {
 		result, err := d.connectorRegistry.Rollback(ctx, payload, connector.Rollback{
 			Target: req.Target, PredecessorFingerprint: req.PredecessorFingerprint,
+			SoftwareKeyAllowed: payload.SoftwareKeyAllowed,
 		})
+		var keyRefusal *connector.KeyStorageError
 		switch {
+		case errors.As(err, &keyRefusal):
+			if recordErr := d.recordControlPlaneRefusal(ctx, m.TenantID, req.TargetID, m.IdempotencyKey, err); recordErr != nil {
+				return nil, errors.Join(err, recordErr)
+			}
+			return nil, refuse(connector.KeyRefusalPhrase+". "+keyRefusal.Reading.Words(), err)
 		case errors.Is(err, connector.ErrRollbackUnsupported):
 			return nil, refuse(transport.RollbackRefusedCannotRebind, err)
 		case errors.Is(err, connector.ErrRollbackNotConfigured):

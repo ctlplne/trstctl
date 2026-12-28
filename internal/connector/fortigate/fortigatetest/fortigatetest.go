@@ -57,6 +57,8 @@ type Server struct {
 
 	mu       sync.Mutex
 	certs    map[string]LocalCert
+	hsmLocal map[string]bool   // names in the certificate hsm-local table
+	writes   int               // requests that change something
 	bound    map[string]string // setting field -> local certificate name
 	puts     int
 	bodies   [][]byte // every request body received, for leak assertions
@@ -76,7 +78,9 @@ func New(token []byte) *Server {
 	s := &Server{
 		token: append([]byte(nil), token...),
 		certs: map[string]LocalCert{},
-		bound: map[string]string{},
+
+		hsmLocal: map[string]bool{},
+		bound:    map[string]string{},
 	}
 	s.srv = httptest.NewServer(http.HandlerFunc(s.handle))
 	return s
@@ -90,6 +94,24 @@ func (s *Server) Client() *http.Client { return s.srv.Client() }
 
 // Close shuts the server down.
 func (s *Server) Close() { s.srv.Close() }
+
+// SeedHSM puts a certificate whose key an HSM holds into certificate hsm-local,
+// and a setting on it when field is named.
+func (s *Server) SeedHSM(name, field string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hsmLocal[name] = true
+	if field != "" {
+		s.bound[field] = name
+	}
+}
+
+// Writes counts the requests that change something.
+func (s *Server) Writes() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writes
+}
 
 // Stored returns the local-certificate object imported under name.
 func (s *Server) Stored(name string) (LocalCert, bool) {
@@ -193,6 +215,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.bodies = append(s.bodies, body)
 	s.authSeen = append(s.authSeen, r.Header.Get("Authorization"))
 	s.targets = append(s.targets, r.URL.RequestURI())
+	if r.Method != http.MethodGet {
+		s.writes++
+	}
 	s.mu.Unlock()
 
 	// Authentication first, exactly as the appliance orders it: FortiOS does not
@@ -210,6 +235,20 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// certificate hsm-local is the second table of local certificates.
+	for _, table := range []string{"/api/v2/cmdb/certificate/hsm-local/", "/api/v2/cmdb/vpn.certificate/hsm-local/"} {
+		if name, ok := strings.CutPrefix(r.URL.Path, table); ok && r.Method == http.MethodGet {
+			s.mu.Lock()
+			held := s.hsmLocal[name]
+			s.mu.Unlock()
+			if !held {
+				writeJSON(w, http.StatusNotFound, response{Status: "error", HTTPStatus: 404, Error: -3})
+				return
+			}
+			writeJSON(w, http.StatusOK, response{Status: "success", HTTPStatus: 200})
+			return
+		}
+	}
 	if r.URL.Path == importPath {
 		s.handleImport(w, r, body)
 		return

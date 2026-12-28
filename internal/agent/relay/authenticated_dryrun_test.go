@@ -40,13 +40,17 @@ func TestDryRunChecksTheAuthenticatedRead(t *testing.T) {
 					}
 				case "paloalto":
 					q := r.URL.Query()
-					if q.Get("type") != "config" || q.Get("action") != "show" || r.URL.Path != "/api/" {
+					if q.Get("type") != "config" || (q.Get("action") != "show" && q.Get("action") != "get") || r.URL.Path != "/api/" {
 						changes.Add(1)
 					}
 					good = r.Header.Get("X-PAN-KEY") == appliancePassword
 					reply = `<response status="success"><result><entry name="edge"><certificate>old</certificate></entry></result></response>`
+					if q.Get("action") == "get" { // the certificate objects
+						reply = `<response status="success"><result></result></response>`
+					}
 				case "azure-keyvault", "gcp-certificate-manager":
-					if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/certificates") {
+					one := family == "azure-keyvault" && r.URL.Path == "/certificates/edge" // where the key is held
+					if r.Method != http.MethodGet || (!strings.HasSuffix(r.URL.Path, "/certificates") && !one) {
 						changes.Add(1)
 					}
 					good = r.Header.Get("Authorization") == "Bearer "+appliancePassword
@@ -58,6 +62,10 @@ func TestDryRunChecksTheAuthenticatedRead(t *testing.T) {
 					return
 				}
 				authorized.Add(1)
+				if r.URL.Path == "/certificates/edge" {
+					http.Error(w, "{}", http.StatusNotFound)
+					return
+				}
 				_, _ = io.WriteString(w, reply)
 			}))
 			defer s.Close()
@@ -101,8 +109,11 @@ func TestDryRunChecksTheAuthenticatedRead(t *testing.T) {
 				}
 			}
 			reads := int32(1)
-			if family == "f5" {
-				reads = 2 // the profile, and where the key that it serves is held
+			switch family {
+			case "f5", "azure-keyvault":
+				reads = 2 // what is bound, and where the key that it serves is held
+			case "paloalto":
+				reads = 2 // the profile, and the certificate objects
 			}
 			if denied.Load() != 1 || authorized.Load() != reads || changes.Load() != 0 {
 				t.Fatalf("denied=%d authorized=%d unexpected requests=%d", denied.Load(), authorized.Load(), changes.Load())

@@ -47,6 +47,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- a client-SSL template that sets hsm-type or template-hsm is never given another key; the hint works one way only: A10 documents no property that says where one key is held, so a template without them is delivered to as before
 - memory is written only with configuration_save=exclusive_device; without it, save the configuration before the appliance restarts
 - both members of a high availability pair are not reached: one management address is changed, and configuration synchronization between members is the operator's
 - proven against a stand-in written from the ACOS 6.0.2 aXAPI reference; no Thunder has confirmed it
@@ -70,6 +71,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- AWS documents no customer HSM for a certificate that ACM holds, so there is nothing to check before an import
 - a target without listener_arn re-imports in place under one certificate ARN, which keeps no previous version, so it can neither roll back nor read back
 - a listener target re-points the listener's default certificate only; SNI certificates added to the listener and CloudFront distributions are not re-pointed
 - proven against ACM and Elastic Load Balancing stand-ins that verify SigV4; a live account is not yet proven
@@ -89,6 +91,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- nothing is imported over a certificate whose current key or policy is RSA-HSM or EC-HSM; reading the key needs the keys/get permission, and without it the policy of an imported certificate decides. trstctl does not have the vault make the next HSM key and hand out its CSR
 - a PEM key is imported as PKCS #8
 - automatic access token renewal requires a public Azure vault and a valid application secret. An external process must update bearer_token_ref
 - rollback re-imports the predecessor's key from the vault's own copy, so it needs that version's key to be exportable and the identity to be allowed to read secrets; consumers that read a certificate by version, not by name, are not re-pointed
@@ -110,6 +113,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- Cisco documents no way to tell whether an ISE certificate's key is held in hardware, so trstctl cannot check it before it replaces the certificate
 - proven against a stand-in written from the field list of the vendor's SDK; no ISE has confirmed it
 - the legacy import of a target without node_hostname appears in no Cisco document and is not expected to work on a device; set node_hostname and certificate_roles
 - a target without node_hostname imports in place under the target name; its rollback and readback are refused as not configured rather than reported done
@@ -176,6 +180,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- a certificate in certificate hsm-local is never replaced; a key that a TPM or a network HSM protects in any other way is not reported per certificate and is not seen
 - FortiOS saves a change made through the API unless cfg-save is set to manual or revert; on such a device, save it yourself
 - proven against a stand-in written from the FortiOS administration guide; no FortiGate has confirmed it, and the full API reference was not read
 - changing an existing certificate in place (a target without bind_to) is described by no page that was read; prefer bind_to
@@ -200,6 +205,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- a self-managed Google certificate is uploaded with its key and Google documents no hardware option, so there is nothing to check before an upload
 - automatic token renewal requires a Google OAuth client with offline access for the configured project and location. An external process must update bearer_token_ref
 - a target without certificate_map_entry patches the target-named certificate in place, so no predecessor survives and its rollback is refused as not configured
 - objects accumulate one certificate per deploy on a map-entry target and nothing prunes them
@@ -219,6 +225,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- no LoadMaster document that could be read says where a certificate's key is held, so trstctl cannot check it before it replaces the certificate
 - a change made through the API is assumed to be kept over a restart and synchronized to the second unit of a pair; no page read says so
 - needs firmware 7.2.50 or later with the API interface and session management enabled; token_ref holds a LoadMaster API key
 - the target names the virtual service by index, address:port or nickname
@@ -255,6 +262,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- a certkey that names a fipskey or an hsmkey is never given another key
 - each intermediate is added as a certkey named trstctl-ic-<fingerprint> and linked; a link an administrator made between two certkeys of their own stays
 - key_generation=appliance needs csr_country, csr_state and csr_organization, which the NetScaler requires in a request
 - the private key files stay in the appliance's SSL directory: the certkey uses the current one and rollback the earlier ones; take down a certificate to remove its files
@@ -278,6 +286,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- a certificate object marked private-key-on-hsm is never replaced by an imported or generated key, in an ordered rollout or outside one; a destination without ssl_tls_profile is checked at delivery, not by the connection test
 - a target without ssl_tls_profile imports in place under the target name and issues no commit, leaving the candidate configuration to the operator's own commit policy; its rollback is refused as not configured rather than reported done
 - configure a dedicated commit_admin. A partial commit can include other staged changes by the same administrator
 - the connector addresses a firewall directly and supports shared profiles. Panorama pushes are outside this contract

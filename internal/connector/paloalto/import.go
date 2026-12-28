@@ -65,6 +65,17 @@ func (c *Connector) importCertificate(ctx context.Context, sb connector.Sandbox,
 	return c.importFile(ctx, sb, category, to, file, passphrase)
 }
 
+// checkMaterial is what importCertificate asks of the material, without
+// sending anything.
+func checkMaterial(certPEM, keyPEM []byte) error {
+	file, err := orderedChain(certPEM, time.Now())
+	defer secret.Wipe(file)
+	if err != nil || len(keyPEM) == 0 {
+		return err
+	}
+	return crypto.PrivateKeyMatchesCertificate(keyPEM, file)
+}
+
 // orderedChain returns the certificates of certPEM as PEM blocks, leaf first,
 // and refuses one that is not signed by the certificate after it.
 func orderedChain(certPEM []byte, now time.Time) ([]byte, error) {

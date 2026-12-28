@@ -44,7 +44,10 @@ type Server struct {
 	tokens   map[string]bool   // valid session tokens
 	files    map[string][]byte // filename -> decoded content
 	bindings map[string]Binding
-	links    map[string]string   // certkey -> the certkey it is linked to
+	links    map[string]string // certkey -> the certkey it is linked to
+	// hardware is where a certkey says its key is: fipskey and hsmkey.
+	hardware map[string][2]string
+	changes  []string            // requests that change something, as "METHOD path"
 	vservers map[string][]string // certkey -> SSL vservers bound to it
 	// deviceKeys are keys the appliance generated (A122): key file -> key.
 	deviceKeys     map[string]*crypto.LockedSigner
@@ -65,6 +68,7 @@ func New(user, pass string, certkeys ...string) *Server {
 		vservers: map[string][]string{},
 
 		links:      map[string]string{},
+		hardware:   map[string][2]string{},
 		deviceKeys: map[string]*crypto.LockedSigner{},
 	}
 	for _, name := range certkeys {
@@ -186,8 +190,31 @@ func (s *Server) RemoveFile(name string) {
 	s.mu.Unlock()
 }
 
+// SeedCertkey puts files on a certkey as an operator does, with its key in the
+// FIPS card (fipskey) or an external HSM (hsmkey) when one of them is named.
+func (s *Server) SeedCertkey(certkey, cert, key, fipskey, hsmkey string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.files[cert], s.files[key] = []byte(cert), []byte(key)
+	s.bindings[certkey] = Binding{Cert: cert, Key: key}
+	s.hardware[certkey] = [2]string{fipskey, hsmkey}
+}
+
+// Changes lists the requests that change something, without sign-in and
+// sign-out.
+func (s *Server) Changes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.changes...)
+}
+
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	if r.Method != http.MethodGet && !strings.HasSuffix(r.URL.Path, "/login") && !strings.HasSuffix(r.URL.Path, "/logout") {
+		s.mu.Lock()
+		s.changes = append(s.changes, r.Method+" "+r.URL.Path)
+		s.mu.Unlock()
+	}
 	switch {
 	case r.URL.Path == "/nitro/v1/config/login" && r.Method == http.MethodPost:
 		s.login(w, body)
@@ -564,6 +591,12 @@ func (s *Server) listCertkeys(w http.ResponseWriter, only string) {
 			continue
 		}
 		entry := map[string]string{"certkey": name, "cert": b.Cert, "key": b.Key, "linkcertkeyname": s.links[name]}
+		// The NITRO sslcertkey resource returns fipskey and hsmkey.
+		if held := s.hardware[name]; held[0] != "" {
+			entry["fipskey"] = held[0]
+		} else if held[1] != "" {
+			entry["hsmkey"] = held[1]
+		}
 		if info, err := certinfo.Inspect(s.files[b.Cert]); err == nil {
 			entry["serial"] = strings.ToUpper(info.SerialNumber)
 		}

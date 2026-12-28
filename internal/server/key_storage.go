@@ -13,7 +13,9 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -21,11 +23,17 @@ import (
 // renewal is held because of where it lives.
 const keyRereadEvery = time.Hour
 
+// keyReadAnswerWait is how long a renewal waits for the answer of the read that
+// goes before its order. After that the certificate is ordered, and the
+// delivery reads the key itself.
+const keyReadAnswerWait = 15 * time.Minute
+
 // softwareKeyJobs are the jobs that can change the key a destination serves,
 // and the test that says beforehand whether they may.
 var softwareKeyJobs = map[string]bool{
 	"connector.deploy": true, "connector.test": true,
 	agentJobKindEndpointRenew: true, orchestrator.DestinationConnectorRollback: true,
+	orderedrollout.JobStep: true,
 }
 
 // withSoftwareKeyPermission tells a claimed job about the permission that is in
@@ -36,13 +44,26 @@ func (a *agentService) withSoftwareKeyPermission(ctx context.Context, job store.
 		return payload, nil
 	}
 	var fields map[string]json.RawMessage
+	// An ordered rollout's step names its destination one level down.
 	var named struct {
 		TargetID string `json:"target_id"`
+		Target   struct {
+			TargetID string `json:"target_id"`
+		} `json:"target"`
 	}
-	if json.Unmarshal(payload, &fields) != nil || fields == nil || json.Unmarshal(payload, &named) != nil || named.TargetID == "" {
+	if json.Unmarshal(payload, &fields) != nil || fields == nil {
 		return payload, nil
 	}
-	known, err := a.store.TargetKeyStorage(ctx, job.TenantID, named.TargetID)
+	// A deploy's "target" is a name, not an object; its own target_id is read.
+	_ = json.Unmarshal(payload, &named)
+	targetID := named.TargetID
+	if job.Destination == orderedrollout.JobStep {
+		targetID = named.Target.TargetID
+	}
+	if targetID == "" {
+		return payload, nil
+	}
+	known, err := a.store.TargetKeyStorage(ctx, job.TenantID, targetID)
 	if err != nil {
 		return nil, fmt.Errorf("server: read the destination's key permission: %w", err)
 	}
@@ -65,6 +86,29 @@ func softwareKeyNote(ctx context.Context, s *store.Store, tenantID, targetID str
 	}
 	return "; a software key is allowed here where the device does not tell (" + known.Permission.AllowedBy + ", " +
 		known.Permission.AllowedAt.UTC().Format("2 January 2006") + ")", nil
+}
+
+// previewKeyStorage reads where the key in use lives for a test that the
+// control plane runs itself, keeps the reading, and says why a software key
+// would not be delivered.
+func (d *issuanceDispatcher) previewKeyStorage(ctx context.Context, m orchestrator.Message, p connector.DeployPayload) (string, error) {
+	if !connector.KeyStorageFamily(p.Connector) || d.orch == nil || p.TargetID == "" {
+		return "", nil
+	}
+	installed, err := d.connectorRegistry.Readback(ctx, p)
+	if err != nil || installed.Key == nil {
+		return "", errors.New("where the key in use lives could not be read")
+	}
+	if err := d.orch.RecordKeyStorage(ctx, m.TenantID, p.TargetID, "test", m.IdempotencyKey, *installed.Key); err != nil {
+		return "", err
+	}
+	if err := d.controlPlaneDeliveryKey(ctx, &p); err != nil {
+		return "", err
+	}
+	if connector.CheckKeyStorage(*installed.Key, p.SoftwareKeyAllowed) != nil {
+		return installed.Key.Words(), nil
+	}
+	return "", nil
 }
 
 // recordRefusedKey keeps what a relay read when the key in use stopped it, so
@@ -133,6 +177,47 @@ func (s *Server) readKeyStorageAgain(ctx context.Context, tenantID string, ident
 		s.logger.Warn("the key of a held destination could not be read again", slog.String("tenant_id", tenantID),
 			slog.String("target_id", targetID), slog.String("cause", err.Error()))
 	}
+}
+
+// readKeyStorageBeforeOrder asks the destination where the key in use lives
+// before a certificate is ordered for it, so that a renewal it would refuse
+// orders none. It reports true while the answer is awaited. A destination that
+// was read within the hour is not asked again. Only a network relay is waited
+// for: where there is none, or none takes destination tests, the delivery reads
+// the key.
+func (s *Server) readKeyStorageBeforeOrder(ctx context.Context, tenantID string, identity store.Identity, served string) (bool, error) {
+	targetID := identityTargetID(identity)
+	if s.readDestination == nil || targetID == "" {
+		return false, nil
+	}
+	target, err := s.store.GetDeploymentTarget(ctx, tenantID, targetID)
+	if store.IsNotFound(err) || (err == nil && (!connector.KeyStorageFamily(target.Type) || custody.TargetGeneratesKeyOnAppliance(target.Type, target.Config))) {
+		// A key made on the appliance is read before anything is signed.
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if relayed, err := s.store.TenantHasNetworkRelay(ctx, tenantID); err != nil || !relayed {
+		return false, err
+	}
+	known, err := s.store.TargetKeyStorage(ctx, tenantID, targetID)
+	if err != nil || (known.Reading != nil && time.Since(known.ReadAt) < keyRereadEvery) {
+		return false, err
+	}
+	asked, err := s.readDestination(ctx, tenantID, target,
+		fmt.Sprintf("key-before-order:%s:%d", served, time.Now().Unix()/int64(24*time.Hour/time.Second)))
+	if err != nil {
+		// The delivery reads the key itself, so a test that cannot be queued
+		// does not stop the renewal.
+		s.logger.Warn("the key of a destination could not be read before a renewal", slog.String("tenant_id", tenantID),
+			slog.String("target_id", targetID), slog.String("cause", err.Error()))
+		return false, nil
+	}
+	if asked == nil || (known.Reading != nil && !known.ReadAt.Before(asked.CreatedAt)) {
+		return false, nil
+	}
+	return time.Since(asked.CreatedAt) < keyReadAnswerWait, nil
 }
 
 func identityTargetID(identity store.Identity) string {

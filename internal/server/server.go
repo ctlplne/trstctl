@@ -5567,6 +5567,9 @@ func (s *Server) queueLifecycleRenewal(ctx context.Context, tenant string, candi
 	if waits, err := s.failedRenewalWaits(ctx, tenant, ident, servedCertificate, now); err != nil || waits {
 		return false, err
 	}
+	if waits, err := s.readKeyStorageBeforeOrder(ctx, tenant, ident, servedCertificate.Fingerprint); err != nil || waits {
+		return false, err
+	}
 	payload, err := json.Marshal(transitionTrigger{
 		IdentityID:             ident.ID,
 		To:                     string(orchestrator.StateRenewing),

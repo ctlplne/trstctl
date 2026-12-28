@@ -286,7 +286,7 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 			return refuseRollout(ctx, ch, job, ref, "this agent cannot work with a destination of type "+name)
 		}
 		server := &serverDestination{profile: profile, ledger: hostRollback, client: client, target: payload.Target,
-			credentials: credentials, job: job}
+			credentials: credentials, job: job, softwareKeyAllowed: payload.SoftwareKeyAllowed}
 		for _, copyTo := range payload.Recipients {
 			server.copiesTo = append(server.copiesTo, copyTo)
 		}

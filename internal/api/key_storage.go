@@ -127,7 +127,7 @@ func (a *API) allowSoftwareKey(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		address := store.KeyAddressDigest(target.Type, target.Config)
+		address := store.TargetKeyAddress(target)
 		var since string
 		if known.Permission != nil {
 			since = known.Permission.AllowedAt.UTC().Format(time.RFC3339Nano)

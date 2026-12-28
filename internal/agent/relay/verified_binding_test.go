@@ -48,6 +48,11 @@ func TestConnectionRequiresCompleteApplianceBinding(t *testing.T) {
 						user, pwd, ok := r.BasicAuth()
 						auth = ok && user == "operator" && pwd == appliancePassword
 					}
+					// The bound certificate is not in the HSM table.
+					if auth && strings.Contains(r.URL.Path, "/hsm-local/") {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
 					if !auth || r.URL.Path != tc.path {
 						t.Error("unexpected or unauthenticated request")
 						w.WriteHeader(http.StatusForbidden)

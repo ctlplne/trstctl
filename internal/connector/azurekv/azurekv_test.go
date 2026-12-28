@@ -173,6 +173,7 @@ func TestRedeliveryImportsOnlyWhatTheVaultDoesNotServe(t *testing.T) {
 	srv := azurekvtest.New(token)
 	defer srv.Close()
 	c := azurekv.New(srv.URL(), azurekv.StaticToken([]byte(token)))
+	allowed := false
 	deploy := func(client *http.Client, cn string, redelivery bool) {
 		t.Helper()
 		der, _, err := ctlogtest.IssueCert(cn, cn)
@@ -181,6 +182,7 @@ func TestRedeliveryImportsOnlyWhatTheVaultDoesNotServe(t *testing.T) {
 		}
 		dep := connector.NewDeployment(certName, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), sampleKey)
 		dep.Redelivery = redelivery
+		dep.SoftwareKeyAllowed = allowed
 		for range 2 {
 			if _, err := connector.Run(context.Background(), c, connector.NewHTTPOps(client), dep); err != nil {
 				t.Fatal(err)
@@ -198,6 +200,9 @@ func TestRedeliveryImportsOnlyWhatTheVaultDoesNotServe(t *testing.T) {
 	}
 	blind := srv.Client()
 	blind.Transport = refusingReads{next: blind.Transport}
+	// An identity that may only import cannot say where the key is held, so it
+	// imports only where an administrator allowed a software key.
+	allowed = true
 	deploy(blind, "three.example.test", false)
 	if got := len(srv.Versions(certName)); got != 4 {
 		t.Fatalf("an import-only identity's redelivery left %d versions, want the import repeated", got)

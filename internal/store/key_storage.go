@@ -41,7 +41,11 @@ func (s TargetKeyStorage) SoftwareKeyAllowed() bool { return s.Permission != nil
 // keyAddressFields are the settings of a destination that say which device,
 // which profile and which slot a delivery changes. A change of one of them ends
 // what was allowed for the destination and what was read about it.
-var keyAddressFields = []string{"endpoint", "peer_endpoint", "client_ssl_profile", "cert_key_chain_name"}
+var keyAddressFields = []string{"endpoint", "peer_endpoint", "client_ssl_profile", "cert_key_chain_name",
+	"ssl_tls_profile", "vsys", "bind_to"}
+
+// TargetKeyAddress is keyAddress of a destination.
+func TargetKeyAddress(t DeploymentTarget) string { return keyAddress(t.Type, t.Name, t.Config) }
 
 // KeyAddressDigest names what a delivery to this destination changes.
 func KeyAddressDigest(connectorName string, config json.RawMessage) string {
@@ -59,14 +63,24 @@ func KeyAddressDigest(connectorName string, config json.RawMessage) string {
 	return crypto.SHA256Hex(body)
 }
 
+// keyAddress is the address of one destination. Outside F5, where the profile
+// and slot are settings, the destination's name names what is changed: the
+// certkey, the vault certificate, the template.
+func keyAddress(connectorName, targetName string, config json.RawMessage) string {
+	if connectorName != "f5" {
+		connectorName += "\x00" + targetName
+	}
+	return KeyAddressDigest(connectorName, config)
+}
+
 // TargetKeyStorage reads it. A destination that is gone has nothing.
 func (s *Store) TargetKeyStorage(ctx context.Context, tenantID, targetID string) (TargetKeyStorage, error) {
 	var (
-		out                                                                 TargetKeyStorage
-		reading                                                             connector.KeyReading
-		storage, connectorName, allowedBy, approvedBy, reason, addressAllow string
-		config                                                              []byte
-		readAt, allowedAt                                                   *time.Time
+		out                                                                             TargetKeyStorage
+		reading                                                                         connector.KeyReading
+		storage, connectorName, targetName, allowedBy, approvedBy, reason, addressAllow string
+		config                                                                          []byte
+		readAt, allowedAt                                                               *time.Time
 	)
 	// A job written by hand or by an earlier release may name a destination by
 	// something else; there is nothing recorded about that.
@@ -74,10 +88,10 @@ func (s *Store) TargetKeyStorage(ctx context.Context, tenantID, targetID string)
 		return out, nil
 	}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT type, config, key_storage, key_storage_said, key_storage_why, key_storage_device,
+		return tx.QueryRow(ctx, `SELECT type, name, config, key_storage, key_storage_said, key_storage_why, key_storage_device,
 				key_storage_binding, key_storage_object, key_storage_read_at, software_key_allowed_by,
 				software_key_approved_by, software_key_reason, software_key_allowed_at, software_key_address_sha256
-			FROM deployment_targets WHERE tenant_id = $1 AND id = $2`, tenantID, targetID).Scan(&connectorName, &config,
+			FROM deployment_targets WHERE tenant_id = $1 AND id = $2`, tenantID, targetID).Scan(&connectorName, &targetName, &config,
 			&storage, &reading.Said, &reading.Why, &reading.Device, &reading.Binding, &reading.Object, &readAt,
 			&allowedBy, &approvedBy, &reason, &allowedAt, &addressAllow)
 	})
@@ -91,7 +105,7 @@ func (s *Store) TargetKeyStorage(ctx context.Context, tenantID, targetID string)
 		reading.Storage = connector.KeyStorage(storage)
 		out.Reading, out.ReadAt = &reading, *readAt
 	}
-	if allowedAt != nil && addressAllow == KeyAddressDigest(connectorName, config) {
+	if allowedAt != nil && addressAllow == keyAddress(connectorName, targetName, config) {
 		out.Permission = &SoftwareKeyPermission{AllowedBy: allowedBy, ApprovedBy: approvedBy, Reason: reason, AllowedAt: *allowedAt}
 	}
 	return out, nil

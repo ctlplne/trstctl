@@ -52694,6 +52694,10 @@ export const messages = {
     defaultMessage: "The device says that the key in use is a software key.",
     description: "Destination detail: the key is a file on the device.",
   },
+  "connectors.keyInUse.noHsmNamed": {
+    defaultMessage: "The template names no HSM. An A10 does not say where each key is held.",
+    description: "Destination detail for A10: no sign of an HSM, which is not proof of a software key.",
+  },
   "connectors.keyInUse.hardware": {
     defaultMessage: "The device says that the key in use is held in hardware.",
     description: "Destination detail: the key is in a hardware security module.",

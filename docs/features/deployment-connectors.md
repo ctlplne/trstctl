@@ -1452,32 +1452,49 @@ alone cannot prove which certificate a client received.
 
 #### A key held in hardware is never replaced
 
-A renewal carries its own private key, or has the BIG-IP make a software key. So before anything
-is sent, and again directly before the profile changes, trstctl reads where the key that the
-selected slot serves is held: the profile's `cert-key-chain` names the key object, and its
-[`securityType`](https://clouddocs.f5.com/api/icontrol-rest/APIRef_tm_sys_file_ssl-key.html) has
-the [four values](https://docs.f5.com/cli/tmsh-reference/13.0.0/modules/sys/sys_file_ssl-key/) that
-F5 documents. This holds for every delivery, a key that the BIG-IP makes, both units of a pair, a
-retry and a rollback. Another slot of the same profile does not count.
+A renewal carries its own private key, or has the device make a software key. So before anything is
+sent, and again directly before the change, trstctl reads where the key that would be replaced is
+held. This holds for every delivery, a key that the device makes, both units of a BIG-IP pair, a
+retry, a rollback and an ordered rollout. Another slot of the same BIG-IP profile does not count.
 
-| The device says | What happens |
-| --- | --- |
-| `normal` or `password` | A software key. It is renewed as before. |
-| `fips` (the card in the BIG-IP) or `nethsm` (a network HSM) | Nothing is changed. No permission overrides this. |
-| Nothing, another word, the key object is not there, or the account may not read it | Nothing is changed, unless an administrator allowed a software key for this destination. |
+| Destination | What trstctl reads | Never replaced when |
+| --- | --- | --- |
+| F5 BIG-IP | `securityType` of the key object that the slot names ([property](https://clouddocs.f5.com/api/icontrol-rest/APIRef_tm_sys_file_ssl-key.html), [values](https://docs.f5.com/cli/tmsh-reference/13.0.0/modules/sys/sys_file_ssl-key/)) | it is `fips` or `nethsm` |
+| NetScaler | [`fipskey` and `hsmkey`](https://developer-docs.netscaler.com/us/en/adc-nitro-api/current-release/api-reference/configuration/sslcertkey.html) of the certkey, which every virtual server and SNI binding of it serves | either is set |
+| Azure Key Vault | the [`kty`](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/get-key/get-key) of the current version's key, and of the certificate's policy | either ends in `-HSM` |
+| PAN-OS | [`private-key-on-hsm`](https://github.com/PaloAltoNetworks/pango/blob/98917c80781c0a64e4edc05fcb76b7ea7b6c9958/device/certificate/entry.go) of the certificate object that the SSL/TLS service profile names, or that an import would overwrite | it is `yes` |
+| FortiGate | whether the certificate that the bound setting names, or the object named after the destination, is in [`certificate hsm-local`](https://docs.fortinet.com/document/fortigate/7.6.4/cli-reference/337946356/config-certificate-hsm-local) | it is |
+| A10 Thunder | [`hsm-type` and `template-hsm`](https://documentation.a10networks.com/ACOS-Docs/axapi/702/slb_template_client_ssl.html) of the client-SSL template | either is set |
+
+The A10 check works one way only: a template without those settings may still use a key in hardware
+that trstctl cannot see. Cisco documents no way to tell for an ISE certificate, and no LoadMaster
+document that we could read says where a Kemp key is held, so trstctl cannot check either of them
+before it replaces a certificate. AWS Certificate Manager and Google Certificate Manager document no
+hardware option for the certificates that trstctl uploads.
+
+Where the device does not give a clear answer (the account may not read it, a value that is not
+documented, no value, or the key object is not there), nothing is changed unless an administrator
+allowed a software key for this destination. A key that is known to be in hardware is never replaced,
+whatever anybody allowed.
+
+For Azure Key Vault there is a way to renew an HSM certificate that trstctl does not use yet: the
+vault can make the next key in its HSM and hand out a CSR. trstctl only imports, so it refuses.
 
 The delivery record, the destination's page (**Key in use**) and the connection test say which key
 object is bound, on which device and what to do. The renewal preview, the plan, the CLI and
 assistants show it as `renewal_blocked`, and the owner is told when the renewal would have started.
-While it is held, no further certificate is ordered. With `connector.test` among the claimable job
-kinds, trstctl reads a held destination again about once an hour and renews once the key may be
-replaced; otherwise test the destination or save it again after you changed the device. The first
-delivery after an upgrade, or after a change on the device, can still order one certificate before
-the reading stops it, unless the BIG-IP makes the key.
+While it is held, no further certificate is ordered. Where a network relay is enrolled and
+`connector.test` is among the claimable job kinds, trstctl also reads the destination before it orders
+a certificate, when the last reading is more than an hour old, and waits at most 15 minutes for the
+answer. A held destination is read again about once an hour. Without a relay, without that job kind,
+or when no answer comes in time, the delivery does the reading, so the first delivery after
+an upgrade or after a change on the device can order one certificate before it is stopped; test the
+destination or save it again after you changed the device. A key that the device itself makes is read
+before anything is signed.
 
-The ways out: renew the certificate by hand on the BIG-IP; bind a software key there yourself if
-that is what you want; or renew through the HSM, which needs an Enterprise license and its set-up
-and is not part of the free edition.
+The ways out: renew the certificate by hand on the device; bind a software key there yourself if
+that is what you want; or, on a BIG-IP, renew through the HSM, which needs an Enterprise license and
+its set-up and is not part of the free edition.
 
 **The account on the BIG-IP** must now be able to read `/mgmt/tm/sys/file/ssl-key/`. F5's
 [Certificate Manager role](https://techdocs.f5.com/en-us/bigip-21-1-0/big-ip-systems-user-account-administration/user-roles.html)
@@ -1491,7 +1508,21 @@ person, one must approve it. The permission records who and when, ends when the 
 profile or slot of the destination changes, and can be withdrawn. It never counts for a key that
 is known to be in hardware.
 
-This is proven against a stand-in built from F5's pages, not on a BIG-IP.
+**Other accounts** need to read what the table names. Give a Key Vault identity `keys/get` beside its
+certificate permissions. Without it, the policy of a certificate that was imported says which kind its key
+is, and a certificate that the vault made itself is not replaced. A FortiGate API profile needs to read the
+certificate settings.
+
+Removing an installed certificate from a BIG-IP reads each key object first and removes nothing
+unless the device says that it is a software key, because deleting a key in the FIPS card deletes it
+from the card.
+
+This is proven against stand-ins built from the vendors' pages, not on devices. A design partner who
+tries it on a real BIG-IP proves this first, before relying on the refusal: a key in the FIPS card and
+a key in a network HSM never read back as `normal`. Run
+`list sys file ssl-key security-type` on the BIG-IP for one key of each kind, then
+`curl -u <account> https://<bigip>/mgmt/tm/sys/file/ssl-key/~Common~<name>.key` with the account
+that trstctl uses; each must answer `fips` or `nethsm`. If either answers `normal`, stop.
 
 With NetScaler, first create the SSL certkey and bind it to the intended
 SSL virtual server. The connector updates the existing certkey.

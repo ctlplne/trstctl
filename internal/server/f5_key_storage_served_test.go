@@ -91,7 +91,10 @@ func newSeededF5Lab(t *testing.T, config map[string]any, seed func(*f5test.Serve
 	}
 	f.h = newRoleHarnessWithDeps(t, []string{mtls.AgentRoleNetwork},
 		[]string{"connector.deploy", "connector.test", "connector.rollback", agentJobKindEndpointRenew}, withIsolatedTenant,
-		func(d *Deps) { d.DefaultProfile, d.ConnectorRegistry = "appliance-api", registry })
+		func(d *Deps) {
+			d.DefaultProfile, d.ConnectorRegistry = "appliance-api", registry
+			d.LifecycleRenewBefore = 7 * 24 * time.Hour
+		})
 	h := f.h
 	if _, err := h.client.Heartbeat(ctx, &transport.HeartbeatRequest{AgentID: h.agent, Version: "f5-relay", Status: "active"}); err != nil {
 		t.Fatal(err)
@@ -240,7 +243,7 @@ func TestServedF5RenewalNeverReplacesAKeyInHardware(t *testing.T) {
 				t.Fatalf("identity = %s", identity)
 			}
 			certificates := f.certificates()
-			if _, err := f.h.srv.runLifecycleOnceAt(t.Context(), time.Now().Add(29*24*time.Hour+12*time.Hour)); err != nil {
+			if _, err := f.h.srv.runLifecycleOnceAt(t.Context(), f.due()); err != nil {
 				t.Fatal(err)
 			}
 			f.work()
@@ -440,4 +443,47 @@ func TestServedSoftwareKeyPermissionTakesASecondPerson(t *testing.T) {
 	if !strings.Contains(shown, `"allowed_by":"alex"`) || !strings.Contains(shown, `"approved_by":["sam"]`) {
 		t.Fatalf("who and with whom is not recorded: %s", shown)
 	}
+}
+
+// Where a relay takes destination tests, the device is read before a
+// certificate is ordered, so that a change on the device since the last
+// delivery orders none.
+func TestServedF5IsReadBeforeACertificateIsOrdered(t *testing.T) {
+	f := newF5Lab(t, nil, f5Active)
+	old := f.bound(f5Active)
+	due := f.due()
+	sweep := func() int {
+		t.Helper()
+		n, err := f.h.srv.runLifecycleOnceAt(t.Context(), due)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.work()
+		return n
+	}
+	// The key moved into the card after the last delivery: nothing on file says so.
+	f.devices[f5Active].SetKeyStorage(old.Key, "fips", "")
+	certificates := f.certificates()
+	for range 3 {
+		if n := sweep(); n != 0 {
+			t.Fatalf("a renewal was queued for a destination that takes none: %d", n)
+		}
+	}
+	if got := f.certificates(); got != certificates {
+		t.Fatalf("%d certificates were ordered for a destination that takes none", got-certificates)
+	}
+	identity := f.call(http.MethodGet, "/api/v1/identities/"+f.id, nil, http.StatusOK, nil)
+	if !strings.Contains(identity, `"renewal_blocked":"the destination edge-vip takes no software key.`) {
+		t.Fatalf("identity = %s", identity)
+	}
+}
+
+// due is a time at which the certificate that the profile serves is due.
+func (f *f5Lab) due() time.Time {
+	f.t.Helper()
+	var notAfter time.Time
+	if err := f.h.store.SystemPool().QueryRow(f.t.Context(), `SELECT max(not_after) FROM certificates WHERE tenant_id = $1`, f.h.tenant).Scan(&notAfter); err != nil {
+		f.t.Fatal(err)
+	}
+	return notAfter.Add(-12 * time.Hour)
 }

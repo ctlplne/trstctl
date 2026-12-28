@@ -65,3 +65,10 @@ Page added: [ha] /pan-os/11-0/pan-os-admin/high-availability/reference-ha-synchr
 
 Not modeled yet: template variables, Panorama pairs, HA clusters of more than two, session synchronization, PKCS #12, traffic rules other than
 destination address matching, decryption profiles.
+
+## Where a key is held
+
+A certificate entry whose key is in an HSM has `private-key-on-hsm` = `yes`
+(vendor SDK: https://github.com/PaloAltoNetworks/pango, device/certificate/entry.go; no product page
+names the element). An entry without it is read as a software key. Check on a firewall with an HSM:
+`type=config&action=get&xpath=/config/shared/certificate/entry[@name='<name>']/private-key-on-hsm`.

@@ -110,6 +110,10 @@ with tempfile.TemporaryDirectory() as folder:
     assert call(type="op", cmd="<show><jobs><id>37</id></jobs></show>")
     assert not state.binding_proof()
     assert name.encode() in show()
+    assert not state.binding_proof(), "nobody asked where the key in use is held"
+    held = ns["PAN_CERTIFICATES"] + f"/entry[@name='{name}']/private-key-on-hsm"
+    assert b"prior" in call(type="config", action="get", xpath=ns["PAN_CERTIFICATES"] + "/entry/@name")
+    assert call(type="config", action="get", xpath=held)
     assert state.binding_proof()
     assert not state.passed(), "a profile change without both uploads and independent readbacks cannot pass"
 

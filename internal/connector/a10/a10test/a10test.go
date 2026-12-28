@@ -26,7 +26,8 @@ type Binding struct {
 }
 
 type template struct {
-	certificates []map[string]any
+	hsmType, templateHSM string
+	certificates         []map[string]any
 }
 
 // Server is a fake A10 aXAPI management endpoint.
@@ -126,6 +127,14 @@ func (s *Server) Certificates(templateName string) []string {
 	return out
 }
 
+// SetHSM sets a template's hsm-type and template-hsm, as an administrator does
+// for keys that an HSM holds.
+func (s *Server) SetHSM(templateName, hsmType, templateHSM string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.templates[templateName].hsmType, s.templates[templateName].templateHSM = hsmType, templateHSM
+}
+
 // Binding returns the first certificate of a template.
 func (s *Server) Binding(templateName string) (Binding, bool) {
 	s.mu.Lock()
@@ -188,7 +197,15 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && strings.HasPrefix(path, templatePath+"/"):
 		name := strings.TrimPrefix(path, templatePath+"/")
 		if t := s.templates[name]; t != nil {
-			ok(w, map[string]any{"client-ssl": map[string]any{"name": name, "certificate-list": t.certificates}})
+			object := map[string]any{"name": name, "certificate-list": t.certificates}
+			// The slb template client-ssl object names these two.
+			if t.hsmType != "" {
+				object["hsm-type"] = t.hsmType
+			}
+			if t.templateHSM != "" {
+				object["template-hsm"] = t.templateHSM
+			}
+			ok(w, map[string]any{"client-ssl": object})
 			return
 		}
 		fail(w, http.StatusNotFound, "not found")

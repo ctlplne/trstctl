@@ -401,8 +401,10 @@ func TestNoSecretAppearsInARequestURL(t *testing.T) {
 			t.Error("a secret stands in a request address")
 		}
 	}
-	if len(queries[0]) != 0 {
-		t.Errorf("the import put its parameters in the address: %q", queries[0])
+	for _, q := range queries {
+		if bytes.Contains(q, []byte("type=import")) {
+			t.Errorf("the import put its parameters in the address: %q", q)
+		}
 	}
 }
 

@@ -24,3 +24,12 @@ confirmed this connector.
    page read. The administration certificate must be imported in scope `global`.
 6. The bearer form of the API token is accepted. The guide shows the token in the
    query string, which the connector does not use. If wrong: every call answers 401.
+
+## Where a key is held
+
+A certificate with its key on an HSM is in `certificate hsm-local`
+(https://docs.fortinet.com/document/fortigate/7.6.4/cli-reference/337946356/config-certificate-hsm-local).
+`GET /api/v2/cmdb/certificate/hsm-local/<name>` answers 200 for it and 404 otherwise; the path is
+the one Fortinet's Ansible module uses, `vpn.certificate/hsm-local` is asked too, and no REST page
+was read. If both paths are wrong, an HSM certificate reads as a software key: check the GET on a
+device that has one. A release without the table answers 404.

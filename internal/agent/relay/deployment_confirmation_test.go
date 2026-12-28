@@ -37,6 +37,10 @@ func TestRelayRejectsUnverifiedChanges(t *testing.T) {
 					switch q.Get("type") {
 					case "import":
 					case "config":
+						// The key in use is read before anything changes.
+						if q.Get("action") == "show" || q.Get("action") == "get" {
+							break
+						}
 						if q.Get("action") != "set" {
 							unexpected.Add(1)
 						}

@@ -191,6 +191,8 @@ ISE_NODE = "/api/v1/certs/system-certificate/ise.dod.test?page=1&size=100"
 ISE_IMPORT = "/api/v1/certs/system-certificate/import"
 FORTI_ADMIN = "/api/v2/cmdb/system/global"
 FORTI_IMPORT = "/api/v2/monitor/vpn-certificate/local/import"
+PAN_CERTIFICATES = "/config/shared/certificate"
+PAN_KEY_ON_HSM = "private-key-on-hsm"
 PAN_PROFILE = "/config/shared/ssl-tls-service-profile/entry[@name='dod-profile']"
 PAN_PARTIAL = "<commit><partial><admin><member>dod-admin</member></admin></partial></commit>"
 DUAL_TARGETS = {"connector.cisco", "connector.fortigate", "connector.paloalto"}
@@ -245,7 +247,8 @@ class State:
                 F5_KEY: {"name": "prior.key", "securityType": "normal"},
                 A10_PROFILE: {"client-ssl": {"name": "dod-target", "certificate-list": self.certificate_list}},
                 KEMP_API: {},
-                NS_CERT: {"sslcertkey": [{"certkey": "dod-target", "cert": self.active + ".crt"}]},
+                # A key file, and neither fipskey nor hsmkey.
+                NS_CERT: {"sslcertkey": [{"certkey": "dod-target", "cert": self.active + ".crt", "key": self.active + ".key"}]},
                 NS_BIND: {"sslcertkey_sslvserver_binding": [{"servername": "dod-vserver"}]},
                 ISE_NODE: {"response": [{"id": "1", "friendlyName": self.active, "usedBy": "Admin"}]},
                 FORTI_ADMIN: {"results": {"admin-server-cert": self.active}},
@@ -298,6 +301,12 @@ class State:
                 if self.active != "prior":
                     self.active_checked = True
                 result = f'<entry name="dod-profile"><certificate>{self.active}</certificate></entry>'
+            elif q == {"type": ["config"], "action": ["get"], "xpath": [PAN_CERTIFICATES + "/entry/@name"]}:
+                result = "".join(f'<entry name="{name}"/>' for name in ["prior", *sorted(self.pairs)])
+            elif q == {"type": ["config"], "action": ["get"], "xpath": [
+                    PAN_CERTIFICATES + f"/entry[@name='{self.active}']/private-key-on-hsm"]}:
+                self.preview_reads.add(PAN_KEY_ON_HSM)
+                result = ""  # no such mark: the key is on the firewall
             elif form.get("type") == b"import":
                 # The vendor's documented import: the pair in one file, the key protected.
                 name = form.get("certificate-name", b"").decode()
@@ -372,7 +381,8 @@ class State:
     def binding_proof(self) -> bool:
         """Require an authenticated read before uploads and both distinct imports where supported."""
         if self.entry_id == "connector.paloalto":
-            return PAN_PROFILE in self.preview_reads and self.active_checked and self.commit_started
+            return ({PAN_PROFILE, PAN_KEY_ON_HSM} <= self.preview_reads
+                    and self.active_checked and self.commit_started)
         if self.entry_id not in BINDING_READS:
             return True
         if self.entry_id == "connector.f5" and not self.active_checked:

@@ -256,6 +256,13 @@ administrator [allow a software key](../features/deployment-connectors.md#a-key-
 for the destination. Upgrade the control plane first, then every network relay: the relay does the
 check, so a relay of an earlier release still replaces such a key.
 
+**Other devices with keys in hardware.** NetScaler, PAN-OS, FortiGate, A10 and Azure Key Vault
+destinations now refuse to replace a key that the device says is in hardware
+([what is read](../features/deployment-connectors.md#a-key-held-in-hardware-is-never-replaced)). Give
+each Key Vault identity the `keys/get` permission before you upgrade. Without it, certificates that
+were imported, such as those that trstctl delivered, renew as before; over one that the vault made
+itself, a renewal stops with nothing changed.
+
 trstctl does not read these devices back on its own after an upgrade. After the upgrade, run the
 connection test of each destination, and the command above again after the first renewal.
 

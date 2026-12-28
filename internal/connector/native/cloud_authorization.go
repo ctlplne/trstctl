@@ -186,6 +186,9 @@ func (s cloudSandbox) allowed(method, resource string) bool {
 			return read && n <= 3 || s.mutate && method == http.MethodPost && n == 3 && parts[2] == "import"
 		case "secrets":
 			return s.restore && read && n == 3
+		case "keys":
+			// Get Key of one version, to read whether it is in the HSM.
+			return read && n == 3
 		}
 		return false
 	}

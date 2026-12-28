@@ -34,6 +34,12 @@ it on a device.
 
 ## Where a key is held
 
+**Prove first on a real device** (assumption 8): a key in the FIPS card and a key in a network HSM
+never read back as `securityType: normal`. Make one key of each kind, then run
+`list sys file ssl-key security-type` and
+`curl -su <account> https://<bigip>/mgmt/tm/sys/file/ssl-key/~Common~<name>.key` for each. If either
+answers `normal`, the refusal does not protect that key: stop.
+
 6. `GET /mgmt/tm/sys/file/ssl-key/~<partition>~<name>` answers with `securityType`
    (https://clouddocs.f5.com/api/icontrol-rest/APIRef_tm_sys_file_ssl-key.html). The page lists no
    values; the words `normal`, `password`, `fips` and `nethsm` are those of tmsh

@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- NetScaler (`fipskey`, `hsmkey`), Azure Key Vault (`RSA-HSM`, `EC-HSM`), PAN-OS (`private-key-on-hsm`, also outside an
+  ordered rollout), FortiGate (`certificate hsm-local`) and A10 (`hsm-type`, `template-hsm`) keys in hardware are no
+  longer replaced by a software key. Give a Key Vault identity `keys/get`. Removing an installed certificate from a
+  BIG-IP no longer deletes a key object that is not shown to be a software key, and trstctl reads a destination before it
+  orders its next certificate where a test can run. Cisco ISE and Kemp document no way to tell. Proven on stand-ins only.
+
 - System health lists every check of `/readyz` with since when, what stops and what to do, and says "Healthy" exactly
   when `/readyz` answers 200. It also shows how far behind the other region is and which organizations are held back,
   and the admitted extension modules. A read-only license shows its features as read-only.

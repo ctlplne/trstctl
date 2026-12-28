@@ -133,6 +133,10 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 		}
 	}
 
+	if err := c.refuseKeyChange(ctx, sb, token, dep.Target, dep.SoftwareKeyAllowed); err != nil {
+		return err
+	}
+
 	key, err := vaultKey(dep.KeyPEM)
 	if err != nil {
 		return fmt.Errorf("azurekv: prepare the private key: %w", err)
@@ -140,13 +144,17 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	defer secret.Wipe(key)
 	bundle := pemBundle(key, dep.CertPEM)
 	defer secret.Wipe(bundle)
-	return c.importBundle(ctx, sb, token, dep.Target, secretjson.Base64Bytes(bundle), pemContentType)
+	return c.importBundle(ctx, sb, token, dep.Target, secretjson.Base64Bytes(bundle), pemContentType, dep.SoftwareKeyAllowed)
 }
 
 // importBundle imports value (the import body's "value": base64 of a PEM
 // bundle, or a PKCS#12 secret's own base64 text) as a new version of the
 // certificate named target, with an exportable key.
-func (c *Connector) importBundle(ctx context.Context, sb connector.Sandbox, token []byte, target string, value json.Marshaler, contentType string) error {
+func (c *Connector) importBundle(ctx context.Context, sb connector.Sandbox, token []byte, target string, value json.Marshaler, contentType string, softwareAllowed bool) error {
+	// Asked again directly before the new version is made.
+	if err := c.refuseKeyChange(ctx, sb, token, target, softwareAllowed); err != nil {
+		return err
+	}
 	exportable := true
 	reqBody, err := json.Marshal(struct {
 		Value  json.Marshaler `json:"value"`
@@ -194,6 +202,9 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 		return fmt.Errorf("azurekv: acquire token: %w", err)
 	}
 	defer secret.Wipe(token)
+	if err := c.refuseKeyChange(ctx, sb, token, rb.Target, rb.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 	versions, err := c.versionIDs(ctx, sb, token, rb.Target)
 	if err != nil {
 		return err
@@ -216,7 +227,7 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 			// A PKCS#12 secret is already the base64 text the import takes.
 			importValue = rawJSONString(value)
 		}
-		if err := c.importBundle(ctx, sb, token, rb.Target, importValue, contentType); err != nil {
+		if err := c.importBundle(ctx, sb, token, rb.Target, importValue, contentType, rb.SoftwareKeyAllowed); err != nil {
 			return fmt.Errorf("azurekv: re-import predecessor version %s: %w", version, err)
 		}
 		return nil
@@ -231,11 +242,20 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, target s
 		return connector.Installed{}, fmt.Errorf("azurekv: acquire token: %w", err)
 	}
 	defer secret.Wipe(token)
+	// A key read that fails must not hide what the vault serves.
+	key, err := c.keyStorage(ctx, sb, token, target)
+	if err != nil {
+		key.Storage, key.Why = connector.KeyUnknown, connector.KeyReadFailed
+	}
+	// A certificate that the vault does not hold yet serves nothing.
+	if key.Storage == connector.KeyNone {
+		return connector.Installed{ObjectName: target, Key: &key}, nil
+	}
 	fingerprint, err := c.versionFingerprint(ctx, sb, token, target, "")
 	if err != nil {
 		return connector.Installed{}, err
 	}
-	return connector.Installed{Fingerprint: fingerprint, ObjectName: target, Bound: true}, nil
+	return connector.Installed{Fingerprint: fingerprint, ObjectName: target, Bound: true, Key: &key}, nil
 }
 
 // versionIDs lists the certificate's version ids, newest first as the vault
@@ -351,10 +371,14 @@ func (c *Connector) getJSON(ctx context.Context, sb connector.Sandbox, token []b
 		_ = secret.DrainBounded(resp.Body, 4<<10)
 		return fmt.Errorf("azurekv: %s: status %d (response body redacted)", what, resp.StatusCode)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out); err != nil {
+	if err := decodeVault(resp.Body, out); err != nil {
 		return fmt.Errorf("azurekv: %s: %w", what, err)
 	}
 	return nil
+}
+
+func decodeVault(body io.Reader, out any) error {
+	return json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(out)
 }
 
 // vaultKey returns the key in the only PEM form Key Vault imports, PKCS #8.

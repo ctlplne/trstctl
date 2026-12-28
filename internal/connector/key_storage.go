@@ -126,8 +126,8 @@ func (r KeyReading) Words() string {
 			where = "a network HSM"
 		}
 		return "The device says that " + r.subject() + ", is held in " + where + ". Nothing was changed. " +
-			"To renew it, use renewal through the HSM, which needs an Enterprise license and its set-up, or renew it by hand " +
-			"on the device. If a software key is what you want, bind one there yourself first."
+			"To renew it, renew it by hand on the device, or, on a BIG-IP, use renewal through the HSM, which needs an " +
+			"Enterprise license and its set-up. If a software key is what you want, bind one there yourself first."
 	case KeyUnknown:
 		why := keyReadWhy[r.Why]
 		if why == "" {
@@ -189,7 +189,7 @@ type KeyStorageReader interface {
 
 // keyStorageFamilies are the families whose vendor documents a way to tell. The
 // list is checked against the code in both directions.
-var keyStorageFamilies = []string{"f5"}
+var keyStorageFamilies = []string{"a10", "azure-keyvault", "f5", "fortigate", "netscaler", "paloalto"}
 
 // KeyStorageFamily reports whether a family reads where the key in use lives.
 func KeyStorageFamily(name string) bool {

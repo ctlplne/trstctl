@@ -52,6 +52,9 @@ type StepPayload struct {
 	Target    JobTarget       `json:"target"`
 	Request   Request         `json:"request"`
 	SealedKey json.RawMessage `json:"sealed_key,omitempty"`
+	// SoftwareKeyAllowed is an administrator's permission for this destination,
+	// added when the step is claimed.
+	SoftwareKeyAllowed bool `json:"software_key_allowed,omitempty"`
 	// Recipients comes with the check at the key home: who is to receive a copy,
 	// without offers. The host's consent is asked for them.
 	Recipients []Recipient `json:"recipients,omitempty"`

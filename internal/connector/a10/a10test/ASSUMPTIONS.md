@@ -21,3 +21,10 @@ connector.
    If wrong: take-down reports an error and the files stay.
 6. The reference's `write memory` is not called: the change is in the running
    configuration until somebody saves it.
+
+## Where a key is held
+
+The client-SSL template GET returns `hsm-type` and `template-hsm` when set
+(https://documentation.a10networks.com/ACOS-Docs/axapi/702/slb_template_client_ssl.html). No page
+says where one key is held, so a template without them is treated as before. Check on a device with
+an HSM that the GET returns them.

@@ -41,6 +41,7 @@ func TestProfileDeploymentChecksCommitAndActiveBinding(t *testing.T) {
 				case "import":
 				case "config":
 					switch q.Get("action") {
+					case "get": // no certificate object yet
 					case "set":
 					case "show":
 						reads.Add(1)
@@ -75,7 +76,7 @@ func TestProfileDeploymentChecksCommitAndActiveBinding(t *testing.T) {
 			c := paloalto.New(s.URL, testAPIKey, paloalto.WithSSLTLSProfile("web-profile", "trstctl"))
 			defer c.Close()
 			_, err := connector.Run(context.Background(), c, connector.NewHTTPOps(s.Client()), dep)
-			if commits.Load() != 1 || polls.Load() < 1 || (err == nil) != tc.success || tc.success && (reads.Load() != 1 || polls.Load() != 2) {
+			if commits.Load() != 1 || polls.Load() < 1 || (err == nil) != tc.success || tc.success && (reads.Load() != 3 || polls.Load() != 2) {
 				t.Fatalf("commits=%d polls=%d active reads=%d err=%v", commits.Load(), polls.Load(), reads.Load(), err)
 			}
 			if err != nil && strings.Contains(err.Error(), "sensitive-example") {

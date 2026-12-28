@@ -209,6 +209,13 @@ func (d *issuanceDispatcher) handleControlPlaneConnectorTest(ctx context.Context
 		// outbox row can be acknowledged because no mutation was attempted.
 		return recordBlocked("preview blocked: " + err.Error())
 	}
+	blocked, err := d.previewKeyStorage(ctx, m, payload)
+	if err != nil {
+		return recordBlocked("preview blocked: " + err.Error())
+	}
+	if blocked != "" {
+		return recordBlocked("preview blocked: key-storage: " + blocked)
+	}
 	// The target answers: what waits for it need not wait for its next try.
 	if payload.TargetID != "" {
 		if err := d.store.WakeTargetDeliveries(ctx, m.TenantID, payload.TargetID); err != nil {

@@ -101,6 +101,9 @@ func testCloudRenewal(t *testing.T) {
 					}
 					return reply(200, `{"name":"projects/owned-project/locations/global/operations/task","done":true}`)
 				}
+				if !googleCase && r.Method == "GET" && r.URL.Path == "/certificates/edge" {
+					return reply(404, "") // no certificate yet, so no key to keep
+				}
 				if !googleCase && r.Method == "POST" && r.URL.Path == "/certificates/edge/import" {
 					writes++
 					return reply(200, "{}")
@@ -139,6 +142,9 @@ func TestCloudRenewalPreviewRejectsSignInPagesAndErrorObjects(t *testing.T) {
 					var exchanges, reads int
 					client := &http.Client{Transport: oauthTransport(func(r *http.Request) (*http.Response, error) {
 						data := "reachable"
+						if r.Method == "GET" && r.URL.Path == "/certificates/edge" {
+							return &http.Response{StatusCode: 404, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+						}
 						switch {
 						case r.URL.Host == "login.microsoftonline.com" || r.URL.Host == "oauth2.googleapis.com":
 							exchanges++

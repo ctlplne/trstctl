@@ -165,6 +165,9 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	if len(name) > maxNameLen {
 		return fmt.Errorf("fortigate: object name %q exceeds the %d-character FortiOS limit; shorten the target name", name, maxNameLen)
 	}
+	if err := c.refuseKeyChange(ctx, sb, dep.Target, dep.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 	switch err := c.mustExist(ctx, sb, localCertPath+url.PathEscape(name)); {
 	case errors.Is(err, connector.ErrNoPredecessorInstalled):
 		if err := c.importLocal(ctx, sb, name, dep); err != nil {
@@ -179,6 +182,10 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	}
 	if c.bindTo == "" {
 		return nil
+	}
+	// Asked again directly before the setting moves.
+	if err := c.refuseKeyChange(ctx, sb, dep.Target, dep.SoftwareKeyAllowed); err != nil {
+		return err
 	}
 	if err := c.bind(ctx, sb, name); err != nil {
 		return fmt.Errorf("fortigate: bind %s to %q: %w", c.bindTo.settingField(), name, err)
@@ -228,6 +235,9 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 	if strings.TrimSpace(rb.PredecessorFingerprint) == "" {
 		return connector.ErrNoPredecessorInstalled
 	}
+	if err := c.refuseKeyChange(ctx, sb, rb.Target, rb.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 	name := connector.RollbackObjectName(certName(rb.Target), rb.PredecessorFingerprint)
 	if err := c.mustExist(ctx, sb, localCertPath+url.PathEscape(name)); err != nil {
 		return fmt.Errorf("fortigate: predecessor certificate %q: %w", name, err)
@@ -267,9 +277,16 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, _ string
 	}
 	name, _ := body.Results[c.bindTo.settingField()].(string)
 	if strings.TrimSpace(name) == "" {
-		return connector.Installed{ObjectName: c.bindTo.settingField()}, nil
+		return connector.Installed{ObjectName: c.bindTo.settingField(), Key: &connector.KeyReading{Storage: connector.KeyNone,
+			Device: connector.PlainKeyName(c.host), Binding: "the setting " + c.bindTo.settingField()}}, nil
 	}
-	return connector.Installed{Fingerprint: connector.FingerprintFromObjectName(name), ObjectName: name, Bound: true}, nil
+	// A read of the HSM table that fails must not hide what is served.
+	key, err := c.certificateStorage(ctx, sb, connector.KeyReading{Device: connector.PlainKeyName(c.host),
+		Binding: "the setting " + c.bindTo.settingField()}, name)
+	if err != nil {
+		key.Storage, key.Why = connector.KeyUnknown, connector.KeyReadFailed
+	}
+	return connector.Installed{Fingerprint: connector.FingerprintFromObjectName(name), ObjectName: name, Bound: true, Key: &key}, nil
 }
 
 func (c *Connector) bind(ctx context.Context, sb connector.Sandbox, name string) error {
