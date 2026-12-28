@@ -1,0 +1,1 @@
+import{t}from"./api-CeqlH_b6.js";import{a as e}from"./query-ZmUHeovB.js";function a(a){return e(["certificate-health",a?.tenant_id??null,a?.subject??null,(a?.permissions??[]).join("|")],async({signal:e})=>await t.certificateHealth(e)??null,{live:{intervalMs:3e4},enabled:"function"==typeof t.certificateHealth})}export{a as t};

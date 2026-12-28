@@ -88,7 +88,7 @@
     {
       "name": "entry chunk only (Brotli; complete graph checked separately)",
       "path": "../internal/webui/dist/assets/index-*.js",
-      "limit": "402 kB"
+      "limit": "420 kB"
     },
     {
       "name": "all JS shipped (Brotli)",

@@ -1,0 +1,1 @@
+import{t}from"./api-CeqlH_b6.js";import{a as e}from"./query-ZmUHeovB.js";function a(){return e(["home-attention"],()=>t.homeAttention(),{live:{intervalMs:3e4},retry:!1}).data?.installations_refused??[]}export{a as t};

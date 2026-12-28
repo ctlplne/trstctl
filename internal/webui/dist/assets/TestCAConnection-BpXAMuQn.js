@@ -1,1 +1,0 @@
-import{t as r}from"./rbac-VIYOcdKw.js";import{t as s}from"./CACheckParts-v2AQzCiv.js";import{L as t}from"./transport-DPagf9BV.js";var i=t();function o({authority:t}){return t?(0,i.jsx)(r,{permission:"issuers:write",children:(0,i.jsx)(s,{id:t,name:t})}):null}export{o as t};

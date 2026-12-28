@@ -1,0 +1,1 @@
+async function t(t,r=10){const s=[];let e="";for(let n=0;n<r;n+=1){const r=await t({limit:100,...e?{cursor:e}:{}});if(s.push(...r.items??[]),e=r.next_cursor??"",!e)return{items:s}}return{items:s,next_cursor:e}}export{t};
