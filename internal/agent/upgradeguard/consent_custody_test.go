@@ -79,8 +79,10 @@ func TestThePublisherKeyIsReadFromTheFileThatWasJudged(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stop atomic.Bool
-	defer stop.Store(true)
+	stopped := make(chan struct{})
+	defer func() { stop.Store(true); <-stopped }() // before the folder is removed
 	go func() {
+		defer close(stopped)
 		for !stop.Load() {
 			_ = os.Rename(named, spare)
 			_ = os.Rename(theirs, named)

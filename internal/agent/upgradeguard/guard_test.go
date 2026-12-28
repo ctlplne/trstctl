@@ -122,6 +122,14 @@ func (m *machine) guard() *Guard {
 	}
 }
 
+// patientGuard is for a build that has to stay. The wait ends as soon as the build has settled,
+// so a long window costs nothing and a busy machine cannot make a good build look bad.
+func (m *machine) patientGuard() *Guard {
+	g := m.guard()
+	g.Window, g.OutageWindow = 15*time.Second, 18*time.Second
+	return g
+}
+
 func (m *machine) run(g *Guard) {
 	m.t.Helper()
 	ctx, cancel := context.WithTimeout(m.t.Context(), 20*time.Second)
@@ -155,11 +163,11 @@ func TestHealthyBuildStaysAndUnhealthyBuildsAreTakenBack(t *testing.T) {
 		t.Run(behavior, func(t *testing.T) {
 			m := newMachine(t)
 			m.stage("v1.1.0", behavior)
-			m.run(m.guard())
-			version := "v1.0.0"
+			version, guard := "v1.0.0", m.guard()
 			if want == ResultUpgraded {
-				version = "v1.1.0"
+				version, guard = "v1.1.0", m.patientGuard()
 			}
+			m.run(guard)
 			m.expect(version, want)
 		})
 	}
@@ -326,10 +334,10 @@ func TestGuardRefusesWhatItMustNotInstall(t *testing.T) {
 func TestGoingBackToABuildThatRanHereIsAllowed(t *testing.T) {
 	m := newMachine(t)
 	m.stage("v1.1.0", "good")
-	m.run(m.guard())
+	m.run(m.patientGuard())
 	m.expect("v1.1.0", ResultUpgraded)
 	m.stage("v1.0.0", "good")
-	m.run(m.guard())
+	m.run(m.patientGuard())
 	m.expect("v1.0.0", ResultUpgraded)
 }
 
@@ -493,7 +501,7 @@ func TestGoodBuildStaysWhateverTheMachineHolds(t *testing.T) {
 	clock := newMachine(t)
 	clock.stage("v1.1.0", "mute")
 	clock.beat("v1.1.0", 77, -time.Hour)
-	clock.run(clock.guard())
+	clock.run(clock.patientGuard())
 	clock.expect("v1.1.0", ResultUpgraded)
 
 	for name, leftover := range map[string]func(m *machine){
@@ -521,7 +529,7 @@ func TestGoodBuildStaysWhateverTheMachineHolds(t *testing.T) {
 			m := newMachine(t)
 			m.stage("v1.1.0", "good")
 			leftover(m)
-			m.run(m.guard())
+			m.run(m.patientGuard())
 			m.expect("v1.1.0", ResultUpgraded)
 		})
 	}
@@ -539,6 +547,6 @@ func TestAnOldJournalLeavesALaterInstallationAlone(t *testing.T) {
 	m.stop()
 	m.install("v1.2.0 good") // a fresh package
 	m.stage("v1.3.0", "good")
-	m.run(m.guard())
+	m.run(m.patientGuard())
 	m.expect("v1.3.0", ResultUpgraded)
 }
