@@ -110,6 +110,10 @@ func (s *Service) Export(ctx context.Context, who Caller, caseID, recipient stri
 	if err != nil {
 		return out, err
 	}
+	more := len(notes) > maxNotes
+	if more {
+		notes = notes[:maxNotes]
+	}
 	withheld := 0
 	for _, n := range notes {
 		if inCircle(c, n, who.Subject) && inCircle(c, n, recipient) {
@@ -119,8 +123,16 @@ func (s *Service) Export(ctx context.Context, who Caller, caseID, recipient stri
 		}
 	}
 	leftOut := slices.Clone(g.leftOut)
+	if c.State == stateClosed {
+		for _, part := range c.ReviewUnseen {
+			leftOut = append(leftOut, "The reviewer "+c.ReviewedBy+" could not read "+part+" when they closed the case.")
+		}
+	}
 	if withheld > 0 {
 		leftOut = append(leftOut, fmt.Sprintf("%d note(s): their circle of readers does not hold both the person who exported and the recipient.", withheld))
+	}
+	if more {
+		leftOut = append(leftOut, fmt.Sprintf("Notes after the first %d, the limit of this list.", maxNotes))
 	}
 	leftOut = append(leftOut, "Recordings themselves: export each one from its session; the case names what it holds.",
 		"What the terminal printed and what was typed at a prompt: replay the recording.")

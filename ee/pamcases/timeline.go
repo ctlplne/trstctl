@@ -26,7 +26,15 @@ const (
 	maxSessionBytes = 16 << 20
 	maxSessionLines = 1000
 	maxTimeline     = 5000
-	pageBytes       = 8 << 20
+	// What one list of a case takes; one more row is read, so that a list that is
+	// longer is named as a gap.
+	maxLines     = 2000
+	maxNotes     = 1000
+	maxEvidence  = 100
+	maxCheckouts = 500
+	maxRuleLines = 100
+	maxChanges   = 500
+	pageBytes    = 8 << 20
 )
 
 // The sources a timeline line names.
@@ -198,9 +206,13 @@ func (s *Service) sessionLines(ctx context.Context, who Caller, g *gathered, p s
 }
 
 func (s *Service) ruleLines(ctx context.Context, who Caller, g *gathered, p store.PAMSession) error {
-	actions, err := s.Store.ListPAMCommandActions(ctx, who.Tenant, p.ID, 100, nil, "")
+	actions, err := s.Store.ListPAMCommandActions(ctx, who.Tenant, p.ID, maxRuleLines+1, nil, "")
 	if err != nil {
 		return err
+	}
+	if len(actions) > maxRuleLines {
+		actions = actions[:maxRuleLines]
+		g.leftOut = append(g.leftOut, fmt.Sprintf("Session %s: command rule decisions older than the newest %d, the limit of this list.", p.ID, maxRuleLines))
 	}
 	for _, a := range actions {
 		g.add(a.ObservedAt, sourceRule, p.ID, "alert", "A command rule stopped or held a command ("+a.Status+"): "+a.Reason, "")
@@ -209,14 +221,15 @@ func (s *Service) ruleLines(ctx context.Context, who Caller, g *gathered, p stor
 }
 
 func (s *Service) checkoutLines(ctx context.Context, who Caller, g *gathered, p store.PAMSession) error {
-	checkouts, err := s.Store.ListPAMCheckouts(ctx, who.Tenant, 200)
+	checkouts, err := s.Store.ListPAMCheckoutsOfTarget(ctx, who.Tenant, p.TargetType, p.TargetID, p.StartedAt, endOf(p), maxCheckouts+1)
 	if err != nil {
 		return err
 	}
+	if len(checkouts) > maxCheckouts {
+		checkouts = checkouts[:maxCheckouts]
+		g.leftOut = append(g.leftOut, fmt.Sprintf("Session %s: password check-outs after the first %d during it, the limit of this list.", p.ID, maxCheckouts))
+	}
 	for _, out := range checkouts {
-		if out.TargetType != p.TargetType || out.TargetID != p.TargetID || out.RevealedAt.After(endOf(p)) || out.ExpiresAt.Before(p.StartedAt) {
-			continue
-		}
 		g.add(out.RevealedAt, sourceCheckout, p.ID, "credential", "A password of "+p.TargetType+" "+p.TargetID+" was checked out: "+out.Reason, out.RequestedBy)
 	}
 	return nil
@@ -372,14 +385,20 @@ func (s *Service) changes(ctx context.Context, who Caller, g *gathered, targets 
 		return nil
 	}
 	records, err := s.Audit.Search(ctx, audit.Query{TenantID: who.Tenant, Since: from.Add(-24 * time.Hour), Until: until.Add(24 * time.Hour),
-		ContainsAny: targets, Limit: 500, Latest: true})
+		ContainsAny: targets})
 	if err != nil {
 		return err
 	}
+	// The kind is looked at before the limit, so that no other record pushes a
+	// change out of the list.
+	records = slices.DeleteFunc(records, func(r audit.Record) bool {
+		return !slices.ContainsFunc(changePrefixes, func(p string) bool { return strings.HasPrefix(r.Type, p) })
+	})
+	if len(records) > maxChanges {
+		records = records[len(records)-maxChanges:]
+		g.leftOut = append(g.leftOut, fmt.Sprintf("Changes to the targets older than the newest %d, the limit of this list.", maxChanges))
+	}
 	for _, r := range records {
-		if !slices.ContainsFunc(changePrefixes, func(p string) bool { return strings.HasPrefix(r.Type, p) }) {
-			continue
-		}
 		by := ""
 		if r.Actor != nil {
 			by = r.Actor.Subject
@@ -398,16 +417,20 @@ func (s *Service) caseLines(ctx context.Context, who Caller, c *Case, g *gathere
 	}
 	err := s.Store.WithTenant(ctx, who.Tenant, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT happened_at, body, author FROM pam_case_lines WHERE tenant_id = $1 AND case_id = $2
-			ORDER BY happened_at, line_id LIMIT 2000`, who.Tenant, c.ID)
+			ORDER BY happened_at, line_id LIMIT $3`, who.Tenant, c.ID, maxLines+1)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
+		for count := 0; rows.Next(); count++ {
 			var at time.Time
 			var body, author string
 			if err := rows.Scan(&at, &body, &author); err != nil {
 				return err
+			}
+			if count == maxLines {
+				g.leftOut = append(g.leftOut, fmt.Sprintf("Lines that people wrote after the first %d, the limit of this list.", maxLines))
+				continue
 			}
 			g.add(at, sourcePerson, "", "line", body, author)
 		}
@@ -419,6 +442,10 @@ func (s *Service) caseLines(ctx context.Context, who Caller, c *Case, g *gathere
 	evidence, err := s.evidence(ctx, who.Tenant, c.ID)
 	if err != nil {
 		return err
+	}
+	if len(evidence) > maxEvidence {
+		evidence = evidence[:maxEvidence]
+		g.leftOut = append(g.leftOut, fmt.Sprintf("Recordings of other installations after the first %d, the limit of this list.", maxEvidence))
 	}
 	for _, e := range evidence {
 		g.add(e.StartedAt, sourceEvidence, e.SessionID, "started", "Recording of a session on "+e.Installation+" begins", "")
@@ -449,7 +476,7 @@ func (s *Service) evidence(ctx context.Context, tenantID, caseID string) (out []
 	err = s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT evidence_id::text, installation_id::text, installation, session_id, manifest_sha256,
 			started_at, sealed_at, bytes, chunks, lines, lines_truncated, added_by, added_at
-			FROM pam_case_evidence WHERE tenant_id = $1 AND case_id = $2 ORDER BY started_at, evidence_id LIMIT 100`, tenantID, caseID)
+			FROM pam_case_evidence WHERE tenant_id = $1 AND case_id = $2 ORDER BY started_at, evidence_id LIMIT $3`, tenantID, caseID, maxEvidence+1)
 		if err != nil {
 			return err
 		}
@@ -501,6 +528,36 @@ func (s *Service) Get(ctx context.Context, who Caller, caseID string) (api.PAMCa
 	for _, p := range c.people {
 		if !p.removed {
 			out.People = append(out.People, api.PAMCasePerson{Subject: p.Subject, Role: p.Role, AddedBy: p.AddedBy, AddedAt: p.AddedAt.UTC()})
+		}
+	}
+	leads := c.has(who.Subject, roleLead) && c.works(who.Subject)
+	out.MayChange = c.works(who.Subject) && c.State != stateClosed
+	out.MayManageTeam = leads || s.manages(who, c)
+	out.MayReleaseHolds = s.mayEndHolds(who, c) == nil
+	if !s.Regulated && c.works(who.Subject) {
+		if out.MayReviewAlone, err = s.Store.SingleOperatorStanding(ctx, who.Tenant, who.Subject, authz.ApprovalPrivilegedAccess); err != nil {
+			return out, err
+		}
+	}
+	for i := range out.People {
+		if out.People[i].Role != roleReviewer {
+			continue
+		}
+		session, known, err := who.Other(out.People[i].Subject)
+		if err != nil {
+			return out, err
+		}
+		if !known {
+			continue
+		}
+		blocking, unseen, err := s.unreadable(ctx, who.Tenant, c, session)
+		if err != nil {
+			return out, err
+		}
+		out.People[i].CannotRead = append(blocking, unseen...)
+		// Which sessions are in the case is for its people alone.
+		if !member && len(out.People[i].CannotRead) > 0 {
+			out.People[i].CannotRead = []string{"some of the sessions of this case"}
 		}
 	}
 	// An administrator outside the team looks after the team and reads nothing of the case.

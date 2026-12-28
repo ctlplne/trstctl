@@ -141,6 +141,8 @@ type Reviewed struct {
 	Comment  string `json:"comment"`
 	Alone    bool   `json:"single_operator"`
 	Holds    string `json:"holds"`
+	// Unseen names what of the sessions the reviewer could not read.
+	Unseen []string `json:"unseen"`
 }
 
 // Reopened opens a closed case again.
@@ -433,7 +435,7 @@ func (w writer) apply(ev eventspec.Event) error {
 				reviewed_alone = $5 WHERE tenant_id = $1 AND case_id = $2`, id, r.Comment, r.By, r.Alone)
 		}
 		return w.exec(`UPDATE pam_cases SET state = 'closed', revision = revision + 1, review_comment = $3, reviewed_by = $4,
-			reviewed_alone = $5, closed_at = $6 WHERE tenant_id = $1 AND case_id = $2`, id, r.Comment, r.By, r.Alone, w.at)
+			reviewed_alone = $5, closed_at = $6, review_holds = $7, review_unseen = $8 WHERE tenant_id = $1 AND case_id = $2`, id, r.Comment, r.By, r.Alone, w.at, r.Holds, nonNil(r.Unseen))
 	case EventReopened:
 		r, err := decode[Reopened](ev)
 		if err != nil {

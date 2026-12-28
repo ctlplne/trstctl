@@ -39,6 +39,8 @@ type result struct {
 	Exceptions []ExceptionView `json:"exceptions"`
 	StayedOpen []string        `json:"stayed_open"`
 	NotDecided []string        `json:"not_decided"`
+	// LeftOut counts the rows that the reader may not read.
+	LeftOut int `json:"rows_left_out,omitempty"`
 }
 
 // Result signs what a closed round came to: who decided what and when, the
@@ -65,7 +67,7 @@ func (s *Service) Result(ctx context.Context, tenantID, roundID string, reader R
 	if err != nil {
 		return none, err
 	}
-	exceptions, err := s.exceptions(ctx, tenantID)
+	exceptions, err := s.roundExceptions(ctx, tenantID, roundID)
 	if err != nil {
 		return none, err
 	}
@@ -76,8 +78,18 @@ func (s *Service) Result(ctx context.Context, tenantID, roundID string, reader R
 	out := result{Format: "access-campaign-result/v1", TenantID: tenantID, Campaign: campaignView(c), Round: summary(round, rows),
 		MadeAt: s.now(), Rows: []resultRow{}, Exceptions: []ExceptionView{}, StayedOpen: []string{}, NotDecided: []string{}}
 	slices.SortFunc(rows, func(a, b Row) int { return strings.Compare(a.Ref, b.Ref) })
+	delegations, err := s.delegations(ctx, tenantID)
+	if err != nil {
+		return none, err
+	}
+	who := s.audience(reader, c, round, delegations)
 	for _, row := range rows {
-		rr := resultRow{ItemView: itemView(row, d, reader)}
+		seen, leftOut := who.rows([]Row{row}, d)
+		if leftOut > 0 {
+			out.LeftOut++
+			continue
+		}
+		rr := resultRow{ItemView: seen[0]}
 		if row.Withdrawal != "" {
 			gone, detail, err := s.api.AccessGone(ctx, tenantID, row.Ref)
 			if err != nil {
@@ -94,7 +106,7 @@ func (s *Service) Result(ctx context.Context, tenantID, roundID string, reader R
 		out.Rows = append(out.Rows, rr)
 	}
 	for _, x := range exceptions {
-		if x.RoundID == roundID {
+		if slices.ContainsFunc(out.Rows, func(r resultRow) bool { return r.ID == x.ItemID }) {
 			out.Exceptions = append(out.Exceptions, exceptionView(x))
 		}
 	}

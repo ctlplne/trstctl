@@ -1049,6 +1049,8 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "ownership_rol
 	// A255: projected from pam.session.recording_chunk_stored and
 	// pam.session.recording_sealed.
 	"pam_session_recordings", "pam_session_recording_chunks",
+	// Projected from pam.session.recording_hold_added and _removed.
+	"pam_recording_holds",
 	// A258: projected from pam.account.health_checked, pam.template.*,
 	// pam.emergency.responders_set, pam.emergency.opened and
 	// pam.emergency.reviewed.

@@ -122,3 +122,10 @@ func (a *API) WriteProblemUnauthorized(w http.ResponseWriter) {
 func (a *API) MutateDurable(w http.ResponseWriter, r *http.Request, idempotencyKey string, fn func(ctx context.Context, tenantID string) (int, any, error)) {
 	a.mutateDurable(w, r, idempotencyKey, fn)
 }
+
+// PrincipalPermits asks for another person what Permits asks for the caller: the
+// right itself and every rule about the address of r.
+func (a *API) PrincipalPermits(r *http.Request, principal authz.Principal, perm authz.Permission) bool {
+	scope := authz.Scope{TenantID: principal.TenantID}
+	return principal.Can(perm, scope) && a.checkABAC(r.Context(), r, principal, perm, scope) == nil
+}

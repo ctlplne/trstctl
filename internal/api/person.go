@@ -100,9 +100,10 @@ func (a *API) barDecisions(ctx context.Context, principal authz.Principal) conte
 	})
 }
 
-// decisionRoutes are the operations that decide something and record it without a request in
-// an approval queue: a review, an answer ahead of time, or the link that lets somebody
-// answer from chat.
+// decisionRoutes are the operations that decide something about what somebody asked for, or
+// answer in a person's name, without a request in an approval queue: a review, an answer, a
+// delegation, a confirmation, an answer ahead of time, or the link that lets somebody answer
+// from chat. A route that records an approval (route.approval) is one too.
 var decisionRoutes = map[string]bool{
 	"reviewPAMEmergencyGrant":           true,
 	"decideDriftRemediation":            true,
@@ -110,22 +111,56 @@ var decisionRoutes = map[string]bool{
 	"grantCAUpstreamStandingApproval":   true,
 	"savePAMAutoApprovalRule":           true,
 	"createSlackLinkCode":               true,
+	// Recurring access reviews: deciding rows, answering an exception, choosing who
+	// decides, and ending a round, which applies what happens to the undecided.
+	"decideAccessCampaignItems":   true,
+	"answerAccessException":       true,
+	"createAccessDelegation":      true,
+	"endAccessDelegation":         true,
+	"reassignAccessCampaignItems": true,
+	"closeAccessCampaignRound":    true,
+	// Cases for privileged access: the lead's finding, the review, what a case keeps.
+	"submitPAMCase":       true,
+	"reviewPAMCase":       true,
+	"reopenPAMCase":       true,
+	"releasePAMCaseHolds": true,
+	// Answers that are one person's own to give.
+	"answerOwnerRole":              true,
+	"attestOwner":                  true,
+	"acceptOwnerRemediationAction": true,
+	"acceptExpiryNotice":           true,
+	"handOffExpiryNotice":          true,
+	"resolveExpiryNotice":          true,
+	// Disagreements and offers of another system or installation.
+	"decideCMDBSyncItem":   true,
+	"decideEstateConflict": true,
+	"confirmEstateShare":   true,
+	"acceptPolicyCenter":   true,
+	"applyPolicyRelease":   true,
+	"refusePolicyRelease":  true,
+	// A disagreement of two sources, and an address that trstctl suggests.
+	"resolveOwnershipConflict":   true,
+	"confirmVerificationAddress": true,
 }
 
-// requirePersonRoute applies decisionRoutes to one route.
-func (a *API) requirePersonRoute(opID string, next http.HandlerFunc) http.HandlerFunc {
-	if !decisionRoutes[opID] {
+// decides reports whether an operation records a decision, which only a person may.
+func decides(r route) bool { return r.approval || decisionRoutes[r.opID] }
+
+// requirePersonRoute asks, before the operation touches anything, whether the caller's
+// credential may decide.
+func (a *API) requirePersonRoute(r route, next http.HandlerFunc) http.HandlerFunc {
+	if !decides(r) {
 		return next
 	}
-	return func(w http.ResponseWriter, r *http.Request) {
-		principal, err := requestAuthzPrincipal(r.Context())
+	return func(w http.ResponseWriter, req *http.Request) {
+		principal, err := requestAuthzPrincipal(req.Context())
 		if err == nil {
-			err = authz.MayDecide(r.Context(), principal.TenantID)
+			err = authz.MayDecide(req.Context(), principal.TenantID)
 		}
 		if err != nil {
 			a.writeError(w, err)
 			return
 		}
-		next(w, r)
+		next(w, req)
 	}
 }

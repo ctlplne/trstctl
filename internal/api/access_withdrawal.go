@@ -25,6 +25,7 @@ import (
 //	id:<id>                             a machine identity
 //	pam-account:<type>/<id>             a brokered account
 //	secret-member:<project>:<subject>   a person in a secrets project
+const secretMemberPrefix = "secret-member:"
 
 // MemberPrincipal is what the member may do now by the roles their member record
 // holds. It is for work that runs after the person asked for it: a member who
@@ -69,12 +70,13 @@ func (a *API) MemberRights(ctx context.Context, tenantID string, names []string,
 // the caller of one. An access-policy rule that needs facts of a request that is
 // not there refuses, so work in the background never passes a rule that the same
 // person's own request would fail.
-func (a *API) permitsActor(ctx context.Context, actor authz.Principal, perm authz.Permission) bool {
+func (a *API) permitsActor(ctx context.Context, actor authz.Principal, perm authz.Permission, ref string) bool {
 	scope := authz.Scope{TenantID: actor.TenantID}
 	if !actor.Can(perm, scope) {
 		return false
 	}
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/access/campaign-rounds", nil)
+	method, path := withdrawalRoute(ref)
+	r, err := http.NewRequestWithContext(ctx, method, path, nil)
 	return err == nil && a.checkABAC(ctx, r, actor, perm, scope) == nil
 }
 
@@ -87,16 +89,11 @@ func (a *API) WithdrawAccess(ctx context.Context, tenantID string, actor authz.P
 	}
 	ctx = context.WithValue(ctx, principalCtxKey, actor)
 	kind, id, _ := strings.Cut(ref, ":")
-	need := authz.AccessWrite
-	switch kind {
-	case "id":
-		need = authz.IdentitiesWrite
-	case "pam-account":
-		need = authz.AccessTargetsWrite
-	case "secret-member":
+	if kind == "secret-member" {
 		return a.withdrawProjectMember(ctx, tenantID, actor, id, reason)
 	}
-	if !a.permitsActor(ctx, actor, need) {
+	need := withdrawalPermission(kind)
+	if !a.permitsActor(ctx, actor, need, ref) {
 		return false, actor.Subject + " does not hold " + string(need) + ", which taking this away needs"
 	}
 	if kind == "token" {
@@ -142,7 +139,7 @@ func (a *API) withdrawProjectMember(ctx context.Context, tenantID string, actor 
 	if err != nil {
 		return false, "only an administrator of project " + project + " who holds secrets:write, or, without one, a tenant administrator, removes a member; " + actor.Subject + " is neither"
 	}
-	if !manager.covers(members[i].Environments) || !a.permitsActor(ctx, actor, manager.perm) {
+	if !manager.covers(members[i].Environments) || !a.permitsActor(ctx, actor, manager.perm, secretMemberPrefix+id) {
 		return false, actor.Subject + " may not remove this member of project " + project + "; an administrator of the project does"
 	}
 	if err := a.orch.RevokeSecretProjectMember(ctx, tenantID, projections.SecretProjectMemberRevoked{Project: project, Subject: subject, RevokedBy: actor.Subject}); err != nil {
@@ -169,8 +166,23 @@ func (a *API) AccessGone(ctx context.Context, tenantID, ref string) (bool, strin
 		if err != nil {
 			return false, "", err
 		}
-		if member.Status == "active" && slices.Contains(member.Roles, role) {
+		if member.Status != "active" {
+			return true, "the person is removed", nil
+		}
+		if slices.Contains(member.Roles, role) {
 			return false, "the member record still holds the role " + role, nil
+		}
+		if !namesRole(member.Roles) {
+			may, err := a.signInRolesMayApply(ctx, tenantID, subject)
+			if err != nil || may {
+				return false, "the member record names no role now, so the roles of their sign-in apply, which can give more: " +
+					"change their groups at the identity provider, or remove the person under People and roles", err
+			}
+		}
+		still, err := a.sameRightsLeft(ctx, tenantID, role, member.Roles)
+		if err != nil || len(still) > 0 {
+			return false, "the member record does not hold the role " + role + ", but " + strings.Join(still, ", ") +
+				" still gives the same rights: withdraw that role too", err
 		}
 		return true, "the member record does not hold the role " + role + "; a role that a sign-in provider grants is not part of this check", nil
 	case "token":
@@ -303,9 +315,45 @@ func (a *API) projectAccessGone(ctx context.Context, tenantID, project, subject 
 			restricted++
 		}
 	}
+	if restricted == 0 && len(envs) > 0 {
+		member, err := a.store.GetTenantMember(ctx, tenantID, subject)
+		if err != nil && !store.IsNotFound(err) {
+			return false, "", err
+		}
+		if err == nil && member.Status == "active" {
+			holds, err := a.MemberRights(ctx, tenantID, member.Roles, authz.SecretsRead)
+			if err != nil || len(holds) > 0 {
+				return false, "not a member of project " + project + ", but no environment of it is restricted, so the role " +
+					strings.Join(holds, ", ") + " still opens all of them: a project administrator restricts them, or withdraw that role", err
+			}
+		}
+	}
 	detail := fmt.Sprintf("not a member of project %s; its %d restricted environments refuse them", project, restricted)
 	if restricted < len(envs) {
 		detail += "; open environments still follow their organization role"
 	}
 	return true, detail, nil
+}
+
+// withdrawalRoute is the address of the operation that takes this access away by hand, so
+// that a rule about an address holds in the background as it does for a person.
+func withdrawalRoute(ref string) (method, path string) {
+	kind, id, _ := strings.Cut(ref, ":")
+	switch kind {
+	case "member":
+		return "POST", "/api/v1/access/members/" + id + "/offboard"
+	case "member-role":
+		_, subject, _ := strings.Cut(id, ":")
+		return "PUT", "/api/v1/access/members/" + subject
+	case "token":
+		return "DELETE", "/api/v1/access/api-tokens/" + id
+	case "id":
+		return "POST", "/api/v1/identities/" + id + "/transitions"
+	case "pam-account":
+		return "POST", "/api/v1/access/targets/" + id + "/disable"
+	case "secret-member":
+		project, subject, _ := strings.Cut(id, ":")
+		return "DELETE", "/api/v1/secrets/projects/" + project + "/members/" + subject
+	}
+	return "POST", "/api/v1/access/campaign-rounds"
 }

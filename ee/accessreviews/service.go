@@ -193,7 +193,7 @@ func (s *Service) check(ctx context.Context, tenantID string, def *Definition) e
 
 // Define stores a new campaign. requestedBy is in whose name the worker
 // withdraws access that no reviewer's own rights reach.
-func (s *Service) Define(ctx context.Context, tenantID, id, requestedBy string, def Definition) (Campaign, error) {
+func (s *Service) Define(ctx context.Context, tenantID, id string, requestedBy authz.Principal, def Definition) (Campaign, error) {
 	if err := s.writable(); err != nil {
 		return Campaign{}, err
 	}
@@ -207,7 +207,7 @@ func (s *Service) Define(ctx context.Context, tenantID, id, requestedBy string, 
 		now := s.now()
 		def.FirstStart = &now
 	}
-	if err := s.record(ctx, tenantID, EventCampaignDefined, CampaignDefined{CampaignID: id, Definition: def, RequestedBy: requestedBy}); err != nil {
+	if err := s.record(ctx, tenantID, EventCampaignDefined, CampaignDefined{CampaignID: id, Definition: def, RequestedBy: requestedBy.Subject, RequestedKey: requestedBy.TokenID}); err != nil {
 		return Campaign{}, err
 	}
 	return s.campaign(ctx, tenantID, id)
@@ -323,9 +323,18 @@ func (s *Service) authority(ctx context.Context, d *directory, c Campaign, round
 			return "", "", nil
 		}
 		for _, del := range delegations {
-			if del.Active(s.now()) && del.Reviewer == row.Reviewer && authz.SameApprovalPrincipal(del.Delegate, actor) && d.active(row.Reviewer) {
-				return row.Reviewer, "", nil
+			if del.Reviewer != row.Reviewer || !authz.SameApprovalPrincipal(del.Delegate, actor) || !del.Active(s.now()) || !d.active(row.Reviewer) {
+				continue
 			}
+			// Whoever a row concerns does not choose who decides it, also not ahead of the round.
+			chosen, err := d.independent(ctx, del.CreatedBy, row.Concerned)
+			if err != nil {
+				return "", "", err
+			}
+			if !chosen {
+				return "", "Somebody whom this row concerns named you as delegate, so it waits for " + row.Reviewer + " or for another delegate.", nil
+			}
+			return row.Reviewer, "", nil
 		}
 	}
 	if round.EscalatedAt != nil && authz.SameApprovalPrincipal(actor, c.Definition.EscalateTo) {
@@ -376,6 +385,9 @@ func (s *Service) terms(ctx context.Context, d *directory, concerned []string, a
 // Decide records the reviewer's decisions and takes away what they withdraw.
 func (s *Service) Decide(ctx context.Context, tenantID, commandID, roundID string, actor authz.Principal, requests []DecisionRequest) (Decisions, error) {
 	out := Decisions{Decided: []string{}, Refused: []Refused{}}
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return out, err
+	}
 	if len(requests) == 0 || len(requests) > 200 {
 		return out, refuse("Decide 1 to 200 rows at a time.")
 	}
@@ -439,7 +451,7 @@ func (s *Service) Decide(ctx context.Context, tenantID, commandID, roundID strin
 			no(http.StatusForbidden, why)
 			continue
 		}
-		decision := Decision{ItemID: req.ItemID, Decision: req.Decision, Reason: strings.TrimSpace(req.Reason), DecidedBy: actor.Subject, OnBehalfOf: onBehalf}
+		decision := Decision{ItemID: req.ItemID, Decision: req.Decision, Reason: strings.TrimSpace(req.Reason), DecidedBy: actor.Subject, OnBehalfOf: onBehalf, KeyID: actor.TokenID}
 		if req.Decision == DecisionException {
 			if err := s.writable(); err != nil {
 				return out, err
@@ -493,8 +505,8 @@ func (s *Service) Decide(ctx context.Context, tenantID, commandID, roundID strin
 	}
 	for _, dec := range batch.Decisions {
 		if dec.Decision == DecisionWithdraw {
-			// What the reviewer's own rights do not reach, the worker carries out.
-			if err := s.carryOut(ctx, tenantID, roundID, dec.ItemID, actor, false); err != nil {
+			// What the reviewer may not take away stays, for somebody who may.
+			if err := s.carryOut(ctx, tenantID, roundID, dec.ItemID, actor); err != nil {
 				s.warn("an access withdrawal could not be carried out yet", err)
 			}
 		}
@@ -509,9 +521,8 @@ func (s *Service) warn(what string, err error) {
 }
 
 // carryOut takes away one withdrawn access with actor's rights and then checks
-// that it is gone. final records what stayed open; without it a failed attempt
-// is left for the worker.
-func (s *Service) carryOut(ctx context.Context, tenantID, roundID, itemID string, actor authz.Principal, final bool) error {
+// that it is gone. What stays is recorded with the reason.
+func (s *Service) carryOut(ctx context.Context, tenantID, roundID, itemID string, actor authz.Principal) error {
 	_, err := s.Store.WithNHIReviewActClaim(ctx, tenantID, roundID, itemID, func(ctx context.Context) error {
 		row, err := s.row(ctx, tenantID, roundID, itemID)
 		if err != nil || row.Withdrawal == "" || row.Withdrawal == WithdrawalProven {
@@ -524,16 +535,12 @@ func (s *Service) carryOut(ctx context.Context, tenantID, roundID, itemID string
 		}
 		detail := "found gone"
 		if !gone {
-			var done bool
-			done, detail = s.api.WithdrawAccess(ctx, tenantID, actor, row.Ref, "access review: "+firstNonEmpty(row.Reason, "not approved"),
+			_, detail = s.api.WithdrawAccess(ctx, tenantID, actor, row.Ref, "access review: "+firstNonEmpty(row.Reason, "not approved"),
 				"access-campaign:"+roundID+":"+itemID+":"+s.now().Format("2006010215"))
 			if gone, proof, err = s.api.AccessGone(ctx, tenantID, row.Ref); err != nil {
 				return err
 			}
 			if !gone {
-				if !final && !done {
-					return nil
-				}
 				checked.State = WithdrawalOpen
 			}
 		} else {
@@ -545,7 +552,13 @@ func (s *Service) carryOut(ctx context.Context, tenantID, roundID, itemID string
 		if checked.State == row.Withdrawal && checked.Detail == row.Detail {
 			return nil
 		}
-		return s.record(ctx, tenantID, EventWithdrawalChecked, checked)
+		if err := s.record(ctx, tenantID, EventWithdrawalChecked, checked); err != nil {
+			return err
+		}
+		if checked.State == WithdrawalOpen && row.Withdrawal == WithdrawalDue {
+			return s.tellStuck(ctx, tenantID, roundID, row, checked.Detail)
+		}
+		return nil
 	})
 	return err
 }
@@ -559,12 +572,17 @@ func (s *Service) Retry(ctx context.Context, tenantID, roundID, itemID string, a
 	if row.Withdrawal == "" {
 		return refuseAs(http.StatusConflict, "This row has no withdrawal to carry out.")
 	}
-	return s.carryOut(ctx, tenantID, roundID, itemID, actor, true)
+	return s.carryOut(ctx, tenantID, roundID, itemID, actor)
 }
 
 // Reassign gives waiting rows to another reviewer. Nobody moves a row about
-// their own access, so nobody chooses who reviews them.
-func (s *Service) Reassign(ctx context.Context, tenantID, roundID, actor, reviewer, reason string, itemIDs []string) error {
+// their own access, so nobody chooses who reviews them. Somebody takes a row
+// themselves only when they could take that access away by hand.
+func (s *Service) Reassign(ctx context.Context, tenantID, roundID string, by authz.Principal, reviewer, reason string, itemIDs []string) error {
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return err
+	}
+	actor := by.Subject
 	round, err := s.round(ctx, tenantID, roundID)
 	if err != nil {
 		return err
@@ -607,6 +625,18 @@ func (s *Service) Reassign(ctx context.Context, tenantID, roundID, actor, review
 		if why != "" {
 			return refuseAs(http.StatusUnprocessableEntity, "%s cannot review %s: %s.", reviewer, row.Name, why)
 		}
+		if self, err := d.samePerson(ctx, reviewer, actor); err != nil || self {
+			if err != nil {
+				return err
+			}
+			may, err := s.api.MayWithdraw(ctx, tenantID, by, row.Ref)
+			if err != nil {
+				return err
+			}
+			if may != "" {
+				return refuseAs(http.StatusForbidden, "You cannot take %s yourself, because you could not take this access away by hand: %s. Give the row to somebody else.", row.Name, may)
+			}
+		}
 	}
 	if found != len(itemIDs) {
 		return ErrNotFound
@@ -622,6 +652,9 @@ func (s *Service) Reassign(ctx context.Context, tenantID, roundID, actor, review
 // the caller may do that for somebody else.
 func (s *Service) Delegate(ctx context.Context, tenantID, id, actor string, manages bool, set DelegationSet) (Delegation, error) {
 	none := Delegation{}
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return none, err
+	}
 	if err := s.writable(); err != nil {
 		return none, err
 	}
@@ -684,6 +717,9 @@ func (s *Service) delegation(ctx context.Context, tenantID, id string) (Delegati
 
 // EndDelegation ends a delegation at once. It needs no license.
 func (s *Service) EndDelegation(ctx context.Context, tenantID, id, actor string, manages bool) (Delegation, error) {
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return Delegation{}, err
+	}
 	d, err := s.delegation(ctx, tenantID, id)
 	if err != nil || d.EndedAt != nil {
 		return d, err
@@ -708,6 +744,9 @@ type ExceptionAnswer struct {
 
 // Answer renews an exception with a new end, or ends it so that the access goes.
 func (s *Service) Answer(ctx context.Context, tenantID, id string, actor authz.Principal, manages bool, a ExceptionAnswer) (Exception, error) {
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return Exception{}, err
+	}
 	x, err := s.exception(ctx, tenantID, id)
 	if err != nil {
 		return x, err
@@ -736,7 +775,12 @@ func (s *Service) Answer(ctx context.Context, tenantID, id string, actor authz.P
 		return x, err
 	}
 	for _, del := range delegations {
-		decider = decider || (del.Active(s.now()) && del.Reviewer == x.GrantedBy && del.Delegate == actor.Subject)
+		if decider || !del.Active(s.now()) || del.Reviewer != x.GrantedBy || del.Delegate != actor.Subject {
+			continue
+		}
+		if decider, err = d.independent(ctx, del.CreatedBy, row.Concerned); err != nil {
+			return x, err
+		}
 	}
 	reason := strings.TrimSpace(a.Reason)
 	if reason == "" || len(reason) > 500 {
@@ -747,10 +791,10 @@ func (s *Service) Answer(ctx context.Context, tenantID, id string, actor authz.P
 		if !decider && !authz.SameApprovalPrincipal(actor.Subject, x.Accountable) {
 			return x, refuseAs(http.StatusForbidden, "Only who granted this exception, who answers for it, or an administrator ends it.")
 		}
-		if err := s.record(ctx, tenantID, EventExceptionEnded, ExceptionRef{ExceptionID: id, Reason: "ended by " + actor.Subject + ": " + reason}); err != nil {
+		if err := s.record(ctx, tenantID, EventExceptionEnded, ExceptionRef{ExceptionID: id, Reason: "ended by " + actor.Subject + ": " + reason, By: actor.Subject, KeyID: actor.TokenID}); err != nil {
 			return x, err
 		}
-		if err := s.carryOut(ctx, tenantID, x.RoundID, x.ItemID, actor, false); err != nil {
+		if err := s.carryOut(ctx, tenantID, x.RoundID, x.ItemID, actor); err != nil {
 			s.warn("an access withdrawal could not be carried out yet", err)
 		}
 	case "renew":
@@ -769,7 +813,7 @@ func (s *Service) Answer(ctx context.Context, tenantID, id string, actor authz.P
 			return x, refuse("%s", why)
 		}
 		if err := s.record(ctx, tenantID, EventExceptionRenewed, ExceptionRenewed{ExceptionID: id, Accountable: accountable, Reason: reason,
-			Control: control, EndsAt: a.EndsAt.UTC(), GrantedBy: actor.Subject}); err != nil {
+			Control: control, EndsAt: a.EndsAt.UTC(), GrantedBy: actor.Subject, KeyID: actor.TokenID}); err != nil {
 			return x, err
 		}
 	default:
@@ -778,10 +822,20 @@ func (s *Service) Answer(ctx context.Context, tenantID, id string, actor authz.P
 	return s.exception(ctx, tenantID, id)
 }
 
-// Close ends a round and applies what happens to the rows nobody decided. A row
-// that had no independent reviewer is never withdrawn by default: nobody was
-// asked about it.
+// fullWindow reports whether the round stayed open for as long as its review
+// says. Silence in a shorter round withdraws nothing.
+func (s *Service) fullWindow(round Round, def Definition) bool {
+	// The start is the recorded time, a moment after the end was computed from it.
+	return !s.now().Before(round.StartedAt.AddDate(0, 0, def.WindowDays).Add(-time.Minute))
+}
+
+// Close ends a round and applies what happens to the rows nobody decided. By
+// silence nothing is withdrawn from a row that had no independent reviewer, in a
+// round that ended before its window, or from an account for emergencies.
 func (s *Service) Close(ctx context.Context, tenantID, roundID, by string) error {
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return err
+	}
 	_, err := s.Store.WithNHIReviewActClaim(ctx, tenantID, roundID, "close", func(ctx context.Context) error {
 		round, err := s.round(ctx, tenantID, roundID)
 		if err != nil || round.State == roundClosed {
@@ -794,14 +848,14 @@ func (s *Service) Close(ctx context.Context, tenantID, roundID, by string) error
 		if err != nil {
 			return err
 		}
-		if c.Definition.Undecided == UndecidedWithdraw {
+		if c.Definition.Undecided == UndecidedWithdraw && s.fullWindow(round, c.Definition) {
 			rows, err := s.rows(ctx, tenantID, roundID)
 			if err != nil {
 				return err
 			}
 			batch := ItemsDecided{RoundID: roundID}
 			for _, row := range rows {
-				if row.Decision == "" && row.Reviewer != "" {
+				if row.Decision == "" && row.Reviewer != "" && !emergencyAccount(row.Ref) {
 					batch.Decisions = append(batch.Decisions, Decision{ItemID: row.ID, Decision: DecisionWithdraw, ByDefault: true,
 						Reason: "nobody decided before the round ended"})
 				}
@@ -817,4 +871,21 @@ func (s *Service) Close(ctx context.Context, tenantID, roundID, by string) error
 		return s.record(ctx, tenantID, EventRoundClosed, RoundClosed{RoundID: roundID, By: by})
 	})
 	return err
+}
+
+// emergencyAccount reports whether a row is an account kept for emergencies.
+func emergencyAccount(ref string) bool { return strings.HasPrefix(ref, "pam-account:breakglass/") }
+
+// keptBySilence counts the rows of an ended round that silence would have
+// withdrawn and did not.
+func keptBySilence(round Round, def Definition, rows []Row) (kept int) {
+	if round.State != roundClosed || def.Undecided != UndecidedWithdraw {
+		return 0
+	}
+	for _, row := range rows {
+		if row.Decision == "" && row.Reviewer != "" {
+			kept++
+		}
+	}
+	return kept
 }

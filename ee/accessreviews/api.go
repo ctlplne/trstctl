@@ -5,8 +5,10 @@ package accessreviews
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -83,9 +85,18 @@ func (s *Service) view(ctx context.Context, tenantID, roundID string, reader Rea
 	if err != nil {
 		return none, err
 	}
-	out := RoundView{RoundSummary: summary(round, rows), CampaignName: c.Definition.Name, Problems: problems(round, rows, d), Items: []ItemView{}}
-	for _, row := range rows {
-		out.Items = append(out.Items, itemView(row, d, reader))
+	delegations, err := s.delegations(ctx, tenantID)
+	if err != nil {
+		return none, err
+	}
+	items, leftOut := s.audience(reader, c, round, delegations).rows(rows, d)
+	out := RoundView{RoundSummary: summary(round, rows), CampaignName: c.Definition.Name, Problems: problems(round, rows, d), Items: items}
+	if leftOut > 0 {
+		out.Problems = append(out.Problems, leftOutSentence(leftOut))
+	}
+	if undecided := keptBySilence(round, c.Definition, rows); undecided > 0 {
+		out.Problems = append(out.Problems, fmt.Sprintf("Nobody decided %d rows and they stay as they are: the round ended before its %d days were over, or they are accounts for emergencies.",
+			undecided, c.Definition.WindowDays))
 	}
 	return out, nil
 }
@@ -198,7 +209,14 @@ func (s *Service) ServeAccessCampaigns(a *api.API, op string, w http.ResponseWri
 		return
 	}
 	manages := a.Permits(r, tenantID, authz.AccessWrite)
-	reader := Reader{Subject: actor.Subject, Owners: a.Permits(r, tenantID, authz.OwnersRead)}
+	reader := Reader{Subject: actor.Subject, Owners: a.Permits(r, tenantID, authz.OwnersRead), Manages: manages,
+		Audits: a.Permits(r, tenantID, authz.AuditRead),
+		// A deny rule written for the address of a project holds here too.
+		Project: func(slug string) bool {
+			own := r.Clone(r.Context())
+			own.Method, own.URL.Path, own.URL.RawPath = http.MethodGet, "/api/v1/secrets/projects/"+slug, ""
+			return a.Permits(own, tenantID, authz.SecretsRead)
+		}}
 	change := func(status int, do func(ctx context.Context, tenantID string) (any, error)) {
 		a.Mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
 			out, err := do(ctx, tenantID)
@@ -233,7 +251,7 @@ func (s *Service) ServeAccessCampaigns(a *api.API, op string, w http.ResponseWri
 		var def Definition
 		if decode(&def) {
 			change(http.StatusCreated, func(ctx context.Context, tenantID string) (any, error) {
-				return campaign(s.Define(ctx, tenantID, commandID(tenantID, r), actor.Subject, def))
+				return campaign(s.Define(ctx, tenantID, commandID(tenantID, r), actor, def))
 			})
 		}
 	case "stopAccessCampaign":
@@ -266,7 +284,7 @@ func (s *Service) ServeAccessCampaigns(a *api.API, op string, w http.ResponseWri
 		var req reassignRequest
 		if decode(&req) {
 			change(http.StatusOK, func(ctx context.Context, tenantID string) (any, error) {
-				if err := s.Reassign(ctx, tenantID, id, actor.Subject, req.Reviewer, req.Reason, req.ItemIDs); err != nil {
+				if err := s.Reassign(ctx, tenantID, id, actor, req.Reviewer, req.Reason, req.ItemIDs); err != nil {
 					return nil, err
 				}
 				return s.view(ctx, tenantID, id, reader)
@@ -343,8 +361,15 @@ func (s *Service) ServeAccessCampaigns(a *api.API, op string, w http.ResponseWri
 	case "listAccessExceptions":
 		all, err := s.exceptions(ctx, tenantID)
 		out := list[ExceptionView]{Items: []ExceptionView{}}
+		who := audience{reader: reader}
 		for _, x := range all {
-			out.Items = append(out.Items, exceptionView(x))
+			kind := ""
+			if strings.HasPrefix(x.Ref, "secret-member:") {
+				kind = KindProject
+			}
+			if who.sees(kind, x.Ref, x.GrantedBy == reader.Subject || x.Accountable == reader.Subject) {
+				out.Items = append(out.Items, exceptionView(x))
+			}
 		}
 		read(out, err)
 	case "answerAccessException":

@@ -1162,10 +1162,14 @@ var mcpTokenOnlyLimits = map[string]string{
 }
 
 func mcpTokenLimit(operationID string) string {
+	out := ""
 	if limit := mcpTokenLimits[operationID]; limit != "" {
-		return " " + limit
+		out = " " + limit
 	}
-	return ""
+	if decisionRoutes[operationID] {
+		out += " This is a decision, which only a person makes: the key of an assistant or of a machine is refused."
+	}
+	return out
 }
 
 // mcpServerFor builds an MCP server bound to the caller's principal, over the

@@ -20,13 +20,16 @@ import (
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
 // Service does the work of the feature.
 type Service struct {
-	Store      *store.Store
-	Log        *events.Log
+	Store *store.Store
+	Log   *events.Log
+	// Outbox carries the notices to the lead of a case.
+	Outbox     *orchestrator.Outbox
 	Signer     api.PQCCampaignClosureSigner
 	Recordings editionseam.PAMCaseRecordings
 	Audit      *audit.Service
@@ -44,6 +47,9 @@ type Caller struct {
 	Can func(authz.Permission) bool
 	// Session asks for one right to one session, as the route of that session would.
 	Session func(sessionID string, right Right) bool
+	// Other asks the same for another person; known is false when trstctl cannot
+	// tell what they hold before they sign in.
+	Other func(subject string) (session func(sessionID string, right Right) bool, known bool, err error)
 	// Route asks whether the caller may read one of Core's own lists now, as
 	// that list's address would.
 	Route func(path string, perm authz.Permission) bool
@@ -259,6 +265,16 @@ func (s *Service) SetPerson(ctx context.Context, who Caller, caseID, commandID s
 		if c.State == stateClosed || (c.State == stateInReview && in.Role != roleReviewer) {
 			return "", nil, finished(c)
 		}
+		// One person has one row, in the spelling that was recorded first.
+		person := person
+		if i := slices.IndexFunc(c.people, func(p Person) bool { return same(p.Subject, person) && p.Role == in.Role }); i >= 0 {
+			person = c.people[i].Subject
+		}
+		if in.Role == roleReviewer && !in.Remove {
+			if _, run := orchestrator.BundleRunPrincipal(person); run {
+				return "", nil, conflict("The key of an access run reviews nothing. Name a person.")
+			}
+		}
 		if in.Remove {
 			if in.Role == roleLead {
 				return "", nil, conflict("A case always has a lead. Name the new lead instead.")
@@ -377,8 +393,11 @@ func (s *Service) AddLine(ctx context.Context, who Caller, caseID, commandID str
 	if _, err := s.readAsMember(ctx, who, caseID); err != nil {
 		return err
 	}
-	return s.change(ctx, who.Tenant, caseID, commandID, func(_ pgx.Tx, c *Case) (string, any, error) {
+	return s.change(ctx, who.Tenant, caseID, commandID, func(tx pgx.Tx, c *Case) (string, any, error) {
 		if err := working(c, who); err != nil {
+			return "", nil, err
+		}
+		if err := room(ctx, tx, "pam_case_lines", who.Tenant, caseID, maxLines, "lines"); err != nil {
 			return "", nil, err
 		}
 		return EventLineAdded, LineAdded{Head: Head{caseID, commandID, who.Subject}, LineID: commandID, HappenedAt: at, Text: body}, nil
@@ -398,9 +417,12 @@ func (s *Service) AddNote(ctx context.Context, who Caller, caseID, commandID str
 	if _, err := s.readAsMember(ctx, who, caseID); err != nil {
 		return err
 	}
-	return s.change(ctx, who.Tenant, caseID, commandID, func(_ pgx.Tx, c *Case) (string, any, error) {
+	return s.change(ctx, who.Tenant, caseID, commandID, func(tx pgx.Tx, c *Case) (string, any, error) {
 		if c.State == stateClosed {
 			return "", nil, finished(c)
+		}
+		if err := room(ctx, tx, "pam_case_notes", who.Tenant, caseID, maxNotes, "notes"); err != nil {
+			return "", nil, err
 		}
 		for _, reader := range readers {
 			if c.about(reader) {
@@ -409,6 +431,18 @@ func (s *Service) AddNote(ctx context.Context, who Caller, caseID, commandID str
 		}
 		return EventNoteAdded, NoteAdded{Head: Head{caseID, commandID, who.Subject}, NoteID: commandID, Body: body, Readers: readers}, nil
 	})
+}
+
+// room refuses a row that a list of the case could no longer show.
+func room(ctx context.Context, tx pgx.Tx, table, tenantID, caseID string, most int, what string) error {
+	var count int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE tenant_id = $1 AND case_id = $2`, tenantID, caseID).Scan(&count); err != nil {
+		return err
+	}
+	if count >= most {
+		return refuse("A case takes at most %d %s. Open a second case for the rest.", most, what)
+	}
+	return nil
 }
 
 // inCircle reports whether person is in the circle of a note of this case.
@@ -427,7 +461,7 @@ func (s *Service) allNotes(ctx context.Context, tenantID, caseID string) (out []
 		rows, err := tx.Query(ctx, `SELECT n.note_id::text, n.body, n.author, n.whole_team, n.added_at,
 			coalesce((SELECT array_agg(r.reader ORDER BY r.reader) FROM pam_case_note_readers r
 				WHERE r.tenant_id = $1 AND r.case_id = $2 AND r.note_id = n.note_id), '{}')
-			FROM pam_case_notes n WHERE n.tenant_id = $1 AND n.case_id = $2 ORDER BY n.added_at, n.note_id LIMIT 1000`, tenantID, caseID)
+			FROM pam_case_notes n WHERE n.tenant_id = $1 AND n.case_id = $2 ORDER BY n.added_at, n.note_id LIMIT $3`, tenantID, caseID, maxNotes+1)
 		if err != nil {
 			return err
 		}
@@ -451,6 +485,9 @@ func (s *Service) Notes(ctx context.Context, who Caller, caseID string) (api.PAM
 	all, err := s.allNotes(ctx, who.Tenant, caseID)
 	if err != nil {
 		return out, err
+	}
+	if len(all) > maxNotes {
+		all = all[:maxNotes]
 	}
 	for _, n := range all {
 		if inCircle(c, n, who.Subject) {
@@ -514,8 +551,34 @@ func (s *Service) independent(ctx context.Context, tx pgx.Tx, tenantID string, c
 	return !wrote, err
 }
 
+// unreadable lists what of the linked sessions a person may not read, from what
+// their rights say. Who may not read a recording there is, or, where there is
+// none, nothing of the session, cannot decide about it (blocking). A record that
+// somebody who decides may not see is unseen, and is named.
+func (s *Service) unreadable(ctx context.Context, tenantID string, c *Case, may func(string, Right) bool) (blocking, unseen []string, err error) {
+	for _, l := range c.active() {
+		rec, found, err := s.recording(ctx, tenantID, l.sessionID)
+		if err != nil {
+			return nil, nil, err
+		}
+		recorded := found && rec.Status != "deleted"
+		switch {
+		case recorded && !may(l.sessionID, RightRead):
+			blocking = append(blocking, "the recording of session "+l.sessionID)
+		case !recorded && !may(l.sessionID, RightSee) && !may(l.sessionID, RightRead):
+			blocking = append(blocking, "the record of session "+l.sessionID)
+		case !may(l.sessionID, RightSee):
+			unseen = append(unseen, "the record of session "+l.sessionID)
+		}
+	}
+	return blocking, unseen, nil
+}
+
 // Review closes a case or returns it to its team.
 func (s *Service) Review(ctx context.Context, who Caller, caseID, commandID string, in api.PAMCaseReviewRequest) error {
+	if err := authz.MayDecide(ctx, who.Tenant); err != nil {
+		return err
+	}
 	comment, err := text(in.Comment, "what you found in your review", 4000, !in.Accept)
 	if err != nil {
 		return err
@@ -582,6 +645,18 @@ func (s *Service) Review(ctx context.Context, who Caller, caseID, commandID stri
 	}); err != nil {
 		return err
 	}
+	var unseen []string
+	if in.Accept {
+		unread, notSeen, err := s.unreadable(ctx, who.Tenant, seen, who.Session)
+		unseen = notSeen
+		if err != nil {
+			return err
+		}
+		if len(unread) > 0 {
+			return forbid("You cannot close this case, because you cannot read what it is about now: %s. Get the right to read it, or somebody else reviews.",
+				strings.Join(unread, "; "))
+		}
+	}
 	if closing && in.Holds == "release" {
 		if err := s.release(ctx, who, caseID, held); err != nil {
 			return err
@@ -592,7 +667,7 @@ func (s *Service) Review(ctx context.Context, who Caller, caseID, commandID stri
 			return "", nil, err
 		}
 		return EventReviewed, Reviewed{Head: Head{caseID, commandID, who.Subject}, Accepted: in.Accept, Comment: comment,
-			Alone: alone, Holds: in.Holds}, nil
+			Alone: alone, Holds: in.Holds, Unseen: unseen}, nil
 	})
 }
 

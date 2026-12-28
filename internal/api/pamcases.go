@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -30,6 +31,21 @@ func WithPAMCases(svc PAMCaseService) Option {
 	return func(c *config) { c.pamCases = svc }
 }
 
+// PAMCaseHoldKeeper is what the recording routes ask the licensed cases before
+// and after they release a recording.
+type PAMCaseHoldKeeper interface {
+	// HoldInReview reports whether a case that keeps the recording is in review.
+	HoldInReview(ctx context.Context, tenantID, sessionID string) (bool, error)
+	// HoldsEndedElsewhere tells the lead of each case that kept the recording.
+	HoldsEndedElsewhere(ctx context.Context, tenantID, sessionID, by string) error
+}
+
+// DecideHoldRelease holds the release of a legal hold to a second person, where
+// the installation asks for two, for a licensed handler.
+func (a *API) DecideHoldRelease(ctx context.Context, tenantID string, r *http.Request, id, held string) error {
+	return a.decideHoldRelease(ctx, tenantID, r, id, held)
+}
+
 // PAMCaseSummary is one case in the list.
 type PAMCaseSummary struct {
 	ID       string     `json:"id"`
@@ -54,6 +70,10 @@ type PAMCasePerson struct {
 	Role    string    `json:"role"`
 	AddedBy string    `json:"added_by"`
 	AddedAt time.Time `json:"added_at"`
+	// CannotRead names, for a reviewer, what of the case's sessions they may not
+	// read now. Without a session's recording (or, where there is none, its
+	// record) they cannot close the case; a record alone is named in the export.
+	CannotRead []string `json:"cannot_read,omitempty"`
 }
 
 // PAMCaseSession is one linked session as far as the reader may see it now.
@@ -137,6 +157,11 @@ type PAMCase struct {
 	Holds         []PAMCaseHold     `json:"holds"`
 	Evidence      []PAMCaseEvidence `json:"evidence"`
 	Looks         []PAMCaseLook     `json:"looks"`
+	// What the caller may do now, so that only that is offered.
+	MayChange       bool `json:"may_change"`
+	MayManageTeam   bool `json:"may_manage_team"`
+	MayReleaseHolds bool `json:"may_release_holds"`
+	MayReviewAlone  bool `json:"may_review_alone"`
 }
 
 // PAMCaseTimelineItem is one line of a timeline, with where it comes from.
@@ -295,7 +320,8 @@ func (a *API) pamCaseRoutes() []route {
 		read("/{id}/notes", "listPAMCaseNotes", "Get the notes whose circle of readers holds you", "PAMCaseNoteList", authz.RecordingsRead),
 		change("POST", "/{id}/notes", "addPAMCaseNote", "Add a note for the team or for named readers", "PAMCaseNoteRequest", "PAMCaseChanged", "200", authz.RecordingsRead, id),
 		change("POST", "/{id}/holds", "holdPAMCaseRecordings", "Place the legal hold on the recordings of a case", "", "PAMCaseHoldList", "200", authz.RecordingsExport, id, one),
-		change("DELETE", "/{id}/holds", "releasePAMCaseHolds", "Release the legal holds that a case placed", "", "PAMCaseHoldList", "200", authz.RecordingsExport, id, one),
+		change("DELETE", "/{id}/holds", "releasePAMCaseHolds", "Release the legal holds that a case placed", "", "PAMCaseHoldList", "200", authz.RecordingsExport, id, one,
+			param{name: "reason", typ: "string", desc: "why the holds end; needed where a second person decides"}),
 		change("POST", "/{id}/submit", "submitPAMCase", "Send the finding, what was done and what stays open to review", "PAMCaseSubmitRequest", "PAMCaseChanged", "200", authz.RecordingsRead, id),
 		change("POST", "/{id}/review", "reviewPAMCase", "Close a case or return it, as somebody who did not investigate it", "PAMCaseReviewRequest", "PAMCaseChanged", "200", authz.RecordingsRead, id),
 		change("POST", "/{id}/reopen", "reopenPAMCase", "Open a closed case again, with a reason", "PAMCaseReopenRequest", "PAMCaseChanged", "200", authz.RecordingsRead, id),

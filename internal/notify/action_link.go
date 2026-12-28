@@ -87,6 +87,8 @@ func actionPage(a Alert) string {
 		return "/connectors"
 	case KindCMDBConflict:
 		return "/cmdb-sync"
+	case KindCaseHoldEnded:
+		return "/access/cases"
 	case KindAccessReviewWaiting:
 		return "/access/campaigns"
 	case KindPolicyDrift:

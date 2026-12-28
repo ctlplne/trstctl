@@ -29,6 +29,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `TRSTCTL_PRODUCTION=true` refuses to start while any evaluation setting remains, and names them all.
 - Status answers, SSH certificates, tokens and managed-key signatures now show the approval-token command the
   content to be signed, as certificates and revocation lists already did.
+- Access reviews and privileged access cases take away only what their reviewer may: decisions need
+  a person's own credential, a withdrawal runs with the decider's rights alone, silence withdraws only
+  after the full window, a removal that would give more is not made, and a case ends only its own
+  legal holds. See [recurring access reviews](docs/features/recurring-access-reviews.md) and
+  [privileged access cases](docs/features/privileged-access-cases.md).
 - Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
   [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
   license it needs and what stays when a license ends. The support status now says what is offered,

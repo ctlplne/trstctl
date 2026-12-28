@@ -33,6 +33,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/objectstore"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/pamholds"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
@@ -958,38 +959,42 @@ func (s *Server) ExportPAMRecording(ctx context.Context, tenantID, sessionID, ac
 		ManifestSignature: rec.ManifestSignature, Frames: frames}, nil
 }
 
-// SetPAMRecordingLegalHold places (hold) or releases a legal hold on a
-// recording; a held recording outlives its retention (A255).
+// SetPAMRecordingLegalHold places a person's legal hold on a recording, or
+// releases it from every hold; a held recording outlives its retention (A255).
+// The API decides who may release.
 func (s *Server) SetPAMRecordingLegalHold(ctx context.Context, tenantID, sessionID, actor string, hold bool, reason string) (out api.PAMRecording, err error) {
-	err = lockPAMRecording(ctx, s.store, tenantID, sessionID, func(ctx context.Context) error {
-		out, err = s.setPAMRecordingLegalHoldLocked(ctx, tenantID, sessionID, actor, hold, reason)
+	err = s.withPAMRecording(ctx, tenantID, sessionID, func(ctx context.Context, book pamholds.Book, rec store.PAMRecording) error {
+		reason = strings.TrimSpace(reason)
+		switch {
+		case rec.Status == "deleted":
+			return fmt.Errorf("%w: the recording was deleted by retention", api.ErrPAMTerminal)
+		case hold && (reason == "" || len(reason) > 1000):
+			return fmt.Errorf("%w: a legal hold needs a reason", api.ErrPAMInvalid)
+		case hold:
+			err = book.Place(ctx, rec, actor, "", actor, reason)
+		default:
+			_, err = book.Remove(ctx, rec, actor, func(store.PAMRecordingHold) bool { return true })
+		}
+		if err != nil {
+			return err
+		}
+		out, err = s.GetPAMRecording(ctx, tenantID, sessionID)
 		return err
 	})
 	return out, err
 }
 
-func (s *Server) setPAMRecordingLegalHoldLocked(ctx context.Context, tenantID, sessionID, actor string, hold bool, reason string) (api.PAMRecording, error) {
-	rec, err := s.pamRecordingFor(ctx, tenantID, sessionID)
-	if err != nil {
-		return api.PAMRecording{}, err
-	}
-	reason = strings.TrimSpace(reason)
-	switch {
-	case rec.Status == "deleted":
-		return api.PAMRecording{}, fmt.Errorf("%w: the recording was deleted by retention", api.ErrPAMTerminal)
-	case hold && (reason == "" || len(reason) > 1000):
-		return api.PAMRecording{}, fmt.Errorf("%w: a legal hold needs a reason", api.ErrPAMInvalid)
-	case rec.LegalHold == hold:
-		return s.GetPAMRecording(ctx, tenantID, sessionID)
-	}
-	if !hold {
-		reason = ""
-	}
-	if err := s.pam.appendDeterministic(ctx, tenantID, uuid.NewString(), projections.EventPAMRecordingLegalHold,
-		projections.PAMRecordingLegalHold{ID: sessionID, Hold: hold, Reason: reason, Actor: actor, At: s.pam.clock().UTC().Truncate(time.Millisecond)}); err != nil {
-		return api.PAMRecording{}, err
-	}
-	return s.GetPAMRecording(ctx, tenantID, sessionID)
+// withPAMRecording runs one change of the holds on a recording under its lock.
+func (s *Server) withPAMRecording(ctx context.Context, tenantID, sessionID string, fn func(context.Context, pamholds.Book, store.PAMRecording) error) error {
+	return lockPAMRecording(ctx, s.store, tenantID, sessionID, func(ctx context.Context) error {
+		rec, err := s.pamRecordingFor(ctx, tenantID, sessionID)
+		if err != nil {
+			return err
+		}
+		return fn(ctx, pamholds.Book{Store: s.store, Now: s.pam.clock, Record: func(ctx context.Context, tenantID, eventType string, payload any) error {
+			return s.pam.appendDeterministic(ctx, tenantID, uuid.NewString(), eventType, payload)
+		}}, rec)
+	})
 }
 
 // TerminatePAMSession ends another principal's live gateway session (A255):

@@ -5,12 +5,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/editionseam"
+	"trstctl.com/trstctl/internal/pamholds"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // pamRecordingsSeam hands the licensed recording search the recordings of the
@@ -43,9 +46,20 @@ func (p pamRecordingsSeam) RecordRead(ctx context.Context, tenantID, sessionID, 
 	return p.srv.pam.recordRead(ctx, tenantID, sessionID, actor, "frames")
 }
 
-func (p pamRecordingsSeam) SetLegalHold(ctx context.Context, tenantID, sessionID, actor string, hold bool, reason string) error {
-	_, err := p.srv.SetPAMRecordingLegalHold(ctx, tenantID, sessionID, actor, hold, reason)
-	return err
+func (p pamRecordingsSeam) HoldForCase(ctx context.Context, tenantID, sessionID, actor, caseID string) error {
+	return p.srv.withPAMRecording(ctx, tenantID, sessionID, func(ctx context.Context, book pamholds.Book, rec store.PAMRecording) error {
+		if rec.Status == "deleted" {
+			return fmt.Errorf("%w: the recording was deleted by retention", api.ErrPAMTerminal)
+		}
+		return book.Place(ctx, rec, actor, caseID, "", "")
+	})
+}
+
+func (p pamRecordingsSeam) ReleaseForCase(ctx context.Context, tenantID, sessionID, actor, caseID string) error {
+	return p.srv.withPAMRecording(ctx, tenantID, sessionID, func(ctx context.Context, book pamholds.Book, rec store.PAMRecording) error {
+		_, err := book.Remove(ctx, rec, actor, func(h store.PAMRecordingHold) bool { return h.CaseID == caseID })
+		return err
+	})
 }
 
 // pamRecordingSearchOption attaches the licensed search, or nothing.

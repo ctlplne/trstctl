@@ -308,3 +308,27 @@ func scanDuePAMCheckoutRows(rows pgx.Rows) ([]PAMCheckout, error) {
 	}
 	return out, rows.Err()
 }
+
+// ListPAMCheckoutsOfTarget lists the check-outs of one account that were open
+// at some time between from and to, the oldest first, at most limit.
+func (s *Store) ListPAMCheckoutsOfTarget(ctx context.Context, tenantID, targetType, targetID string, from, to time.Time, limit int) (out []PAMCheckout, err error) {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+pamCheckoutColumns+` FROM pam_checkouts
+			WHERE tenant_id = $1 AND target_type = $2 AND target_id = $3 AND revealed_at <= $5 AND expires_at >= $4
+			ORDER BY revealed_at, request_id LIMIT $6`, tenantID, targetType, targetID, from.UTC(), to.UTC(), limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			c, err := scanPAMCheckout(rows)
+			if err != nil {
+				return err
+			}
+			c.TenantID = tenantID
+			out = append(out, c)
+		}
+		return rows.Err()
+	})
+	return out, err
+}

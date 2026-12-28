@@ -142,6 +142,7 @@ var alertsByKind = []struct {
 	{Alert{Kind: KindCMDBConflict, CertificateID: certID, Subject: "shop.example.com"}, []string{"shop.example.com"}},
 	{Alert{Kind: KindChannelFailing, Subject: "A notification channel does not deliver"}, []string{"channel"}},
 	{Alert{Kind: KindAccessReviewWaiting, Subject: "Yearly review", Detail: "Yearly review: 4 rows wait for you until 2027-01-31. " + anaSubject + " started it."}, []string{"4 rows wait for you", "Ana Lopez"}},
+	{Alert{Kind: KindCaseHoldEnded, Subject: "A legal hold was ended", Detail: "A legal hold that one of your access cases relies on was ended outside the case. Open Access cases."}, []string{"access cases"}},
 	{Alert{Kind: KindPolicyDrift, Subject: "web servers", Detail: "The certificate rule web servers was changed by " + anaSubject + "."}, []string{"web servers", "Ana Lopez"}},
 }
 

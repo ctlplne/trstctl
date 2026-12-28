@@ -484,7 +484,9 @@ import (
 // has no value for that column.
 // Version 181 keeps ordered rollouts and their runs. An earlier snapshot would restore an
 // installation that renews a server alone although a firewall has to hold the certificate first.
-const SnapshotFormatVersion = 181
+// Version 182 keeps the holds on recordings one by one; an earlier snapshot would
+// restore a held recording without saying who keeps it.
+const SnapshotFormatVersion = 182
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -614,6 +616,8 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	"incident_closures",
 	// Format 89: A255's session recordings and their chunks.
 	"pam_session_recordings", "pam_session_recording_chunks",
+	// Format 181: the holds on recordings.
+	"pam_recording_holds",
 	// Format 90: A258's brokered account credential health, access
 	// templates, emergency responders and emergency grants.
 	"pam_account_health", "pam_account_health_checks", "pam_access_templates", "pam_emergency_responders", "pam_emergency_grants",
@@ -1140,7 +1144,8 @@ SELECT jsonb_build_object(
   'ordered_rollouts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollouts t),
   'ordered_rollout_runs', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_runs t),
   'ordered_rollout_units', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_units t),
-  'ordered_rollout_key_copies', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_key_copies t)
+  'ordered_rollout_key_copies', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_key_copies t),
+  'pam_recording_holds', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM pam_recording_holds t)
 )`
 		var payload []byte
 		if err := tx.QueryRow(ctx, payloadSQL,

@@ -136,7 +136,12 @@ const submit = (run: () => void) => (event: FormEvent) => {
 
 function OpenForm({ opened }: { opened: (id: string) => void }) {
   const { t } = useTranslation();
-  const [form, setForm] = useState({ title: "", reason: "", investigators: "", subjects: "" });
+  const [form, setForm] = useState({
+    title: "",
+    reason: "",
+    investigators: "",
+    subjects: "",
+  });
   const act = useAct(() => undefined);
   const set = (key: keyof typeof form) => (event: { target: { value: string } }) => setForm({ ...form, [key]: event.target.value });
   return (
@@ -172,6 +177,7 @@ function Sessions({ c, act }: { c: CaseDetail; act: Act }) {
   const { t } = useTranslation();
   const [session, setSession] = useState("");
   const [installation, setInstallation] = useState("");
+  const [why, setWhy] = useState("");
   const frozen = c.state !== "open";
   return (
     <div className="grid gap-4">
@@ -179,7 +185,7 @@ function Sessions({ c, act }: { c: CaseDetail; act: Act }) {
       {c.sessions.length > 0 ? (
         <Table
           label={t("pamCases.tab.sessions")}
-          head={[t("pamCases.session"), t("pamCases.target"), t("pamCases.holder"), t("pamCases.recording"), t("pamCases.action")]}
+          head={[t("pamCases.session"), t("pamCases.target"), t("pamCases.holder"), t("pamCases.recording"), ...(c.may_change ? [t("pamCases.action")] : [])]}
         >
           {c.sessions.map((s) => (
             <tr key={s.id}>
@@ -189,11 +195,13 @@ function Sessions({ c, act }: { c: CaseDetail; act: Act }) {
               </td>
               <td>{s.holder}</td>
               <td>{[s.recording, s.held ? t("pamCases.held") : ""].filter(Boolean).join(", ")}</td>
-              <td>
-                <Button size="sm" variant="outline" disabled={frozen || act.busy} onClick={() => void act.run(() => casesApi.unlink(c.id, s.id))}>
-                  {t("pamCases.remove")}
-                </Button>
-              </td>
+              {c.may_change ? (
+                <td>
+                  <Button size="sm" variant="outline" disabled={frozen || act.busy} onClick={() => void act.run(() => casesApi.unlink(c.id, s.id))}>
+                    {t("pamCases.remove")}
+                  </Button>
+                </td>
+              ) : null}
             </tr>
           ))}
         </Table>
@@ -212,20 +220,29 @@ function Sessions({ c, act }: { c: CaseDetail; act: Act }) {
       ) : null}
       {frozen ? <p className="text-sm text-muted-foreground">{t("pamCases.frozen")}</p> : null}
       {c.holds.length === 0 ? <p className="text-sm text-muted-foreground">{t("pamCases.noHolds")}</p> : null}
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={c.state === "closed" || act.busy} onClick={() => void act.run(() => casesApi.hold(c.id))}>
-          {t("pamCases.hold")}
-        </Button>
-        <Button size="sm" variant="outline" disabled={c.holds.length === 0 || act.busy} onClick={() => void act.run(() => casesApi.release(c.id))}>
-          {t("pamCases.release")}
-        </Button>
+      <div className="flex flex-wrap items-end gap-2">
+        {c.may_change ? (
+          <Button size="sm" variant="outline" disabled={act.busy} onClick={() => void act.run(() => casesApi.hold(c.id))}>
+            {t("pamCases.hold")}
+          </Button>
+        ) : null}
+        {c.may_release_holds && c.holds.length > 0 ? (
+          <>
+            <Field label={t("pamCases.releaseReason")}>{(id) => <Input id={id} value={why} onChange={(e) => setWhy(e.target.value)} />}</Field>
+            <Button size="sm" variant="outline" disabled={act.busy} onClick={() => void act.run(() => casesApi.release(c.id, why))}>
+              {t("pamCases.release")}
+            </Button>
+          </>
+        ) : null}
       </div>
-      <form className="flex flex-wrap items-end gap-2" onSubmit={submit(() => void act.run(() => casesApi.link(c.id, session.trim())))}>
-        <Field label={t("pamCases.sessionID")}>{(id) => <Input id={id} required value={session} onChange={(e) => setSession(e.target.value)} />}</Field>
-        <Button type="submit" size="sm" disabled={frozen} loading={act.busy}>
-          {t("pamCases.link")}
-        </Button>
-      </form>
+      {c.may_change ? (
+        <form className="flex flex-wrap items-end gap-2" onSubmit={submit(() => void act.run(() => casesApi.link(c.id, session.trim())))}>
+          <Field label={t("pamCases.sessionID")}>{(id) => <Input id={id} required value={session} onChange={(e) => setSession(e.target.value)} />}</Field>
+          <Button type="submit" size="sm" disabled={frozen} loading={act.busy}>
+            {t("pamCases.link")}
+          </Button>
+        </form>
+      ) : null}
       <section className="grid max-w-2xl gap-2 text-sm">
         <h2 className="text-body font-semibold">{t("pamCases.elsewhere")}</h2>
         <p className="text-muted-foreground">{t("pamCases.elsewhereHelp")}</p>
@@ -238,26 +255,35 @@ function Sessions({ c, act }: { c: CaseDetail; act: Act }) {
             ))}
           </ul>
         ) : null}
-        <Field label={t("pamCases.installationID")}>{(id) => <Input id={id} value={installation} onChange={(e) => setInstallation(e.target.value)} />}</Field>
-        <Field label={t("pamCases.recordingFile")}>
-          {(id) => (
-            <input
-              id={id}
-              type="file"
-              accept="application/json"
-              disabled={frozen || !installation.trim()}
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (!file) return;
-                void act.run(async () => {
-                  const saved = JSON.parse(await file.text()) as Record<string, unknown>;
-                  return casesApi.evidence(c.id, { ...saved, installation_id: installation.trim() });
-                });
-                event.target.value = "";
-              }}
-            />
-          )}
-        </Field>
+        {c.may_change ? (
+          <>
+            <Field label={t("pamCases.installationID")}>
+              {(id) => <Input id={id} value={installation} onChange={(e) => setInstallation(e.target.value)} />}
+            </Field>
+            <Field label={t("pamCases.recordingFile")}>
+              {(id) => (
+                <input
+                  id={id}
+                  type="file"
+                  accept="application/json"
+                  disabled={frozen || !installation.trim()}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    void act.run(async () => {
+                      const saved = JSON.parse(await file.text()) as Record<string, unknown>;
+                      return casesApi.evidence(c.id, {
+                        ...saved,
+                        installation_id: installation.trim(),
+                      });
+                    });
+                    event.target.value = "";
+                  }}
+                />
+              )}
+            </Field>
+          </>
+        ) : null}
       </section>
     </div>
   );
@@ -306,7 +332,15 @@ function Timeline({ c }: { c: CaseDetail }) {
       {c.state === "open" ? (
         <form
           className="grid max-w-2xl gap-2"
-          onSubmit={submit(() => void act.run(() => casesApi.line(c.id, { happened_at: new Date(line.at).toISOString(), text: line.text })))}
+          onSubmit={submit(
+            () =>
+              void act.run(() =>
+                casesApi.line(c.id, {
+                  happened_at: new Date(line.at).toISOString(),
+                  text: line.text,
+                }),
+              ),
+          )}
         >
           <h2 className="text-body font-semibold">{t("pamCases.addLine")}</h2>
           <Field label={t("pamCases.happenedAt")}>
@@ -336,7 +370,10 @@ function Notes({ c }: { c: CaseDetail }) {
       {read.data?.items.map((n) => (
         <article key={n.id} className="grid gap-1 text-sm">
           <p className="text-caption text-muted-foreground">
-            {t("pamCases.noteBy", { author: n.author, at: formatDateTime(n.added_at, { locale, timeZone }) })}{" "}
+            {t("pamCases.noteBy", {
+              author: n.author,
+              at: formatDateTime(n.added_at, { locale, timeZone }),
+            })}{" "}
             {n.whole_team ? t("pamCases.forTeam") : t("pamCases.forReaders", { readers: n.readers.join(", ") })}
           </p>
           <p className="whitespace-pre-wrap">{n.body}</p>
@@ -351,7 +388,10 @@ function Notes({ c }: { c: CaseDetail }) {
           onSubmit={submit(
             () =>
               void act.run(async () => {
-                await casesApi.note(c.id, { body: note.body, readers: names(note.readers) });
+                await casesApi.note(c.id, {
+                  body: note.body,
+                  readers: names(note.readers),
+                });
                 setNote({ body: "", readers: "" });
               }),
           )}
@@ -377,45 +417,66 @@ function Team({ c, act }: { c: CaseDetail; act: Act }) {
   const [person, setPerson] = useState({ subject: "", role: "investigator" });
   return (
     <div className="grid gap-4">
-      <Table label={t("pamCases.tab.team")} head={[t("pamCases.who"), t("pamCases.role"), t("pamCases.action")]}>
+      <Table label={t("pamCases.tab.team")} head={[t("pamCases.who"), t("pamCases.role"), ...(c.may_manage_team ? [t("pamCases.action")] : [])]}>
         {c.people.map((p) => (
           <tr key={`${p.role}:${p.subject}`}>
-            <td>{p.subject}</td>
-            <td>{t(`pamCases.role.${p.role as "lead" | "investigator" | "reviewer" | "subject"}`)}</td>
             <td>
-              {p.role === "lead" ? null : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={act.busy}
-                  onClick={() => void act.run(() => casesApi.person(c.id, { subject: p.subject, role: p.role, remove: true }))}
-                >
-                  {t("pamCases.remove")}
-                </Button>
-              )}
+              {p.subject}
+              {p.cannot_read?.length ? (
+                <p className="text-caption text-muted-foreground">
+                  {t("pamCases.cannotRead", {
+                    parts: p.cannot_read.join("; "),
+                  })}
+                </p>
+              ) : null}
             </td>
+            <td>{t(`pamCases.role.${p.role as "lead" | "investigator" | "reviewer" | "subject"}`)}</td>
+            {c.may_manage_team ? (
+              <td>
+                {p.role === "lead" ? null : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={act.busy}
+                    onClick={() =>
+                      void act.run(() =>
+                        casesApi.person(c.id, {
+                          subject: p.subject,
+                          role: p.role,
+                          remove: true,
+                        }),
+                      )
+                    }
+                  >
+                    {t("pamCases.remove")}
+                  </Button>
+                )}
+              </td>
+            ) : null}
           </tr>
         ))}
       </Table>
-      <form className="flex flex-wrap items-end gap-2" onSubmit={submit(() => void act.run(() => casesApi.person(c.id, person)))}>
-        <Field label={t("pamCases.name")}>
-          {(id) => <Input id={id} required value={person.subject} onChange={(e) => setPerson({ ...person, subject: e.target.value })} />}
-        </Field>
-        <Field label={t("pamCases.role")}>
-          {(id) => (
-            <Select id={id} value={person.role} onChange={(e) => setPerson({ ...person, role: e.target.value })}>
-              {(["investigator", "reviewer", "subject", "lead"] as const).map((role) => (
-                <option key={role} value={role}>
-                  {t(`pamCases.role.${role}`)}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <Button type="submit" size="sm" loading={act.busy}>
-          {t("pamCases.addPerson")}
-        </Button>
-      </form>
+      {c.may_manage_team ? (
+        <form className="flex flex-wrap items-end gap-2" onSubmit={submit(() => void act.run(() => casesApi.person(c.id, person)))}>
+          <Field label={t("pamCases.name")}>
+            {(id) => <Input id={id} required value={person.subject} onChange={(e) => setPerson({ ...person, subject: e.target.value })} />}
+          </Field>
+          <Field label={t("pamCases.role")}>
+            {(id) => (
+              <Select id={id} value={person.role} onChange={(e) => setPerson({ ...person, role: e.target.value })}>
+                {(["investigator", "reviewer", "subject", "lead"] as const).map((role) => (
+                  <option key={role} value={role}>
+                    {t(`pamCases.role.${role}`)}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Button type="submit" size="sm" loading={act.busy}>
+            {t("pamCases.addPerson")}
+          </Button>
+        </form>
+      ) : null}
       {c.looks.length > 0 ? (
         <>
           <h2 className="text-body font-semibold">{t("pamCases.looks")}</h2>
@@ -437,8 +498,16 @@ function Team({ c, act }: { c: CaseDetail; act: Act }) {
 
 function Review({ c, act }: { c: CaseDetail; act: Act }) {
   const { t } = useTranslation();
-  const [form, setForm] = useState({ finding: c.finding ?? "", done: c.done ?? "", open_items: c.open_items ?? "" });
-  const [decision, setDecision] = useState({ comment: "", holds: "keep", alone: false });
+  const [form, setForm] = useState({
+    finding: c.finding ?? "",
+    done: c.done ?? "",
+    open_items: c.open_items ?? "",
+  });
+  const [decision, setDecision] = useState({
+    comment: "",
+    holds: "keep",
+    alone: false,
+  });
   const [reason, setReason] = useState("");
   const [recipient, setRecipient] = useState("");
   const decide = (accept: boolean) =>
@@ -453,7 +522,14 @@ function Review({ c, act }: { c: CaseDetail; act: Act }) {
     );
   return (
     <div className="grid max-w-3xl gap-6">
-      {c.review_comment ? <p className="text-sm">{t("pamCases.reviewSaid", { by: c.reviewed_by ?? "", comment: c.review_comment })}</p> : null}
+      {c.review_comment ? (
+        <p className="text-sm">
+          {t("pamCases.reviewSaid", {
+            by: c.reviewed_by ?? "",
+            comment: c.review_comment,
+          })}
+        </p>
+      ) : null}
       {c.single_operator_review ? <p className="text-sm">{t("pamCases.reviewedAlone")}</p> : null}
       {c.state === "open" ? (
         <form className="grid gap-2" onSubmit={submit(() => void act.run(() => casesApi.submit(c.id, { ...form, revision: c.revision })))}>
@@ -491,10 +567,12 @@ function Review({ c, act }: { c: CaseDetail; act: Act }) {
               )}
             </Field>
           ) : null}
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={decision.alone} onChange={(e) => setDecision({ ...decision, alone: e.target.checked })} />
-            {t("pamCases.alone")}
-          </label>
+          {c.may_review_alone ? (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={decision.alone} onChange={(e) => setDecision({ ...decision, alone: e.target.checked })} />
+              {t("pamCases.alone")}
+            </label>
+          ) : null}
           <div className="flex gap-2">
             <Button size="sm" loading={act.busy} onClick={() => decide(true)}>
               {t("pamCases.accept")}
@@ -558,7 +636,10 @@ function Detail({ id, back }: { id: string; back: () => void }) {
                 ariaLabel={t("pamCases.tabs")}
                 active={tab}
                 onChange={(next) => setTab(next as Tab)}
-                tabs={tabs.map((key) => ({ id: key, label: t(`pamCases.tab.${key}`) }))}
+                tabs={tabs.map((key) => ({
+                  id: key,
+                  label: t(`pamCases.tab.${key}`),
+                }))}
               />
               <div role="tabpanel" id={`case-panel-${tab}`} aria-labelledby={`case-tab-${tab}`}>
                 {tab === "sessions" ? <Sessions c={c} act={act} /> : null}

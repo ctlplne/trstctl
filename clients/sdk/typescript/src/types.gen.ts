@@ -33451,6 +33451,10 @@ export interface components {
             id: string;
             lead: string;
             looks: components["schemas"]["PAMCaseLook"][];
+            may_change: boolean;
+            may_manage_team: boolean;
+            may_release_holds: boolean;
+            may_review_alone: boolean;
             member: boolean;
             open_items?: string;
             /** Format: date-time */
@@ -33568,6 +33572,7 @@ export interface components {
             added_by: string;
             /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
             added_by_person?: string;
+            cannot_read?: string[];
             role: string;
             subject: string;
             /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
@@ -43361,6 +43366,8 @@ export interface operations {
             query?: {
                 /** @description only this session (default: every session of the case) */
                 session_id?: string;
+                /** @description why the holds end; needed where a second person decides */
+                reason?: string;
             };
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
@@ -48154,7 +48161,10 @@ export interface operations {
     };
     releasePAMSessionRecordingLegalHold: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description why the hold ends; needed where a second person decides */
+                reason?: string;
+            };
             header: {
                 /** @description Caller-supplied idempotency key; replays return the original mutation result. */
                 "Idempotency-Key": string;

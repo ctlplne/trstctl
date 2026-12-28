@@ -186,13 +186,17 @@ func TestQuarterAcrossTwoDepartments(t *testing.T) {
 		t.Fatalf("delegate withdraws alice's key: %d %s", code, text)
 	}
 	got := row(t, e.round("admin", pay.ID), e.aliceRef)
-	if got.DecidedBy != "deputy" || got.OnBehalfOf != "paylead" || got.Withdrawal != accessreviews.WithdrawalDue {
+	if got.DecidedBy != "deputy" || got.OnBehalfOf != "paylead" || got.Withdrawal != accessreviews.WithdrawalOpen {
 		t.Fatalf("after the delegate's decision: %+v", got)
 	}
-	// A restart in the middle loses nothing: the withdrawal that the delegate has
-	// no right to make is carried out with the rights of who set up the review.
+	// The delegate may not revoke the key by hand, so it stays, also after a restart,
+	// until somebody who may takes it away.
 	e.start()
 	e.tick()
+	if got = row(t, e.round("admin", pay.ID), e.aliceRef); got.Withdrawal != accessreviews.WithdrawalOpen {
+		t.Fatalf("the key went with somebody else's rights: %+v", got)
+	}
+	e.must("admin", http.MethodPost, "/api/v1/access/campaign-rounds/"+pay.ID+"/withdrawals", map[string]any{"item_id": got.ID}, nil)
 	got = row(t, e.round("admin", pay.ID), e.aliceRef)
 	if got.Withdrawal != accessreviews.WithdrawalProven || !strings.Contains(got.Detail, "refuses this key") || got.CarriedBy != "admin" || got.CheckedAt == nil {
 		t.Fatalf("alice's key: %+v", got)
@@ -315,7 +319,7 @@ func TestQuarterAcrossTwoDepartments(t *testing.T) {
 	e.clock = ends.Add(time.Hour)
 	e.tick()
 	ended := row(t, e.round("cfo", pay.ID), e.projectRef)
-	if ended.Withdrawal != accessreviews.WithdrawalProven || ended.Decision != "withdraw" || !ended.ByDefault {
+	if ended.Withdrawal != accessreviews.WithdrawalProven || ended.Decision != "exception" {
 		t.Fatalf("after the exception ran out: %+v", ended)
 	}
 

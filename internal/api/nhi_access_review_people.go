@@ -188,6 +188,16 @@ func (a *API) removeReviewedRole(ctx context.Context, tenantID, role, subject st
 		return store.NHIReviewRevocationFailed, "the member could not be read: " + err.Error()
 	}
 	member.Roles = slices.DeleteFunc(slices.Clone(member.Roles), func(r string) bool { return r == role })
+	if !namesRole(member.Roles) {
+		may, err := a.signInRolesMayApply(ctx, tenantID, subject)
+		if err != nil {
+			return store.NHIReviewRevocationFailed, "the person's sign-in could not be read: " + err.Error()
+		}
+		if may {
+			return store.NHIReviewRevocationManual, role + " is the only role in the member record. Without one, the roles of their sign-in apply, " +
+				"which can give more, so nothing was changed: an administrator of the identity provider changes their groups, or remove the person under People and roles"
+		}
+	}
 	if reason, err := a.roleAssignmentRefusal(ctx, tenantID, principal, subject, member.Roles); err != nil || reason != "" {
 		return store.NHIReviewRevocationManual, "you cannot change this member's roles: " + reason
 	}

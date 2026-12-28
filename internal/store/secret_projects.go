@@ -577,3 +577,19 @@ func (s *Store) SecretProjectsOfMember(ctx context.Context, tenantID, subject st
 	})
 	return out, err
 }
+
+// ListSecretProjectsBounded lists the projects that one list takes, by name, and
+// reports whether there are more.
+func (s *Store) ListSecretProjectsBounded(ctx context.Context, tenantID string) ([]SecretProject, bool, error) {
+	projects, err := s.ListSecretProjects(ctx, tenantID, secretProjectListLimit)
+	if err != nil || len(projects) < secretProjectListLimit {
+		return projects, false, err
+	}
+	var total int
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM secret_projects WHERE tenant_id = $1`, tenantID).Scan(&total)
+	})
+	return projects, total > len(projects), err
+}
+
+const secretProjectListLimit = 500

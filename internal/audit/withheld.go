@@ -13,7 +13,11 @@ import (
 // and keep the named fields out. An event type registers its fields from an init
 // before the first read; a type that a release already wrote is never added,
 // because its records would no longer match what was exported before.
-var withheldFields = map[string][]string{}
+// The holds on recordings are Core's and say which case one belongs to.
+var withheldFields = map[string][]string{
+	"pam.session.recording_hold_added":   {"case_id"},
+	"pam.session.recording_hold_removed": {"case_id"},
+}
 
 const withheldWord = "withheld"
 

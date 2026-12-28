@@ -71,9 +71,12 @@ func (c *collection) admin(subject string) (bool, error) {
 }
 
 func (c *collection) loadProjects() error {
-	projects, err := c.s.Store.ListSecretProjects(c.ctx, c.tenant, 500)
+	projects, more, err := c.s.Store.ListSecretProjectsBounded(c.ctx, c.tenant)
 	if err != nil {
 		return err
+	}
+	if more {
+		c.problems = append(c.problems, fmt.Sprintf("Only the first %d secrets projects are listed. Review by department or application to reach the others.", len(projects)))
 	}
 	for _, p := range projects {
 		_, _, members, err := c.s.Store.GetSecretProject(c.ctx, c.tenant, p.Slug)
@@ -319,7 +322,7 @@ func (c *collection) accounts() error {
 	if err != nil {
 		return err
 	}
-	sessions, err := c.s.Store.ListPAMSessionsOverlapping(c.ctx, c.tenant, c.now.Add(-90*24*time.Hour), c.now.Add(time.Second), 5000)
+	used, err := c.s.Store.ListPAMAccountUsers(c.ctx, c.tenant, c.now.Add(-90*24*time.Hour), c.now.Add(time.Second))
 	if err != nil {
 		return err
 	}
@@ -343,23 +346,24 @@ func (c *collection) accounts() error {
 		}
 		var users []string
 		var last *time.Time
-		for _, s := range sessions {
-			if s.TargetType != t.TargetType || s.TargetID != t.ID {
+		// The newest first, so the first is when and by whom it was used last.
+		for _, u := range used {
+			if u.TargetType != t.TargetType || u.TargetID != t.ID {
 				continue
 			}
-			for _, who := range []string{s.Subject, s.RequestedBy} {
-				if who != "" && !slices.Contains(users, who) {
-					users = append(users, who)
-				}
-			}
-			at := s.StartedAt
-			if last == nil || at.After(*last) {
+			users = append(users, u.Who)
+			if last == nil {
+				at := u.LastStarted
 				last = &at
 			}
 		}
 		lastUse := "no session in the last 90 days"
 		if last != nil {
-			lastUse = fmt.Sprintf("last session %s by %s", day(*last), strings.Join(users, ", "))
+			named := users
+			if len(named) > namedRows {
+				named = append(slices.Clone(users[:namedRows]), fmt.Sprintf("%d more", len(users)-namedRows))
+			}
+			lastUse = fmt.Sprintf("last session %s; used by %s", day(*last), strings.Join(named, ", "))
 		}
 		registered := t.RegisteredAt
 		c.add(Item{Ref: "pam-account:" + t.TargetType + "/" + t.ID, Kind: KindPrivileged, Concerned: users, Name: t.ID,

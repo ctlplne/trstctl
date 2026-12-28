@@ -36,15 +36,29 @@ func init() {
 		[]string{"pam_cases.title", "pam_cases.reason", "pam_cases.finding", "pam_cases.done_text", "pam_cases.open_items",
 			"pam_cases.review_comment", "pam_cases.reopen_reason", "pam_case_lines.body", "pam_case_notes.body",
 			"pam_case_evidence.lines"})
+	// The team reads of a case in the case. The counts of an export about a person
+	// would tell the person it looks into that there is one.
+	store.RegisterUncountedPersonTables("pam_cases", "pam_case_people", "pam_case_sessions", "pam_case_evidence", "pam_case_lines",
+		"pam_case_notes", "pam_case_note_readers", "pam_case_holds", "pam_case_looks")
+	// The audit view says that something was done, when and by whom, and never to
+	// which case, session or person.
+	for _, eventType := range eventTypes {
+		audit.RegisterWithheldFields(eventType, "case_id", "command_id")
+	}
+	audit.RegisterWithheldFields(EventReviewed, "unseen")
 	for eventType, fields := range map[string][]string{
-		EventOpened:        {"title", "reason", "subjects"},
-		EventPersonSet:     {"person"},
-		EventEvidenceAdded: {"lines"},
-		EventLineAdded:     {"text"},
-		EventNoteAdded:     {"body", "readers"},
-		EventSubmitted:     {"finding", "done", "open_items"},
-		EventReviewed:      {"comment"},
-		EventReopened:      {"reason"},
+		EventOpened:          {"title", "reason", "subjects"},
+		EventPersonSet:       {"person", "role"},
+		EventSessionLinked:   {"session_id", "holder", "requester"},
+		EventSessionUnlinked: {"session_id"},
+		EventHoldSet:         {"session_id"},
+		EventLooked:          {"look_id", "what", "read", "refused"},
+		EventEvidenceAdded:   {"lines"},
+		EventLineAdded:       {"text"},
+		EventNoteAdded:       {"body", "readers"},
+		EventSubmitted:       {"finding", "done", "open_items"},
+		EventReviewed:        {"comment"},
+		EventReopened:        {"reason"},
 	} {
 		audit.RegisterWithheldFields(eventType, fields...)
 	}

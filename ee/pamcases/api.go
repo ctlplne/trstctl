@@ -39,10 +39,8 @@ func caller(a *api.API, r *http.Request, tenantID, subject string) Caller {
 		own.Method, own.URL.Path, own.URL.RawPath = method, path, ""
 		return a.Permits(own, tenantID, perm)
 	}
-	return Caller{Tenant: tenantID, Subject: subject,
-		Route: func(path string, perm authz.Permission) bool { return at(http.MethodGet, path, perm) },
-		Can:   func(p authz.Permission) bool { return a.Permits(r, tenantID, p) },
-		Session: func(id string, right Right) bool {
+	session := func(may func(method, path string, perm authz.Permission) bool) func(string, Right) bool {
+		return func(id string, right Right) bool {
 			base := "/api/v1/access/sessions/" + id
 			method, path, perm := http.MethodGet, base, authz.AccessRead
 			switch right {
@@ -55,8 +53,24 @@ func caller(a *api.API, r *http.Request, tenantID, subject string) Caller {
 			case RightRelease:
 				method, path, perm = http.MethodDelete, base+"/recording/legal-hold", authz.RecordingsExport
 			}
-			return at(method, path, perm)
-		}}
+			return may(method, path, perm)
+		}
+	}
+	return Caller{Tenant: tenantID, Subject: subject,
+		Other: func(other string) (func(string, Right) bool, bool, error) {
+			principal, known, err := a.MemberPrincipal(r.Context(), tenantID, other)
+			if err != nil || !known {
+				return nil, false, err
+			}
+			return session(func(method, path string, perm authz.Permission) bool {
+				own := r.Clone(r.Context())
+				own.Method, own.URL.Path, own.URL.RawPath = method, path, ""
+				return a.PrincipalPermits(own, principal, perm)
+			}), true, nil
+		},
+		Route:   func(path string, perm authz.Permission) bool { return at(http.MethodGet, path, perm) },
+		Can:     func(p authz.Permission) bool { return a.Permits(r, tenantID, p) },
+		Session: session(at)}
 }
 
 // ServePAMCases implements api.PAMCaseService. The route has checked the
@@ -171,7 +185,9 @@ func (s *Service) ServePAMCases(a *api.API, op string, w http.ResponseWriter, r 
 			if op == "holdPAMCaseRecordings" {
 				out, err = s.Hold(ctx, who, id, command, only)
 			} else {
-				out, err = s.Release(ctx, who, id, only)
+				out, err = s.Release(ctx, who, id, only, func(sessionID string) error {
+					return a.DecideHoldRelease(ctx, tenantID, r, sessionID, "the recording of session "+sessionID)
+				})
 			}
 			return http.StatusOK, out, apiError(err)
 		})

@@ -999,7 +999,7 @@ func attachEEPAMCases(log *slog.Logger, lic *license.Manager, deps *server.Deps)
 	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eepamcases.NewProjection(deps.Store)))
 	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
 		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
-			service := &eepamcases.Service{Store: d.Store, Log: d.Log, Signer: d.ArtifactSigner, Recordings: d.PAMRecordings,
+			service := &eepamcases.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Signer: d.ArtifactSigner, Recordings: d.PAMRecordings,
 				Regulated: d.RegulatedGovernance, Mode: func() license.Mode { return lic.Mode(license.FeaturePAMCases) },
 				Audit: audit.NewService(d.Log, nil, audit.WithCheckpoints(d.Store), audit.WithPrivacyErasures(d.Store))}
 			return []api.Option{api.WithPAMCases(service)}, nil

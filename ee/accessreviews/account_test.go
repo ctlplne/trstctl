@@ -112,7 +112,7 @@ func TestPrivilegedAccountAndRenewedException(t *testing.T) {
 	}
 	w.must("second", http.MethodPost, "/api/v1/access/exceptions/"+x.ID+"/answer", map[string]any{"answer": "end", "reason": "job retired"}, nil)
 	after := row(t, w.round("admin", round.ID), ledger.Ref)
-	if after.Decision != "withdraw" || after.Withdrawal != accessreviews.WithdrawalProven {
+	if after.Decision != "exception" || after.Withdrawal != accessreviews.WithdrawalProven {
 		t.Fatalf("after ending the exception: %+v", after)
 	}
 }

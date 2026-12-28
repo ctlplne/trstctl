@@ -11739,6 +11739,10 @@ export interface PAMCase {
   id: string;
   lead: string;
   looks: PAMCaseLook[];
+  may_change: boolean;
+  may_manage_team: boolean;
+  may_release_holds: boolean;
+  may_review_alone: boolean;
   member: boolean;
   open_items?: string;
   opened_at: string;
@@ -11855,6 +11859,7 @@ export interface PAMCasePerson {
   added_at: string;
   added_by: string;
   added_by_person?: string;
+  cannot_read?: string[];
   role: string;
   subject: string;
   subject_person?: string;

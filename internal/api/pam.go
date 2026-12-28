@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	guuid "github.com/google/uuid"
 	"net/http"
 	"slices"
 	"strconv"
@@ -746,8 +747,53 @@ func (a *API) getPAMSession(w http.ResponseWriter, r *http.Request) {
 // and check its seal (A255).
 func (a *API) getPAMRecording(w http.ResponseWriter, r *http.Request) {
 	a.pamRecordingRead(w, r, func(svc PAMRecordingService, tenantID, id string) (any, error) {
-		return svc.GetPAMRecording(r.Context(), tenantID, id)
+		rec, err := svc.GetPAMRecording(r.Context(), tenantID, id)
+		if err != nil {
+			return nil, err
+		}
+		return a.withHoldReason(r, tenantID, rec)
 	})
+}
+
+// withHoldReason leaves out why a recording is held for everybody who may not
+// hold it themselves, and always for whoever held or asked for the session.
+func (a *API) withHoldReason(r *http.Request, tenantID string, rec PAMRecording) (PAMRecording, error) {
+	if rec.LegalHoldReason == "" {
+		return rec, nil
+	}
+	principal, err := requestAuthzPrincipal(r.Context())
+	if err != nil {
+		return rec, err
+	}
+	in, err := a.inSession(r.Context(), tenantID, rec.SessionID, principal.Subject)
+	if err != nil {
+		return rec, err
+	}
+	if in || !a.Permits(r, tenantID, authz.RecordingsExport) {
+		rec.LegalHoldReason = ""
+	}
+	return rec, nil
+}
+
+// inSession reports whether the person held or asked for the session.
+func (a *API) inSession(ctx context.Context, tenantID, sessionID, subject string) (bool, error) {
+	session, err := a.store.GetPAMSession(ctx, tenantID, sessionID)
+	if store.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, who := range []string{session.Subject, session.RequestedBy} {
+		if who == "" {
+			continue
+		}
+		own, err := a.ownRequest(ctx, tenantID, who, subject)
+		if err != nil || own {
+			return own, err
+		}
+	}
+	return false, nil
 }
 
 func (a *API) verifyPAMRecording(w http.ResponseWriter, r *http.Request) {
@@ -811,12 +857,50 @@ func (a *API) pamRecordingLegalHold(r *http.Request, hold bool) func(ctx context
 		if actor == "" {
 			return 0, nil, errStatus(http.StatusUnauthorized, "authenticated actor required")
 		}
-		out, err := svc.SetPAMRecordingLegalHold(ctx, tenantID, strings.TrimSpace(r.PathValue("id")), actor, hold, body.Reason)
+		id := strings.TrimSpace(r.PathValue("id"))
+		if !hold {
+			if err := a.mayEndHolds(ctx, tenantID, r, id, actor); err != nil {
+				return 0, nil, err
+			}
+		}
+		out, err := svc.SetPAMRecordingLegalHold(ctx, tenantID, id, actor, hold, body.Reason)
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, out, nil
+		if cases, ok := a.pamCases.(PAMCaseHoldKeeper); ok && !hold {
+			if err := cases.HoldsEndedElsewhere(ctx, tenantID, id, actor); err != nil {
+				return 0, nil, err
+			}
+		}
+		out, err = a.withHoldReason(r, tenantID, out)
+		return http.StatusOK, out, err
 	}
+}
+
+// mayEndHolds is what releasing a recording takes, beside the right to hold it:
+// it was not the caller's own session, no case is reviewing what it keeps, and,
+// where a second person releases the other legal holds, one releases this one.
+func (a *API) mayEndHolds(ctx context.Context, tenantID string, r *http.Request, sessionID, actor string) error {
+	if _, err := guuid.Parse(sessionID); err != nil {
+		return nil // the release reports the missing recording
+	}
+	in, err := a.inSession(ctx, tenantID, sessionID, actor)
+	if err != nil {
+		return err
+	}
+	if in {
+		return errStatus(http.StatusForbidden, "you held or asked for this session, so somebody else releases its recording")
+	}
+	if cases, ok := a.pamCases.(PAMCaseHoldKeeper); ok {
+		reviewing, err := cases.HoldInReview(ctx, tenantID, sessionID)
+		if err != nil {
+			return err
+		}
+		if reviewing {
+			return errStatus(http.StatusConflict, "a review is deciding whether this recording stays; its reviewer releases it or keeps it")
+		}
+	}
+	return a.decideHoldRelease(ctx, tenantID, r, sessionID, "the recording of session "+sessionID)
 }
 
 // terminatePAMSession ends another principal's live gateway session (A255).

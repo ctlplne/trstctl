@@ -30,15 +30,19 @@ import (
 	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/pamholds"
 	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
 // fakeRecordings stands in for the broker's recording store: the frames are
-// given by the test, holds and reads go into the read model as the broker's do.
+// given by the test, holds are kept by the broker's own code.
 type fakeRecordings struct {
-	st     *store.Store
+	st  *store.Store
+	log *events.Log
+	// before runs ahead of a change of the holds.
+	before func(hold bool)
 	mu     sync.Mutex
 	frames map[string][]json.RawMessage
 	reads  []string
@@ -62,9 +66,50 @@ func (f *fakeRecordings) RecordRead(_ context.Context, _, session, actor string)
 	return nil
 }
 
-func (f *fakeRecordings) SetLegalHold(ctx context.Context, tenant, session, _ string, hold bool, reason string) error {
-	return f.st.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
-		return f.st.ApplyPAMRecordingLegalHoldTx(ctx, tx, tenant, session, hold, reason)
+func (f *fakeRecordings) change(ctx context.Context, tenant, session string, hold bool, fn func(context.Context, pamholds.Book, store.PAMRecording) error) error {
+	if f.before != nil {
+		f.before(hold)
+	}
+	return f.st.WithPAMRecordingLock(ctx, tenant, session, func(ctx context.Context) error {
+		rec, err := f.st.GetPAMRecording(ctx, tenant, session)
+		if err != nil {
+			return err
+		}
+		return fn(ctx, pamholds.Book{Store: f.st, Record: func(ctx context.Context, tenant, eventType string, payload any) error {
+			data, err := json.Marshal(payload)
+			if err != nil {
+				return err
+			}
+			ev, err := f.log.Append(ctx, events.Event{Type: eventType, TenantID: tenant, Data: data})
+			if err != nil {
+				return err
+			}
+			return projections.New(f.st).Apply(ctx, ev)
+		}}, rec)
+	})
+}
+
+// SetLegalHold places a person's hold, or releases every hold, as the recording's own address does.
+func (f *fakeRecordings) SetLegalHold(ctx context.Context, tenant, session, actor string, hold bool, reason string) error {
+	return f.change(ctx, tenant, session, hold, func(ctx context.Context, book pamholds.Book, rec store.PAMRecording) error {
+		if hold {
+			return book.Place(ctx, rec, actor, "", actor, reason)
+		}
+		_, err := book.Remove(ctx, rec, actor, func(store.PAMRecordingHold) bool { return true })
+		return err
+	})
+}
+
+func (f *fakeRecordings) HoldForCase(ctx context.Context, tenant, session, actor, caseID string) error {
+	return f.change(ctx, tenant, session, true, func(ctx context.Context, book pamholds.Book, rec store.PAMRecording) error {
+		return book.Place(ctx, rec, actor, caseID, "", "")
+	})
+}
+
+func (f *fakeRecordings) ReleaseForCase(ctx context.Context, tenant, session, actor, caseID string) error {
+	return f.change(ctx, tenant, session, false, func(ctx context.Context, book pamholds.Book, rec store.PAMRecording) error {
+		_, err := book.Remove(ctx, rec, actor, func(h store.PAMRecordingHold) bool { return h.CaseID == caseID })
+		return err
 	})
 }
 
@@ -112,7 +157,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, st: st, log: log, tenant: uuid.NewString(), signer: signer, mode: license.ModeEnabled,
-		rec: &fakeRecordings{st: st, frames: map[string][]json.RawMessage{}}, deny: &denyPaths{paths: map[string]bool{}}}
+		rec: &fakeRecordings{st: st, log: log, frames: map[string][]json.RawMessage{}}, deny: &denyPaths{paths: map[string]bool{}}}
 	orch := orchestrator.NewOrchestrator(log, st, nil)
 	if err := orch.RegisterTenant(ctx, f.tenant, "Cases", "cases-"+f.tenant); err != nil {
 		t.Fatal(err)

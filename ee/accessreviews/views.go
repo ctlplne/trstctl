@@ -12,6 +12,12 @@ type Reader struct {
 	Subject string
 	// Owners says the reader may read owner records, so their names are shown.
 	Owners bool
+	// Manages says the reader administers access, and Audits that they read the
+	// audit log.
+	Manages bool
+	Audits  bool
+	// Project says whether the reader may read a secrets project.
+	Project func(slug string) bool
 }
 
 // CampaignView is a campaign as the API gives it.

@@ -1210,6 +1210,14 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 			privacyRule("/id", opaque), privacyRule("/hold", opaque), privacyRule("/reason", clear),
 			privacyRule("/actor", exact), privacyRule("/at", opaque),
 		),
+		{EventPAMRecordingHoldAdded, 1}: privacyRules(
+			privacyRule("/id", opaque), privacyRule("/case_id", opaque), privacyRule("/subject", exact), privacyRule("/reason", clear),
+			privacyRule("/actor", exact), privacyRule("/at", opaque),
+		),
+		{EventPAMRecordingHoldRemoved, 1}: privacyRules(
+			privacyRule("/id", opaque), privacyRule("/case_id", opaque), privacyRule("/subject", exact),
+			privacyRule("/actor", exact), privacyRule("/at", opaque),
+		),
 		{EventPAMRecordingDeleted, 1}: privacyRules(
 			privacyRule("/id", opaque), privacyRule("/objects", opaque), privacyRule("/deleted_at", opaque),
 		),
@@ -2102,6 +2110,8 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventPAMSessionAccountRotationQueued, 1}:                                            privacyPayloadShape[PAMSessionAccountRotationQueued](),
 		{EventPAMRecordingLegalHold, 1}:                                                      privacyPayloadShape[PAMRecordingLegalHold](),
 		{EventPAMRecordingDeleted, 1}:                                                        privacyPayloadShape[PAMRecordingDeleted](),
+		{EventPAMRecordingHoldAdded, 1}:                                                      privacyPayloadShape[PAMRecordingHoldAdded](),
+		{EventPAMRecordingHoldRemoved, 1}:                                                    privacyPayloadShape[PAMRecordingHoldRemoved](),
 		{EventPAMRecordingRead, 1}:                                                           privacyPayloadShape[PAMRecordingRead](),
 		{EventPAMRecordingSearched, 1}:                                                       privacyPayloadShape[PAMRecordingSearched](),
 		{EventPAMAccountFlagged, 1}:                                                          privacyPayloadShape[PAMAccountFlagged](),

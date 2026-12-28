@@ -40,7 +40,11 @@ export interface CaseDetail {
   review_comment?: string;
   reviewed_by?: string;
   single_operator_review?: boolean;
-  people: { subject: string; role: string }[];
+  may_change: boolean;
+  may_manage_team: boolean;
+  may_release_holds: boolean;
+  may_review_alone: boolean;
+  people: { subject: string; role: string; cannot_read?: string[] }[];
   sessions: CaseSession[];
   holds: { session_id: string; meaning: string }[];
   evidence: { id: string; installation: string; session_id: string }[];
@@ -48,13 +52,27 @@ export interface CaseDetail {
 }
 
 export interface CaseTimeline {
-  items: { at: string; source: string; kind: string; session_id?: string; text: string; by?: string }[];
+  items: {
+    at: string;
+    source: string;
+    kind: string;
+    session_id?: string;
+    text: string;
+    by?: string;
+  }[];
   left_out: string[];
   truncated: boolean;
 }
 
 export interface CaseNotes {
-  items: { id: string; body: string; author: string; whole_team: boolean; readers: string[]; added_at: string }[];
+  items: {
+    id: string;
+    body: string;
+    author: string;
+    whole_team: boolean;
+    readers: string[];
+    added_at: string;
+  }[];
   withheld: number;
 }
 
@@ -78,10 +96,26 @@ export const casesApi = {
   notes: (id: string) => req<CaseNotes>(`${base}/${id}/notes`),
   note: (id: string, body: { body: string; readers: string[] }) => mutate("POST", `${base}/${id}/notes`, body),
   hold: (id: string) => mutate("POST", `${base}/${id}/holds`),
-  release: (id: string) => mutate("DELETE", `${base}/${id}/holds`),
-  submit: (id: string, body: { finding: string; done: string; open_items: string; revision: number }) => mutate("POST", `${base}/${id}/submit`, body),
-  review: (id: string, body: { accept: boolean; comment: string; holds?: "keep" | "release"; single_operator: boolean; revision: number }) =>
-    mutate("POST", `${base}/${id}/review`, body),
+  release: (id: string, reason: string) => mutate("DELETE", `${base}/${id}/holds${reason.trim() ? `?${new URLSearchParams({ reason: reason.trim() })}` : ""}`),
+  submit: (
+    id: string,
+    body: {
+      finding: string;
+      done: string;
+      open_items: string;
+      revision: number;
+    },
+  ) => mutate("POST", `${base}/${id}/submit`, body),
+  review: (
+    id: string,
+    body: {
+      accept: boolean;
+      comment: string;
+      holds?: "keep" | "release";
+      single_operator: boolean;
+      revision: number;
+    },
+  ) => mutate("POST", `${base}/${id}/review`, body),
   reopen: (id: string, reason: string) => mutate("POST", `${base}/${id}/reopen`, { reason }),
   export: (id: string, recipient: string) => req<CaseExport>(`${base}/${id}/export?recipient=${encodeURIComponent(recipient)}`),
 };

@@ -59525,6 +59525,18 @@
             },
             "type": "array"
           },
+          "may_change": {
+            "type": "boolean"
+          },
+          "may_manage_team": {
+            "type": "boolean"
+          },
+          "may_release_holds": {
+            "type": "boolean"
+          },
+          "may_review_alone": {
+            "type": "boolean"
+          },
           "member": {
             "type": "boolean"
           },
@@ -59596,7 +59608,11 @@
           "sessions",
           "holds",
           "evidence",
-          "looks"
+          "looks",
+          "may_change",
+          "may_manage_team",
+          "may_release_holds",
+          "may_review_alone"
         ],
         "type": "object"
       },
@@ -59957,6 +59973,12 @@
           "added_by_person": {
             "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
+          },
+          "cannot_read": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "role": {
             "type": "string"
@@ -90766,6 +90788,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "why the holds end; needed where a second person decides",
+            "in": "query",
+            "name": "reason",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -98203,6 +98233,14 @@
             "required": true,
             "schema": {
               "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "why the hold ends; needed where a second person decides",
+            "in": "query",
+            "name": "reason",
+            "schema": {
               "type": "string"
             }
           }

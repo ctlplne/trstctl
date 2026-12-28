@@ -332,8 +332,15 @@ func (s *Store) GetGatewayJobForRecording(ctx context.Context, tenantID, agentID
 	return out, found, err
 }
 
-// ApplyPAMRecordingLegalHoldTx projects pam.session.recording_legal_hold.
+// ApplyPAMRecordingLegalHoldTx projects pam.session.recording_legal_hold. The
+// release of the flag ends every hold: it is written when the last one ended,
+// and by a program from before holds were rows.
 func (s *Store) ApplyPAMRecordingLegalHoldTx(ctx context.Context, tx pgx.Tx, tenantID, sessionID string, hold bool, reason string) error {
+	if !hold {
+		if _, err := tx.Exec(ctx, `DELETE FROM pam_recording_holds WHERE tenant_id = $1::uuid AND session_id = $2::uuid`, tenantID, sessionID); err != nil {
+			return err
+		}
+	}
 	_, err := tx.Exec(ctx, `UPDATE pam_session_recordings SET legal_hold = $3, legal_hold_reason = $4
 	  WHERE tenant_id = $1::uuid AND session_id = $2::uuid AND status <> 'deleted'`, tenantID, sessionID, hold, reason)
 	return err

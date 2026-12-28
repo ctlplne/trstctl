@@ -99,11 +99,16 @@ The rules are tried in order for each row. The first one that names an active me
 **Nobody reviews their own access.** A reviewer is skipped when they are the person concerned,
 when they made the key under review, or when their account has the same mail address as the
 person's. Nobody can make an API key for another member's account through the console, API or command
-line, so nobody decides in a reviewer's name. Whoever administers the host can
+line, and no access bundle may carry `access:review`. Deciding, answering an exception, naming a
+delegate, moving rows and ending a round take a person's own credential: a signed-in person, or a
+key that the person made for themselves while signed in. Keys of access runs, machines, the server's
+host and assistants are refused. Whoever administers the host can
 (`trstctl token create --subject`), as they can do anything else on it. For a brokered account, everybody who had a
 session on it in the last 90 days is concerned. The same check runs again when a row is decided,
 when a delegate or the escalation contact decides it, and when a row is moved. Nobody moves a row
-about their own access, or names the delegate of somebody who decides about it. Two accounts of
+about their own access, and a delegate named by somebody whom a row concerns does not decide that
+row, also when the delegation was made before the round. Somebody takes a row themselves only when
+they could take that access away by hand. Two accounts of
 one person that have different names and different addresses cannot be recognized: give each
 person one account.
 
@@ -179,19 +184,40 @@ A withdrawal counts only when trstctl has checked it. It records the check and i
 - a machine identity: it is revoked or retired;
 - a brokered account: it is disabled and no session on it is open.
 
-Each withdrawal is carried out with the rights of the person who decided it, as they are at that
-moment, and otherwise with the rights of the person who set up the review. When neither may do it
-(for example, nobody may remove their own membership), the row stays **still there**, with the
-reason. Somebody who has the right uses **Take away with my rights** (`access campaigns withdraw`
-with `{"item_id":"<row>"}`), or does it on the product's own page; the next check closes the row.
-For a secrets project, only an administrator of the project may remove a member.
+A withdrawal runs with the rights that the person who decided it has at that moment, and with no
+more than the access key that they used holds then. Nobody else's rights are borrowed. What they may
+not take away by hand stays **still there**, with the reason, and the person who set up the review
+and the escalation contact get a message. Somebody who has the right uses **Take away with my
+rights** (`access campaigns withdraw` with `{"item_id":"<row>"}`), or does it on the product's own
+page; the next check closes the row. For a secrets project, only an administrator of the project may
+remove a member.
+
+A withdrawal never gives more. These stay **still there** and say what to do:
+
+- The only role in a member record, when the person can sign in through an identity provider or a
+  directory: without a role in the record, the roles of that sign-in apply. Nothing is changed.
+  Change their groups there, or remove the person.
+- A role whose rights another of their roles still gives in full: withdraw that one too.
+- Membership of a secrets project whose environments are all unrestricted, while their role still
+  opens them: restrict the environments, or withdraw the role.
 
 ## The end of a round
 
 At the end of the window, or when somebody with `access:write` ends it (**End this round now**),
-rows that a reviewer did not decide are left as they are and listed as not reviewed, or, with
-`"undecided": "withdraw"`, withdrawn. A row that had no reviewer is never withdrawn this way.
-Withdrawals go on after the end until they are proven.
+rows that a reviewer did not decide are left as they are and listed as not reviewed. With
+`"undecided": "withdraw"` they are withdrawn only when the round stayed open for its whole window,
+with the rights of the person who set up the review (and of the key they set it up with, as it is
+now). A shorter round, a row without a reviewer and an account for emergencies are never withdrawn
+this way, and the last administrator cannot be removed. Withdrawals go on after the end until they
+are proven. An exception that ends later keeps the row's decision at **exception** and withdraws the
+access with the rights of whoever granted or ended it.
+
+## Who reads a round
+
+`access:read` shows rounds. The facts, reasons and proof of a row are shown to access administrators,
+to readers of the audit log, to whoever decides the row and to the person it is about. A row about a
+secrets project is shown only to those who may read that project, to whoever decides it and to access
+administrators; others are told how many rows are left out, also in the signed result.
 
 ## The result
 

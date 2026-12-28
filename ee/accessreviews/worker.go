@@ -126,9 +126,7 @@ func (s *Service) Tick(ctx context.Context, tenantID string) error {
 	return errors.Join(failures...)
 }
 
-// withdrawalsDue carries out what waits, first with the rights of whoever
-// decided, then with the rights of whoever set up the review, both as they are
-// now.
+// withdrawalsDue carries out what waits, with the rights of whoever decided it.
 func (s *Service) withdrawalsDue(ctx context.Context, tenantID string) error {
 	rows, err := s.pendingWithdrawals(ctx, tenantID)
 	if err != nil {
@@ -141,40 +139,48 @@ func (s *Service) withdrawalsDue(ctx context.Context, tenantID string) error {
 		if row.Withdrawal == WithdrawalOpen && !s.mayRetry(row) && !s.foundGone(ctx, tenantID, row.Ref) {
 			continue
 		}
-		round, err := s.round(ctx, tenantID, row.RoundID)
+		actor, err := s.actorFor(ctx, tenantID, row)
+		if err == nil {
+			err = s.carryOut(ctx, tenantID, row.RoundID, row.ID, actor)
+		}
 		if err != nil {
 			failures = append(failures, err)
-			continue
-		}
-		c, err := s.campaign(ctx, tenantID, round.CampaignID)
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		var actors []authz.Principal
-		for _, subject := range []string{row.DecidedBy, c.RequestedBy} {
-			if subject == "" {
-				continue
-			}
-			p, ok, err := s.api.MemberPrincipal(ctx, tenantID, subject)
-			if err != nil {
-				failures = append(failures, err)
-			} else if ok {
-				actors = append(actors, p)
-			}
-		}
-		if len(actors) == 0 {
-			// Without anybody to act for, only the check runs.
-			actors = append(actors, authz.Principal{TenantID: tenantID})
-		}
-		for i, actor := range actors {
-			if err := s.carryOut(ctx, tenantID, row.RoundID, row.ID, actor, i == len(actors)-1); err != nil {
-				failures = append(failures, err)
-				break
-			}
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// actorFor is whose rights a withdrawal runs with, as they are now: of whoever
+// decided the row, of whoever ended or last granted its exception, or, when
+// nobody decided it, of whoever set up the review; in each case no more than the
+// access key that they used holds now. Without any of these only the check runs.
+func (s *Service) actorFor(ctx context.Context, tenantID string, row Row) (authz.Principal, error) {
+	subject, key := row.DecidedBy, row.DecidedKey
+	switch {
+	case row.ExceptionID != "":
+		x, err := s.exception(ctx, tenantID, row.ExceptionID)
+		if err != nil {
+			return authz.Principal{}, err
+		}
+		if subject, key = x.GrantedBy, x.GrantedKey; x.EndedBy != "" {
+			subject, key = x.EndedBy, x.EndedKey
+		}
+	case row.ByDefault:
+		round, err := s.round(ctx, tenantID, row.RoundID)
+		if err != nil {
+			return authz.Principal{}, err
+		}
+		c, err := s.campaign(ctx, tenantID, round.CampaignID)
+		if err != nil {
+			return authz.Principal{}, err
+		}
+		subject, key = c.RequestedBy, c.RequestedKey
+	}
+	actor, ok, err := s.api.ActorPrincipal(ctx, tenantID, subject, key)
+	if err != nil || !ok {
+		return authz.Principal{TenantID: tenantID}, err
+	}
+	return actor, nil
 }
 
 // mayRetry reports whether enough time passed since a withdrawal was last tried,
@@ -232,6 +238,36 @@ func (s *Service) exceptionsDue(ctx context.Context, tenantID string) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// tellStuck asks somebody who may to take away what a withdrawal left: the
+// person who set up the review and the person it escalates to.
+func (s *Service) tellStuck(ctx context.Context, tenantID, roundID string, row Row, detail string) error {
+	round, err := s.round(ctx, tenantID, roundID)
+	if err != nil {
+		return err
+	}
+	c, err := s.campaign(ctx, tenantID, round.CampaignID)
+	if err != nil {
+		return err
+	}
+	d, err := s.directory(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	text := fmt.Sprintf("%q decided to withdraw %s, and it is still there: %s. Open Recurring access reviews; somebody who may take it away uses \"Take away with my rights\".",
+		c.Definition.Name, row.Name, detail)
+	to := []string{c.RequestedBy}
+	if c.Definition.EscalateTo != c.RequestedBy {
+		to = append(to, c.Definition.EscalateTo)
+	}
+	for _, person := range to {
+		key := "access-campaign:stuck:" + roundID + ":" + row.ID + ":" + privacy.SubjectRef(tenantID, person)
+		if err := s.send(ctx, d, person, key, c.Definition.Name, text); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // send queues one message to one person. A person without a mail address is

@@ -1041,7 +1041,7 @@ func FormatMessage(a Alert) string {
 		return "Approval requested: " + a.Detail + linkAfter(a, "\n")
 	}
 	if (a.Kind == KindOwnershipRoleRequest || a.Kind == KindKeyCompromised || a.Kind == KindCompromiseDeclared || a.Kind == KindEmergencyCertificate ||
-		a.Kind == KindProviderAccess || a.Kind == KindSitesHandedOver || a.Kind == KindAccessReviewWaiting) && a.Detail != "" {
+		a.Kind == KindProviderAccess || a.Kind == KindSitesHandedOver || a.Kind == KindAccessReviewWaiting || a.Kind == KindCaseHoldEnded) && a.Detail != "" {
 		// Whole sentences: who asks for what, and what to do.
 		return a.Detail + linkAfter(a, " — ")
 	}
@@ -1113,6 +1113,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("Responsibility")
 	case KindAccessReviewWaiting:
 		b.WriteString("Access review")
+	case KindCaseHoldEnded:
+		b.WriteString("A legal hold was ended")
 	case KindEmergencyCertificate:
 		b.WriteString("Emergency certificate issued")
 	case KindCompromiseDeclared:

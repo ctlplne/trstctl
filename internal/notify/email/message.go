@@ -27,7 +27,7 @@ func messageSubject(alert notify.Alert) string {
 		}
 	case notify.KindOwnershipReattestation:
 		subjectLine = alert.OwnerName
-	case notify.KindAccessReviewWaiting:
+	case notify.KindAccessReviewWaiting, notify.KindCaseHoldEnded:
 		if first, _, found := strings.Cut(alert.Detail, ". "); found {
 			subjectLine = first
 		}

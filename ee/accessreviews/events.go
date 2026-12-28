@@ -49,6 +49,8 @@ type CampaignDefined struct {
 	CampaignID  string     `json:"campaign_id"`
 	Definition  Definition `json:"definition"`
 	RequestedBy string     `json:"requested_by"`
+	// RequestedKey is the access key that set up the review, "" for a sign-in.
+	RequestedKey string `json:"requested_key,omitempty"`
 }
 
 // CampaignRef names a campaign.
@@ -115,6 +117,7 @@ type Decision struct {
 	DecidedBy  string          `json:"decided_by,omitempty"`
 	OnBehalfOf string          `json:"on_behalf_of,omitempty"`
 	ByDefault  bool            `json:"by_default,omitempty"`
+	KeyID      string          `json:"key_id,omitempty"`
 	Exception  *ExceptionTerms `json:"exception,omitempty"`
 }
 
@@ -174,6 +177,9 @@ type DelegationRef struct {
 type ExceptionRef struct {
 	ExceptionID string `json:"exception_id"`
 	Reason      string `json:"reason,omitempty"`
+	// By and KeyID name who ended it by hand; an exception that ran out has neither.
+	By    string `json:"ended_by,omitempty"`
+	KeyID string `json:"key_id,omitempty"`
 }
 
 // ExceptionRenewed gives an exception a new end.
@@ -184,6 +190,7 @@ type ExceptionRenewed struct {
 	Control     string    `json:"control"`
 	EndsAt      time.Time `json:"ends_at"`
 	GrantedBy   string    `json:"granted_by"`
+	KeyID       string    `json:"key_id,omitempty"`
 }
 
 var projectedTables = []string{"access_campaigns", "access_campaign_rounds", "access_campaign_items",
@@ -327,7 +334,7 @@ func (a applier) apply(ev eventspec.Event) error {
 		return on(ev, func(w WithdrawalChecked) error {
 			return a.exec(`UPDATE access_campaign_items SET withdrawal = $4, withdrawal_detail = $5,
 				carried_by = CASE WHEN $6 = '' THEN carried_by ELSE $6 END, checked_at = $7, event_sequence = $8
-				WHERE tenant_id = $1 AND round_id = $2 AND item_id = $3 AND decision = 'withdraw' AND event_sequence < $8`,
+				WHERE tenant_id = $1 AND round_id = $2 AND item_id = $3 AND withdrawal <> '' AND event_sequence < $8`,
 				w.RoundID, w.ItemID, w.State, w.Detail, w.By, a.at, a.seq)
 		})
 	case EventNoticeSent:
@@ -359,8 +366,8 @@ func (a applier) apply(ev eventspec.Event) error {
 	case EventExceptionRenewed:
 		return on(ev, func(x ExceptionRenewed) error {
 			return a.exec(`UPDATE access_campaign_exceptions SET accountable = $3, reason = $4, control = $5, ends_at = $6, granted_by = $7,
-				granted_at = $8, asked_at = NULL, event_sequence = $9 WHERE tenant_id = $1 AND exception_id = $2 AND ended_at IS NULL AND event_sequence < $9`,
-				x.ExceptionID, x.Accountable, x.Reason, x.Control, x.EndsAt, x.GrantedBy, a.at, a.seq)
+				granted_at = $8, asked_at = NULL, event_sequence = $9, granted_key = $10 WHERE tenant_id = $1 AND exception_id = $2 AND ended_at IS NULL AND event_sequence < $9`,
+				x.ExceptionID, x.Accountable, x.Reason, x.Control, x.EndsAt, x.GrantedBy, a.at, a.seq, x.KeyID)
 		})
 	case EventExceptionEnded:
 		return on(ev, a.exceptionEnded)
@@ -377,9 +384,9 @@ func (a applier) defined(c CampaignDefined) error {
 	if c.Definition.FirstStart != nil {
 		first = c.Definition.FirstStart.UTC()
 	}
-	return a.exec(`INSERT INTO access_campaigns (tenant_id, campaign_id, definition, name, requested_by, escalate_to, next_start, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
-		c.CampaignID, string(def), c.Definition.Name, c.RequestedBy, c.Definition.EscalateTo, first, a.at)
+	return a.exec(`INSERT INTO access_campaigns (tenant_id, campaign_id, definition, name, requested_by, escalate_to, next_start, created_at, requested_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
+		c.CampaignID, string(def), c.Definition.Name, c.RequestedBy, c.Definition.EscalateTo, first, a.at, c.RequestedKey)
 }
 
 func (a applier) roundStarted(r RoundStarted) error {
@@ -414,9 +421,9 @@ func (a applier) decided(batch ItemsDecided) error {
 			exception = d.Exception.ExceptionID
 		}
 		tag, err := a.tx.Exec(a.ctx, `UPDATE access_campaign_items SET decision = $4, reason = $5, decided_by = $6, on_behalf_of = $7,
-				decided_at = $8, by_default = $9, withdrawal = $10, exception_id = $11, event_sequence = $12
+				decided_at = $8, by_default = $9, withdrawal = $10, exception_id = $11, event_sequence = $12, decided_key = $13
 			WHERE tenant_id = $1 AND round_id = $2 AND item_id = $3 AND decision = '' AND event_sequence < $12`,
-			a.tenant, batch.RoundID, d.ItemID, d.Decision, d.Reason, d.DecidedBy, d.OnBehalfOf, a.at, d.ByDefault, withdrawal, exception, a.seq)
+			a.tenant, batch.RoundID, d.ItemID, d.Decision, d.Reason, d.DecidedBy, d.OnBehalfOf, a.at, d.ByDefault, withdrawal, exception, a.seq, d.KeyID)
 		if err != nil {
 			return err
 		}
@@ -425,11 +432,11 @@ func (a applier) decided(batch ItemsDecided) error {
 		}
 		x := d.Exception
 		if err := a.exec(`INSERT INTO access_campaign_exceptions (tenant_id, exception_id, campaign_id, round_id, item_id, access_ref, display_name,
-				accountable, reason, control, granted_by, granted_at, ends_at, event_sequence)
-			SELECT $1, $2, r.campaign_id, i.round_id, i.item_id, i.access_ref, i.display_name, $5, $6, $7, $8, $9, $10, $11
+				accountable, reason, control, granted_by, granted_at, ends_at, event_sequence, granted_key)
+			SELECT $1, $2, r.campaign_id, i.round_id, i.item_id, i.access_ref, i.display_name, $5, $6, $7, $8, $9, $10, $11, $12
 			  FROM access_campaign_items i JOIN access_campaign_rounds r ON r.tenant_id = i.tenant_id AND r.round_id = i.round_id
 			 WHERE i.tenant_id = $1 AND i.round_id = $3 AND i.item_id = $4 ON CONFLICT DO NOTHING`,
-			x.ExceptionID, batch.RoundID, d.ItemID, x.Accountable, d.Reason, x.Control, d.DecidedBy, a.at, x.EndsAt, a.seq); err != nil {
+			x.ExceptionID, batch.RoundID, d.ItemID, x.Accountable, d.Reason, x.Control, d.DecidedBy, a.at, x.EndsAt, a.seq, d.KeyID); err != nil {
 			return err
 		}
 		// A newer exception for the same access replaces the one before it.
@@ -443,19 +450,17 @@ func (a applier) decided(batch ItemsDecided) error {
 }
 
 // exceptionEnded withdraws the access that the exception kept, unless a later
-// decision replaced the exception. It is withdrawn with the rights of whoever
-// granted the exception last, who set the date it ended on.
+// decision replaced the exception. The row keeps what was decided, an exception,
+// so the round's result says what the round came to.
 func (a applier) exceptionEnded(x ExceptionRef) error {
-	if err := a.exec(`UPDATE access_campaign_items SET decision = 'withdraw', withdrawal = 'due', reason = $3, by_default = true,
-			decided_at = $4, decided_by = (SELECT e.granted_by FROM access_campaign_exceptions e WHERE e.tenant_id = $1 AND e.exception_id = $2::uuid),
-			on_behalf_of = '', event_sequence = $5
-		WHERE tenant_id = $1 AND exception_id = $2 AND decision = 'exception' AND event_sequence < $5
+	if err := a.exec(`UPDATE access_campaign_items SET withdrawal = 'due', event_sequence = $3
+		WHERE tenant_id = $1 AND exception_id = $2 AND decision = 'exception' AND withdrawal = '' AND event_sequence < $3
 		  AND EXISTS (SELECT 1 FROM access_campaign_exceptions e WHERE e.tenant_id = $1 AND e.exception_id = $2::uuid AND e.ended_at IS NULL)`,
-		x.ExceptionID, x.Reason, a.at, a.seq); err != nil {
+		x.ExceptionID, a.seq); err != nil {
 		return err
 	}
-	return a.exec(`UPDATE access_campaign_exceptions SET ended_at = $3, end_reason = $4, event_sequence = $5
-		WHERE tenant_id = $1 AND exception_id = $2 AND ended_at IS NULL AND event_sequence < $5`, x.ExceptionID, a.at, x.Reason, a.seq)
+	return a.exec(`UPDATE access_campaign_exceptions SET ended_at = $3, end_reason = $4, event_sequence = $5, ended_by = $6, ended_key = $7
+		WHERE tenant_id = $1 AND exception_id = $2 AND ended_at IS NULL AND event_sequence < $5`, x.ExceptionID, a.at, x.Reason, a.seq, x.By, x.KeyID)
 }
 
 // record appends one event and projects it in one tenant transaction. check runs

@@ -436,6 +436,8 @@ const (
 	EventPAMSessionAccountRotationQueued = "pam.session.account_rotation_queued"
 	EventPAMRecordingLegalHold           = "pam.session.recording_legal_hold"
 	EventPAMRecordingDeleted             = "pam.session.recording_deleted"
+	EventPAMRecordingHoldAdded           = "pam.session.recording_hold_added"
+	EventPAMRecordingHoldRemoved         = "pam.session.recording_hold_removed"
 	// A274: the sign-ins a bypass detection run read, and their purge.
 	EventPAMSignInsCollected = "pam.signin.collected"
 	EventPAMSignInsPurged    = "pam.signin.records_purged"
@@ -6118,6 +6120,26 @@ type PAMRecordingLegalHold struct {
 	At     time.Time `json:"at"`
 }
 
+// PAMRecordingHoldAdded adds one hold on a recording: of a case (CaseID), of a
+// person (Subject), or, with neither, the one from before holds were rows.
+type PAMRecordingHoldAdded struct {
+	ID      string    `json:"id"`
+	CaseID  string    `json:"case_id"`
+	Subject string    `json:"subject"`
+	Reason  string    `json:"reason"`
+	Actor   string    `json:"actor"`
+	At      time.Time `json:"at"`
+}
+
+// PAMRecordingHoldRemoved ends one hold on a recording.
+type PAMRecordingHoldRemoved struct {
+	ID      string    `json:"id"`
+	CaseID  string    `json:"case_id"`
+	Subject string    `json:"subject"`
+	Actor   string    `json:"actor"`
+	At      time.Time `json:"at"`
+}
+
 // PAMRecordingDeleted records retention removing a recording's objects.
 type PAMRecordingDeleted struct {
 	ID        string    `json:"id"`
@@ -6979,6 +7001,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMSessionAccountRotationQueued:          {1: true},
 	EventPAMRecordingLegalHold:                    {1: true},
 	EventPAMRecordingDeleted:                      {1: true},
+	EventPAMRecordingHoldAdded:                    {1: true},
+	EventPAMRecordingHoldRemoved:                  {1: true},
 	EventPAMSignInsCollected:                      {1: true},
 	EventPAMSignInsPurged:                         {1: true},
 	EventPAMAccountFlagged:                        {1: true},
@@ -11646,6 +11670,25 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
 		return p.store.ApplyPAMRecordingLegalHoldTx(ctx, tx, e.TenantID, pl.ID, pl.Hold, pl.Reason)
+	case EventPAMRecordingHoldAdded:
+		var pl PAMRecordingHoldAdded
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.Reason == "" {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		return p.store.ApplyPAMRecordingHoldAddedTx(ctx, tx, store.PAMRecordingHold{TenantID: e.TenantID, SessionID: pl.ID,
+			CaseID: pl.CaseID, Subject: pl.Subject, Reason: pl.Reason, PlacedBy: pl.Actor, PlacedAt: pl.At})
+	case EventPAMRecordingHoldRemoved:
+		var pl PAMRecordingHoldRemoved
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.Actor == "" {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		return p.store.ApplyPAMRecordingHoldRemovedTx(ctx, tx, e.TenantID, pl.ID, pl.CaseID, pl.Subject)
 	case EventPAMRecordingDeleted:
 		var pl PAMRecordingDeleted
 		if err := decode(e, &pl); err != nil {

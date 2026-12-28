@@ -117,8 +117,9 @@ trstctl-cli access cases notes add <case-id> -f - <<'JSON'
 JSON
 ```
 
-Notes, the finding and your lines stay out of the audit log view: it shows that they were written, by
-whom and when. Do not paste passwords or keys into them. Erasing a person also reaches what they wrote
+Notes, the finding and your lines stay out of the audit log view. It shows that something was done in
+a case, when and by whom, and not in which case, to which session or about whom. Counts in an export
+about a person leave the case records out. A case takes at most 2,000 lines and 1,000 notes. Do not paste passwords or keys into them. Erasing a person also reaches what they wrote
 and what names them.
 
 ### 5. Preserve the recordings
@@ -127,11 +128,21 @@ and what names them.
 trstctl-cli access cases hold <case-id>
 ```
 
-This places the free legal hold on each recording, so retention keeps it. The answer says for each
-session what is true: held by this case, held by a person or another case, or removed by retention
-already. A case never releases a hold that a person placed. Release the case's holds with
-`trstctl-cli access cases release <case-id> --force` (`recordings:export`); a recording that another case also
-holds stays held.
+This adds the case's own legal hold to each recording, so retention keeps it. A recording is kept
+while one hold is left, so a case ends only its own: never a person's, another case's, or one from
+before an upgrade. The answer says for each session what is true. The recording itself says only
+"Preserved", and only to people who may hold recordings; whoever held or asked for the session reads
+no reason at all.
+
+The lead or an access administrator releases the case's holds with
+`trstctl-cli access cases release <case-id> --force` (`recordings:export`). Where a second person
+releases legal holds, add `--reason` and have it approved. While the case is in review only the
+reviewer's decision ends a hold, and after "keep" the lead opens the case again first.
+
+Releasing a recording at its own address
+(`DELETE /api/v1/access/sessions/<id>/recording/legal-hold`, `recordings:export`) ends every hold on
+it, those of cases too. It is refused to whoever held or asked for the session, and during a review,
+and the lead of each case that relied on it gets a message.
 
 ### 6. Review and close
 
@@ -147,6 +158,10 @@ JSON
 The case is now frozen. A reviewer who did not investigate it closes it or returns it. If the case
 holds recordings, the reviewer says whether the holds stay (`keep`) or end (`release`): closing never
 releases them without a word.
+
+Reviewing is a person's own act: keys of access runs, machines, the server's host and assistants are
+refused. To close a case the reviewer needs the right to read every linked session and its recording
+now; the team list says what a reviewer cannot read.
 
 ```sh
 trstctl-cli access cases people <case-id> -f - <<'JSON'
@@ -172,7 +187,7 @@ trstctl-cli audit verification-keys > audit.jwks.json
 trstctl-cli access cases verify-export --package case.json --audit-jwks audit.jwks.json --document-out case-document.json
 ```
 
-The export is signed and lists what was left out and why. It holds only what **you** may read at that
+The export is signed and lists what was left out and why, including any list that reached its limit. It holds only what **you** may read at that
 moment, and only the notes whose circle holds both you and the recipient. It is never made for a
 subject of the case. Give the auditor the key file by another way than the export. Checking it needs
 no server and no license. Recordings themselves are not inside: export each from its session.

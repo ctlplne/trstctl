@@ -46,6 +46,7 @@ type privacyPersonColumn struct {
 
 // privacyPersonNameColumns hold one account name each.
 var privacyPersonNameColumns = []string{
+	"pam_recording_holds.subject", "pam_recording_holds.placed_by",
 	"access_bundle_activity.actor",
 	"access_bundle_grants.granted_by",
 	"access_bundle_grants.removed_by",
@@ -227,6 +228,7 @@ var privacyFreeTextColumns = []string{
 	"pam_command_actions.reason",
 	"pam_emergency_grants.reason",
 	"pam_session_recordings.legal_hold_reason",
+	"pam_recording_holds.reason",
 	"pam_targets.disabled_reason",
 	"pqc_migration_campaign_findings.disposition_reason",
 	"profile_edit_approvals.restore_reason",
@@ -353,6 +355,18 @@ func (c privacyPersonColumn) predicate() string {
 	return "(" + c.refColumn + " = $3 AND " + c.column + " <> '')"
 }
 
+// uncountedTables hold rows that only a named circle may know of. Erasing a
+// person reaches them; no count of them is given to anybody.
+var uncountedTables = map[string]bool{}
+
+// RegisterUncountedPersonTables keeps the tables of an extension out of every
+// count of the rows that name a person, from an init.
+func RegisterUncountedPersonTables(tables ...string) {
+	for _, t := range tables {
+		uncountedTables[t] = true
+	}
+}
+
 // countPersonColumns counts, for each table of the registry, the rows that name the subject.
 func countPersonColumns(ctx context.Context, tx pgx.Tx, tenantID, subject, subjectRef string) ([]PrivacyMention, error) {
 	registry, err := privacyRegistryTx(ctx, tx)
@@ -361,7 +375,9 @@ func countPersonColumns(ctx context.Context, tx pgx.Tx, tenantID, subject, subje
 	}
 	byTable := map[string][]string{}
 	for _, c := range registry {
-		byTable[c.table] = append(byTable[c.table], c.predicate())
+		if !uncountedTables[c.table] {
+			byTable[c.table] = append(byTable[c.table], c.predicate())
+		}
 	}
 	tables := make([]string, 0, len(byTable))
 	for t := range byTable {

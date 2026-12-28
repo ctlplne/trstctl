@@ -562,6 +562,8 @@ func consolePath(kind string) (path, page string) {
 		return "/", "Home"
 	case notify.KindAccessReviewWaiting:
 		return "/access/campaigns", "Recurring access reviews"
+	case notify.KindCaseHoldEnded:
+		return "/access/cases", "Access cases"
 	case notify.KindOwnershipReattestation:
 		return "/owners", "Owners"
 	}

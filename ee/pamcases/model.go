@@ -83,6 +83,8 @@ type Case struct {
 	ReopenReason  string
 	ReviewedBy    string
 	ReviewedAlone bool
+	ReviewHolds   string
+	ReviewUnseen  []string
 	OpenedBy      string
 	OpenedAt      time.Time
 	ClosedAt      *time.Time
@@ -142,12 +144,12 @@ func (c *Case) active() []link {
 }
 
 const caseColumns = `case_id::text, title, reason, state, revision, finding, done_text, open_items, review_comment,
-	reopen_reason, reviewed_by, reviewed_alone, opened_by, opened_at, closed_at`
+	reopen_reason, reviewed_by, reviewed_alone, opened_by, opened_at, closed_at, review_holds, review_unseen`
 
 func scanCase(row pgx.Row) (*Case, error) {
 	c := &Case{}
 	err := row.Scan(&c.ID, &c.Title, &c.Reason, &c.State, &c.Revision, &c.Finding, &c.Done, &c.OpenItems, &c.ReviewComment,
-		&c.ReopenReason, &c.ReviewedBy, &c.ReviewedAlone, &c.OpenedBy, &c.OpenedAt, &c.ClosedAt)
+		&c.ReopenReason, &c.ReviewedBy, &c.ReviewedAlone, &c.OpenedBy, &c.OpenedAt, &c.ClosedAt, &c.ReviewHolds, &c.ReviewUnseen)
 	return c, err
 }
 

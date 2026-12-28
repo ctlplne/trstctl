@@ -95,6 +95,8 @@ const (
 	// DestinationAccessReview asks a reviewer, or whom the review escalates to,
 	// about rows of a recurring access review.
 	DestinationAccessReview = "notification.access_review"
+	// DestinationPAMCase tells the lead of a case that something it keeps changed.
+	DestinationPAMCase = "notification.pam_case"
 )
 
 // Alert kinds.
@@ -253,6 +255,9 @@ const (
 	// KindAccessReviewWaiting tells one person which access review rows or
 	// exceptions wait for them.
 	KindAccessReviewWaiting = "access.review_waiting"
+	// KindCaseHoldEnded tells one person that a legal hold that their work relies
+	// on was ended somewhere else. It names no case, session or person.
+	KindCaseHoldEnded = "access.hold_ended"
 )
 
 // Alert severity tiers. Low is the safe fallback tier for unknown or missing

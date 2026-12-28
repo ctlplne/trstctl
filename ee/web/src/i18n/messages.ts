@@ -773,6 +773,15 @@ export const messages = {
   "pamCases.holds": { defaultMessage: "Preserved recordings", description: "Cases for privileged access." },
   "pamCases.hold": { defaultMessage: "Hold the recordings", description: "Cases for privileged access." },
   "pamCases.release": { defaultMessage: "Release the holds of this case", description: "Cases for privileged access." },
+  "pamCases.releaseReason": {
+    defaultMessage: "Why the holds end (needed where a second person decides)",
+    description: "Cases for privileged access.",
+  },
+  "pamCases.cannotRead": {
+    defaultMessage:
+      "Cannot read now: {parts}. They cannot close the case without the recording of a session; a session record that they cannot read is named in the export.",
+    description: "Cases for privileged access.",
+  },
   "pamCases.sessionID": { defaultMessage: "Session ID", description: "Cases for privileged access." },
   "pamCases.link": { defaultMessage: "Add the session", description: "Cases for privileged access." },
   "pamCases.elsewhere": { defaultMessage: "Sessions of another installation", description: "Cases for privileged access." },

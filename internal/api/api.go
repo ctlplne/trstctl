@@ -1058,7 +1058,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 			handler = a.refuseDelegatedMutation(r.perm, handler)
 		}
 		if r.mutation {
-			handler = a.requirePersonRoute(r.opID, handler)
+			handler = a.requirePersonRoute(r, handler)
 			handler = a.refuseHostTokenRoute(r.opID, r.approval, handler)
 			handler = a.providerWorkRoute(r, handler)
 		}
@@ -1230,6 +1230,9 @@ type Route struct {
 	// CLI command: it needs the signed-in browser session cookie, which a bearer
 	// token never carries. Empty means the route is an ordinary API operation.
 	ConsoleOnly string
+	// Decision says the operation records a decision, which only a person's own
+	// credential may do.
+	Decision bool
 }
 
 // Routes returns the served routes. Paths are reported in their OpenAPI-template
@@ -1252,6 +1255,7 @@ func (a *API) Routes() []Route {
 			SensitiveResponse: r.sensitiveResponse,
 			MCPExclusion:      mcpExclusion(r),
 			ConsoleOnly:       r.consoleOnly,
+			Decision:          decides(r),
 		})
 	}
 	return out
@@ -1931,7 +1935,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/access/sessions/{id}/recording/index", opID: "readPAMSessionRecordingIndex", summary: "Search a gateway session recording's index: who signed in where, refused redirections, window titles and the end", handler: a.readPAMRecordingIndex, pathParams: idPath, query: []param{{name: "q", typ: "string", desc: "entries whose kind or text contains this, case-insensitively"}, {name: "limit", typ: "integer", desc: "entries to return, at most 1000"}}, resSchema: "PAMRecordingIndex", successCode: "200", sensitiveResponse: true, perm: authz.RecordingsRead},
 		{method: "GET", path: "/api/v1/access/sessions/{id}/recording/export", opID: "exportPAMSessionRecording", summary: "Export a sealed gateway session recording with its signed manifest", handler: a.exportPAMRecording, pathParams: idPath, resSchema: "PAMRecordingExport", successCode: "200", sensitiveResponse: true, perm: authz.RecordingsExport},
 		{method: "POST", path: "/api/v1/access/sessions/{id}/recording/legal-hold", opID: "placePAMSessionRecordingLegalHold", summary: "Keep a gateway session recording past retention", handler: a.placePAMRecordingLegalHold, pathParams: idPath, reqSchema: "PAMRecordingLegalHoldRequest", resSchema: "PAMRecording", successCode: "200", mutation: true, perm: authz.RecordingsExport},
-		{method: "DELETE", path: "/api/v1/access/sessions/{id}/recording/legal-hold", opID: "releasePAMSessionRecordingLegalHold", summary: "Release a gateway session recording's legal hold", handler: a.releasePAMRecordingLegalHold, pathParams: idPath, resSchema: "PAMRecording", successCode: "200", mutation: true, perm: authz.RecordingsExport},
+		{method: "DELETE", path: "/api/v1/access/sessions/{id}/recording/legal-hold", opID: "releasePAMSessionRecordingLegalHold", summary: "Release a gateway session recording's legal hold", handler: a.releasePAMRecordingLegalHold, pathParams: idPath, query: []param{{name: "reason", typ: "string", desc: "why the hold ends; needed where a second person decides"}}, resSchema: "PAMRecording", successCode: "200", mutation: true, perm: authz.RecordingsExport},
 		{method: "POST", path: "/api/v1/access/sessions/{id}/terminate", opID: "terminatePAMSession", summary: "End another principal's live gateway session", handler: a.terminatePAMSession, pathParams: idPath, reqSchema: "PAMSessionRevocationRequest", resSchema: "PAMSession", successCode: "202", mutation: true, sensitiveResponse: true, perm: authz.AccessTerminate},
 		{method: "GET", path: "/api/v1/access/sessions/{id}/recording/verify", opID: "verifyPAMSessionRecording", summary: "Verify a sealed gateway session recording against its signed manifest", handler: a.verifyPAMRecording, pathParams: idPath, resSchema: "PAMRecordingVerification", successCode: "200", perm: authz.AccessRead},
 		{method: "POST", path: "/api/v1/access/sessions/{id}/revoke", opID: "revokePAMSession", summary: "Request early revocation of a privileged access session (your own with access:sessions.open; anyone's with access:write)", handler: a.revokePAMSession, pathParams: idPath, reqSchema: "PAMSessionRevocationRequest", resSchema: "PAMSession", successCode: "202", mutation: true, sensitiveResponse: true, perm: authz.AccessSessionsOpen},

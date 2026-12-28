@@ -60,6 +60,10 @@ var accessBundleAudiences = map[string]bool{"custom_agent": true, "ci": true, "m
 var accessBundleRefused = map[authz.Permission]bool{
 	authz.Wildcard: true, authz.AccessWrite: true, authz.AccessApprove: true, authz.AccessTargetsWrite: true,
 	authz.AccessRoleAssign: true, authz.AccessBundleRun: true, authz.AgentsGrantRelay: true, authz.AccessTerminate: true,
+	// A review decides about other people's access, so it is a person's own act.
+	authz.AccessReview: true,
+	// Setting up customers belongs to the people of a provider.
+	authz.ProviderTenantsProvision: true,
 }
 
 // The bounds every authority view states. They describe how runs behave, so

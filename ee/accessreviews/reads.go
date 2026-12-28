@@ -22,6 +22,8 @@ type Campaign struct {
 	NextStart   *time.Time
 	StoppedAt   *time.Time
 	CreatedAt   time.Time
+	// RequestedKey is the access key that set it up, "" for a sign-in.
+	RequestedKey string
 }
 
 // Round is one time a campaign ran.
@@ -57,6 +59,7 @@ type Row struct {
 	CarriedBy        string
 	CheckedAt        *time.Time
 	ExceptionID      string
+	DecidedKey       string
 }
 
 // Delegation is who decides for a reviewer who is away.
@@ -93,6 +96,10 @@ type Exception struct {
 	AskedAt     *time.Time
 	EndedAt     *time.Time
 	EndReason   string
+	// Who granted it, and who ended it by hand, with the access keys they used.
+	GrantedKey string
+	EndedBy    string
+	EndedKey   string
 }
 
 func queryAll[T any](ctx context.Context, tx pgx.Tx, scan func(pgx.Rows, *T) error, query string, args ...any) ([]T, error) {
@@ -133,11 +140,11 @@ func one[T any](list []T, err error) (T, error) {
 	return list[0], nil
 }
 
-const campaignColumns = `campaign_id, definition, requested_by, next_start, stopped_at, created_at`
+const campaignColumns = `campaign_id, definition, requested_by, next_start, stopped_at, created_at, requested_key`
 
 func scanCampaign(rows pgx.Rows, c *Campaign) error {
 	var def []byte
-	if err := rows.Scan(&c.ID, &def, &c.RequestedBy, &c.NextStart, &c.StoppedAt, &c.CreatedAt); err != nil {
+	if err := rows.Scan(&c.ID, &def, &c.RequestedBy, &c.NextStart, &c.StoppedAt, &c.CreatedAt, &c.RequestedKey); err != nil {
 		return err
 	}
 	return json.Unmarshal(def, &c.Definition)
@@ -172,12 +179,12 @@ func (s *Service) unfinishedRounds(ctx context.Context, tenantID string) ([]Roun
 
 const rowColumns = `round_id, item_id, access_ref, kind, holder, concerned, display_name, resource, entitlement, risk, facts,
 	last_used_at, since, owner_record, change, previous_decision, reviewer, reviewer_rule, assigned_sequence, decision, decided_by,
-	on_behalf_of, decided_at, reason, by_default, withdrawal, withdrawal_detail, carried_by, checked_at, exception_id`
+	on_behalf_of, decided_at, reason, by_default, withdrawal, withdrawal_detail, carried_by, checked_at, exception_id, decided_key`
 
 func scanRow(rows pgx.Rows, r *Row) error {
 	return rows.Scan(&r.RoundID, &r.ID, &r.Ref, &r.Kind, &r.Holder, (*stringList)(&r.Concerned), &r.Name, &r.Resource, &r.Entitlement, &r.Risk, (*stringList)(&r.Facts),
 		&r.LastUsedAt, &r.Since, &r.OwnerRecord, &r.Change, &r.Previous, &r.Reviewer, &r.ReviewerRule, &r.AssignedSequence, &r.Decision, &r.DecidedBy,
-		&r.OnBehalfOf, &r.DecidedAt, &r.Reason, &r.ByDefault, &r.Withdrawal, &r.Detail, &r.CarriedBy, &r.CheckedAt, &r.ExceptionID)
+		&r.OnBehalfOf, &r.DecidedAt, &r.Reason, &r.ByDefault, &r.Withdrawal, &r.Detail, &r.CarriedBy, &r.CheckedAt, &r.ExceptionID, &r.DecidedKey)
 }
 
 // rows lists a round, the riskiest first.
@@ -210,10 +217,10 @@ func (s *Service) delegations(ctx context.Context, tenantID string) ([]Delegatio
 		FROM access_campaign_delegations WHERE tenant_id = $1 ORDER BY until_at DESC, delegation_id LIMIT 200`)
 }
 
-const exceptionColumns = `exception_id, campaign_id, round_id, item_id, access_ref, display_name, accountable, reason, control, granted_by, granted_at, ends_at, asked_at, ended_at, end_reason`
+const exceptionColumns = `exception_id, campaign_id, round_id, item_id, access_ref, display_name, accountable, reason, control, granted_by, granted_at, ends_at, asked_at, ended_at, end_reason, granted_key, ended_by, ended_key`
 
 func scanException(rows pgx.Rows, x *Exception) error {
-	return rows.Scan(&x.ID, &x.CampaignID, &x.RoundID, &x.ItemID, &x.Ref, &x.Name, &x.Accountable, &x.Reason, &x.Control, &x.GrantedBy, &x.GrantedAt, &x.EndsAt, &x.AskedAt, &x.EndedAt, &x.EndReason)
+	return rows.Scan(&x.ID, &x.CampaignID, &x.RoundID, &x.ItemID, &x.Ref, &x.Name, &x.Accountable, &x.Reason, &x.Control, &x.GrantedBy, &x.GrantedAt, &x.EndsAt, &x.AskedAt, &x.EndedAt, &x.EndReason, &x.GrantedKey, &x.EndedBy, &x.EndedKey)
 }
 
 func (s *Service) exceptions(ctx context.Context, tenantID string) ([]Exception, error) {
@@ -223,4 +230,10 @@ func (s *Service) exceptions(ctx context.Context, tenantID string) ([]Exception,
 
 func (s *Service) exception(ctx context.Context, tenantID, id string) (Exception, error) {
 	return one(read(ctx, s, tenantID, scanException, `SELECT `+exceptionColumns+` FROM access_campaign_exceptions WHERE tenant_id = $1 AND exception_id = $2`, id))
+}
+
+// roundExceptions lists every exception that a round granted: at most one a row.
+func (s *Service) roundExceptions(ctx context.Context, tenantID, roundID string) ([]Exception, error) {
+	return read(ctx, s, tenantID, scanException, `SELECT `+exceptionColumns+` FROM access_campaign_exceptions WHERE tenant_id = $1 AND round_id = $2
+		ORDER BY ends_at, exception_id LIMIT $3`, roundID, maxItems)
 }

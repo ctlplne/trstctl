@@ -359,7 +359,7 @@ var TenantScopedTables = []string{
 	// P13: incident closures; no foreign keys.
 	"incident_closures",
 	// A255: session recording chunks, then their recordings; no foreign keys.
-	"pam_session_recording_chunks", "pam_session_recordings",
+	"pam_session_recording_chunks", "pam_session_recordings", "pam_recording_holds",
 	// A258: credential health, templates, responders and emergency grants;
 	// no foreign keys.
 	"pam_account_health", "pam_account_health_checks", "pam_access_templates", "pam_emergency_responders", "pam_emergency_grants",
