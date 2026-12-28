@@ -18,7 +18,9 @@ not approved the upgrade.
 
 ## Prerequisites
 
-- Save the current release revision: `helm history trstctl -n trstctl`.
+- Save the current release revision: `helm history trstctl -n trstctl`. An installation from the
+  0.7.5 source chart shows `trstctl-0.1.0` with app version `0.5.0` there; that is the chart's own
+  number, not the release that runs.
 - Export the current values:
 
 ```sh
@@ -38,6 +40,12 @@ helm get values trstctl -n trstctl -o yaml > trstctl-values.before.yaml
 Read this list before you upgrade an installation of 0.7.5 or earlier. Try your scripts and
 pipelines on a test installation first.
 
+### Approvals and people
+
+- **A policy rule with the wrong package name is refused when it is saved, tried or activated.** A
+  lifecycle rule has to declare `package trstctl.policy`. 0.7.5 accepted another name, and the rule
+  then refused every request. A rule of that kind that is in force stays in force after the upgrade:
+  roll it back (`trstctl-cli policy versions rollback`) or activate a corrected version.
 - **Only a person approves or refuses.** A script or pipeline that approves with a token from
   `trstctl token create`, with a machine sign-in's key or with any key that its holder did not
   make while signed in is refused (`403`). Invite the second person and let them decide in
@@ -49,87 +57,53 @@ pipelines on a test installation first.
   disable` takes effect at once, also with two-person control; 0.7.5 opened an approval request.
   Whoever may sign with the key, manage keys or approve may run it, a pipeline's own token included.
   Switching on still waits for the second person.
-- **A hop of an agent delegation may not leave out the audience.** When a hop names
-  `audience` resources, every later hop has to name at least one of them. 0.7.5 let a later
-  hop name none, and a service that gives no name then honored the call. Such a request is now
-  refused, and `agent-delegation verify` and `check-call` refuse a chain that was issued before.
-  Add the audience to the later hop and ask for a new credential. See
-  [audiences](../features/agent-delegation.md#audiences).
-- **Deliveries to appliances use the requests that their vendors document.** Check every
-  appliance and Key Vault destination before and after the upgrade:
-  [the table by connector](#appliance-and-cloud-connectors-across-this-upgrade).
-- **A privileged session through a gateway needs a place for its recording.** 0.7.5 and earlier
-  opened it without a recording when none was set up, and said nothing. Now it is refused, and the
-  refusal names the setting. Set `object_store` and `audit.archive_object_store`, or set
-  `pam.gateway_recording` to `optional`: then the session opens, and its approval, the session and
-  the history say that it was not recorded. `trstctl --check-config` tells you before the upgrade
-  is in use. Sessions that go straight to their target were never recorded and are marked so.
 - **Changes of how you are governed wait for a second person** where two people decide about
   certificates: policy rules, roles that decide or administer, erasures, legal holds and the audit
   feed. Such a call answers with the request that it opened. This holds for change sets, tenant
   baselines, invitations and directory groups too: a SCIM group that gives such a role gets `403`
   until two people approved that mapping.
-- **The secret store's PKI engine waits for a second person and asks your lifecycle rule**, with
-  or without a certificate rule. See [PKI engine roles](#pki-engine-roles).
+- **Approvals take one other person by default** at every gate, also for managed keys, which
+  took two. Regulated governance keeps two. A request made with a token that somebody
+  created counts as theirs.
+- **A new certificate rule can wait for a second person** where two people decide and it allows more than the existing
+  rules; a script that creates rules has to handle the `202` answer.
+- **A hand-over command that is sent again after a take-back is refused** (`409`) where two
+  people decide. Send it with a new `Idempotency-Key` to ask for a new approval.
+- **An approved command runs under the key of the request.** The same command with another
+  `Idempotency-Key` is refused (`approval_already_granted`) and names the approved request.
+- **Offboarding ends more**: privileged sessions, SSH certificates, waiting requests and the
+  emergency responder entry. An operator can no longer revoke an administrator's access keys.
+- **Give an AI assistant a key of its own** (`trsta_…`), made in the console, with
+  `trstctl-cli access tokens create` or with `trstctl token create --assistant`. Replace every ordinary
+  access key that stands in an assistant's settings: such a key does whatever its scopes allow.
+- **An approval of an assistant's request can hold the full address of a webhook.** If one does, make
+  a new address at the receiving service and save it on the notification channel. The old address
+  stays in the history, its exports and backups.
 - **A lifecycle rule on the key now sees it on your own CAs.** Issuing from a managed CA gave
   the rule `unknown`, so a rule on `key.algorithm` or `key.bits` may newly refuse or allow there.
 - **A deny rule for `certs:issue` also stops what needs only `certs:revoke` or `certs:attest`.**
   The same holds for every narrower permission and the wider one that includes it. A rule that
   denies everything except the wider permission now denies these too: name both.
-- **A removal that waits can end without deleting.** Before the delete, trstctl reads the target
-  again. It leaves the value and warns you if the value is another one, if trstctl delivered the
-  key again, or if the account does not let it read the value. Preview the removal again.
-- **A hand-over command that is sent again after a take-back is refused** (`409`) where two
-  people decide. Send it with a new `Idempotency-Key` to ask for a new approval.
-- **Microsoft's `appid` no longer counts as a bound** of a `common`, `organizations` or
-  `consumers` issuer. A method that had only `appid` stops the start: add `tid` or `oid`.
+
+### Certificates and renewals
+
+- **A first certificate that names no certificate rule falls under one.** With one rule in the
+  organization it is that one, with several the request is refused (`422`) until it names one, or
+  until `ca.default_profile` does. This holds for identities, endpoint bindings, and managed and
+  external CAs. Scripts that left the rule out got a certificate outside every rule. Certificates
+  that exist go on renewing as they were issued. For the secret store see
+  [PKI engine roles](#pki-engine-roles).
+- **`ca.default_profile` now applies when a managed CA issues a certificate.** A request that
+  relied on the gap gets `400` with the name that was refused. Ask first with `trstctl-cli ca
+  authorities evaluate-leaf`.
+- **The secret store's PKI engine waits for a second person and asks your lifecycle rule**, with
+  or without a certificate rule. See [PKI engine roles](#pki-engine-roles).
+- **A certificate request that its profile refuses fails when it is made** (`409`, code
+  `profile_refused`, with the rule). It was accepted and failed later.
+- **An endpoint binding refuses a profile that is too short to renew without a gap**, and a
+  certificate delivery refuses a target with a setting that nothing reads.
 - **A certificate rule with an unknown field, a field in other letter case or a repeated field is
   refused.** Fix scripts that send such fields. Rules that are already stored keep working.
-- **An audit feed is sent at least once a day,** and `interval_seconds` above 86400 is refused.
-- **Ordered rollouts do not exist in 0.7.5.** A certificate that has one is renewed by 0.7.5 at its
-  own destination only, so a firewall that inspects it would no longer match. Before you go back,
-  end every ordered rollout ([before going back](#end-ordered-rollouts-before-going-back)).
-- **A new certificate rule can wait for a second person** where two people decide and it allows more than the existing
-  rules; a script that creates rules has to handle the `202` answer.
-- **A signing request that ended answers a new code** (`approval_withdrawn`, `approval_expired`, `approval_ended`) instead of
-  `codesign_approval_required`, and a key's `state` can be `revoked`, `retired`, `ended` or `not_yet_valid`. Keys made
-  through the API are not there after a return to 0.7.5, and an exchanged key from the configuration signs again there.
-- **Searching across session recordings needs an Enterprise license.** Finding a recording by
-  session, account, target or time, and opening, verifying, exporting and holding it stay free.
-- **An offline site's CA key in an HSM needs an Enterprise license**, like the other keys that an
-  HSM or a cloud KMS holds. Without one the control plane refuses the site's next delegation and
-  says so; a TPM or software custody stays free.
-- **`--self-upgrade` alone no longer replaces an agent.** The upgrade guard does it, and it takes
-  back a build that does not work. Run `sudo trstctl-agent upgrade-setup --allow` once on each
-  such machine, after its agent package was upgraded; with a key of your own, add
-  `--key publisher.pub`. See
-  [upgrade agents from the control plane](../install.md#upgrade-agents-from-the-control-plane).
-- **An agent ID belongs to one workload, and a shared issuer needs a bound.** See the
-  "Before you upgrade" list in the changelog: register the agent IDs that wait, add
-  `bound_subjects`, or `bound_claims` on a claim that names you (such as `repository_owner`),
-  to shared issuers, and update receivers that compare a
-  SPIFFE ID with punctuation in it.
-- **`trstctl-cli tenant single-operator set --enabled=true` needs `--yes`.** Without it the
-  command shows what would change and ends with exit code 2.
-- **A renewed certificate file keeps its owner, group and permissions.** It used to belong to
-  the agent with mode `0600`. A file that the agent cannot give back is not replaced, and the
-  delivery says what to do. A file with a private key loses access for others.
-- **A setting that cannot be read ends the program with status 78**, not 1 or 2.
-- **Orders at external CAs have a limit of their own.** `TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA_WORKERS`
-  now covers only the other calls to a CA. If you had set it, set
-  `TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA_ISSUE_WORKERS` too.
-- **Requests with an unknown field are refused** (`400`, with the field's name). They were
-  accepted, and the field had no effect.
-- **The change history and its exports no longer show sealed values.** Fields such as
-  `sealed_credential` read `sealed`. A script that reads them from an export gets that word.
-  The chain hashes of a new export differ from those of an earlier export from the first such
-  record on; records that an audit timestamp already covers keep their form.
-- **Secret rotation schedules run by themselves.** They used to wait for a call to `run-due`,
-  so yours may contain some that never ran. List them (`trstctl-cli secrets
-  rotation-schedules list`) and pause what must not run (`rotation-schedules pause <id>`), or
-  start with `TRSTCTL_SECRETS_ROTATION_SCHEDULER_ENABLED=false`. A schedule that is overdue
-  runs once, soon after the start. A run that would change what a secret holds, such as a
-  password into a connection URL, fails with that reason and changes nothing.
 - **Certificates renew where nothing happened before**: the ones trstctl signs for itself,
   and one that was revoked while its site still serves it.
 - **Copies of the built-in HTTPS certificate can become old.** The first start renews it when
@@ -141,13 +115,16 @@ pipelines on a test installation first.
   (`--ca-bundle`; `trstctl agent-trust-bundle` prints it with the agent CA). To avoid the change,
   leave `server.tls.internal_names` unset before the upgrade and set it after you have
   distributed the new file.
-- **Approvals take one other person by default** at every gate, also for managed keys, which
-  took two. Regulated governance keeps two. A request made with a token that somebody
-  created counts as theirs.
-- **A second organization needs DNS names** under `ca.tenant_dns_namespaces` before it is
-  registered, if the first one has certificates from the built-in CA.
-- **An endpoint binding refuses a profile that is too short to renew without a gap**, and a
-  certificate delivery refuses a target with a setting that nothing reads.
+- **Sites whose first installation check failed are picked up** and may be renewed at once. Pause
+  or close a site first if it must not be.
+- **A certificate reads `deployed` only when its destination took it.** Scripts that waited for that
+  state right after an issuance wait for the delivery now, and nobody can set it by hand where the
+  site has a destination.
+- **A failed delivery to a cloud certificate store or an appliance is tried again by itself**, and
+  the renewal reads `waiting` until it arrives. Earlier releases gave up after ten attempts within
+  minutes and called the renewal `succeeded`. What was given up stays given up, and holds the
+  renewal of that site: look at **Connectors** for failed deliveries, repair what the target
+  refused, and choose **Retry delivery**.
 - **SCEP and CMP answer under the CA that signs the devices** when the default profile binds a
   managed CA (`managed_ca_id`). Their answers were signed under the built-in CA. A client
   that holds a copy of the old certificates needs the new ones: SCEP clients fetch them
@@ -155,25 +132,137 @@ pipelines on a test installation first.
   do not allow it, the built-in CA stays, and the Protocols page says so.
 - **CMP refusals are signed CMP error messages** in an HTTP 200 answer. They were bare HTTP
   400 and 403.
-- **ACME validation asks for exactly the name.** It no longer finds a name with a dot in it
-  through the search domains of the host, such as `app.team` as `app.team.corp.example`. Request
-  the full name. A name of one label, such as `fileserver`, is still found that way.
-- **A certificate request that its profile refuses fails when it is made** (`409`, code
-  `profile_refused`, with the rule). It was accepted and failed later.
-- **A scan sends one message for each owner** with its urgent findings, not one for each
-  finding. A receiver that opens a ticket for every message gets one for each scan.
-- **An approved command runs under the key of the request.** The same command with another
-  `Idempotency-Key` is refused (`approval_already_granted`) and names the approved request.
-- **Offboarding ends more**: privileged sessions, SSH certificates, waiting requests and the
-  emergency responder entry. An operator can no longer revoke an administrator's access keys.
+- **Ordered rollouts do not exist in 0.7.5.** A certificate that has one is renewed by 0.7.5 at its
+  own destination only, so a firewall that inspects it would no longer match. Before you go back,
+  end every ordered rollout ([before going back](#end-ordered-rollouts-before-going-back)).
+- **A cross-signing or revocation ceremony takes no settings of its own**, and settings of another
+  ceremony that are too long to show to the custodians are refused.
+- **An offline emergency certificate needs a requester whom the policy names**: a custodian, or a
+  person under `requesters` in the offline policy.
+- **Orders at external CAs have a limit of their own.** `TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA_WORKERS`
+  now covers only the other calls to a CA. If you had set it, set
+  `TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA_ISSUE_WORKERS` too.
+
+### Appliances, the gateway and clouds
+
+- **Deliveries to appliances use the requests that their vendors document.** Check every
+  appliance and Key Vault destination before and after the upgrade:
+  [the table by connector](#appliance-and-cloud-connectors-across-this-upgrade).
+- **A privileged session through a gateway needs a place for its recording.** 0.7.5 and earlier
+  opened it without a recording when none was set up, and said nothing. Now it is refused, and the
+  refusal names the setting. Set `object_store` and `audit.archive_object_store`, or set
+  `pam.gateway_recording` to `optional`: then the session opens, and its approval, the session and
+  the history say that it was not recorded. `trstctl --check-config` tells you before the upgrade
+  is in use. Sessions that go straight to their target were never recorded and are marked so.
+- **A scoped sync to AWS Secrets Manager reads the destination** when its role has
+  `secretsmanager:ListSecrets` and `secretsmanager:GetSecretValue`. An automatic sync then writes
+  over a value that somebody changed in the account. A role without these rights goes on as before.
+  A new secret there holds text in `SecretString`, not in `SecretBinary`; one that exists keeps its
+  kind.
+- **A removal that waits can end without deleting.** Before the delete, trstctl reads the target
+  again. It leaves the value and warns you if the value is another one, if trstctl delivered the
+  key again, or if the account does not let it read the value. Preview the removal again.
+
+### Agents and hosts
+
+- **An agent that you run as root through your own drop-in stays as it is.** Upgrading the agent
+  package keeps the drop-in and does not change the owner of `/var/lib/trstctl-agent`. Run
+  `sudo /usr/lib/trstctl-agent/enable-root` once: it gives the agent what it needs to keep the
+  owner of each file that it replaces, and gives the state folder to root.
+- **The Kubernetes issuer controller needs a new token.** See
+  [agents when you leave 0.7.5 or earlier](#agents-when-you-leave-075-or-earlier).
+- **`--self-upgrade` alone no longer replaces an agent.** The upgrade guard does it, and it takes
+  back a build that does not work. Run `sudo trstctl-agent upgrade-setup --allow` once on each
+  such machine, after its agent package was upgraded; with a key of your own, add
+  `--key publisher.pub`. See
+  [upgrade agents from the control plane](../install.md#upgrade-agents-from-the-control-plane).
+- **A renewed certificate file keeps its owner, group and permissions.** It used to belong to
+  the agent with mode `0600`. A file that the agent cannot give back is not replaced, and the
+  delivery says what to do. A file with a private key loses access for others.
+- **The agent refuses a folder that became a link** on the way to a certificate or key file. A host that
+  links on purpose names them in `allowed_links` in its host profile.
+- **The agent writes sshd's files only where they are.** A symbolic link in place of one of them is
+  refused with the name of the file behind it; name that file in the agent's settings.
+- **A move takes over a certificate file only when the host proves that it holds the old key.**
+  Hosts with an agent of 0.7.5 or earlier wait for your confirmation.
+- **Alerts and failed deliveries can carry the last lines of a host's failed command.** A
+  receiver that reads the text gets more of it.
+
+### Workload identity, secrets and access
+
+- **A hop of an agent delegation may not leave out the audience.** When a hop names
+  `audience` resources, every later hop has to name at least one of them. 0.7.5 let a later
+  hop name none, and a service that gives no name then honored the call. Such a request is now
+  refused, and `agent-delegation verify` and `check-call` refuse a chain that was issued before.
+  Add the audience to the later hop and ask for a new credential. See
+  [audiences](../features/agent-delegation.md#audiences).
+- **An agent ID belongs to one workload, and a shared issuer needs a bound.** Register the agent IDs that wait, add
+  `bound_subjects`, or `bound_claims` on a claim that names you (such as `repository_owner`),
+  to shared issuers, and update receivers that compare a
+  SPIFFE ID with punctuation in it.
+- **Microsoft's `appid` no longer counts as a bound** of a `common`, `organizations` or
+  `consumers` issuer. A method that had only `appid` stops the start: add `tid` or `oid`.
+- **Some SPIFFE IDs are written differently** for a token exchange of a subject with a colon, `@` or other
+  punctuation. Update a receiver that compares such an ID. An approval of a short-lived credential for
+  such a subject that waits at the upgrade has to be asked for again.
+- **Secret rotation schedules run by themselves.** They used to wait for a call to `run-due`,
+  so yours may contain some that never ran. List them (`trstctl-cli secrets
+  rotation-schedules list`) and pause what must not run (`rotation-schedules pause <id>`), or
+  start with `TRSTCTL_SECRETS_ROTATION_SCHEDULER_ENABLED=false`. A schedule that is overdue
+  runs once, soon after the start. A run that would change what a secret holds, such as a
+  password into a connection URL, fails with that reason and changes nothing.
+- **Only a project's administrators decide who joins a secrets project** (`403`,
+  `project_admin_required`).
+
+### Scripts, the API and the command line
+
+- **Requests with an unknown field are refused** (`400`, with the field's name). They were
+  accepted, and the field had no effect.
+- **More requests are refused where they were accepted**: a rotation with `old_ref: none` once
+  trstctl made the account in use (`409`), a ServiceNow correlation ID with `^`, a line break or
+  more than 100 characters (`400`), a discovery source with the name of another one (`409`), a
+  Kubernetes issuer with `ttlSeconds` under 600, and a `principal_prefix` with other characters
+  than letters, digits, `.`, `_`, `:` and `-`.
 - **Command line**: `trstctl-cli` says on standard error when a list shows one page of more,
   waits two minutes for an answer instead of 30 seconds, `trstctl
   token create --list-scopes` prints a second column, and `trstctl-cli mcp serve` lists about 40
   tools unless you add `--tools all`.
+- **`trstctl-cli tenant single-operator set --enabled=true` needs `--yes`.** Without it the
+  command shows what would change and ends with exit code 2.
 - **Certificate serial numbers are written in whole bytes**, as `openssl x509 -serial` prints
   them, so one that was shown as `3c11...` reads `03c11...` in the API, the revocation report and
   the exports. A script that compares the text with a stored serial has to accept both. Lookups
   by serial accept either form.
+- **Error codes change**: while PostgreSQL cannot be reached the API answers `503`
+  (`datastore_unavailable`) where it answered `401` or `500`, and a missing Transit key answers
+  `404`.
+- **`revocation compare --apply` exits with 1** when the server refuses to revoke a certificate.
+- **A signing request that ended answers a new code** (`approval_withdrawn`, `approval_expired`, `approval_ended`) instead of
+  `codesign_approval_required`, and a key's `state` can be `revoked`, `retired`, `ended` or `not_yet_valid`. Keys made
+  through the API are not there after a return to 0.7.5, and an exchanged key from the configuration signs again there.
+- **The change history and its exports no longer show sealed values.** Fields such as
+  `sealed_credential` read `sealed`. A script that reads them from an export gets that word.
+  The chain hashes of a new export differ from those of an earlier export from the first such
+  record on; records that an audit timestamp already covers keep their form.
+- **An audit feed is sent at least once a day,** and `interval_seconds` above 86400 is refused.
+- **A scan sends one message for each owner** with its urgent findings, not one for each
+  finding. A receiver that opens a ticket for every message gets one for each scan.
+- **The Terraform resource `trstctl_pki_certificate` asks for a signing request** (`csr_pem`), or for
+  `server_side_key = true`.
+- **A setting that cannot be read ends the program with status 78**, not 1 or 2.
+- **A signer socket is an absolute path of at most 107 bytes**, or the start is refused with the reason.
+- **A cloud discovery source refuses a `secret://` credential** (`400`). It never worked: every run
+  failed, because these sources read `env:` names.
+
+### Backups, the chart and names
+
+- **With the bundled database, back up and run the preflight with the new programs.** The programs
+  of 0.7.5 cannot do either for such an installation
+  ([packages](upgrade-packages.md), [one program](upgrade-standalone.md)).
+- **A packaged server needs PostgreSQL once more.** 0.7.5 downloaded it at every start. The new
+  release keeps it in `/var/cache/trstctl` after its own first run, so that run needs the internet,
+  or the archive in place as [offline bundled
+  PostgreSQL](../configuration.md#offline-bundled-postgresql) says.
 - **A full backup is encrypted throughout.** The two history files are `events.jsonl.enc` and
   `postgres-state.jsonl.enc`, so a script that reads `events.jsonl` out of a backup has to
   change. A backup of a database that 0.7.5 left, taken before the upgrade, still has the old
@@ -181,61 +270,38 @@ pipelines on a test installation first.
   end the name with a slash.
 - **The preflight blocks on a backup folder that holds no backup** (`backup_unusable`), also when
   no migration needs a backup.
-- **`ca.default_profile` now applies when a managed CA issues a certificate.** A request that
-  relied on the gap gets `400` with the name that was refused. Ask first with `trstctl-cli ca
-  authorities evaluate-leaf`.
-- **Only a project's administrators decide who joins a secrets project** (`403`,
-  `project_admin_required`).
-- **More requests are refused where they were accepted**: a rotation with `old_ref: none` once
-  trstctl made the account in use (`409`), a ServiceNow correlation ID with `^`, a line break or
-  more than 100 characters (`400`), a discovery source with the name of another one (`409`), a
-  Kubernetes issuer with `ttlSeconds` under 600, and a `principal_prefix` with other characters
-  than letters, digits, `.`, `_`, `:` and `-`.
-- **Error codes change**: while PostgreSQL cannot be reached the API answers `503`
-  (`datastore_unavailable`) where it answered `401` or `500`, and a missing Transit key answers
-  `404`.
-- **`revocation compare --apply` exits with 1** when the server refuses to revoke a certificate.
+- **The preflight restores your backup into a throwaway database** and says when a restore would fail.
+  It takes as long as a restore and needs the space for one. The new release also backs up the older
+  database in a form that 0.7.5 can restore; that backup's history and database rows are not encrypted.
+- **`helm upgrade` checks the chart's values** and the new settings before it replaces the pod.
+- **A second organization needs DNS names** under `ca.tenant_dns_namespaces` before it is
+  registered, if the first one has certificates from the built-in CA.
+- **ACME validation asks for exactly the name.** It no longer finds a name with a dot in it
+  through the search domains of the host, such as `app.team` as `app.team.corp.example`. Request
+  the full name. A name of one label, such as `fileserver`, is still found that way.
 - **A TSIG secret is read as base64**, the form `tsig-keygen` prints. A plain-text secret that
   is also valid base64 is now decoded, and the DNS server refuses the signature.
 - **CAA records are read from your validation resolver**, and a lookup that fails refuses the
   order.
-- **`helm upgrade` checks the chart's values** and the new settings before it replaces the pod.
-- **Sites whose first installation check failed are picked up** and may be renewed at once. Pause
-  or close a site first if it must not be.
-- **The agent writes sshd's files only where they are.** A symbolic link in place of one of them is
-  refused with the name of the file behind it; name that file in the agent's settings.
-- **An offline emergency certificate needs a requester whom the policy names**: a custodian, or a
-  person under `requesters` in the offline policy.
-- **A certificate reads `deployed` only when its destination took it.** Scripts that waited for that
-  state right after an issuance wait for the delivery now, and nobody can set it by hand where the
-  site has a destination.
-- **A cross-signing or revocation ceremony takes no settings of its own**, and settings of another
-  ceremony that are too long to show to the custodians are refused.
-- **A move takes over a certificate file only when the host proves that it holds the old key.**
-  Hosts with an agent of 0.7.5 or earlier wait for your confirmation.
-- **A first certificate that names no certificate rule falls under one.** With one rule in the
-  organization it is that one, with several the request is refused (`422`) until it names one, or
-  until `ca.default_profile` does. This holds for identities, endpoint bindings, and managed and
-  external CAs. Scripts that left the rule out got a certificate outside every rule. Certificates
-  that exist go on renewing as they were issued. For the secret store see
-  [PKI engine roles](#pki-engine-roles).
-- **The Terraform resource `trstctl_pki_certificate` asks for a signing request** (`csr_pem`), or for
-  `server_side_key = true`.
-- **A failed delivery to a cloud certificate store or an appliance is tried again by itself**, and
-  the renewal reads `waiting` until it arrives. Earlier releases gave up after ten attempts within
-  minutes and called the renewal `succeeded`. What was given up stays given up, and holds the
-  renewal of that site: look at **Connectors** for failed deliveries, repair what the target
-  refused, and choose **Retry delivery**.
-- **A scoped sync to AWS Secrets Manager reads the destination** when its role has
-  `secretsmanager:ListSecrets` and `secretsmanager:GetSecretValue`. An automatic sync then writes
-  over a value that somebody changed in the account. A role without these rights goes on as before.
-  A new secret there holds text in `SecretString`, not in `SecretBinary`; one that exists keeps its
-  kind.
-- **A cloud discovery source refuses a `secret://` credential** (`400`). It never worked: every run
-  failed, because these sources read `env:` names.
-- **Alerts and failed deliveries can carry the last lines of a host's failed command.** A
-  receiver that reads the text gets more of it.
+- **CRL numbers are taken from the clock** and are much larger than before.
+
+### Licenses and the Provider edition
+
+- **Some features need a license now**: search across session recordings, an offline site's CA key in an
+  HSM, the report retention (`audit.report_retention`), and the Provider's ticketing, billing,
+  monitoring and documentation connections and the adding of a managed customer. Without a current
+  license nothing new of these starts, and no scheduled report is removed. Read the
+  [table of features](../release-notes/0.7.6.md#features-that-need-a-license-now) first.
+- **Searching across session recordings needs an Enterprise license.** Finding a recording by
+  session, account, target or time, and opening, verifying, exporting and holding it stay free.
+- **An offline site's CA key in an HSM needs an Enterprise license**, like the other keys that an
+  HSM or a cloud KMS holds. Without one the control plane refuses the site's next delegation and
+  says so; a TPM or software custody stays free.
 - **Provider edition:** a customer is claimed by its first administrative sign-in.
+- **A token that the provider makes on its host** for a customer with an administrator of its own ends
+  after 24 hours unless the customer allows longer, and cannot erase a person or set up a way to sign
+  in there. `trstctl token create`, `trstctl admin local-signin reset` and `trstctl provider-grant`
+  need a `--reason` for such a customer.
 
 The [changelog](https://github.com/ctlplne/trstctl/blob/main/CHANGELOG.md) has the reason for each.
 

@@ -212,6 +212,9 @@ says when to start the second one.
 
 ## Kubernetes
 
+In the commands below, `deploy/helm/trstctl` is the chart in a source checkout; [the chart of a
+release](install.md#get-the-chart-of-a-release) does as well.
+
 The chart runs the replicas, the signer and the authority. Your cluster needs a storage class that
 offers `ReadWriteMany` (NFS, CephFS or a cloud file service): the replicas share their data and the
 signer's key store. PostgreSQL and NATS are yours: a managed service, or an operator that runs PostgreSQL with a standby, and NATS with three servers in

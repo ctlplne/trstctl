@@ -143,8 +143,8 @@ openssl x509 -in payments.crt -noout -subject -issuer -dates -fingerprint -sha25
 
 Open **Certificates**, find `payments.svc`, and select **Review**. Compare all
 64 hexadecimal digits of the fingerprint with the OpenSSL output. Ignore the
-colons and differences in letter case. On v0.7.5, use **Copy fingerprint** to
-get the full value. Stop if any digit differs.
+colons and differences in letter case. **Copy fingerprint** gives you the full
+value. Stop if any digit differs.
 
 Note the inventory record ID at the top of **Certificate details**. Close the
 panel and choose **Changes in this space**. In **Change history**, open the

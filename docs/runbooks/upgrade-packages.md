@@ -75,8 +75,8 @@ sudo dnf install ./trstctl-agent-<new version>-1.x86_64.rpm
 ```
 
 The package restarts the agent, which keeps its identity, settings and certificates. An
-agent that runs as root keeps the earlier unit limits until you run
-`sudo /usr/lib/trstctl-agent/enable-root` again. Check it with `trstctl-agent --version`,
+agent that runs as root, through `enable-root` or your own drop-in, gets the new unit limits
+when you run `sudo /usr/lib/trstctl-agent/enable-root` after the upgrade. Check it with `trstctl-agent --version`,
 and on the console's **Agents** page.
 
 ## Go back

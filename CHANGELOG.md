@@ -1,363 +1,183 @@
 ## [Unreleased]
 
-- A hop of an agent delegation may no longer leave out the `audience` that its parent names: such a request is refused,
-  and a receiving service refuses a chain of that kind, also one issued before.
-- Stopping a code-signing key that is already off is now recorded with its reason and told to the others, and an
-  earlier approval to switch it on no longer counts.
-- NetScaler (`fipskey`, `hsmkey`), Azure Key Vault (`RSA-HSM`, `EC-HSM`), PAN-OS (`private-key-on-hsm`, also outside an
-  ordered rollout), FortiGate (`certificate hsm-local`) and A10 (`hsm-type`, `template-hsm`) keys in hardware are no
-  longer replaced by a software key. Give a Key Vault identity `keys/get`. Removing an installed certificate from a
-  BIG-IP no longer deletes a key object that is not shown to be a software key, and trstctl reads a destination before it
-  orders its next certificate where a test can run. A setting that names something the device does not show holds the renewal. Cisco ISE and Kemp document no way to tell. Proven on stand-ins only.
-
-- Rolling an F5, NetScaler, Cisco or Palo Alto destination back to a key that the appliance had made failed with an
-  internal error. It is queued and carried out now.
-- Enterprise, "Keys in an appliance's HSM": an F5 BIG-IP can have its onboard FIPS card or network HSM make the key
-  of a renewal, on one device and, for the FIPS card and nShield, on a pair. The key is read back in the HSM before
-  the profile changes, the replaced key is kept for an overlap, and rollback binds the earlier certificate with its
-  HSM key. Tested on a stand-in built from F5's documents, on no device.
-- The certificate list answers faster: it reads less for each certificate and asks the database fewer
-  times. What it answers is unchanged.
-- System health lists every check of `/readyz` with since when, what stops and what to do, and says "Healthy" exactly
-  when `/readyz` answers 200. It also shows how far behind the other region is and which organizations are held back,
-  and the admitted extension modules. A read-only license shows its features as read-only.
-- A renewal no longer replaces an F5 key that is held in the FIPS card or a network HSM with a software key. trstctl
-  reads the key's `securityType` first and, for a key in hardware, changes nothing and says why. Where the device does
-  not tell, it also stops unless an administrator allowed a software key for that destination. The account on the
-  BIG-IP must be able to read key objects. The BIG-IP's own CSR for `key_generation=appliance` is now made and
-  downloaded as F5's tools do; the field read before does not exist on any F5 page. Proven on a stand-in only.
-
-- A renewal with `key_generation=appliance` now reaches the appliance: the relay could not fetch the appliance's
-  sign-in for it, so it stopped before asking for a key.
-- Moving certificates reaches every site of an issuer: the list of sites is read 100 at a time, a move can name sites
-  of any page, and a migration across forests reads all of them. After a site is taken back, the certificate that it
-  serves counts as the current one again and the site can move a second time. The preview of a migration says which of
-  two servers with one DNS name moves and what the other needs.
-
-- A delivery is checked before it is sent: certificate first, issuers in order, the matching key, and RSA or ECDSA for
-  appliances and cloud stores. F5 and NetScaler now install the intermediates, F5 removes what it uploads, A10 can
-  write memory (`configuration_save=exclusive_device`), and a NetScaler that makes its own key needs `csr_country`,
-  `csr_state` and `csr_organization`.
-
-- Agent delegation: a request that cannot succeed is refused at once with a sentence that names the hop; one that fails later ends as `refused` with its reason and no longer delays other requests. New: `agent-delegation issuance wait`, and a check for receiving services (`agent-delegation verify`, `POST /api/v1/agent-delegation/verify` with the right `agents:verify`, a test vector).
-- Login methods can limit the audiences a token exchange grants (`exchange_audiences`). Refused logins, exchanges and proofs say what kind of refusal it was and give a reference for the audit log; their records are rate bounded.
-- A tenant administrator's access key can name the first administrator of a secrets project. Delegated credentials are in the list of all identities, workload certificates are named by their identity, and the identity pages say when that list holds more.
-- Code signing: one person stops a signing key at once, also with two-person control, and the others are told; starting it again still needs the second person. A server with code signing on starts without a signing key. Software Trust says what is left to do after a key compromise, `code-signing identities --key_id` lists what one key signed, `approval-requests withdraw` takes back a certificate rule change, and the timestamp authority's certificate list carries its CA certificate.
-- A person who is deleted or switched off at the identity provider or directory loses their session here within
-  15 minutes and their own access keys rest, while they are signed in. A changed group changes their roles. See
-  [When a person leaves](docs/features/platform-and-api.md#when-a-person-leaves) for what is asked, how often and
-  what is not reached.
-- Ordered rollouts now show in the records. A certificate lists every server and firewall that holds it and where a
-  copy of its private key went, also in the CycloneDX export; `certificates list --held-by` lists what a destination
-  holds. After a take-back the inventory, renewal and alerts follow the old certificate again. The owners of the
-  certificate and of a stuck destination are told when a run waits, stops, finishes late or is taken back. A renewal
-  starts early enough for the overlap and a weekend, and an overlap longer than what is left is refused.
-
-- Appliance connectors now send what the vendors document. Kemp uses the LoadMaster JSON API with an API key in
-  `token_ref` (firmware 7.2.50 or later) and names the virtual service by index, `address:port` or nickname.
-  FortiGate creates certificates with the import call. NetScaler changes a certkey with the change operation. F5
-  uploads state their byte range. A10 uploads files as aXAPI takes them and changes only the certificate list of a
-  client-SSL template; `key_generation=appliance` is no longer offered for A10. Cisco ISE imports send the key under
-  a password. Azure Key Vault imports use POST. None of this is confirmed on a device or a live account.
-
-Coming from 0.7.5 or earlier? Read [what behaves
-differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
-
-- PAN-OS destinations now import a certificate and key as one key pair with a passphrase, in a multipart file, as
-  the vendor documents. Before, the connector sent two raw uploads that no vendor page describes. Destinations keep
-  their settings; a certificate chain must be in issuing order.
-- A PAN-OS destination can keep the certificate of an SSL Inbound Inspection decryption rule current
-  (`inspection_rule`), as the firewall's part of an ordered rollout.
-- Inspected firewalls behind Panorama take part too (`"manager": "panorama"`): trstctl changes the rule and
-  template, pushes to exactly the approved firewalls and asks each one whether it holds the certificate.
-- High-availability pairs of firewalls (`peer_endpoint`): both members are changed or synchronized, and each is
-  asked itself; a failover during a step does not lose it.
-- A rollout run that waits for a unit, such as a firewall that is away, now reminds the owner as the end of the old
-  certificate comes nearer.
-- Agents can take part in an ordered rollout: a key made on one host is copied to another agent only when the
-  sending host's profile allows it by name and for one device (`key_copies`, `trstctl-agent key-copy`, or
-  `allow-service key-copy`); see [a key that two places share](docs/custody.md#a-key-that-two-named-places-share).
-- [Ordered rollouts](docs/features/ordered-rollouts.md): save once the order in which a renewed
-  certificate reaches several destinations, such as a firewall that inspects TLS and the server behind
-  it. Each renewal then follows that order, stops only where traffic works, and leaves a signed record.
-- The console sets an ordered rollout up in one guided way (**Keep an inspected site renewed**), shows each run with
-  what it waits for, and links certificates and destinations to it; Discovery can now save a firewall inspection
-  source, and an approver can approve an order in the console. See [the guide for a firewall
-  administrator](docs/guides/palo-alto-inbound-inspection.md).
-- The approval authority now comes with the product. `trstctl-authority` runs apart from the control plane and the
-  signer, reads what is to be signed, decides by a rule file you write, asks a person for CA certificates and
-  destroyed keys, and keeps a signed log. [Set it up](docs/approval-authority.md). The approval-token command still
-  works.
-- [A production installation, from beginning to end](docs/production.md), for two hosts and Kubernetes.
-  `TRSTCTL_PRODUCTION=true` refuses to start while any evaluation setting remains, and names them all.
-- Status answers, SSH certificates, tokens and managed-key signatures now show the approval-token command the
-  content to be signed, as certificates and revocation lists already did.
-- Access reviews and privileged access cases take away only what their reviewer may: decisions need
-  a person's own credential, a withdrawal runs with the decider's rights alone, silence withdraws only
-  after the full window, a removal that would give more is not made, and a case ends only its own
-  legal holds. See [recurring access reviews](docs/features/recurring-access-reviews.md) and
-  [privileged access cases](docs/features/privileged-access-cases.md).
-- A certificate rule that needs approval now protects the names it covers, whichever rule or way asks for them; renewals
-  with the same names need no new approval. Rules from before keep what they did and say which other ways are open.
-- Certificates taken back after a restore get their owner again where it is still known; the others are listed as work.
-- The revocation list of the built-in CA is accepted by the curl of macOS while one organization uses that CA; with
-  several organizations on it, use an organization's own CA for such clients.
-- The documented NGINX block no longer answers 502 during a rolling restart.
-- The page of people counts those who sign in through an identity provider; `audit export` names the command that
-  fetches the verification keys.
-- A new discovery source, `tls_inspection`, reads which decryption rules of a Palo Alto firewall hold which
-  certificates and which server each belongs to; a certificate's page lists the firewalls that hold it too.
-- A request that names a field twice, also in another letter case, is now refused (HTTP API, assistant,
-  Vault, ACME, SCIM and provider routes, and the command line's files). Send each field once.
-- Where two people are required, switching on a sign-in whose groups give a role that decides or administers
-  waits for a second person, and the other administrators are told.
-- Approvals of an assistant's requests show a webhook's address by its host, its first path step and a digest,
-  and show every text, also one that looks like a certificate request or ends with a key. **If an earlier approval
-  holds the full address of a webhook, make a new address at the receiving service and save it on the
-  notification channel:** the old one stays in the history, its exports and backups.
-- Wherever a person's name stands beside their ID, the ID now comes first, and a name that the person entered
-  themselves says so.
-- A signed assurance record verifies again when somebody who may read people saved it. A file saved earlier with a
-  `requester_person` line inside `record` verifies after you take that line out.
-- The saved ServiceNow password is asked again when the certificate authority or the private networks change,
-  and the approver reads both.
-- A provider's work session can no longer make a deployment or privileged access target, a DNS provider, a
-  sign-in schedule or a secret sync that runs by itself. Switching a customer's sign-in off needs the same
-  permission as switching it on.
-- A shared inventory sends only what the agreement names: imported libraries, package versions and certificate
-  fingerprints need their part.
-- One organization's slow addresses or many exports no longer hold up the estate and policy rounds of the others.
-- Erasing a person now also reaches request justifications, approval records and their facts, who used a key, review names, stored answers and queued messages, and the reason of the erasure itself. Erase again if the name is written again.
-- A mail that asks to approve an erasure no longer names the person. The first administrator can give a mail address when the installation is claimed. The history names who read a secret.
-- An audit feed that failed now tries again by itself, with a longer pause each time, says why, and starts anew when you save it. Records carry the same hash as in a signed export, batches are chained, and `audit feeds compare` checks a collector's copy, also a saved Elastic search answer, against an export.
-- The offline checks of evidence packs, reports, case, estate, review and CBOM exports now also find a change in the readable copy beside the signature, and refuse a file in which a field stands twice, as the check of an audit export does for another letter case. New: `access sessions verify-recording` checks a saved recording, and a case export names each recording by its digest.
-
-  A run says which agent it waits for and what to look at, and names an agent that needs another version or
-  setting.
-- Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
-  [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
-  license it needs and what stays when a license ends. The support status now says what is offered,
-  contracted, evidenced and unavailable (a new `coverage` field), and states no response times.
-- The console now has a way for more actions: your own identity provider for an organization that a
-  provider keeps (draft, test sign-in, switch on, switch off), what a change of roles does before you
-  save it, the encrypted connections with their certificate ends, stopping a scoped secret sync,
-  removing an attached code-signing certificate, keeping a session recording past retention, and ending
-  another person's gateway session. A disabled button now says why.
-- A cause investigation that a model did not summarize says so, and the API now reports
-  `model_generated` for it.
-- An outage of a CA (no connection, too many requests, refused sign-in) is told as that, with the CA, the error,
-  until when the certificate in service lasts and when the next attempt is, instead of as a fault of the host.
-  The connection can be tested from there.
-- A site whose first installation passed the listener check only later can be taken back from a move; before,
-  it was told that the host keeps no earlier certificate.
-- After an Enterprise or Provider license ran out, SCIM and the Provider console can still take people and
-  rights away; only adding, reactivating and granting are refused.
-- An approval of a governed change works once: after the member, feed, role or hold changed, the same command
-  asks again. Emptying a member's role list asks for a second person when roles of the sign-in come back, and
-  whoever gains by a change does not count as an approver.
-- A governed change that too few people could decide is refused at once with what to do. Each waiting request
-  says who can decide it, and System health says where an organization lacks people.
-- A delete of a scoped sync reads the key first and keeps a value that somebody else wrote.
-- A notice shows a reader only the certificate facts that their rights let them read.
-- The list of what a move of certificates left names every certificate that revoking it takes.
-- Notices about a certificate say its names, where it is installed, the CA and the owner.
-- A halted or paused agent upgrade also takes back orders without maintenance windows, and an agent installs a fetched build only when the control plane still gives the order at that moment and the window is open.
-- On Windows, withdrawing the upgrade consent (`trstctl-agent upgrade-setup --off`) survives a repair or update of the installer, and a consent file that an ordinary account made or may change does not count. A publisher key in a folder that another account can change is refused.
-- The agent refuses a folder that became a link on the way to a certificate or key file. A host with links by design names them in `allowed_links` in its host profile; a destination that was delivered through a link all along keeps renewing and says so.
-- A certificate that a host kept from before the first delivery is offered for rollback only when it shares a name with the delivered certificate.
-- One address holds only a few downloads of agent builds at a time; an agent that is told to wait keeps its order.
-- An approved revocation list of the emergency CA is signed once, a request prepared before the newest list is refused, and the signer names serials that a new list leaves out. Prepare list requests with this version.
-- The source archive of the GPL packages is fetched over `https` and checked against Debian's signed index and Alpine's commit identifiers.
-- A move of certificates to another CA has one reviewed step that revokes everything that is left, with a result
-  for each certificate and the list of what the old CA refused (`lifecycle issuer-moves leftovers` and
-  `revoke-leftovers`).
-- A certificate transparency source saved with the other discovery sources is polled without a second step.
-- The certificate page, the identity and the identity list say when the next renewal is planned and why.
-- Every download now carries its license texts and notices or has them beside it, the Windows installer, SPIRE plugin, Terraform provider, SDKs, chart and images included, and each release publishes the source of the GPL and LGPL packages of its images.
-- Mail, Slack, Teams, webhook messages and ticket notes call people, certificates, identities and sessions by name instead of an ID, and lead to the page to act on. A person makes the key for their own assistant under **My access keys** (reading only by default; an administrator can allow proposals or switch it off).
-- Taking a host back to a certificate that a scan found, from a CA that trstctl does not know, now finishes. Earlier, the host's report was refused and its agent took no other job.
-- A move to another CA that names only some sites records what each of them answered. Earlier, a named site that came after an unnamed one could stay "not started".
-- Moving certificates that only a host scan found now takes the private key file that the same agent's key scan read, so the move no longer asks for it.
-- Enterprise: migrate several Active Directory forests in approved waves. A forest that cannot be reached shows as unknown since a time, never empty, and evidence verifies offline. See [Migrate several forests](docs/features/adcs-forest-migration.md). Discovery and migration inside one forest stay free.
-- Approving an assistant's request now shows every argument, hides only what may hold a secret, says what the change would do, and refuses impossible changes before anybody is asked. The assistant reads why issuing, renewing, installing, delivering or notifying failed, searches the audit log newest first, and `notifications channels test` needs no request body.
-- The Provider's automation in customers' systems (tickets, billing sync, remote-management fleets, documentation records) and adding a managed customer are part of the Provider services and need a Provider license. Without a current license nothing new is queued and nothing is sent: work accepted earlier waits, `GET /api/v1/managed-offering/status` counts it, and it continues when the license is back. A customer's consent, withdrawal, history and evidence are unchanged.
+## [0.7.6] - 2026-12-29
 
 ### Highlights
 
-- The agent's Windows service now says what it does: a log in
-  `C:\ProgramData\trstctl\logs\` and events in the Application log, also why it did not start.
-  `--service install` keeps the upgrade settings and the other flags that you give it.
-- An agent goes on renewing and working while it downloads a new release, and installs it only
-  inside the rollout's maintenance window. On Windows, `upgrade-setup` refuses a publisher key
-  that the service would refuse later, and recovery after a power cut also works where `/var`
-  allows no programs to run.
-- **Enterprise: one set of rules for several installations.** A security office publishes a
-  release of certificate profiles, the lifecycle rule and other settings, approved by a second
-  person, and brings it to the installations of its register stage by stage. Each installation
-  says which kinds of settings it accepts, previews the change, applies it itself, keeps a local
-  setting only with a dated exemption, and can put back what it had (see
-  [Central policy](docs/features/central-policy.md)). Change sets inside one installation stay free.
+- **trstctl renews the certificates that it signs for itself.** A deployment of 0.7.5 or earlier stops working 90 days after its first start, so upgrade before then, agents too. [The certificates trstctl signs for itself](docs/operations.md#the-certificates-trstctl-signs-for-itself).
+- **Renewals keep going.** A failed renewal or delivery is tried again for as long as the certificate is needed, a revoked certificate that a site still serves is replaced, and owners are told. [Deployment and renewal](docs/features/deployment-connectors.md#when-the-check-of-an-installation-fails).
+- **Keys in hardware are not replaced by software keys, and appliance deliveries use the requests that the vendors document.** Proven on stand-ins only. [Deployment connectors](docs/features/deployment-connectors.md#a-key-held-in-hardware-is-never-replaced).
+- **Ordered rollouts and Palo Alto SSL Inbound Inspection:** renew a firewall and the server behind it in the right order, with Panorama and high-availability pairs. [Guide](docs/guides/palo-alto-inbound-inspection.md).
+- **Upgrade a whole fleet of agents** from the console, API or command line, with a rollout that halts on a bad build. [Upgrade agents](docs/install.md#upgrade-agents-from-the-control-plane).
+- **Move everything that one authority issued**, and replace a compromised CA of your own in steps that you control. [When a contract with a CA ends](docs/guides/end-of-a-ca-contract.md).
+- **Notices that people can act on:** they name the certificate and the person, ServiceNow or Jira keep one ticket for one case, and owners are asked to accept. [Ticket channels](docs/configuration.md#ticket-channels).
+- **Only a person approves**, two people by default, with a single-operator mode for a workspace of one. [Who counts as a person](docs/features/policy-and-governance.md#who-counts-as-a-person).
+- **A certificate or key file that somebody deletes, moves or opens up on a host is reported** and can be put back. [Discovery and inventory](docs/features/discovery-and-inventory.md).
+- **Back up and restore on Kubernetes and Compose**, and a production installation from beginning to end. [A production installation](docs/production.md).
+- **Large estates work:** the console counts the whole inventory, and issuing and revoking cost the same after a million certificates as after the first. [Capacity](docs/performance-capacity.md).
+- **An assistant answers everyday questions** with about 40 tools and its own restricted key. [Connect an AI assistant](docs/guides/connect-an-assistant.md).
+- **New Enterprise features**, among them central policy, recurring access reviews, cases for privileged access, one CBOM across several installations, ServiceNow sync, several AD forests and keys in a BIG-IP's HSM. [What needs a license](docs/release-notes/0.7.6.md#features-that-need-a-license-now).
+- **Providers take on a customer without a restart**, and their staff work in a customer's workspace under their own names. [Operate as a provider](docs/journeys/operate-as-a-provider.md).
+- **Sign releases from start to verified file**, with or without a transparency log. [Sign a release](docs/guides/sign-a-release.md).
 
+### Before you upgrade
+
+What to do or decide before, or right after, going from 0.7.5 to 0.7.6. Read [what behaves
+differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first. The reasons are
+in the areas below.
+
+- **Check every appliance and Key Vault destination, before and after.** A renewal over a key in
+  hardware is now refused. Give a Key Vault identity `keys/get` and the F5 account the right to read
+  key objects, and upgrade network relays with the control plane. [Upgrade notes](docs/runbooks/upgrade-rollback.md#appliance-and-cloud-connectors-across-this-upgrade).
+- **Upgrade every agent within 90 days of your old installation's first start**, or it loses the
+  control plane. Give the Kubernetes issuer controller a new token. [Upgrade notes](docs/runbooks/upgrade-rollback.md#agents-when-you-leave-075-or-earlier).
+- **trstctl now renews the certificates that it signs for itself.** The first start renews the
+  CAs, which now last 10 years. Give the new CA certificate to every system that keeps a copy. [Upgrade notes](docs/runbooks/upgrade-rollback.md#certificates-and-renewals).
+- **Take a backup with the new release before you upgrade, and keep it private.** 0.7.5 can restore
+  it, so its history and database rows are not encrypted. The preflight blocks on a named backup
+  folder that holds no verifiable backup. [Upgrade notes](docs/runbooks/upgrade-rollback.md#commands-preflight).
+- **Only a person approves or refuses.** Change scripts that approve with a host token or a
+  machine's key: use an access key that the approver made while signed in. One person alone uses
+  single-operator mode. [Upgrade notes](docs/runbooks/upgrade-rollback.md#approvals-and-people).
+- **Two people is now the default at every approval gate.** Changes of how you are governed wait
+  for the second person and answer `202`. Regulated governance keeps two approvers. [Upgrade notes](docs/runbooks/upgrade-rollback.md#approvals-and-people).
+- **Make a certificate rule for each PKI engine role.** The role in `pki/sign/<role>` is the rule's
+  name; where an organization has rules, a role without one is refused. Lifecycle rule and second
+  person apply too. [Upgrade notes](docs/runbooks/upgrade-rollback.md#pki-engine-roles).
+- **A certificate request now falls under a rule.** With several rules and no default, a request
+  that names none is refused (`422`). Ask first with `trstctl-cli ca authorities evaluate-leaf`. [Upgrade notes](docs/runbooks/upgrade-rollback.md#certificates-and-renewals).
+- **Check your policy rules.** A deny rule for `certs:issue` also stops attested issuance, and a
+  rule on the key now sees the key on your own CAs. [Upgrade notes](docs/runbooks/upgrade-rollback.md#approvals-and-people).
+- **Look through your secret rotation schedules.** They now run by themselves, also ones that never
+  ran. A rotation that would change what a secret holds asks first. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Pause or close sites that must not be renewed.** Sites whose first installation check failed
+  are picked up, and may be renewed at once. [Upgrade notes](docs/runbooks/upgrade-rollback.md#certificates-and-renewals).
+- **The API refuses a field that it does not know** (`400`, with the field's name). Run your
+  automation against a test installation first. [Upgrade notes](docs/runbooks/upgrade-rollback.md#scripts-the-api-and-the-command-line).
+- **Some settings and requests are refused now**: for example an issuer `ttlSeconds` under 600, or a
+  one-time secret sync over a value that trstctl did not write. The notes list them. [Upgrade notes](docs/runbooks/upgrade-rollback.md#scripts-the-api-and-the-command-line).
+- **Check scripts that read output or wait for a state.** Serial numbers, `--list-scopes` columns,
+  sealed values in exports, the `deployed` state and Terraform's `trstctl_pki_certificate` changed. [Upgrade notes](docs/runbooks/upgrade-rollback.md#scripts-the-api-and-the-command-line).
+- **Register the agent IDs that wait.** An agent ID now belongs to one workload. After the upgrade,
+  run `trstctl-cli broker agents list` and register each ID that is `waiting`. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Bound every shared login issuer** (GitHub Actions, GitLab.com, Google and others) with
+  `bound_subjects`, or `bound_claims` that name you. Without a bound the start stops; check with
+  `trstctl --check-config`. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Update receivers that compare SPIFFE IDs** that come from subjects with punctuation: such
+  characters are now written differently. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Name the administrators of each secrets project.** Only they decide who joins. Current members
+  keep their access. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Give each AI assistant a key of its own** and remove ordinary access keys from its
+  settings. [Upgrade notes](docs/runbooks/upgrade-rollback.md#approvals-and-people).
+- **If an earlier approval shows a webhook's full address, make a new address** at the receiving
+  service and save it on the channel. The old one stays in history and backups. [Upgrade notes](docs/runbooks/upgrade-rollback.md#approvals-and-people).
+- **A privileged session through a gateway needs a place for its recording**, or
+  `pam.gateway_recording: optional`. `trstctl --check-config` tells you. [Upgrade notes](docs/runbooks/upgrade-rollback.md#appliances-the-gateway-and-clouds).
+- **Some features need a license now.** Read [what
+  changes](docs/release-notes/0.7.6.md#features-that-need-a-license-now). [Upgrade
+  notes](docs/runbooks/upgrade-rollback.md#licenses-and-the-provider-edition).
+- **Upgrade revocation relays that keep the list of a root CA** together with the control plane.
+  An older relay refuses the new list. [Upgrade notes](docs/runbooks/upgrade-rollback.md#revocation-relays-that-keep-the-list-of-a-root).
+- **CMP and SCEP clients may need new response certificates** where the default rule binds a
+  managed CA. [Upgrade notes](docs/runbooks/upgrade-rollback.md#certificates-and-renewals).
+- **Check your DNS settings and names.** A TSIG secret is now read as base64 and CAA records come
+  from your validation resolver. A second organization needs its DNS names first. [Upgrade notes](docs/runbooks/upgrade-rollback.md#backups-the-chart-and-names).
+- **Add the audience to every later hop of an agent delegation** whose parent names one. Such a
+  request is now refused, also a chain that was issued before. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Look at your hosts.** Run `sudo trstctl-agent upgrade-setup --allow` where agents used
+  `--self-upgrade`, and name folders that are links in `allowed_links`. [Upgrade notes](docs/runbooks/upgrade-rollback.md#agents-and-hosts).
+- **Name the people who may request an offline emergency certificate** under `requesters` in the
+  offline policy. [Upgrade notes](docs/runbooks/upgrade-rollback.md#certificates-and-renewals).
+- **Provider edition:** a customer is claimed by its first administrative sign-in, and host tokens
+  for such a customer are limited and need a `--reason`. [Upgrade notes](docs/runbooks/upgrade-rollback.md#licenses-and-the-provider-edition).
+- **Know the way back.** End every ordered rollout before you go back to 0.7.5, stop the newer
+  release cleanly, and never rebuild the read model with the older one. [Upgrade notes](docs/runbooks/upgrade-rollback.md#end-ordered-rollouts-before-going-back).
+
+### Certificates and renewals
+
+- The certificate list answers faster: it reads less for each certificate and asks the database fewer
+  times. What it answers is unchanged.
+- [Ordered rollouts](docs/features/ordered-rollouts.md): save once the order in which a renewed
+  certificate reaches several destinations, such as a firewall that inspects TLS and the server behind
+  it. Each renewal follows that order, stops only where traffic works, and leaves a signed record. The
+  console sets one up in one guided way (**Keep an inspected site renewed**), shows each run and what
+  it waits for (which agent, what to look at, an agent that needs another version or setting), and
+  lets an approver approve an order; Discovery can save a firewall inspection source. A run that
+  waits, such as for a firewall that is away, reminds the owner as the end of the old certificate comes
+  nearer. Owners of the certificate and of a stuck destination are told when a run waits, stops,
+  finishes late or is taken back; after a take-back the inventory, renewal and alerts follow the old
+  certificate again. A certificate lists every server and firewall that holds it and where a copy of
+  its private key went, also in the CycloneDX export, and `certificates list --held-by` lists what a
+  destination holds. A key made on one host is copied to another agent only when the sending host's
+  profile allows it by name and for one device (`key_copies`, `trstctl-agent key-copy` or `allow-service key-copy`; see
+  [a key that two places share](docs/custody.md#a-key-that-two-named-places-share)). A renewal starts
+  early enough for the overlap and a weekend, and an overlap longer than what is left is refused.
+- **Palo Alto SSL Inbound Inspection.** A PAN-OS destination keeps the certificate of an inbound
+  inspection decryption rule current (`inspection_rule`) as the firewall's part of an ordered rollout:
+  one firewall, firewalls behind Panorama (`"manager": "panorama"`, which changes the rule and
+  template, pushes to exactly the approved firewalls and asks each one), and high-availability pairs
+  (`peer_endpoint`; both members are changed or synchronized and asked, and a failover during a step
+  does not lose it). A new discovery source, `tls_inspection`, reads which decryption rules hold which
+  certificates and which server each belongs to. Proven against a stand-in, not a real firewall. See
+  [the guide](docs/guides/palo-alto-inbound-inspection.md).
+- A site whose first installation passed the listener check only later can be taken back from a move; before,
+  it was told that the host keeps no earlier certificate.
+- The list of what a move of certificates left names every certificate that revoking it takes.
+- A certificate that a host kept from before the first delivery is offered for rollback only when it shares a name with the delivered certificate.
+- A move of certificates to another CA has one reviewed step that revokes everything that is left, with a result
+  for each certificate and the list of what the old CA refused (`lifecycle issuer-moves leftovers` and
+  `revoke-leftovers`).
+- The certificate page, the identity and the identity list say when the next renewal is planned and why.
+- Taking a host back to a certificate that a scan found, from a CA that trstctl does not know, now finishes. Earlier, the host's report was refused and its agent took no other job.
+- A move to another CA that names only some sites records what each of them answered. Earlier, a named site that came after an unnamed one could stay "not started".
+- Moving certificates that only a host scan found now takes the private key file that the same agent's key scan read, so the move no longer asks for it.
 - Taking a move to another CA back leaves the site renewed from its old CA. Earlier, a
   replacement that was rolled back could leave the site with no renewal at all; such sites are
   repaired at the next lifecycle check, and revoking the replacement no longer revokes the
   certificate the site serves.
 - A renewal inside a CA's window is planned between half of the certificate's life and its last
   sixth, and the renewal plan shows when and why.
-- A CA's refusal (CAA, policy, name or account) is answered as a refusal, not as pending.
-- A certificate transparency source is read every 5 minutes without a schedule of its own to
-  create.
-- `--check-config --expect-external-ca` can be given once for each CA.
-- A new guide: [when a contract with a CA ends](docs/guides/end-of-a-ca-contract.md).
-- Two people who edit the same record no longer overwrite each other: a save made from an older
-  copy is refused, says who changed it and when, and the console shows both versions to choose from.
-  Records carry `edit_revision`; send it back, or in `If-Match`, to have an API or command-line edit
-  checked too.
-- A CA is made with fields, including its organization, and an approved key ceremony has a button
-  that carries it out. The console keeps what was typed when a session ends, asks before it drops
-  a half-filled form, and accepts lengths of time such as `90d`, `12w` or `10y`.
-- A provider takes on a customer without a restart, on one page or by script: its domain names,
-  shown as proven by a TXT record or permitted with a recorded reason; its sign-in (its own
-  OpenID Connect provider or a group of the provider's), tested before it is switched on; and one
-  72-hour link for its first administrator. A permit without the TXT record now needs a reason.
-- A copy of the source without `ee/` now passes its tests, or skips a test with the reason, and
-  its agent image with token inventory builds. See [Build the Core from
-  source](docs/build-from-source.md).
-- A whole fleet of agents upgrades from the console, API or command line. Installers take the
-  machine owner's consent, a build that does not work is taken back by the machine itself and
-  halts the rollout, switched-off machines upgrade when they return, and releases carry signed
-  agent builds. `--self-upgrade` now needs the upgrade guard: run
-  `trstctl-agent upgrade-setup --allow`.
-- Upgrade rollouts hold up for large and mixed fleets. Agent builds have download places of their own
-  (`bulkheads.agent_downloads`), and agents wait, retry and resume. A machine that somebody upgraded
-  further, or changed back, is left alone and shown so. The upgrade guard checks that the signed build
-  starts and names its release. Container images and archives trust the official key, releases publish
-  `trstctl-agent-releases_<version>.tar.gz`, and Helm can mount it (`agentChannel.releasesVolume`). The
-  owner's publisher key file must be writable by an administrator only.
-- The report retention (`audit.report_retention`) needs an Enterprise license, like the scheduled reports themselves: without one no report is removed, and the server says so at start. Schedules, saved reports and legal holds stay.
-- **Enterprise: ServiceNow stays right by itself.** After a renewal, revocation, retirement or
-  rollback, trstctl updates the certificate's configuration item, reads it back, never writes a
-  field of yours, and asks before it writes over an edit (see
-  [Keep ServiceNow's configuration database right](docs/features/servicenow-sync.md)). The
-  certificate export and the reading of owners stay free.
-- `access sessions recording-export` now writes the answer byte for byte, so that the saved frames still match the digests in the signed manifest.
-- The console no longer stops with an error when its menu shows a licensed page before that page was opened.
-- **Enterprise: cases for privileged access.** After an outage or a suspicion, a team gathers the
-  sessions of a case, reads one timeline that names the source of each line, writes notes for a named
-  circle, holds the recordings, has somebody who did not investigate review the finding, and exports a
-  signed file that verifies offline without a license. A case gives nobody a right: each look asks for
-  the right to each session at that moment and is recorded. Opening, replaying, verifying, exporting and
-  holding a recording stay free (see [Cases for privileged access](docs/features/privileged-access-cases.md)).
-- **Enterprise: recurring access reviews.** A review comes back every quarter for a department,
-  an application or the administrators, gives each row an independent reviewer, reminds and
-  escalates, takes exceptions that end by themselves, checks that withdrawn access is gone and
-  signs the result, which verifies offline without a license (see [Recurring access
-  reviews](docs/features/recurring-access-reviews.md)). Reviewers need the new permission
-  `access:review`.
-- **Enterprise: one CBOM across several installations.** Each installation agrees what it shares
-  and until when; a center collects over the network or reads carried, signed files, shows doubles
-  and disagreements, records what was taken from each installation, and gives a signed
-  evidence package that verifies offline without a license
-  (see [One CBOM across several installations](docs/features/several-installations.md)). The free
-  CycloneDX export now also says when and how each asset was observed, and, for readers of owners,
-  who answers for a certificate.
-- **Where two people decide, the second person can no longer be left out.** Change sets, tenant
-  baselines, invitations, custom roles and directory groups ask for the same approval as the
-  member and rule pages. A role that gets more rights to decide or administer asks again, and a
-  person whom you took the right from in the last 30 days still counts. A directory group that
-  gives such a role needs two people to approve the mapping once.
-- A certificate rule with a misspelled or repeated field is now refused, and a longer default or
-  longest lifetime counts as granting more.
-- An audit feed is sent at least once a day, and each change that could keep records from the
-  collector asks a second person.
-- The preview of a one-time secret sync no longer confirms a guess: it compares only what trstctl
-  delivered from a secret that you may read. A sync without overwrite stops at any other value.
-- Trying a lifecycle rule on past requests shows names, people and reasons only with `audit:read`.
-- With a license configured, `trstctl token create`, the backup, restore and rebuild commands and
-  local sign-in recovery work again: they now name the installation to the signer that they start,
-  where they stopped with `installation id is required`.
-- A scan now reads a server that has moved to an ML-DSA certificate, with no OpenSSL needed. The
-  run is no longer `partial` for that site, and the new algorithm and key exchange group show in
-  the list of cryptography and on the readiness page.
 - A web server with a temporary certificate that a scan has seen can be set up: the review asks whether that certificate is yours. A failed installation now says why, when it is tried again or offers **Try again**, counts as failed on every page and in `trstctl_installations_failed`, and enrolling the same site again continues it.
-- Certificates that trstctl signs for itself, including the built-in issuing CA, the agent CA and each SPIFFE CA, now renew instead of ending 90 days after the first start.
-- A revoked certificate that a site still serves is replaced, and an expiry warning now follows the certificate that is in service.
-- Every approval gate takes the requester plus one other person by default, and a workspace's only operator can approve alone in single-operator mode.
-- Secret rotation schedules run on their own, and a rotation that would change what a secret holds asks first.
-- A network scan reports a certificate as managed where trstctl installed it or a protocol client renews it, so renewals no longer appear as new unmanaged findings.
-- CMP and SCEP answer under the CA that signs your devices when the default rule binds a managed CA.
-- A certificate profile says what it refuses, and a request it refuses fails when it is made.
-- Home and the other pages agree: certificates that end this week and nothing renews now count as urgent, and failed alert deliveries are counted the same way everywhere.
-- **Privileged access** has its own page and menu entry; older links still open it.
-- Search finds pages, tabs and questions such as "revoke", "api token" or "who approved".
-- Wide tables keep their row actions in view on small screens, and a refused request now says which role to ask for.
-- Single sign-on works behind a round-robin load balancer and with Okta, Auth0 and Microsoft Entra ID.
-- A personal access key never does more than its person may do now, rests after a long time without a sign-in, and ends when the person does.
-- A copied agent key is noticed: two certificates from one cannot both be used, and administrators are told.
-- A CA outage no longer uses up the renewals of a device certificate.
-- Offboarding a person ends their sign-ins, API tokens, privileged sessions and SSH user certificates.
-- The console counts and searches the whole inventory, not the first rows of each list.
-- Issuing a certificate needs fewer round trips to PostgreSQL, and an idle server asks far less of it.
-- `trstctl-cli mcp serve` lists about 40 tools for everyday questions, and every other tool stays reachable.
-- **An approved change of a secret that was sent again no longer stops the control plane.** A
-  person who pressed **Retry** right after the approval could meet the moment in which the control
-  plane was finishing the same change. The change was made, but a second record of it stayed
-  behind, the secret took no other change, and the next start refused with `reconcile
-  application-secret mutation fences: … canonical application-secret event envelope differs`. The
-  second request now gets the result of the first. An installation that already has such a record
-  starts with this version and puts it aside.
-- The console no longer loses a request that waits for another person. A request for a site
-  survives a reload and is finished with one press once it is approved, on the computer where it
-  was made; an open page finishes it by itself. A secret rotation says that it waits, shows the
-  new version when it is written, and says so when the request is denied or runs out.
-- The console starts the key ceremony of an intermediate authority from its own dialog, and
-  ceremonies are named by what they are for. A reader no longer sees buttons that the server would
-  refuse. Adding a person asks how the person signs in. An access key is made from a list of
-  scopes with their meaning. The page says so when the server does not answer, and the request
-  that asked for a fresh sign-in is sent again after it.
-- **One stored command that cannot be completed no longer stops the others, or the start.** It
-  stays reserved, the log names it once, and `trstctl_recovery_commands_waiting` counts it.
 - **One site that cannot be renewed no longer stops the renewals of the sites after it**, and one
   certificate that cannot be warned about no longer stops the warnings about the others. The log
   names the site or certificate, with the reason, at every sweep.
-- A site whose installation check failed, for example because the service was still starting, is
-  no longer forgotten: it is checked again, warned about, and renewed on time.
-- A new `files` destination puts certificates on a service that has no connector of its own, such
-  as Redis, OpenLDAP or Mosquitto: you name the files and, if you like, an action that tests and
-  one that reloads.
-- A certificate whose delivery to Certificate Manager, Key Vault or an appliance fails is
-  delivered again until it arrives, and the receipt says why it waits.
-- A full backup can be restored when a secret has an owner. Until now it could not, also in 0.7.5.
-- Error messages about task envelopes and key retirement no longer say that these free features
-  need a license.
-
-### Before you upgrade
-
-- **The secret store's PKI engine waits for a second person and asks your lifecycle rule**, also
-  in an organization without a certificate rule. The second person reads every name that is asked
-  for. See [PKI engine roles](docs/runbooks/upgrade-rollback.md#pki-engine-roles).
-- **A deny rule for a wide permission also stops what was split off it**: a rule for
-  `certs:issue` again stops attested X.509 and SSH certificates.
-- **A removal of a delivered copy that waits reads the target again before it deletes.** A newer
-  value, a newer delivery or a value it cannot read is left in place, and you are warned.
 - **A hand-over approval counts only for the sites as they were approved.** The old command sent
   again after a take-back is refused.
+- A certificate that is revoked while its site still serves it is replaced. Until now
+  nothing happened: every client that checks refused the site for the rest of the
+  certificate's life, the plan called it healthy, and a renewal failed. The next lifecycle
+  check now starts the replacement, the answer to the revocation names the sites that
+  still serve the certificate, and monitoring counts them.
+- A certificate profile says at once what it refuses, and how long its certificates live. A request that carries a
+  key or CSR the profile does not allow (RSA-2048 against a 3072-bit rule, an ML-DSA key, a name outside its suffixes) is
+  refused when it is made, with `409` `profile_refused` and the rule's own sentence, and nothing is recorded; the preview shows
+  the same sentence. When a refusal still comes later (a key that the control plane or a host creates), the identity reads
+  `issuance_failure_detail` and a refused renewal names the rule. The new profile field `default_validity` is the lifetime of
+  a certificate when the request names none: identity issuance and renewal, EST, SCEP, CMP and ACME orders without `notAfter`
+  get it (30 days when it is empty), and a client that names a lifetime, such as ACME `notAfter`, gets it up to `max_validity`,
+  or up to 30 days or the default when there is no maximum. Devices that renew once a year get 365 days. The previews say what the
+  certificate gets and why it is shorter than asked. The console's Profiles page has a "Default lifetime" field, and an AD CS
+  template's validity period becomes the default of its modernized profile.
+- trstctl renews the certificates it signs for itself. The built-in issuing CA, the agent
+  CA and each SPIFFE CA ended 90 days after the first start, and nothing renewed them:
+  the deployment stopped issuing, lost its agents and did not start again. They now last
+  10 years, and a start renews one that nears its end, for the same key, including those
+  of earlier releases. The built-in HTTPS certificate stopped the server from starting
+  after a year; it is renewed too, also while the server runs, as are the timestamping and
+  SAML certificates.
+  **Upgrade the agents as well**: an agent of 0.7.5 or earlier loses the control plane 90
+  days after that was first started
+  ([details](docs/operations.md#the-certificates-trstctl-signs-for-itself)).
+- **Sites whose first installation check failed are picked up.** An installation of 0.7.5 or
+  earlier can hold sites that stayed **Issued** after a failed check, or whose renewal waits for
+  **Retry delivery**. After the upgrade their hosts are asked to look again. Where the installed
+  certificate is found at the destination's check address, the site becomes **Deployed** by
+  itself. The others show a warning on Home and are now renewed at their usual time, which for a
+  certificate already near its end is at once. A check that fails again leaves the new certificate
+  installed. Pause or close a site before you upgrade if it must not be renewed.
 - **A lifecycle rule on the key now works on your own CAs**: issuing from a managed CA gave the
   rule an `unknown` key, so a rule on `key.algorithm` or `key.bits` did not see it. The preview
   of a PKI engine request now says when your lifecycle rule refuses it.
-- **Microsoft's `appid` alone no longer bounds a shared issuer.** Add `tid` or `oid`.
-- **Upgrade revocation relays that keep the list of a root CA with the control plane.** The
-  complete list of your own root CAs has no scope any more, so that OpenSSL 3 and `curl
-  --crlfile` accept healthy chains when they check every list; an older relay refuses it. See
-  [the upgrade notes](docs/runbooks/upgrade-rollback.md#revocation-relays-that-keep-the-list-of-a-root).
-- A CA ceremony or a cloud change that asks for more approvals than the other people who may
-  approve can give is refused, with the number that is possible and who they are.
-- **The API refuses a field it does not know** (`400`, with the field and the ones that the
-  operation takes). It ignored the field, so a misspelled option had no effect and no
-  warning. A `PUT` still takes back what the matching read returned, and a step that starts
-  from the answer of the one before it, such as a request for approval after a preview, takes
-  that answer as it is. Run your automation against a test installation before you upgrade
-  production.
 - Secret rotation schedules run by themselves. They waited for somebody to call `run-due`,
   so a schedule without a timer of its own never rotated anything. The leading replica now
   runs what is due, once a minute (`secrets.rotation_scheduler_interval`; set
@@ -370,109 +190,6 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   database password stored a whole connection URL, and the application that read a password
   failed. The preview names both forms, and the run and the schedule need
   `accept_value_form_change`.
-- trstctl renews the certificates it signs for itself. The built-in issuing CA, the agent
-  CA and each SPIFFE CA ended 90 days after the first start, and nothing renewed them:
-  the deployment stopped issuing, lost its agents and did not start again. They now last
-  10 years, and a start renews one that nears its end, for the same key, including those
-  of earlier releases. The built-in HTTPS certificate stopped the server from starting
-  after a year; it is renewed too, also while the server runs, as are the timestamping and
-  SAML certificates.
-  **Upgrade the agents as well**: an agent of 0.7.5 or earlier loses the control plane 90
-  days after that was first started
-  ([details](docs/operations.md#the-certificates-trstctl-signs-for-itself)).
-- A certificate that is revoked while its site still serves it is replaced. Until now
-  nothing happened: every client that checks refused the site for the rest of the
-  certificate's life, the plan called it healthy, and a renewal failed. The next lifecycle
-  check now starts the replacement, the answer to the revocation names the sites that
-  still serve the certificate, and monitoring counts them.
-- Every approval gate now takes the two-person way by default, the requester
-  plus one approver, with regulated governance keeping two approvers:
-  privileged access, short-lived credential issuance, managed-key rotate,
-  revoke and zeroize, cloud machine changes and the tenant's consent to
-  Provider emergency access join issuance, revocation, device check-ins,
-  Windows CA decisions and SSH trust changes. In a certificate request, the
-  reviewer's intake approval also covers signing that exact request, so the
-  applicant and one reviewer complete it without a third person.
-  Single-operator mode still lets a workspace's only operator approve alone.
-- Dual control for issuance and revocation defaults to the two-person way:
-  one approver besides the requester (`ca.policy.required_approvals` unset).
-  Regulated governance still needs two, and a configured count still wins.
-- Registering a second tenant cannot stop the first one's renewals. From two tenants on,
-  the built-in CA signs only the DNS names assigned to each, and none were. The
-  registration is now refused with `tenant_names_unassigned` until they are, and a refused
-  certificate says `builtin_ca_names_refused` instead of an internal error
-  ([names per tenant](docs/configuration.md#tenant-names-under-the-platform-ca)).
-- CMP and SCEP now answer under the CA that signs your devices. When the default rule binds a managed CA
-  (`managed_ca_id`), the CMP response-signing certificate and the SCEP registration certificates come from it, the CMP reply
-  carries its chain, and `GetCACert` returns it, so `openssl cmp -trusted <your root>` and a SCEP client that trusts only
-  that CA can check the answers. The signer keys do not change. A CA that cannot vouch for them for a full renewal period
-  leaves the platform issuing CA in that role, and **Protocols** says so. A request without its protection certificate or
-  without its intermediate gets a diagnosis of its own that names `-extracerts`. A refusal for the protection certificate or
-  the names is a signed CMP error message with a failure code and a short text, in an HTTP 200 answer, instead of a bare
-  `400` or `403`. `TRSTCTL_PROTOCOLS_CMP_RENEWAL_ENROLLMENT_PROTOCOLS` is in the reference, and the list adds to `cmp`: a
-  certificate that CMP issued can always renew over CMP.
-- CMP answers a message of another type (`kur`, `ir`, `cr`) with a CMP error message that says only
-  `p10cr` is served. The console and the docs verify CMP replies with `-trusted` and the issuing CA
-  certificate instead of `-srvcert` with the SCEP certificate.
-- A certificate profile says at once what it refuses, and how long its certificates live. A request that carries a
-  key or CSR the profile does not allow (RSA-2048 against a 3072-bit rule, an ML-DSA key, a name outside its suffixes) is
-  refused when it is made, with `409` `profile_refused` and the rule's own sentence, and nothing is recorded; the preview shows
-  the same sentence. When a refusal still comes later (a key that the control plane or a host creates), the identity reads
-  `issuance_failure_detail` and a refused renewal names the rule. The new profile field `default_validity` is the lifetime of
-  a certificate when the request names none: identity issuance and renewal, EST, SCEP, CMP and ACME orders without `notAfter`
-  get it (30 days when it is empty), and a client that names a lifetime, such as ACME `notAfter`, gets it up to `max_validity`,
-  or up to 30 days or the default when there is no maximum. Devices that renew once a year get 365 days. The previews say what the
-  certificate gets and why it is shorter than asked. The console's Profiles page has a "Default lifetime" field, and an AD CS
-  template's validity period becomes the default of its modernized profile.
-- A scan sends one message for all its urgent findings, not one for each: how many are urgent, the ten worst in the
-  order of the Risk page with place, reason and owner, and where the rest are. Each owner gets one message; a finding
-  already reported that did not get worse is not reported again. A later scan that finds a certificate that trstctl did
-  not issue and the inventory did not hold lists it under "New and not from trstctl"; a network source can turn that
-  part off with `new_certificate_alerts: false`.
-- An approval is no longer lost when the command is run again with a new key. The CLI keeps, for a command that waits for an
-  approval, the key of its first attempt in a file in your configuration folder (a digest of server, tenant, command and body,
-  the key and the time; no body, token or secret) and uses it for the same command until it is done, denied or a day old; it
-  says so on stderr. `--idempotency-key` wins, and `--no-key-memory` or `TRSTCTL_NO_KEY_MEMORY=1` turns the memory off. The
-  server no longer replaces an approved request that was not used by a new one: it answers `approval_already_granted` with the
-  request ID. The Software Trust page signs again with the key of the reviewed plan, so reviewing again after the approval
-  finishes the approved request.
-- Offboarding a person ends every way in that trstctl controls. Besides the sign-ins and API
-  tokens, it revokes their open privileged sessions and their unexpired SSH user
-  certificates (the key revocation list carries them), withdraws the requests they opened and
-  removes them from the emergency responders. The answer has an `ended` object with the
-  counts, and a sweep finishes an offboarding that stopped part way.
-- An operator can no longer revoke an administrator's access keys: a caller revokes their own
-  keys and those of subjects whose authority does not exceed theirs.
-- An issuer with `ttlSeconds` under 600 is `Ready=False` with reason `TTLTooShort` and issues
-  nothing. It was accepted before, and the certificates it issued were nearly over when the
-  pod received them.
-- Serial numbers are written in whole bytes in lower case, as `openssl x509 -serial` prints
-  them, in the certificate API, the revocation report and the exports built from them. Every
-  lookup by serial still accepts the form with or without the leading zero.
-- An assistant finds the right tool. `trstctl-cli mcp serve` listed every tool that its token
-  may call: hundreds, and megabytes of text, which most clients refuse. It now lists about 40
-  for everyday questions, and `search_tools` and `use_tool` reach all the others.
-  `--tools all` lists everything as before. Each tool has an exact input schema.
-  [Connect an AI assistant](docs/guides/connect-an-assistant.md) has the steps and the
-  scopes of a read-only token.
-- `trstctl token create --list-scopes` says what each scope allows. **Each line now has a
-  second column**; a script that reads the names takes the first.
-- Upgrade: migrations 0643 to 0647 add columns, two indexes, one kind of Kubernetes report
-  and texts that a schedule and an emergency grant may end with. The indexes are built while writes go on.
-- **Only a project's own administrators decide who joins a secrets project.** `access:write`,
-  which every Operator holds, no longer lets a person add themselves, or anyone, to a project: the
-  member commands, change sets, the grants that a migration stages and the assistant's tools all
-  refuse (`403`, code `project_admin_required`). The members you have keep their access. For a
-  project without an administrator, which is every project made before this change unless one of
-  its members holds the role `admin`, a tenant administrator names the first one with a `reason`;
-  the grant shows `granted_via: tenant_admin_exception`. Name the administrators of a new project
-  with `admins` when you create it.
-- A full backup holds the event log and the PostgreSQL state as `events.jsonl.enc` and
-  `postgres-state.jsonl.enc`, encrypted with your backup key. Version 0.7.5 and earlier wrote both
-  as readable files that hold the names, addresses and histories of every tenant: keep such a set
-  on an encrypted disk, or take a new one and destroy it. This version restores the older sets. A
-  script that reads `events.jsonl` out of a full backup has to change; `trstctl --backup` still
-  writes a readable event log.
 - **`ca.default_profile` is enforced when a managed CA issues a leaf.** The route that issues from
   a CA, and its evaluation, applied the default rule to the approval only. A request that named no
   rule was checked against none, so any name, key, usage and lifetime that the CA allowed was
@@ -480,174 +197,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   on the gap, such as a cluster controller that asks for names outside the default rule, gets a
   400 that says which name was refused. Nothing changes where `ca.default_profile` is not set.
   Before you upgrade, ask with `trstctl-cli ca authorities evaluate-leaf` and the rule's name.
-- The Helm chart checks its values. `publication.baseURL` must be an `http://` or `https://`
-  origin without a path, and a value of the wrong type stops `helm template`, `helm install` and
-  `helm upgrade` with the correct form. `helm upgrade` also runs the new settings through the
-  image's own checker before the working pod is replaced: a refused setting fails the upgrade and
-  the old pod goes on. `preflight.enabled=false` turns that off, for instance with an image that
-  is older than the chart.
-- A ServiceNow correlation ID with `^` or a line break, or longer than 100 characters, is refused
-  (`400`). `^` joins conditions in a ServiceNow query, so such an ID could reach other records.
-- A rotation with `old_ref: none` is refused (`409`) once trstctl itself made the account that the
-  secret uses now; the answer names the reference to set. `none` left that account alive. Roles
-  that are rotated in place and roles with a pair of accounts take it as before, and a schedule
-  made with `none` retires the account of its last run.
-- The TSIG secret of an RFC 2136 DNS provider is read as base64, the form that `tsig-keygen` and
-  BIND print. Up to 0.7.5 its characters were the key. A plain-text secret that also happens to be
-  valid base64, such as `mysecretkey1`, is decoded now, so the server refuses the signature: store
-  the value of BIND's `secret "..."` line instead. The provider's test and the refusal say which
-  reading was used.
-- A CAA record is read from the validation resolver that you configured, no longer from the
-  system's, and a lookup that fails refuses the order. That resolver has to answer for the parent
-  zones of your names too.
-- **An agent ID belongs to one workload.** The broker gave an identity under any `agent_id` to
-  every caller that could prove some workload. An ID now belongs to the workload that used it
-  first, or that you registered (`trstctl-cli broker agents register`). After the upgrade, run
-  `trstctl-cli broker agents list`: an ID whose earlier certificates name more than one workload
-  is `waiting`, issues nothing and publishes no key until you register it. A new ID may hold only
-  letters, digits, dots, dashes, underscores, colons and `@`. Under `ca.governance_mode:
-  regulated` only registered IDs are issued (`agent_broker.require_registration`). A policy of the
-  broker is asked once, after the proof is verified, and not a first time without
-  `attested_subject`.
-- **A shared issuer needs a bound.** An `oidc` or `jwt` login method for GitHub Actions,
-  GitLab.com, Google, a common Microsoft endpoint, HCP Terraform, Buildkite or CircleCI without
-  `bound_subjects` or `bound_claims` stops the start: it let every customer's jobs of that
-  platform log in. So does a subject pattern that does not write your own name out in full
-  (`repo:your-org*`). Add, for example, `bound_subjects: ["repo:your-org/your-repo:*"]`, and check
-  with `trstctl --check-config`. A `principal_prefix` may hold only letters, digits, `.`, `_`, `:`
-  and `-`.
-- **Some SPIFFE IDs are written differently.** A token exchange of a subject with a colon, `@` or
-  other punctuation gave an ID that SPIFFE libraries refuse. Such a subject now reads `esc.` with
-  `_` and two hexadecimal digits for each such character, for example
-  `spiffe://example.org/machine/oidc/esc.oidc_3amia_40corp.example`. Attested, ephemeral and
-  broker identities that held `trstctl-hex-...` use the same form. A receiver that compares such
-  an ID needs the new value; a plain name such as `ns/qa/sa/web` is unchanged. An approval of a
-  short-lived credential for such a subject that waits at the upgrade has to be asked for again.
-- **Sites whose first installation check failed are picked up.** An installation of 0.7.5 or
-  earlier can hold sites that stayed **Issued** after a failed check, or whose renewal waits for
-  **Retry delivery**. After the upgrade their hosts are asked to look again. Where the installed
-  certificate is found at the destination's check address, the site becomes **Deployed** by
-  itself. The others show a warning on Home and are now renewed at their usual time, which for a
-  certificate already near its end is at once. A check that fails again leaves the new certificate
-  installed. Pause or close a site before you upgrade if it must not be renewed.
-- **A host proves that it holds the old key before it gets a new certificate.** When a move of
-  many sites, or a destination that you point at a scanned certificate file, takes over that file,
-  the agent signs with the key beside it. A host that only reported somebody else's certificate
-  gets nothing and raises an alert. Upgrade the agents on your hosts to use this; sites of older
-  agents wait for your confirmation as before.
-- **A failed action of a host shows what it wrote.** The agent's log, the failed delivery in the
-  console and the renewal alert carry the last five lines of a failed test or reload action, at
-  most 600 bytes, with keys, passwords and tokens taken out by the agent and again by the control
-  plane. Add `"hide_output": true` to an action in the host profile whose program may print
-  something else that should stay on the host.
-- **Provider edition: a customer is claimed by its first administrative sign-in**, by any way of
-  signing in, and no longer only by a member record. A token made on the host then changes no
-  provider permission, gives no approval, adds no member and makes no other token in that
-  customer. Permissions that exist at the upgrade count as set by the customer.
-- **The change history, its exports and the deliveries to a collector no longer show sealed
-  values**, such as the sealed login of a database lease or the sealed private key that a
-  deployment carries to its connector. The field reads `sealed`. The chain hashes of a new export
-  therefore differ from an earlier export from the first such record on. Records that an audit
-  timestamp covered before the upgrade keep their form, so that the timestamp still verifies:
-  treat exports with such records as confidential.
-- The upgrade from 0.7.5 has a backup that works: the new release backs up the older database, in
-  a form that 0.7.5 can restore, and a backup that fails leaves nothing behind. The history and
-  the database rows in such a backup are not encrypted, because 0.7.5 cannot read them otherwise;
-  the keys are. The [Compose guide](docs/runbooks/compose-upgrade.md) says how, and the
-  one-program installation has [its own guide](docs/runbooks/upgrade-standalone.md), both with the
-  way back.
-- The upgrade preflight blocks on a named backup folder that holds no verifiable backup
-  (`backup_unusable`), and every preflight and the server's log now give the same way back.
-- A token that the provider makes on its host for a customer with an administrator of its own ends
-  after 24 hours, unless the customer allows longer. The host commands `trstctl token create`,
-  `trstctl admin local-signin reset` and `trstctl provider-grant` need a `--reason` for such a
-  customer.
-- A login method for an issuer that many customers share (GitHub Actions, GitLab.com, Google and
-  others) counts as bound only by a claim that names you, such as `repository_owner`; `trstctl
-  --check-config` says which ones are not. `azp`, `job_workflow_ref` and an `email` at a domain
-  that everybody shares do not count alone. Where two trust sources have the same issuer, a
-  registration of an agent ID names its `trust_source`. Import an authority certificate again if a
-  scan had seen it before you imported it.
-- A setting that cannot be read stops `trstctl` and `trstctl-agent` with status 78, and the
-  packages' units do not start them again and again then. A file that a renewal replaces keeps its
-  owner, group and permissions; the agent replaces nothing when it cannot keep them, and says what
-  to do.
-- A signer socket is an absolute path that fits into 107 bytes, or `trstctl --check-config` and
-  the start refuse it with the reason. The console's forms no longer send an example as a value: a new
-  certificate rule permits any DNS name until you name the ones it is for.
-- **The secret store's PKI engine follows the certificate rules now.** The role that a client asks
-  for (`pki/sign/<role>`) is the certificate rule of that name. Where an organization has
-  certificate rules, a role without one is refused. The preflight and the first start name the
-  organizations whose clients used the engine; see [PKI engine
-  roles](docs/runbooks/upgrade-rollback.md#pki-engine-roles).
-- **Terraform:** `trstctl_pki_certificate` takes `csr_pem` for a key that you make yourself. Set
-  `server_side_key = true` to keep the old behavior. A revoked or ended certificate is now a
-  difference, and `owner_id` and `role` are new.
-- **Key ceremonies: a cross-signing or revocation ceremony takes no settings of its own**, and
-  settings that are too long to show in full are refused. What a custodian reads beside the
-  request is now computed from what the approval covers; only the reason is in the requester's
-  words.
-- **Provider edition: a token of the provider's host in a customer that its own people hold can no
-  longer erase a person or set up a way to sign in**, such as a trust source, a KMIP client or an
-  enrollment credential. The customer's administrators do that.
-- **The agent refuses to write through a symbolic link** in place of one of sshd's files, and
-  names the file behind it. Where a tool such as Stow or NixOS puts links there, name the real
-  file in the agent's settings.
-- **CRL numbers are taken from the clock** and are much larger than before, so that a restore
-  never publishes a lower one than relying parties hold.
-- **The upgrade preflight restores your backup into a throwaway database** and says when a restore
-  would fail. It takes as long as a restore and needs the space for one. Where it could check only
-  signatures and digests, it says so.
 - **A certificate reads *deployed* only when its destination took it.** Until then it is
   *Delivering* or *Delivery failed*, with the reason, and a renewal whose certificate does not
   arrive reads as a failed renewal until it does. The states *Delivered* and *Seen in use* of the
   inventory are now called *Installed* and *Confirmed*. A script that waits for `deployed` waits
   for the delivery now, and `deployed` cannot be set by hand where the site has a destination.
-- **Federation: a cluster that imports from a peer renews nothing by itself** until you promote it
-  by turning federation off. It refuses to start without the license, and names organizations with
-  field protection before it starts.
-- **An offline emergency certificate is issued only for somebody whom the policy names**: a
-  custodian, or a person under `requesters` in the offline policy. Add the names before you need
-  them, so that nobody can approve their own request under another spelling. The team is told when
-  such a certificate is reconciled.
-- **Only a person approves or refuses.** A token that was made on the server's host, the key of a
-  machine's sign-in and a key that somebody else made decide nothing, at every gate. Sign in, or
-  use an access key that you made for yourself while signed in. A script that approved with a host
-  token has to change; one person alone uses single-operator mode. See [who counts as a
-  person](docs/features/policy-and-governance.md#who-counts-as-a-person).
-- **A new certificate rule does not go around the second person.** Where two people decide, a rule
-  under a new name that allows more than the existing rules waits for approval (`202`), as a
-  change does.
-- **A signing request that ended answers with a code of its own** (`approval_withdrawn`,
-  `approval_expired`, `approval_ended`), and an unknown `key_id` is refused at once.
-- **Give an assistant a key of its own.** A key for an AI assistant (`trsta_…`) is made in the
-  console, with `trstctl-cli access tokens create` or with `trstctl token create --assistant`.
-  Only the assistant interface accepts it. It reads no secret, decides no approval and changes
-  nothing that a person has not approved. Replace every ordinary access key that stands in an
-  assistant's settings: such a key does whatever its scopes allow.
-- **Where a second person decides about certificates, one also decides how the organization is
-  governed**: activation and rollback of a policy rule, the grant of a role that decides or
-  administers, an erasure, the release of a legal hold, and a change that stops or moves the audit
-  feed. The activation of a rule asks for a reason. While too few people could ever approve the
-  grant of a role, it goes through and says so.
-- **A one-time secret sync stops at a value that trstctl did not write**, unless you say
-  `overwrite`. It wrote over it before. A script that relied on that adds `overwrite`.
-- **A discovery source for a cloud takes no plain HTTP address** outside this computer.
-- **Keys in an HSM, a cloud KMS or under your own master key are Enterprise**, also the CA key of
-  an offline site in an HSM. A TPM and a local key-encryption key stay free. After a license
-  lapses, keys that exist go on working and new ones are refused. Moving a signer's key store back
-  to a local key never needs a license: `trstctl-signer --rewrap-keystore`.
-- **Without a license, a paid place says so.** The console shows one sentence in place of recording
-  search, audit anchoring, new report schedules and managed keys, and the API, command line and
-  SDKs answer a paid address with `403` and the license it needs instead of "not found". After a
-  license lapses, what exists stays visible and usable, and only the controls for new things are
-  gone. The console without the paid code has no trace of these places.
-- **Search across session recordings needs an Enterprise license.** Listing, opening, replaying,
-  verifying, exporting and holding recordings stay free, and so does finding them by session,
-  account, target and time.
-
-### Certificates and renewals
-
 - A certificate that was signed for a host and never installed no longer stays active. When a host
   refused a renewal and a later one succeeded, the first certificate stayed beside the one in
   service, counted in stock and drew an expiry warning; a site that kept refusing could collect
@@ -908,6 +462,46 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Certificate authorities
 
+- **Enterprise: migrate several Active Directory forests in approved waves.** A forest that cannot
+  be reached shows as unknown since a time, never empty, and evidence verifies offline. Moving
+  certificates reaches every site of an issuer: the list of sites is read 100 at a time, a move can
+  name sites of any page, and a migration across forests reads all of them. A site that was taken back
+  serves a certificate that counts as the current one again and can move a second time, and the
+  preview says which of two servers with one DNS name moves and what the other needs. See [Migrate
+  several forests](docs/features/adcs-forest-migration.md). Discovery and migration inside one forest
+  stay free.
+- The approval authority now comes with the product. `trstctl-authority` runs apart from the control plane and the
+  signer, reads what is to be signed, decides by a rule file you write, asks a person for CA certificates and
+  destroyed keys, and keeps a signed log. [Set it up](docs/approval-authority.md). The approval-token command still
+  works.
+- The revocation list of the built-in CA is accepted by the curl of macOS while one organization uses that CA; with
+  several organizations on it, use an organization's own CA for such clients.
+- An outage of a CA (no connection, too many requests, refused sign-in) is told as that, with the CA, the error,
+  until when the certificate in service lasts and when the next attempt is, instead of as a fault of the host.
+  The connection can be tested from there.
+- An approved revocation list of the emergency CA is signed once, a request prepared before the newest list is refused, and the signer names serials that a new list leaves out. Prepare list requests with this version.
+- A CA's refusal (CAA, policy, name or account) is answered as a refusal, not as pending.
+- A new guide: [when a contract with a CA ends](docs/guides/end-of-a-ca-contract.md).
+- A CA is made with fields, including its organization, and an approved key ceremony has a button
+  that carries it out. The console keeps what was typed when a session ends, asks before it drops
+  a half-filled form, and accepts lengths of time such as `90d`, `12w` or `10y`.
+- A CA ceremony or a cloud change that asks for more approvals than the other people who may
+  approve can give is refused, with the number that is possible and who they are.
+- **CRL numbers are taken from the clock** and are much larger than before, so that a restore
+  never publishes a lower one than relying parties hold.
+- Registering a second tenant cannot stop the first one's renewals. From two tenants on,
+  the built-in CA signs only the DNS names assigned to each, and none were. The
+  registration is now refused with `tenant_names_unassigned` until they are, and a refused
+  certificate says `builtin_ca_names_refused` instead of an internal error
+  ([names per tenant](docs/configuration.md#tenant-names-under-the-platform-ca)).
+- **An offline emergency certificate is issued only for somebody whom the policy names**: a
+  custodian, or a person under `requesters` in the offline policy. Add the names before you need
+  them, so that nobody can approve their own request under another spelling. The team is told when
+  such a certificate is reconciled.
+- **Upgrade revocation relays that keep the list of a root CA with the control plane.** The
+  complete list of your own root CAs has no scope any more, so that OpenSSL 3 and `curl
+  --crlfile` accept healthy chains when they check every list; an older relay refuses it. See
+  [the upgrade notes](docs/runbooks/upgrade-rollback.md#revocation-relays-that-keep-the-list-of-a-root).
 - The last revocation list of a CA, and its manifest and shards, are served from the
   database. They stay available after the CA key is destroyed, after a restart, on every
   replica and after a full restore. OCSP then answers that it cannot answer for that CA.
@@ -1084,6 +678,42 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Hosts and agents
 
+- A whole fleet of agents upgrades from the console, API or command line. Installers take the
+  machine owner's consent, a build that does not work is taken back by the machine itself and
+  halts the rollout, switched-off machines upgrade when they return, and releases carry signed
+  agent builds. `--self-upgrade` now needs the upgrade guard: run
+  `trstctl-agent upgrade-setup --allow`.
+- Upgrade rollouts hold up for large and mixed fleets. Agent builds have download places of their own
+  (`bulkheads.agent_downloads`), and agents wait, retry and resume. A machine that somebody upgraded
+  further, or changed back, is left alone and shown so. The upgrade guard checks that the signed build
+  starts and names its release. Container images and archives trust the official key, releases publish
+  `trstctl-agent-releases_<version>.tar.gz`, and Helm can mount it (`agentChannel.releasesVolume`). The
+  owner's publisher key file must be writable by an administrator only.
+- A halted or paused agent upgrade also takes back orders without maintenance windows, and an agent installs a fetched build only when the control plane still gives the order at that moment and the window is open.
+- On Windows, withdrawing the upgrade consent (`trstctl-agent upgrade-setup --off`) survives a repair or update of the installer, and a consent file that an ordinary account made or may change does not count. A publisher key in a folder that another account can change is refused.
+- One address holds only a few downloads of agent builds at a time; an agent that is told to wait keeps its order.
+- The agent's Windows service now says what it does: a log in
+  `C:\ProgramData\trstctl\logs\` and events in the Application log, also why it did not start.
+  `--service install` keeps the upgrade settings and the other flags that you give it.
+- An agent goes on renewing and working while it downloads a new release, and installs it only
+  inside the rollout's maintenance window. On Windows, `upgrade-setup` refuses a publisher key
+  that the service would refuse later, and recovery after a power cut also works where `/var`
+  allows no programs to run.
+- A copied agent key is noticed: two certificates from one cannot both be used, and administrators are told.
+- **A failed action of a host shows what it wrote.** The agent's log, the failed delivery in the
+  console and the renewal alert carry the last five lines of a failed test or reload action, at
+  most 600 bytes, with keys, passwords and tokens taken out by the agent and again by the control
+  plane. Add `"hide_output": true` to an action in the host profile whose program may print
+  something else that should stay on the host.
+- **A host proves that it holds the old key before it gets a new certificate.** When a move of
+  many sites, or a destination that you point at a scanned certificate file, takes over that file,
+  the agent signs with the key beside it. A host that only reported somebody else's certificate
+  gets nothing and raises an alert. Upgrade the agents on your hosts to use this; sites of older
+  agents wait for your confirmation as before.
+- **The agent refuses to write through a symbolic link** in place of one of sshd's files, and
+  names the file behind it. Where a tool such as Stow or NixOS puts links there, name the real
+  file in the agent's settings.
+- The agent refuses a folder that became a link on the way to a certificate or key file. A host with links by design names them in `allowed_links` in its host profile; a destination that was delivered through a link all along keeps renewing and says so.
 - A host's report of changed files counts only for destinations that name its agent, and
   **Put back** takes the agent from the destination. A root agent no longer follows a link or
   a second file name when it sets permissions back or wipes files. Commands that a page shows
@@ -1300,6 +930,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Discovery and inventory
 
+- A certificate transparency source saved with the other discovery sources is polled without a
+  second step, every 5 minutes, without a schedule of its own to create.
+- A scan now reads a server that has moved to an ML-DSA certificate, with no OpenSSL needed. The
+  run is no longer `partial` for that site, and the new algorithm and key exchange group show in
+  the list of cryptography and on the readiness page.
 - When a scan reads another certificate at an address, and no other place shows the old one any
   more, the old record says where and when it was replaced, links the new certificate, and leaves
   the counts of expired and soon-ending certificates. One target that failed in the same run does
@@ -1430,6 +1065,22 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Enrollment protocols (ACME, EST, SCEP, CMP)
 
+- A CA outage no longer uses up the renewals of a device certificate.
+- CMP answers a message of another type (`kur`, `ir`, `cr`) with a CMP error message that says only
+  `p10cr` is served. The console and the docs verify CMP replies with `-trusted` and the issuing CA
+  certificate instead of `-srvcert` with the SCEP certificate.
+- CMP and SCEP now answer under the CA that signs your devices. When the default rule binds a managed CA
+  (`managed_ca_id`), the CMP response-signing certificate and the SCEP registration certificates come from it, the CMP reply
+  carries its chain, and `GetCACert` returns it, so `openssl cmp -trusted <your root>` and a SCEP client that trusts only
+  that CA can check the answers. The signer keys do not change. A CA that cannot vouch for them for a full renewal period
+  leaves the platform issuing CA in that role, and **Protocols** says so. A request without its protection certificate or
+  without its intermediate gets a diagnosis of its own that names `-extracerts`. A refusal for the protection certificate or
+  the names is a signed CMP error message with a failure code and a short text, in an HTTP 200 answer, instead of a bare
+  `400` or `403`. `TRSTCTL_PROTOCOLS_CMP_RENEWAL_ENROLLMENT_PROTOCOLS` is in the reference, and the list adds to `cmp`: a
+  certificate that CMP issued can always renew over CMP.
+- A CAA record is read from the validation resolver that you configured, no longer from the
+  system's, and a lookup that fails refuses the order. That resolver has to answer for the parent
+  zones of your names too.
 - ACME can validate names on your own network. `protocols.acme_validation.private_cidrs` lists
   the private or loopback networks that HTTP-01 and TLS-ALPN-01 may connect to, and
   `protocols.acme_validation.resolver` names a DNS server for those lookups. Both are off by
@@ -1487,6 +1138,39 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Kubernetes and workloads
 
+- A hop of an agent delegation may no longer leave out the `audience` that its parent names: such a request is refused,
+  and a receiving service refuses a chain of that kind, also one issued before.
+- Agent delegation: a request that cannot succeed is refused at once with a sentence that names the hop; one that fails later ends as `refused` with its reason and no longer delays other requests. New: `agent-delegation issuance wait`, and a check for receiving services (`agent-delegation verify`, `POST /api/v1/agent-delegation/verify` with the right `agents:verify`, a test vector).
+- **An agent ID belongs to one workload.** The broker gave an identity under any `agent_id` to
+  every caller that could prove some workload. An ID now belongs to the workload that used it
+  first, or that you registered (`trstctl-cli broker agents register`). After the upgrade, run
+  `trstctl-cli broker agents list`: an ID whose earlier certificates name more than one workload
+  is `waiting`, issues nothing and publishes no key until you register it. A new ID may hold only
+  letters, digits, dots, dashes, underscores, colons and `@`. Under `ca.governance_mode:
+  regulated` only registered IDs are issued (`agent_broker.require_registration`). A policy of the
+  broker is asked once, after the proof is verified, and not a first time without
+  `attested_subject`.
+- **Some SPIFFE IDs are written differently.** A token exchange of a subject with a colon, `@` or
+  other punctuation gave an ID that SPIFFE libraries refuse. Such a subject now reads `esc.` with
+  `_` and two hexadecimal digits for each such character, for example
+  `spiffe://example.org/machine/oidc/esc.oidc_3amia_40corp.example`. Attested, ephemeral and
+  broker identities that held `trstctl-hex-...` use the same form. A receiver that compares such
+  an ID needs the new value; a plain name such as `ns/qa/sa/web` is unchanged. An approval of a
+  short-lived credential for such a subject that waits at the upgrade has to be asked for again.
+- **A shared issuer needs a bound.** An `oidc` or `jwt` login method for GitHub Actions,
+  GitLab.com, Google, a common Microsoft endpoint, HCP Terraform, Buildkite or CircleCI without
+  `bound_subjects` or `bound_claims` stops the start: it let every customer's jobs of that
+  platform log in. So does a subject pattern that does not write your own name out in full
+  (`repo:your-org*`). Add, for example, `bound_subjects: ["repo:your-org/your-repo:*"]`, and check
+  with `trstctl --check-config`. A `principal_prefix` may hold only letters, digits, `.`, `_`, `:`
+  and `-`.
+- A login method for an issuer that many customers share (GitHub Actions, GitLab.com, Google and
+  others) counts as bound only by a claim that names you, such as `repository_owner`; `trstctl
+  --check-config` says which ones are not. `azp`, `job_workflow_ref` and an `email` at a domain
+  that everybody shares do not count alone. Where two trust sources have the same issuer, a
+  registration of an agent ID names its `trust_source`. Import an authority certificate again if a
+  scan had seen it before you imported it.
+- **Microsoft's `appid` alone no longer bounds a shared issuer.** Add `tid` or `oid`.
 - A Kubernetes cluster with thousands of certificates is reported again. The controller lists only the newest
   ready request of each cert-manager `Certificate`, and a list of more than 2,000 entries is sent in turns
   with the failure code `too_many` and the number of objects, instead of the control plane refusing the whole
@@ -1616,6 +1300,19 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Notifications and ownership
 
+- A notice shows a reader only the certificate facts that their rights let them read.
+- Notices about a certificate say its names, where it is installed, the CA and the owner.
+- Mail, Slack, Teams, webhook messages and ticket notes call people, certificates, identities and sessions by name instead of an ID, and lead to the page to act on. A person makes the key for their own assistant under **My access keys** (reading only by default; an administrator can allow proposals or switch it off).
+- **Enterprise: ServiceNow stays right by itself.** After a renewal, revocation, retirement or
+  rollback, trstctl updates the certificate's configuration item, reads it back, never writes a
+  field of yours, and asks before it writes over an edit (see
+  [Keep ServiceNow's configuration database right](docs/features/servicenow-sync.md)). The
+  certificate export and the reading of owners stay free.
+- A scan sends one message for all its urgent findings, not one for each: how many are urgent, the ten worst in the
+  order of the Risk page with place, reason and owner, and where the rest are. Each owner gets one message; a finding
+  already reported that did not get worse is not reported again. A later scan that finds a certificate that trstctl did
+  not issue and the inventory did not hold lists it under "New and not from trstctl"; a network source can turn that
+  part off with `new_certificate_alerts: false`.
 - A ServiceNow ticket that trstctl opened can be closed from trstctl: `trstctl-cli itsm
   servicenow tickets close <id>` (or `POST /api/v1/itsm/servicenow/tickets/{id}/close`) resolves it
   at the instance it was opened at, through the outbox. The documentation now says which tickets
@@ -1762,6 +1459,102 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Approvals and access control
 
+- A policy rule with a package name other than `trstctl.policy` is refused when it is saved, tried or activated. It compiled, went into force and then refused every request.
+- Login methods can limit the audiences a token exchange grants (`exchange_audiences`). Refused logins, exchanges and proofs say what kind of refusal it was and give a reference for the audit log; their records are rate bounded.
+- A tenant administrator's access key can name the first administrator of a secrets project. Delegated credentials are in the list of all identities, workload certificates are named by their identity, and the identity pages say when that list holds more.
+- A person who is deleted or switched off at the identity provider or directory loses their session here within
+  15 minutes and their own access keys rest, while they are signed in. A changed group changes their roles. See
+  [When a person leaves](docs/features/platform-and-api.md#when-a-person-leaves) for what is asked, how often and
+  what is not reached.
+- Access reviews and privileged access cases take away only what their reviewer may: decisions need
+  a person's own credential, a withdrawal runs with the decider's rights alone, silence withdraws only
+  after the full window, a removal that would give more is not made, and a case ends only its own
+  legal holds. See [recurring access reviews](docs/features/recurring-access-reviews.md) and
+  [privileged access cases](docs/features/privileged-access-cases.md).
+- A certificate rule that needs approval now protects the names it covers, whichever rule or way asks for them; renewals
+  with the same names need no new approval. Rules from before keep what they did and say which other ways are open.
+- Where two people are required, switching on a sign-in whose groups give a role that decides or administers
+  waits for a second person, and the other administrators are told.
+- A provider's work session can no longer make a deployment or privileged access target, a DNS provider, a
+  sign-in schedule or a secret sync that runs by itself. Switching a customer's sign-in off needs the same
+  permission as switching it on.
+- After an Enterprise or Provider license ran out, SCIM and the Provider console can still take people and
+  rights away; only adding, reactivating and granting are refused.
+- An approval of a governed change works once: after the member, feed, role or hold changed, the same command
+  asks again. Emptying a member's role list asks for a second person when roles of the sign-in come back, and
+  whoever gains by a change does not count as an approver.
+- A governed change that too few people could decide is refused at once with what to do. Each waiting request
+  says who can decide it, and System health says where an organization lacks people.
+- **Enterprise: one set of rules for several installations.** A security office publishes a
+  release of certificate profiles, the lifecycle rule and other settings, approved by a second
+  person, and brings it to the installations of its register stage by stage. Each installation
+  says which kinds of settings it accepts, previews the change, applies it itself, keeps a local
+  setting only with a dated exemption, and can put back what it had (see
+  [Central policy](docs/features/central-policy.md)). Change sets inside one installation stay free.
+- A provider takes on a customer without a restart, on one page or by script: its domain names,
+  shown as proven by a TXT record or permitted with a recorded reason; its sign-in (its own
+  OpenID Connect provider or a group of the provider's), tested before it is switched on; and one
+  72-hour link for its first administrator. A permit without the TXT record now needs a reason.
+- **Enterprise: recurring access reviews.** A review comes back every quarter for a department,
+  an application or the administrators, gives each row an independent reviewer, reminds and
+  escalates, takes exceptions that end by themselves, checks that withdrawn access is gone and
+  signs the result, which verifies offline without a license (see [Recurring access
+  reviews](docs/features/recurring-access-reviews.md)). Reviewers need the new permission
+  `access:review`.
+- **Where two people decide, the second person can no longer be left out.** Change sets, tenant
+  baselines, invitations, custom roles and directory groups ask for the same approval as the
+  member and rule pages. A role that gets more rights to decide or administer asks again, and a
+  person whom you took the right from in the last 30 days still counts. A directory group that
+  gives such a role needs two people to approve the mapping once.
+- A certificate rule with a misspelled or repeated field is now refused, and a longer default or
+  longest lifetime counts as granting more.
+- Trying a lifecycle rule on past requests shows names, people and reasons only with `audit:read`.
+- A personal access key never does more than its person may do now, rests after a long time without a sign-in, and ends when the person does.
+- An approval is no longer lost when the command is run again with a new key. The CLI keeps, for a command that waits for an
+  approval, the key of its first attempt in a file in your configuration folder (a digest of server, tenant, command and body,
+  the key and the time; no body, token or secret) and uses it for the same command until it is done, denied or a day old; it
+  says so on stderr. `--idempotency-key` wins, and `--no-key-memory` or `TRSTCTL_NO_KEY_MEMORY=1` turns the memory off. The
+  server no longer replaces an approved request that was not used by a new one: it answers `approval_already_granted` with the
+  request ID. The Software Trust page signs again with the key of the reviewed plan, so reviewing again after the approval
+  finishes the approved request.
+- Offboarding a person ends every way in that trstctl controls. Besides the sign-ins and API
+  tokens, it revokes their open privileged sessions and their unexpired SSH user
+  certificates (the key revocation list carries them), withdraws the requests they opened and
+  removes them from the emergency responders. The answer has an `ended` object with the
+  counts, and a sweep finishes an offboarding that stopped part way.
+- An operator can no longer revoke an administrator's access keys: a caller revokes their own
+  keys and those of subjects whose authority does not exceed theirs.
+- **Key ceremonies: a cross-signing or revocation ceremony takes no settings of its own**, and
+  settings that are too long to show in full are refused. What a custodian reads beside the
+  request is now computed from what the approval covers; only the reason is in the requester's
+  words.
+- **Only a person approves or refuses.** A token that was made on the server's host, the key of a
+  machine's sign-in and a key that somebody else made decide nothing, at every gate. Sign in, or
+  use an access key that you made for yourself while signed in. A script that approved with a host
+  token has to change; one person alone uses single-operator mode. See [who counts as a
+  person](docs/features/policy-and-governance.md#who-counts-as-a-person).
+- **A deny rule for a wide permission also stops what was split off it**: a rule for
+  `certs:issue` again stops attested X.509 and SSH certificates.
+- Every approval gate now takes the two-person way by default, the requester
+  plus one approver, with regulated governance keeping two approvers:
+  privileged access, short-lived credential issuance, managed-key rotate,
+  revoke and zeroize, cloud machine changes and the tenant's consent to
+  Provider emergency access join issuance, revocation, device check-ins,
+  Windows CA decisions and SSH trust changes. In a certificate request, the
+  reviewer's intake approval also covers signing that exact request, so the
+  applicant and one reviewer complete it without a third person.
+  Single-operator mode still lets a workspace's only operator approve alone.
+- Dual control for issuance and revocation defaults to the two-person way:
+  one approver besides the requester (`ca.policy.required_approvals` unset).
+  Regulated governance still needs two, and a configured count still wins.
+- **A new certificate rule does not go around the second person.** Where two people decide, a rule
+  under a new name that allows more than the existing rules waits for approval (`202`), as a
+  change does.
+- **Where a second person decides about certificates, one also decides how the organization is
+  governed**: activation and rollback of a policy rule, the grant of a role that decides or
+  administers, an erasure, the release of a legal hold, and a change that stops or moves the audit
+  feed. The activation of a rule asks for a reason. While too few people could ever approve the
+  grant of a role, it goes through and says so.
 - With single sign-on, approvals, history, certificates, incidents and reports show the name and
   address of a person beside their ID, to anyone who may read people (`access:read`). The record
   keeps the ID, and an erased person stays without a name. API answers add `..._person` fields.
@@ -1950,7 +1743,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   key, lifetime, parent and reason, not only a digest. Requests that promote or sync secrets or
   use a managed key name what they touch.
 - A provider's staff work in a customer's workspace under their own names, for a limited time and
-  only with a role that the customer allows ([guide](docs/guides/operate-as-a-provider.md)). A bar
+  only with a role that the customer allows ([guide](docs/journeys/operate-as-a-provider.md)). A bar
   says whose workspace it is, every change names the person, and the customer sees the session and
   ends it at once.
 - What a provider does on its host in a customer that has an administrator of its own is shown to
@@ -2012,6 +1805,94 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Secrets and connectors
 
+- A renewal no longer replaces a key that is held in hardware with a software key, on an F5 BIG-IP
+  (FIPS card or network HSM), NetScaler (`fipskey`, `hsmkey`), Azure Key Vault (`RSA-HSM`, `EC-HSM`),
+  PAN-OS (`private-key-on-hsm`, also outside an ordered rollout), FortiGate (`certificate hsm-local`)
+  and A10 (`hsm-type`, `template-hsm`). trstctl reads the key first, changes nothing and says why.
+  Where an F5 does not tell, it also stops unless an administrator allowed a software key for that
+  destination. The account on the BIG-IP must be able to read key objects, and a Key Vault identity
+  needs `keys/get`. Removing an installed certificate from a BIG-IP no longer deletes a key object
+  that is not shown to be a software key, and trstctl reads a destination before it orders its next
+  certificate where a test can run. A setting that names something the device does not show holds
+  the renewal. Cisco ISE and Kemp document no way to tell. The BIG-IP's own CSR
+  for `key_generation=appliance` is now made and downloaded as F5's tools do. Proven on stand-ins
+  only. See [keys in hardware](docs/features/deployment-connectors.md#a-key-held-in-hardware-is-never-replaced).
+- **Enterprise: keys in an appliance's HSM.** An F5 BIG-IP can have its onboard FIPS card or
+  network HSM make the key of a renewal, on one device and, for the FIPS card and nShield, on a pair.
+  The key is read back in the HSM before the profile changes, the replaced key is kept for an overlap,
+  and rollback binds the earlier certificate with its HSM key. Tested on a stand-in built from F5's
+  documents, on no device. See [Keys in a BIG-IP's HSM](docs/features/bigip-hsm-keys.md).
+- **Appliance connectors now send what the vendors document.** Kemp uses the LoadMaster JSON API
+  with an API key in `token_ref` (firmware 7.2.50 or later) and names the virtual service by index,
+  `address:port` or nickname. FortiGate creates certificates with the import call. NetScaler changes a
+  certkey with the change operation. F5 uploads state their byte range. A10 uploads files as aXAPI
+  takes them and changes only the certificate list of a client-SSL template;
+  `key_generation=appliance` is no longer offered for A10. Cisco ISE imports send the key under a
+  password. Azure Key Vault imports use POST. PAN-OS takes the certificate and key as one key pair
+  with a passphrase, in a multipart file; destinations keep their settings, and a chain must be in
+  issuing order.
+- A delivery is checked before it is sent: certificate first, issuers in order, the matching key, and
+  RSA or ECDSA for appliances and cloud stores. F5 and NetScaler now install the intermediates, F5
+  removes what it uploads, A10 can write memory (`configuration_save=exclusive_device`), and a
+  NetScaler that makes its own key needs `csr_country`, `csr_state` and `csr_organization`. A renewal
+  with `key_generation=appliance` now reaches the appliance (the relay could not fetch the sign-in
+  for it), and a rollback to a key that an F5, NetScaler, Cisco or Palo Alto appliance had made no
+  longer fails with an internal error. None of this is confirmed on a device or a live account. See
+  the [support matrix](docs/features/connector-support-matrix.md).
+- The saved ServiceNow password is asked again when the certificate authority or the private networks change,
+  and the approver reads both.
+- A delete of a scoped sync reads the key first and keeps a value that somebody else wrote.
+- The preview of a one-time secret sync no longer confirms a guess: it compares only what trstctl
+  delivered from a secret that you may read. A sync without overwrite stops at any other value.
+- **An approved change of a secret that was sent again no longer stops the control plane.** A
+  person who pressed **Retry** right after the approval could meet the moment in which the control
+  plane was finishing the same change. The change was made, but a second record of it stayed
+  behind, the secret took no other change, and the next start refused with `reconcile
+  application-secret mutation fences: … canonical application-secret event envelope differs`. The
+  second request now gets the result of the first. An installation that already has such a record
+  starts with this version and puts it aside.
+- A new `files` destination puts certificates on a service that has no connector of its own, such
+  as Redis, OpenLDAP or Mosquitto: you name the files and, if you like, an action that tests and
+  one that reloads.
+- **A removal of a delivered copy that waits reads the target again before it deletes.** A newer
+  value, a newer delivery or a value it cannot read is left in place, and you are warned.
+- **Only a project's own administrators decide who joins a secrets project.** `access:write`,
+  which every Operator holds, no longer lets a person add themselves, or anyone, to a project: the
+  member commands, change sets, the grants that a migration stages and the assistant's tools all
+  refuse (`403`, code `project_admin_required`). The members you have keep their access. For a
+  project without an administrator, which is every project made before this change unless one of
+  its members holds the role `admin`, a tenant administrator names the first one with a `reason`;
+  the grant shows `granted_via: tenant_admin_exception`. Name the administrators of a new project
+  with `admins` when you create it.
+- **The secret store's PKI engine waits for a second person and asks your lifecycle rule**, also
+  in an organization without a certificate rule. The second person reads every name that is asked
+  for. See [PKI engine roles](docs/runbooks/upgrade-rollback.md#pki-engine-roles).
+- **The secret store's PKI engine follows the certificate rules now.** The role that a client asks
+  for (`pki/sign/<role>`) is the certificate rule of that name. Where an organization has
+  certificate rules, a role without one is refused. The preflight and the first start name the
+  organizations whose clients used the engine; see [PKI engine
+  roles](docs/runbooks/upgrade-rollback.md#pki-engine-roles).
+- An issuer with `ttlSeconds` under 600 is `Ready=False` with reason `TTLTooShort` and issues
+  nothing. It was accepted before, and the certificates it issued were nearly over when the
+  pod received them.
+- A ServiceNow correlation ID with `^` or a line break, or longer than 100 characters, is refused
+  (`400`). `^` joins conditions in a ServiceNow query, so such an ID could reach other records.
+- A rotation with `old_ref: none` is refused (`409`) once trstctl itself made the account that the
+  secret uses now; the answer names the reference to set. `none` left that account alive. Roles
+  that are rotated in place and roles with a pair of accounts take it as before, and a schedule
+  made with `none` retires the account of its last run.
+- **A one-time secret sync stops at a value that trstctl did not write**, unless you say
+  `overwrite`. It wrote over it before. A script that relied on that adds `overwrite`.
+- **A discovery source for a cloud takes no plain HTTP address** outside this computer.
+- **Keys in an HSM, a cloud KMS or under your own master key are Enterprise**, also the CA key of
+  an offline site in an HSM. A TPM and a local key-encryption key stay free. After a license
+  lapses, keys that exist go on working and new ones are refused. Moving a signer's key store back
+  to a local key never needs a license: `trstctl-signer --rewrap-keystore`.
+- The TSIG secret of an RFC 2136 DNS provider is read as base64, the form that `tsig-keygen` and
+  BIND print. Up to 0.7.5 its characters were the key. A plain-text secret that also happens to be
+  valid base64, such as `mysecretkey1`, is decoded now, so the server refuses the signature: store
+  the value of BIND's `secret "..."` line instead. The provider's test and the refusal say which
+  reading was used.
 - With `ca.policy.require_approval` on, a static rotation stalled for good after it had changed the password at the target. Now a second
   person reviews it once before anything changes: the command waits as `queued` with `awaiting_approval`, goes on by itself after the
   approval, and ends with the reason and nothing changed when the request is denied or expires. The rotation that ends a
@@ -2123,6 +2004,29 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Privileged access, SSH and code signing
 
+- Stopping a code-signing key that is already off is now recorded with its reason and told to the others, and an
+  earlier approval to switch it on no longer counts.
+- Code signing: one person stops a signing key at once, also with two-person control, and the others are told; starting it again still needs the second person. A server with code signing on starts without a signing key. Software Trust says what is left to do after a key compromise, `code-signing identities --key_id` lists what one key signed, `approval-requests withdraw` takes back a certificate rule change, and the timestamp authority's certificate list carries its CA certificate.
+- `access sessions recording-export` now writes the answer byte for byte, so that the saved frames still match the digests in the signed manifest.
+- **Enterprise: cases for privileged access.** After an outage or a suspicion, a team gathers the
+  sessions of a case, reads one timeline that names the source of each line, writes notes for a named
+  circle, holds the recordings, has somebody who did not investigate review the finding, and exports a
+  signed file that verifies offline without a license. A case gives nobody a right: each look asks for
+  the right to each session at that moment and is recorded. Opening, replaying, verifying, exporting and
+  holding a recording stay free (see [Cases for privileged access](docs/features/privileged-access-cases.md)).
+- **A signing request that ended answers with a code of its own** (`approval_withdrawn`,
+  `approval_expired`, `approval_ended`), and an unknown `key_id` is refused at once.
+- **Provider edition: a customer is claimed by its first administrative sign-in**, by any way of
+  signing in, and no longer only by a member record. A token made on the host then changes no
+  provider permission, gives no approval, adds no member and makes no other token in that
+  customer. Permissions that exist at the upgrade count as set by the customer.
+- A token that the provider makes on its host for a customer with an administrator of its own ends
+  after 24 hours, unless the customer allows longer. The host commands `trstctl token create`,
+  `trstctl admin local-signin reset` and `trstctl provider-grant` need a `--reason` for such a
+  customer.
+- **Provider edition: a token of the provider's host in a customer that its own people hold can no
+  longer erase a person or set up a way to sign in**, such as a trust source, a KMIP client or an
+  enrollment credential. The customer's administrators do that.
 - A denied, expired or withdrawn access request or check-out says so when you activate, reveal or check it in; a withdrawn request reads
   `withdrawn`; a check-out that waits for review can be read by its id. Transit key kinds (`aead`, `hmac`, `sign`) are an enum in the contract and in the refusal.
   The console accepts every scope that `trstctl token create --list-scopes` lists.
@@ -2258,6 +2162,27 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Risk, compliance and audit
 
+- A signed assurance record verifies again when somebody who may read people saved it. A file saved earlier with a
+  `requester_person` line inside `record` verifies after you take that line out.
+- A shared inventory sends only what the agreement names: imported libraries, package versions and certificate
+  fingerprints need their part.
+- Erasing a person now also reaches request justifications, approval records and their facts, who used a key, review names, stored answers and queued messages, and the reason of the erasure itself. Erase again if the name is written again.
+- A mail that asks to approve an erasure no longer names the person. The first administrator can give a mail address when the installation is claimed. The history names who read a secret.
+- An audit feed that failed now tries again by itself, with a longer pause each time, says why, and starts anew when you save it. Records carry the same hash as in a signed export, batches are chained, and `audit feeds compare` checks a collector's copy, also a saved Elastic search answer, against an export.
+- The offline checks of evidence packs, reports, case, estate, review and CBOM exports now also find a change in the readable copy beside the signature, and refuse a file in which a field stands twice, as the check of an audit export does for another letter case. New: `access sessions verify-recording` checks a saved recording, and a case export names each recording by its digest.
+- The report retention (`audit.report_retention`) needs an Enterprise license, like the scheduled reports themselves: without one no report is removed, and the server says so at start. Schedules, saved reports and legal holds stay.
+- **Enterprise: one CBOM across several installations.** Each installation agrees what it shares
+  and until when; a center collects over the network or reads carried, signed files, shows doubles
+  and disagreements, records what was taken from each installation, and gives a signed
+  evidence package that verifies offline without a license
+  (see [One CBOM across several installations](docs/features/several-installations.md)). The free
+  CycloneDX export now also says when and how each asset was observed, and, for readers of owners,
+  who answers for a certificate.
+- An audit feed is sent at least once a day, and each change that could keep records from the
+  collector asks a second person.
+- **Search across session recordings needs an Enterprise license.** Listing, opening, replaying,
+  verifying, exporting and holding recordings stay free, and so does finding them by session,
+  account, target and time.
 - What to fix first has one row for each credential, with the places it was seen, one sentence that says why
   (`reason`), and an order that puts an expired certificate that an endpoint serves first, then broken cryptography
   in service, then a certificate that ends soon without an owner, then a distrusted issuer. Scores no longer stop at 100.
@@ -2354,6 +2279,24 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Assistant interface (MCP)
 
+- A cause investigation that a model did not summarize says so, and the API now reports
+  `model_generated` for it.
+- Approving an assistant's request now shows every argument, hides only what may hold a secret, says what the change would do, and refuses impossible changes before anybody is asked. The assistant reads why issuing, renewing, installing, delivering or notifying failed, searches the audit log newest first, and `notifications channels test` needs no request body.
+- An assistant finds the right tool. `trstctl-cli mcp serve` listed every tool that its token
+  may call: hundreds, and megabytes of text, which most clients refuse. It now lists about 40
+  for everyday questions, and `search_tools` and `use_tool` reach all the others.
+  `--tools all` lists everything as before. Each tool has an exact input schema.
+  [Connect an AI assistant](docs/guides/connect-an-assistant.md) has the steps and the
+  scopes of a read-only token.
+- **Give an assistant a key of its own.** A key for an AI assistant (`trsta_…`) is made in the
+  console, with `trstctl-cli access tokens create` or with `trstctl token create --assistant`.
+  Only the assistant interface accepts it. It reads no secret, decides no approval and changes
+  nothing that a person has not approved. Replace every ordinary access key that stands in an
+  assistant's settings: such a key does whatever its scopes allow.
+- Approvals of an assistant's requests show a webhook's address by its host, its first path step and a digest,
+  and show every text, also one that looks like a certificate request or ends with a key. **If an earlier approval
+  holds the full address of a webhook, make a new address at the receiving service and save it on the
+  notification channel:** the old one stays in the history, its exports and backups.
 - Assistant interface: an approved encrypt, rewrap, HMAC or sign call returns its result. A change of a secret under dual control
   answers with a proposal that names the store's request and how it is approved, and the later `409` names the pending request.
   A changed call under an approved key opens its own request. A change that a token minted on the deployment host cannot finish is refused before an approval is spent.
@@ -2417,6 +2360,31 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Console
 
+- Wherever a person's name stands beside their ID, the ID now comes first, and a name that the person entered
+  themselves says so.
+- The console now has a way for more actions: your own identity provider for an organization that a
+  provider keeps (draft, test sign-in, switch on, switch off), what a change of roles does before you
+  save it, the encrypted connections with their certificate ends, stopping a scoped secret sync,
+  removing an attached code-signing certificate, keeping a session recording past retention, and ending
+  another person's gateway session. A disabled button now says why.
+- Two people who edit the same record no longer overwrite each other: a save made from an older
+  copy is refused, says who changed it and when, and the console shows both versions to choose from.
+  Records carry `edit_revision`; send it back, or in `If-Match`, to have an API or command-line edit
+  checked too.
+- The console no longer stops with an error when its menu shows a licensed page before that page was opened.
+- Home and the other pages agree: certificates that end this week and nothing renews now count as urgent, and failed alert deliveries are counted the same way everywhere.
+- **Privileged access** has its own page and menu entry; older links still open it.
+- Search finds pages, tabs and questions such as "revoke", "api token" or "who approved".
+- Wide tables keep their row actions in view on small screens, and a refused request now says which role to ask for.
+- The console no longer loses a request that waits for another person. A request for a site
+  survives a reload and is finished with one press once it is approved, on the computer where it
+  was made; an open page finishes it by itself. A secret rotation says that it waits, shows the
+  new version when it is written, and says so when the request is denied or runs out.
+- The console starts the key ceremony of an intermediate authority from its own dialog, and
+  ceremonies are named by what they are for. A reader no longer sees buttons that the server would
+  refuse. Adding a person asks how the person signs in. An access key is made from a list of
+  scopes with their meaning. The page says so when the server does not answer, and the request
+  that asked for a fresh sign-in is sent again after it.
 - The console says things in words: machine identities, findings, owners, ages and states instead of internal numbers and raw values.
   A request to change a secret tells the approver what happens and that nothing has changed yet, and names the provider of a rotation.
   Terminals of a session that are still open after a reload can be opened again or closed. No page is wider than a narrow window.
@@ -2539,6 +2507,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Command line
 
+- Status answers, SSH certificates, tokens and managed-key signatures now show the approval-token command the
+  content to be signed, as certificates and revocation lists already did.
+- The page of people counts those who sign in through an identity provider; `audit export` names the command that
+  fetches the verification keys.
+- `--check-config --expect-external-ca` can be given once for each CA.
+- With a license configured, `trstctl token create`, the backup, restore and rebuild commands and
+  local sign-in recovery work again: they now name the installation to the signer that they start,
+  where they stopped with `installation id is required`.
+- `trstctl token create --list-scopes` says what each scope allows. **Each line now has a
+  second column**; a script that reads the names takes the first.
 - `trstctl-cli` repeats the server's reason on standard error when a command is refused, so it is not lost when standard output goes into
   another program. `TRSTCTL_TOKEN_FILE` names the file with the token, like `--token-file`.
 - `trstctl-cli` lists read every page with `--all` and take every filter that the API has.
@@ -2592,6 +2570,21 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### API and SDKs
 
+- A request that names a field twice, also in another letter case, is now refused (HTTP API, assistant,
+  Vault, ACME, SCIM and provider routes, and the command line's files). Send each field once.
+- A copy of the source without `ee/` also builds its agent image with token inventory.
+- **The API refuses a field it does not know** (`400`, with the field and the ones that the
+  operation takes). It ignored the field, so a misspelled option had no effect and no
+  warning. A `PUT` still takes back what the matching read returned, and a step that starts
+  from the answer of the one before it, such as a request for approval after a preview, takes
+  that answer as it is. Run your automation against a test installation before you upgrade
+  production.
+- Serial numbers are written in whole bytes in lower case, as `openssl x509 -serial` prints
+  them, in the certificate API, the revocation report and the exports built from them. Every
+  lookup by serial still accepts the form with or without the leading zero.
+- **Terraform:** `trstctl_pki_certificate` takes `csr_pem` for a key that you make yourself. Set
+  `server_side_key = true` to keep the old behavior. A revoked or ended certificate is now a
+  difference, and `owner_id` and `role` are new.
 - A command whose input was refused leaves its idempotency key free: correct the input and send it with the same key.
 - A change goes on for up to a minute after its client stopped waiting, and its result is
   kept for a repeated request with the same `Idempotency-Key`. A browser that was closed or
@@ -2630,6 +2623,67 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Operations (install, backup, restore, high availability, performance)
 
+- Every download now carries its license texts and notices or has them beside it, the Windows installer, SPIRE plugin, Terraform provider, SDKs, chart and images included, and each release publishes the source of the GPL and LGPL packages of its images.
+- The source archive of the GPL packages is fetched over `https` and checked against Debian's signed index and Alpine's commit identifiers.
+- System health lists every check of `/readyz` with since when, what stops and what to do, and says "Healthy" exactly
+  when `/readyz` answers 200. It also shows how far behind the other region is and which organizations are held back,
+  and the admitted extension modules. A read-only license shows its features as read-only.
+- [A production installation, from beginning to end](docs/production.md), for two hosts and Kubernetes.
+  `TRSTCTL_PRODUCTION=true` refuses to start while any evaluation setting remains, and names them all.
+- Certificates taken back after a restore get their owner again where it is still known; the others are listed as work.
+- One organization's slow addresses or many exports no longer hold up the estate and policy rounds of the others.
+- Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
+  [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
+  license it needs and what stays when a license ends. The support status now says what is offered,
+  contracted, evidenced and unavailable (a new `coverage` field), and states no response times.
+- The Provider's automation in customers' systems (tickets, billing sync, remote-management fleets, documentation records) and adding a managed customer are part of the Provider services and need a Provider license. Without a current license nothing new is queued and nothing is sent: work accepted earlier waits, `GET /api/v1/managed-offering/status` counts it, and it continues when the license is back. A customer's consent, withdrawal, history and evidence are unchanged.
+- The documented NGINX block no longer answers 502 during a rolling restart.
+- Upgrade: migrations 0643 to 0647 add columns, two indexes, one kind of Kubernetes report
+  and texts that a schedule and an emergency grant may end with. The indexes are built while writes go on.
+- The Helm chart checks its values. `publication.baseURL` must be an `http://` or `https://`
+  origin without a path, and a value of the wrong type stops `helm template`, `helm install` and
+  `helm upgrade` with the correct form. `helm upgrade` also runs the new settings through the
+  image's own checker before the working pod is replaced: a refused setting fails the upgrade and
+  the old pod goes on. `preflight.enabled=false` turns that off, for instance with an image that
+  is older than the chart.
+- A setting that cannot be read stops `trstctl` and `trstctl-agent` with status 78, and the
+  packages' units do not start them again and again then. A file that a renewal replaces keeps its
+  owner, group and permissions; the agent replaces nothing when it cannot keep them, and says what
+  to do.
+- A signer socket is an absolute path that fits into 107 bytes, or `trstctl --check-config` and
+  the start refuse it with the reason. The console's forms no longer send an example as a value: a new
+  certificate rule permits any DNS name until you name the ones it is for.
+- **The upgrade preflight restores your backup into a throwaway database** and says when a restore
+  would fail. It takes as long as a restore and needs the space for one. Where it could check only
+  signatures and digests, it says so.
+- A full backup holds the event log and the PostgreSQL state as `events.jsonl.enc` and
+  `postgres-state.jsonl.enc`, encrypted with your backup key. Version 0.7.5 and earlier wrote both
+  as readable files that hold the names, addresses and histories of every tenant: keep such a set
+  on an encrypted disk, or take a new one and destroy it. This version restores the older sets. A
+  script that reads `events.jsonl` out of a full backup has to change; `trstctl --backup` still
+  writes a readable event log.
+- **Without a license, a paid place says so.** The console shows one sentence in place of recording
+  search, audit anchoring, new report schedules and managed keys, and the API, command line and
+  SDKs answer a paid address with `403` and the license it needs instead of "not found". After a
+  license lapses, what exists stays visible and usable, and only the controls for new things are
+  gone. The console without the paid code has no trace of these places.
+- The upgrade from 0.7.5 has a backup that works: the new release backs up the older database, in
+  a form that 0.7.5 can restore, and a backup that fails leaves nothing behind. The history and
+  the database rows in such a backup are not encrypted, because 0.7.5 cannot read them otherwise;
+  the keys are. The [Compose guide](docs/runbooks/compose-upgrade.md) says how, and the
+  one-program installation has [its own guide](docs/runbooks/upgrade-standalone.md), both with the
+  way back.
+- The upgrade preflight blocks on a named backup folder that holds no verifiable backup
+  (`backup_unusable`), and every preflight and the server's log now give the same way back.
+- **The change history, its exports and the deliveries to a collector no longer show sealed
+  values**, such as the sealed login of a database lease or the sealed private key that a
+  deployment carries to its connector. The field reads `sealed`. The chain hashes of a new export
+  therefore differ from an earlier export from the first such record on. Records that an audit
+  timestamp covered before the upgrade keep their form, so that the timestamp still verifies:
+  treat exports with such records as confidential.
+- **Federation: a cluster that imports from a peer renews nothing by itself** until you promote it
+  by turning federation off. It refuses to start without the license, and names organizations with
+  field protection before it starts.
 - An outage of the signer or of the event log is waited out, and requests say so. After
   about eight minutes without the signer, every waiting request, renewal and revocation
   ended as failed, and until then nothing told why. They now wait for as long as the
@@ -2856,6 +2910,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   The start names it in the log, what it protects stays denied or reserved, and everything else
   goes on. Only a fault that concerns the whole installation, such as a database that does not
   answer, still stops the start.
+  It stays reserved, and `trstctl_recovery_commands_waiting` counts it.
 - A start that fails because of a wrong path no longer creates the folder of the CA certificate,
   and no longer uses up the message that names what a restored installation lacks.
 - A notice that could not be sent because the secure handshake got no answer now says so. It named
@@ -2931,6 +2986,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Fixes that fit nowhere else
 
+- Error messages about task envelopes and key retirement no longer say that these free features
+  need a license.
 - Sign-ins that wait for an identity provider are counted for an IPv6 /64 as one source. A scan leaves a finding open that
   somebody is investigating. Restoring the same backup a second time opens the restore notice again.
 - Smaller fixes: `trstctl-cli compliance evidence-pack` writes the exact signed

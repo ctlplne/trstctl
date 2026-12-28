@@ -35,7 +35,7 @@ installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githu
 ```
 
 To start a specific published release, replace the final `--compose` with
-`--compose v0.7.4` or `v0.7.4 --compose`. Use the tag you want to install.
+`--compose v0.7.6` or `v0.7.6 --compose`. Use the tag you want to install.
 Replace the final `--compose` with `--help` to see the options before installing.
 
 If Docker reports `EOF` while reading a registry token or image manifest, the
@@ -43,21 +43,20 @@ installer in the command above retries after two seconds, then five seconds.
 It reuses the same signed file and database settings. If access is denied or
 a certificate check fails, resolve the registry or TLS error before retrying.
 
-The public v0.7.5 command needs three free loopback ports, 8443, 19443 and
-19444. If another service uses the agent port 19443, leave that service running.
-With the **installer in this checkout** and Docker Compose supporting
-`!override`, choose a free port such as 39443. Run this from the repository root.
+The stack needs three free loopback ports, 8443, 19443 and 19444. If another
+service uses the agent port 19443, leave that service running and choose a free
+port such as 39443. The installer needs Docker Compose with `!override` support
+for this.
 
 ```bash
-bash scripts/install-standalone.sh --compose --agent-port=39443 v0.7.5
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/56b9dc55069c99dc61b2f980765e85de39ca27ee/scripts/install-standalone.sh) && bash -c "$installer" -- --compose --agent-port=39443 v0.7.6
 ```
 
 This maps `127.0.0.1:39443` to container port 9443 and tells local agents to
 connect to `localhost:39443`. The installer saves the mapping in
 `compose.override.yaml` alongside the signed file. It keeps the same project
-and database settings, even after an interrupted install. Use this checkout's
-installer for retries. It checks and reuses the saved mapping without the flag.
-The public command above predates this option.
+and database settings, even after an interrupted install. A retry checks and
+reuses the saved mapping without the flag.
 
 If you already claimed the administrator account, sign in at https://localhost:8443.
 If an earlier run stopped during startup, repeat the same command. It reuses your
@@ -80,7 +79,7 @@ Use `docker compose stop` to stop the evaluation and `docker compose start` to
 resume with the same credentials and data. To move to another release, follow
 [Compose backup, upgrade and rollback](runbooks/compose-upgrade.md). To lose the Docker host and get the same
 installation back, [back up and restore the stack](runbooks/compose-backup-restore.md). The stack binds its published ports
-only to localhost. After v0.7.5, each port is one setting in `.env` beside `compose.yaml`: `TRSTCTL_CONSOLE_PORT`
+only to localhost. Since 0.7.6, each port is one setting in `.env` beside `compose.yaml`: `TRSTCTL_CONSOLE_PORT`
 (default 8443), `TRSTCTL_AGENT_PORT` (19443) and `TRSTCTL_RENEWAL_PORT` (19444). Add the line, for example
 `TRSTCTL_AGENT_PORT=39443`, and run `docker compose up --detach --wait` again. The address that agents are told
 follows `TRSTCTL_AGENT_PORT`; point agents that you installed earlier at the new address. Production deployment and source-based evaluation follow below.
@@ -120,8 +119,8 @@ The release workflow packages four executables together so the control plane can
 installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/56b9dc55069c99dc61b2f980765e85de39ca27ee/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
-To choose a published version, replace the final `--start` with `--start v0.7.4`
-or `v0.7.4 --start`. Replace it with `--help` to see all modes. Keep the
+To choose a published version, replace the final `--start` with `--start v0.7.6`
+or `v0.7.6 --start`. Replace it with `--help` to see all modes. Keep the
 separate `--` after `bash -c "$installer"` so Bash passes the first option
 through to the installer.
 
@@ -270,8 +269,8 @@ The standalone CycloneDX inventory (`.cdx.json`) describes the four executables
 in the archive. In builds with release metadata, `metadata.component` names
 `trstctl`, gives the exact tag and lists the archive SHA-256. Its properties
 identify the archive, platform and Git commit. Compare those with the verified
-download. The v0.7.5 inventories use the build directory as their root and omit
-the tag. Use the verified provenance and checksums above for that release.
+download. On 0.7.5, the inventories use the build directory as their root and
+omit the tag. Use the verified provenance and checksums above for that release.
 
 Move the four executables together to your installation directory before starting the service. [Bare-binary first boot](getting-started.md#bare-binary-first-boot)
 
@@ -399,7 +398,9 @@ running control plane.
 
 ## Kubernetes (control plane via Helm)
 
-The control plane installs with the Helm chart under `deploy/helm/trstctl`. It
+The control plane installs with the Helm chart. In the commands below,
+`deploy/helm/trstctl` is the chart in a source checkout; [the chart of a
+release](#get-the-chart-of-a-release) does as well. It
 deploys the API/UI with the signing service isolated as a locked-down sidecar
 with no network listener (it talks to the control plane only over a shared
 in-memory socket, so private keys stay in their own process), against external
@@ -576,60 +577,35 @@ Open the production console through the hostname covered by the certificate in
 `tls.existingSecret`. A localhost port-forward does not change certificate names;
 do not disable TLS verification to make that mismatch disappear.
 
-### Verify a Helm chart without registry access
+### Get the chart of a release
 
-On releases after v0.7.5, use the **Kubernetes** links on the
-[release page](https://github.com/ctlplne/trstctl/releases) to download the
-chart, its `.sha256` file and `trstctl-helm-chart.intoto.jsonl` into the root of
-the matching source checkout. The signed build record ties both files to the
-selected tag. Install [slsa-verifier](supply-chain.md#verify-release-slsa-provenance)
-and run the following commands with that tag.
+`deploy/helm/trstctl` in the commands on this page is the chart in a source
+checkout. The chart of a release does as well. Anyone can pull it, without an
+account:
 
 ```bash
-tag='v<release-version>'
-chart="trstctl-${tag#v}.tgz"
-scripts/verify-release-artifact.sh "$tag" trstctl-helm-chart.intoto.jsonl \
-  "$chart" "$chart.sha256" && helm show chart "./$chart"
+helm pull oci://ghcr.io/ctlplne/trstctl/charts/trstctl --version '<release version>'
 ```
 
-Continue only if verification succeeds and both `version` and `appVersion`
-match the tag without its leading `v`. Replace `deploy/helm/trstctl` in the
-install command above with `"./$chart"`. Keep the pinned image digest.
-
-For **v0.7.5**, keep the verified image digest when using `deploy/helm/trstctl`
-from that tagged checkout. Its source chart defaults to `v0.5.0`, which
-returned `manifest unknown` from GHCR. The digest selects the intended image
-for both the control plane and the standard signer. Alternatively,
-sign in to GitHub and extract the two chart files from the `trstctl-helm-chart`
-artifact in the [release run](https://github.com/ctlplne/trstctl/actions/runs/49585719695).
-Get the signed build record from the release page and verify it as above.
-
-### Verify a chart in the registry
-
-If you have pull access to the chart repository on GHCR, you can also verify
-the cosign signature on the OCI artifact before installing.
+Helm prints the chart's digest. Check with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+that the release's own build made those bytes:
 
 ```bash
-export TRSTCTL_CHART_REF="$(cat trstctl-helm-chart.oci-ref)"
-scripts/verify-chart.sh "$TRSTCTL_CHART_REF" 'v<release-version>'
+scripts/verify-chart.sh 'ghcr.io/ctlplne/trstctl/charts/trstctl@sha256:<digest that helm printed>' 'v<release version>'
 ```
 
-Download `trstctl-helm-chart.oci-ref` from the selected release run's
-`trstctl-helm-chart` workflow artifact. It records the signed OCI digest, which
-has the same chart and app version as the release tag. The helper checks the
-exact release tag identity on those bytes. For a registry install, replace
-`deploy/helm/trstctl` in the Helm command above with
-`"oci://${TRSTCTL_CHART_REF}"`, keeping the verified digest in the install
-reference.
+Then use the pulled file (`./trstctl-<release version>.tgz`) or the
+`oci://ghcr.io/ctlplne/trstctl/charts/trstctl@sha256:<digest>` reference in place
+of `deploy/helm/trstctl`. Keep the pinned image digest.
 
-For offline or mirrored installs, also download `trstctl-helm-chart.intoto.jsonl`
-from the GitHub Release. Before moving the chart into the offline environment,
-pass the release tag, this build record and the chart archive to the
-[release verification helper](supply-chain.md#verify-release-slsa-provenance).
-For a full no-phone-home Kubernetes install, use
-`deploy/helm/trstctl/values-airgap.yaml` as described in
-[Air-gapped install](airgap.md); it turns on `TRSTCTL_AIRGAP_ENABLED` and scopes
-datastore egress to operator-owned private CIDRs.
+On a host without registry access, download the chart, its `.sha256` file and
+`trstctl-helm-chart.intoto.jsonl` from the
+[release page](https://github.com/ctlplne/trstctl/releases), check them with
+[slsa-verifier](supply-chain.md#verify-release-slsa-provenance) through
+`scripts/verify-release-artifact.sh 'v<release version>' trstctl-helm-chart.intoto.jsonl <chart> <chart>.sha256`,
+and move them across. For an install that calls nothing outside, use
+`deploy/helm/trstctl/values-airgap.yaml` as described in [Air-gapped
+install](airgap.md).
 
 See `deploy/helm/trstctl/README.md` in the source checkout
 for the full values reference. The chart runs the signer co-located (sidecar, over
