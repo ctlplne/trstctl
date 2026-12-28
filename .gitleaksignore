@@ -350,3 +350,5 @@ ff41832eee49ea79666867e372aa3b26aab76368:internal/server/rollback_predecessor_ad
 # Redaction tests: two made-up values with the shape of a cloud key and of an access token, which the tests expect to be hidden. Neither was ever a credential.
 62bd353b9871bcfb23e8e6f5b74fe87cea418678:internal/aimodel/paths_test.go:generic-api-key:10
 62bd353b9871bcfb23e8e6f5b74fe87cea418678:internal/api/mcp_review_plain_test.go:github-pat:37
+# Console test of the estate's card: a made-up fingerprint of a public key, which two people compare by phone; not a credential.
+03724bd669c54372ebbb878d5f5a5d76b5d8a748:ee/web/src/__tests__/estate.test.tsx:generic-api-key:82
