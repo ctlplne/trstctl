@@ -98,7 +98,9 @@ func TestServedAccessAdminOnboardsAndOffboardsDistinctApprover(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("create requester token role = %d body=%s", code, body)
 	}
+	assertRoleHolders(t, ts, adminToken, "requester-token-writer", 0)
 	upsertMember(t, ts, adminToken, "requester", []string{"ra-officer", "requester-token-writer"})
+	assertRoleHolders(t, ts, adminToken, "requester-token-writer", 1)
 	assertAccessMemberEvidenceOrderAUD68(t, ctx, log, tenantID, "requester")
 	requesterBootstrap := seedServedAPIToken(t, ctx, st, tenantID, "requester", []string{string(authz.AccessWrite), string(authz.IdentitiesWrite), string(authz.CertsRequest)})
 	// From the first person on who can decide access changes, the grant of a role that
@@ -160,6 +162,31 @@ func TestServedAccessAdminOnboardsAndOffboardsDistinctApprover(t *testing.T) {
 	if !sawOffboard {
 		t.Fatal("tenant.member.offboarded event for approver-one was not recorded")
 	}
+}
+
+// The console says how many people a change of a custom role reaches, from this count.
+func assertRoleHolders(t *testing.T, ts *httptest.Server, token, name string, want int) {
+	t.Helper()
+	code, body := doBearer(t, ts, http.MethodGet, "/api/v1/access/roles", token, "", nil)
+	var listed struct {
+		Items []struct {
+			Name    string `json:"name"`
+			Holders *int   `json:"holders"`
+		} `json:"items"`
+	}
+	if code != http.StatusOK || json.Unmarshal(body, &listed) != nil {
+		t.Fatalf("role catalog = %d body=%s", code, body)
+	}
+	for _, role := range listed.Items {
+		if role.Name != name {
+			continue
+		}
+		if role.Holders == nil || *role.Holders != want {
+			t.Fatalf("role %s holders = %v, want %d; body=%s", name, role.Holders, want, body)
+		}
+		return
+	}
+	t.Fatalf("role %s is not listed: %s", name, body)
 }
 
 func assertAccessMemberEvidenceOrderAUD68(

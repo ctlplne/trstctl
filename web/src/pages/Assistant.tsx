@@ -202,7 +202,7 @@ function personalDataEgressCopy(mode: string | undefined, t: I18nContextValue["t
   }
 }
 
-function AnswerPanel({ answer }: { answer: AIAnswer | null }) {
+function AnswerPanel({ answer, expectsSummary = false }: { answer: AIAnswer | null; expectsSummary?: boolean }) {
   if (!answer) return null;
   const citations = answer.citations ?? [];
   return (
@@ -219,7 +219,13 @@ function AnswerPanel({ answer }: { answer: AIAnswer | null }) {
           </HelpTerm>
         </span>
       </div>
-      <p className="whitespace-pre-wrap text-body" data-testid="assistant-answer">
+      {/* The records-only answer opens with "Evidence:"; other answers were never meant for the model. */}
+      {expectsSummary && !answer.model_generated && answer.text.startsWith("Evidence:") ? (
+        <p role="status" className="mb-3 rounded-control border border-status-warning/40 p-2 text-body">
+          {translateNow("assistant.model.none")}
+        </p>
+      ) : null}
+      <p className="whitespace-pre-wrap text-body wrap-anywhere" data-testid="assistant-answer">
         {answer.text}
       </p>
       <div className="mt-4">
@@ -229,7 +235,7 @@ function AnswerPanel({ answer }: { answer: AIAnswer | null }) {
         ) : (
           <ul className="mt-2 space-y-1 text-body">
             {citations.map((citation) => (
-              <li key={citation} className="rounded-control border border-border px-2 py-1 font-mono text-caption">
+              <li key={citation} className="rounded-control border border-border px-2 py-1 font-mono text-caption wrap-anywhere">
                 {citation}
               </li>
             ))}
@@ -830,7 +836,7 @@ function ScopedAssistant() {
                     {loading === "rca" ? translateNow("source.analyzing.0141ee9533") : translateNow("source.analyze.cad5bf29c7")}
                   </Button>
                 </form>
-                <AnswerPanel answer={rcaAnswer} />
+                <AnswerPanel answer={rcaAnswer} expectsSummary={runtime.data?.model_configured === true} />
               </CardContent>
             </Card>
           )}

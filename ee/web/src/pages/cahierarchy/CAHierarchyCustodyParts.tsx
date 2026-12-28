@@ -817,6 +817,7 @@ function ManagedKeyPanel({
         </div>
       </div>
       {actionsDisabled ? <p className="mt-3 text-sm text-status-warning">{t("caHierarchy.custody.providerUnavailable")}</p> : null}
+      {!actionsDisabled && managedKey.state !== "active" ? <p className="mt-3 text-sm text-muted-foreground">{t("caHierarchy.custody.notActive")}</p> : null}
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Fact label={t("caHierarchy.custody.algorithm")} value={managedKey.algorithm} />
         <Fact

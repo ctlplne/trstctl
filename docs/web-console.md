@@ -1200,9 +1200,18 @@ offers requeue only for failed delivery. Toasts report real success and failure.
   target systems, sessions, access templates and emergency access; older
   `/admin/access?task=` and `?session=` links open it. The SSO disclosure shows the current session's
   exact sign-in subject so an operator can bind SCIM `userName` or `externalId`
-  to that value before provisioning. **System health** (`/admin/system`) answers
+  to that value before provisioning. Under **Sign-in and roles**, an administrator of
+  an organization that a provider keeps can save its own identity provider as a draft,
+  open one test sign-in, **Switch on** the tested draft and **Switch off** the live one.
+  Elsewhere the panel says that the server settings decide. **Change** on a custom role,
+  and editing a person's roles, show what the change adds, takes away and how many
+  people it reaches before you save; a role that people hold cannot be deleted.
+  **System health** (`/admin/system`) answers
   whether the control plane is securely configured. Open **Dependency health** to
-  see the readiness of PostgreSQL, NATS, the read model and the signer. After
+  see the readiness of PostgreSQL, NATS, the read model and the signer, and, in a
+  follower region, whether the copy from the other region keeps up.
+  **Encrypted connections** shows how the web and API, agent and signer connections
+  are protected and when their certificates end. After
   restoring a service, select **Refresh health** to run the probes again. A failed
   read clears the previous results and offers **Try again**. Configuration
   evidence, exceptions, packaging, tenant, transport, scale and support details
@@ -1245,6 +1254,8 @@ offers requeue only for failed delivery. Toasts report real success and failure.
   verify, or suggests the `host:port` where a discovery scan saw a certificate
   delivered there, with the findings; **Use this address** sets it only after the
   operator confirms.
+  Extensions are added, approved and removed on the server or relay that runs them,
+  never from the browser; **Verified relay plugins** says how.
 - **Wizard** (`/wizard`) is the onboarding carousel: connect an issuer, enable the
   evaluation enrollment profile, issue a first certificate, optionally prove a
   configured connector/upstream-CA/dynamic-secret backend, enroll an agent, then
@@ -1264,6 +1275,9 @@ In **System health**, with the support terms, **Download support addendum** (`ce
 the aggregate, redacted enrollment diagnostics (failure counts by protocol and cause)
 to add to a support bundle. The console does not build the bundle itself; that stays
 `trstctl support-bundle` on the command line.
+
+When a model is configured and a cause investigation comes back as the cited records
+alone, the console says that the model wrote no summary.
 
 After **Ask a question**, the default form accepts plain language and reads only
 certificates, owners, dependency links, cryptography inventory, and change-history

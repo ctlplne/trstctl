@@ -11,6 +11,7 @@ import { formatDateTime } from "@/i18n/format";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type SecretScopedSync, type SecretScopedSyncPlan } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { removeSecretScopedSync } from "@/lib/scopedSyncsApi";
 
 // A237: scoped secret sync. A definition keeps every secret under a source
 // prefix in step with a KV v2 destination. The plan is value-free: each
@@ -40,6 +41,8 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The sync whose removal waits for a yes.
+  const [removing, setRemoving] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [source, setSource] = useState("");
   const [target, setTarget] = useState(targets[0] ?? "");
@@ -180,6 +183,23 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
       await refresh();
     } catch (cause) {
       setError(apiProblemMessage(cause, t("secrets.scopedSyncs.modeFailed")));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await removeSecretScopedSync(selected.id);
+      setSelected(null);
+      setRemoving(null);
+      setMessage(t("secrets.scopedSyncs.removed"));
+      setError(null);
+      await refresh();
+    } catch (cause) {
+      setError(apiProblemMessage(cause, t("secrets.scopedSyncs.removeFailed")));
     } finally {
       setBusy(false);
     }
@@ -368,9 +388,29 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
                 <Button type="button" variant="outline" onClick={startEdit} disabled={busy || editing !== null}>
                   {t("secrets.scopedSyncs.edit")}
                 </Button>
+                <Button type="button" variant="outline" onClick={() => setRemoving(selected.id)} disabled={busy || removing === selected.id}>
+                  {t("secrets.scopedSyncs.remove")}
+                </Button>
               </>
             ) : null}
           </div>
+          {removing === selected.id ? (
+            <div
+              role="group"
+              aria-label={t("secrets.scopedSyncs.remove")}
+              className="grid justify-items-start gap-2 rounded-control border border-destructive/40 p-3"
+            >
+              <p>{t("secrets.scopedSyncs.removeConfirm", { name: selected.name })}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="destructive" onClick={() => void remove()} disabled={busy}>
+                  {t("secrets.scopedSyncs.removeNow")}
+                </Button>
+                <Button type="button" variant="ghost" onClick={() => setRemoving(null)}>
+                  {t("secrets.scopedSyncs.removeKeep")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {editing ? (
             <form onSubmit={(event) => void replace(event)} className="grid max-w-xl gap-3" aria-label={t("secrets.scopedSyncs.editLabel")}>
               <p className="text-muted-foreground">{t("secrets.scopedSyncs.editHelp")}</p>

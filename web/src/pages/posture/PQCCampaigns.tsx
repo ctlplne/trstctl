@@ -334,6 +334,8 @@ export function PQCCampaigns({ assets }: { assets: CBOMAsset[] }) {
                 <Metric label={t("posture.pqcCampaign.remaining")} value={String(selected.data.pending_count)} />
               </dl>
 
+              {selected.data.status === "open" ? <p className="text-caption text-muted-foreground">{t("posture.pqcCampaign.editElsewhere")}</p> : null}
+
               {selected.data.status === "open" ? (
                 <form className="grid gap-2 border-t border-border pt-3" onSubmit={recordReadiness}>
                   <h5 className="font-medium">{t("posture.pqcCampaign.readinessHeading")}</h5>

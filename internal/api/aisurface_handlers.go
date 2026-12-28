@@ -512,10 +512,11 @@ func (a *API) aiRCA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.writeJSON(w, http.StatusOK, aiAnswer{
-		Text:       ans.Text,
-		Citations:  ans.Citations,
-		Sufficient: ans.Sufficient,
-		Grounded:   len(ans.Citations) > 0,
+		Text:           ans.Text,
+		Citations:      ans.Citations,
+		Sufficient:     ans.Sufficient,
+		Grounded:       len(ans.Citations) > 0,
+		ModelGenerated: ans.ModelGenerated,
 	})
 }
 

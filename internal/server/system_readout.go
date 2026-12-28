@@ -30,7 +30,7 @@ const systemReadoutTimeout = 3 * time.Second
 // systemDependencyOrder makes the operator readout deterministic. Keep the
 // source-of-truth path together (database -> event log -> projection), then the
 // isolated signer. Missing optional dependencies are skipped in place.
-var systemDependencyOrder = [...]string{"db", "nats", "projection", "signer"}
+var systemDependencyOrder = [...]string{"db", "nats", "projection", "signer", "federation_import"}
 
 func (s *Server) systemReadout(ctx context.Context) api.SystemReadout {
 	keyLoaded := s.kek != nil
@@ -45,6 +45,7 @@ func (s *Server) systemReadout(ctx context.Context) api.SystemReadout {
 		FIPSModuleActive:    crypto.FIPSEnabled(),
 		Dependencies:        []api.SystemDependency{},
 		UnboundedLogins:     s.unboundedLogins,
+		Connections:         s.connections(),
 	}
 	if !s.startedAt.IsZero() {
 		readout.UptimeSeconds = int64(time.Since(s.startedAt).Seconds())

@@ -725,6 +725,26 @@ describe("assistant console workflow", () => {
     expect(screen.getByText("No exact references were returned.")).toBeInTheDocument();
   });
 
+  it("says when a configured model wrote no summary, so records alone are not taken for its words", async () => {
+    apiMock.aiStatus.mockResolvedValue({ enabled: true, model_configured: true, model_mode: "local", egress: "local-endpoint", redaction: "r" });
+    apiMock.aiRCA.mockResolvedValue({
+      text: "Evidence:\n- [log#1] CA unreachable",
+      citations: ["log#1"],
+      sufficient: true,
+      grounded: true,
+      model_generated: false,
+    });
+    const user = userEvent.setup();
+    renderAssistant();
+
+    await openProductHelp(user);
+    await user.click(screen.getByRole("button", { name: "Investigate a cause" }));
+    await user.type(screen.getByLabelText("Question"), "Why did the renewal fail?");
+    await user.click(screen.getByRole("button", { name: /^Analyze$/i }));
+
+    expect(await screen.findByText(/The model did not write a summary this time/)).toBeInTheDocument();
+  });
+
   it("shows permission errors without leaking backend problem details", async () => {
     const { ApiError } = await import("@/lib/api");
     apiMock.aiQuery.mockRejectedValue(new ApiError(403, '{"detail":"tenant t2 exists"}'));

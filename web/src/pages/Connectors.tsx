@@ -1137,6 +1137,7 @@ export function Connectors() {
                   {translateNow("connectors.relayPlugins.title")}
                 </h2>
                 <p className="mt-1 max-w-4xl text-caption text-muted-foreground">{translateNow("connectors.relayPlugins.help")}</p>
+                <p className="mt-1 max-w-4xl text-caption text-muted-foreground">{translateNow("connectors.module.manage")}</p>
               </div>
               {relayPlugins.length === 0 ? (
                 <EmptyState title={translateNow("connectors.relayPlugins.emptyTitle")}>{translateNow("connectors.relayPlugins.emptyBody")}</EmptyState>

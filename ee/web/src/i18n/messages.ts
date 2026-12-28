@@ -1631,6 +1631,11 @@ export const messages = {
     defaultMessage: "The tenant was created, but the saved-request list could not be refreshed. Reload this page to check the list.",
     description: "Managed customer provisioning and recovery.",
   },
+  "managedRecovery.off": {
+    defaultMessage:
+      "You cannot create a customer here yet. This installation needs a Provider license, and your account needs the right to create customers. Ask your Provider administrator.",
+    description: "Why the steps of managed customer provisioning are off, and who can help.",
+  },
   "managedRecovery.sessionExpired": {
     defaultMessage: "Your session ended. Sign in with the same account, then review and retry the saved request.",
     description: "Managed customer provisioning and recovery.",
@@ -3326,5 +3331,21 @@ export const messages = {
   "policy.reporting.scheduled": {
     defaultMessage: "{name} scheduled for {date}.",
     description: "A report schedule was created.",
+  },
+  "pamCases.frozen": {
+    defaultMessage: "Sessions can change only while the case is open. A reviewer of the case decides when it opens again.",
+    description: "Why adding and removing sessions is off.",
+  },
+  "pamCases.noHolds": {
+    defaultMessage: "No recording is held by this case, so there is nothing to release.",
+    description: "Why release is off.",
+  },
+  "accessCampaigns.recordNeeds": {
+    defaultMessage: "Choose a decision for at least one item first.",
+    description: "Why Record is off.",
+  },
+  "caHierarchy.custody.notActive": {
+    defaultMessage: "Only an active key can be verified, rotated or revoked. A revoked key can still be erased.",
+    description: "Why key actions are off.",
   },
 } as const;

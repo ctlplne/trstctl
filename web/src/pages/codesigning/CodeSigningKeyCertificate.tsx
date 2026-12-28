@@ -8,7 +8,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/StatePrimitives";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { ApiError, api, type CodeSigningKeyCertificate as KeyCertificate } from "@/lib/api";
-import { newIdempotencyKey } from "@/lib/apiTransport";
+import { mutate, newIdempotencyKey } from "@/lib/apiTransport";
+import { useCan } from "@/components/rbac";
 import { who } from "@/lib/people";
 
 /** CodeSigningKeyCertificate reads the certificate chain stock signing tools
@@ -24,6 +25,8 @@ export function CodeSigningKeyCertificate() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [detaching, setDetaching] = useState(false);
+  const canWrite = useCan("keys:write");
 
   async function load() {
     setBusy(true);
@@ -54,6 +57,24 @@ export function CodeSigningKeyCertificate() {
       setMissing(false);
       setChainPEM("");
       setNotice(t("codesign.keyCertificate.attached", { keyId: attached.key_id }));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : t("codesign.keyCertificate.error"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function detach() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const id = keyID.trim();
+    try {
+      await mutate("DELETE", `/api/v1/code-signing/keys/${encodeURIComponent(id)}/certificate`, undefined, newIdempotencyKey());
+      setDetaching(false);
+      setCertificate(null);
+      await load();
+      setNotice(t("codesign.keyCertificate.detached", { keyId: id }));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : t("codesign.keyCertificate.error"));
     } finally {
@@ -99,6 +120,31 @@ export function CodeSigningKeyCertificate() {
             </div>
           ) : null}
         </dl>
+      ) : null}
+      {certificate?.source === "attached" && canWrite ? (
+        detaching ? (
+          <div
+            role="group"
+            aria-label={t("codesign.keyCertificate.detach")}
+            className="grid justify-items-start gap-2 rounded-control border border-destructive/40 p-3 text-sm"
+          >
+            <p>{t("codesign.keyCertificate.detachConfirm")}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="destructive" disabled={busy} onClick={() => void detach()}>
+                {t("codesign.keyCertificate.detachNow")}
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setDetaching(false)}>
+                {t("codesign.keyCertificate.detachKeep")}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setDetaching(true)}>
+              {t("codesign.keyCertificate.detach")}
+            </Button>
+          </div>
+        )
       ) : null}
       <Field label={t("codesign.keyCertificate.chain")} description={t("codesign.keyCertificate.chainHelp")}>
         {(control) => <Textarea {...control} value={chainPEM} onChange={(event) => setChainPEM(event.target.value)} className="min-h-32 font-mono text-xs" />}

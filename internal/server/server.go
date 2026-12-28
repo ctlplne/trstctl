@@ -53,6 +53,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/decommission/release"
@@ -899,6 +900,9 @@ type Deps struct {
 	// control-plane TLS policy that listener reuses for its own server identity.
 	ESTMTLSAddr string
 	ServerTLS   config.TLS
+	// SignerPeer names the public certificate files of a signer reached over a network. The
+	// system page reads their expiry; the keys beside them are never read.
+	SignerPeer SignerPeerFiles
 	// AgentCACertFile is where the agent CA certificate is persisted, so the agent CA
 	// (whose key lives in the signer) is stable across restarts — an agent's pinned CA
 	// does not change on a restart (WIRE-004; the AN-4 deviation the audit flagged).
@@ -1036,11 +1040,15 @@ type Server struct {
 	publication *http.ServeMux
 	// publicationOrigin is ca.publication_base_url; spiffeRevoc publishes the
 	// status of the Workload API CA's certificates.
-	publicationOrigin       string
-	spiffeRevoc             *revocationService
-	publicationHTTPAddr     string
-	estMTLSAddr             string
-	serverTLS               config.TLS
+	publicationOrigin   string
+	spiffeRevoc         *revocationService
+	publicationHTTPAddr string
+	estMTLSAddr         string
+	serverTLS           config.TLS
+	signerPeer          SignerPeerFiles
+	// serving and agentServing hold the certificates the two listeners present now.
+	serving                 atomic.Pointer[mtls.ServerCert]
+	agentServing            atomic.Pointer[mtls.RenewingServerCertificate]
 	agentHTTPRenewalHandler http.Handler
 	agentChannelServerName  string        // SAN the agent verifies (server-name); from config
 	agentHeartbeatInterval  time.Duration // next-beat hint and stale-heartbeat threshold base
@@ -2840,6 +2848,7 @@ func (s *Server) configureIssuanceSurfaces(ctx context.Context, d Deps, orch *or
 	// the optional agent channel and its separate signing authority.
 	s.estMTLSAddr = strings.TrimSpace(d.ESTMTLSAddr)
 	s.serverTLS = d.ServerTLS
+	s.signerPeer = d.SignerPeer
 	if err := s.configureProtocolSurfaces(ctx, d); err != nil {
 		return err
 	}

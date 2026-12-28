@@ -195,6 +195,7 @@ function Queue() {
               {t("accessCampaigns.record")}
             </Button>
           </div>
+          {chosen.length === 0 ? <p className="text-sm text-muted-foreground">{t("accessCampaigns.recordNeeds")}</p> : null}
           <Table
             label={t("accessCampaigns.queue.label")}
             head={[t("accessCampaigns.access"), t("accessCampaigns.facts"), t("accessCampaigns.risk"), t("accessCampaigns.decision")]}

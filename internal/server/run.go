@@ -1252,6 +1252,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		EnableAISurface:                 cfg.AI.EnableAPI, AIModel: aiModel, AIModelStatus: aiModelStatus,
 		AIMCPIdentity: cfg.AI.MCPIdentity, EnableMCPWriteTools: cfg.AI.MCPWriteTools, AIRateMax: cfg.AI.RateMax, AIRateWindow: cfg.AI.RateWindow(),
 		EnableAgentChannel: cfg.AgentChannel.Enabled, AgentChannelAddr: cfg.AgentChannel.Addr, AgentChannelPublicAddress: cfg.AgentChannel.PublicAddress, AgentHTTPRenewalAddr: cfg.AgentChannel.HTTPRenewalAddr, ESTMTLSAddr: cfg.Protocols.ESTMTLSAddr, ServerTLS: cfg.Server.TLS,
+		SignerPeer:             signerPeerFiles(cfg.Signer),
 		AgentClaimableJobKinds: cfg.AgentChannel.ClaimableJobKinds, AgentMaxLiveClaimsPerAgent: cfg.AgentChannel.MaxLiveClaimsPerAgent,
 		AgentUpgradePublisherKeyFile: cfg.AgentChannel.UpgradePublisherKeyFile,
 		AgentReleasesDir:             cfg.AgentChannel.ReleasesDir,
@@ -2290,7 +2291,7 @@ func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *
 		logger.Warn("open the rehearsal copy in a browser on this computer", slog.String("url", "https://localhost:"+port))
 	}
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- serveControlPlane(httpSrv, ln, cfg.Server.TLS, os.Stderr) }()
+	go func() { serveErr <- serveControlPlane(httpSrv, ln, cfg.Server.TLS, os.Stderr, srv.servingWith) }()
 	var agentDone chan error
 	var stopAgent context.CancelFunc
 	if agent != nil {

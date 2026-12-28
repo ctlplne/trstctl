@@ -222,6 +222,7 @@ function ProvisioningWorkspace({ principal, enabled }: { principal: ManagedTenan
           {error}
         </p>
       )}
+      {!enabled && <p className="text-sm text-muted-foreground">{t("managedRecovery.off")}</p>}
       {receipt && (
         <div role="status" className="grid gap-2">
           <p>{t("managedRecovery.created", { name: receipt.name })}</p>

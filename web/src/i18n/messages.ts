@@ -28961,7 +28961,7 @@ export const messages = {
     description: "Contextual navigation item for the answer-first API playground.",
   },
   "nav.item.accessCampaigns": {
-    defaultMessage: "Recurring reviews",
+    defaultMessage: "Recurring access reviews",
     description: "Menu entry of the paid page for access reviews that come back on a schedule.",
   },
   "nav.item.accessCases": { defaultMessage: "Access cases", description: "Menu entry of the paid page for cases of privileged access." },
@@ -54732,6 +54732,436 @@ export const messages = {
   "auth.login.testFailed": {
     defaultMessage: "The test sign-in gave you no administrator role. Check the group name and that you are in it, then test again.",
     description: "Shown after a test of an organization's draft sign-in.",
+  },
+  "signin.own.heading": {
+    defaultMessage: "Your own identity provider",
+    description: "F13 heading of the panel where an administrator sets up sign-in through their identity provider.",
+  },
+  "signin.own.intro": {
+    defaultMessage: "Save the settings as a draft, try the draft with one sign-in, then switch it on. Nobody else is affected until you switch it on.",
+    description: "F13 the three steps.",
+  },
+  "signin.own.adminOnly": {
+    defaultMessage: "Only an administrator of this workspace can set up sign-in. Ask one of them.",
+    description: "F13 shown to a person who may not change sign-in.",
+  },
+  "signin.own.loading": {
+    defaultMessage: "Loading your sign-in settings",
+    description: "F13 loading.",
+  },
+  "signin.own.loadFailed": {
+    defaultMessage: "The sign-in settings could not be read.",
+    description: "F13 load error.",
+  },
+  "signin.own.retry": {
+    defaultMessage: "Try again",
+    description: "F13 retry.",
+  },
+  "signin.own.fixed": {
+    defaultMessage: "The settings file of this installation also admits people. You change those lines on the server, not here.",
+    description: "F13 file-defined mappings note.",
+  },
+  "signin.own.live": {
+    defaultMessage: "Switched on for {issuer}. People start at {address}",
+    description: "F13 the recorded sign-in.",
+  },
+  "signin.own.liveGroup": {
+    defaultMessage: "Switched on through your provider's identity provider. People start at {address}",
+    description: "F13 a provider-held sign-in.",
+  },
+  "signin.own.off": {
+    defaultMessage: "No identity provider of your own is switched on.",
+    description: "F13 nothing recorded.",
+  },
+  "signin.own.draftUntested": {
+    defaultMessage: "The draft for {issuer} is not tested yet.",
+    description: "F13 draft state.",
+  },
+  "signin.own.draftTested": {
+    defaultMessage: "The draft for {issuer} passed its test sign-in.",
+    description: "F13 draft state.",
+  },
+  "signin.own.test": {
+    defaultMessage: "Open the test sign-in",
+    description: "F13 link to test the draft.",
+  },
+  "signin.own.testHelp": {
+    defaultMessage:
+      "It opens in a new tab. It changes nothing and signs nobody in. It passes when an administrator gets in. Then come back and select Check again.",
+    description: "F13 what the test does.",
+  },
+  "signin.own.check": {
+    defaultMessage: "Check again",
+    description: "F13 reread after a test.",
+  },
+  "signin.own.issuer": {
+    defaultMessage: "Issuer address",
+    description: "F13 field.",
+  },
+  "signin.own.issuerHelp": {
+    defaultMessage: "The https address of your identity provider.",
+    description: "F13 field help.",
+  },
+  "signin.own.clientID": {
+    defaultMessage: "Client ID",
+    description: "F13 field.",
+  },
+  "signin.own.secretRef": {
+    defaultMessage: "Client secret reference",
+    description: "F13 field.",
+  },
+  "signin.own.secretRefHelp": {
+    defaultMessage:
+      "Store the secret under Secrets first, then name it here as secret://sign-in/ followed by the host name of the issuer. Never type the secret itself.",
+    description: "F13 field help.",
+  },
+  "signin.own.groupsClaim": {
+    defaultMessage: "Groups claim",
+    description: "F13 field.",
+  },
+  "signin.own.groupsClaimHelp": {
+    defaultMessage: "The claim that lists a person's groups. Leave it empty to use groups.",
+    description: "F13 field help.",
+  },
+  "signin.own.mappings": {
+    defaultMessage: "Which groups get which role",
+    description: "F13 fieldset legend.",
+  },
+  "signin.own.mappingsHelp": {
+    defaultMessage: "Only people in these groups get in.",
+    description: "F13 fieldset help.",
+  },
+  "signin.own.group": {
+    defaultMessage: "Group {index}",
+    description: "F13 field.",
+  },
+  "signin.own.role": {
+    defaultMessage: "Role for group {index}",
+    description: "F13 field.",
+  },
+  "signin.own.addGroup": {
+    defaultMessage: "Add another group",
+    description: "F13 button.",
+  },
+  "signin.own.removeGroup": {
+    defaultMessage: "Remove group {index}",
+    description: "F13 button.",
+  },
+  "signin.own.save": {
+    defaultMessage: "Save draft",
+    description: "F13 button.",
+  },
+  "signin.own.saveNeeds": {
+    defaultMessage: "Fill in the issuer address, the client ID and at least one group with a role to save.",
+    description: "F13 why Save draft is off.",
+  },
+  "signin.own.saved": {
+    defaultMessage: "Draft saved. Test it next.",
+    description: "F13 notice.",
+  },
+  "signin.own.switchOn": {
+    defaultMessage: "Switch on",
+    description: "F13 button.",
+  },
+  "signin.own.switchOnNeeds": {
+    defaultMessage: "Switch on is off until the test sign-in of this draft succeeds.",
+    description: "F13 why Switch on is off.",
+  },
+  "signin.own.switchedOn": {
+    defaultMessage: "Sign-in switched on.",
+    description: "F13 notice.",
+  },
+  "signin.own.switchOff": {
+    defaultMessage: "Switch off",
+    description: "F13 button.",
+  },
+  "signin.own.switchOffConfirm": {
+    defaultMessage: "Switch off this sign-in? People who are signed in stay signed in. Nobody new can sign in this way.",
+    description: "F13 confirmation.",
+  },
+  "signin.own.switchOffNow": {
+    defaultMessage: "Yes, switch it off",
+    description: "F13 confirm button.",
+  },
+  "signin.own.keep": {
+    defaultMessage: "Keep it on",
+    description: "F13 cancel button.",
+  },
+  "signin.own.switchedOff": {
+    defaultMessage: "Sign-in switched off. To get it back, save a draft, test it and switch it on.",
+    description: "F13 notice.",
+  },
+  "signin.own.failed": {
+    defaultMessage: "The sign-in was not changed.",
+    description: "F13 action error.",
+  },
+  "admin.access.roleDiff.heading": {
+    defaultMessage: "What this changes",
+    description: "F8 preview heading.",
+  },
+  "admin.access.roleDiff.holders": {
+    defaultMessage: "{count} people hold this role now. It changes for all of them when you save.",
+    description: "F8 preview: holders.",
+  },
+  "admin.access.roleDiff.holderOne": {
+    defaultMessage: "1 person holds this role now. It changes for them when you save.",
+    description: "F8 preview: one holder.",
+  },
+  "admin.access.roleDiff.nobody": {
+    defaultMessage: "Nobody holds this role now.",
+    description: "F8 preview: no holders.",
+  },
+  "admin.access.roleDiff.gained": {
+    defaultMessage: "Adds: {list}",
+    description: "F8 preview: permissions added.",
+  },
+  "admin.access.roleDiff.lost": {
+    defaultMessage: "Takes away: {list}",
+    description: "F8 preview: permissions removed.",
+  },
+  "admin.access.roleDiff.same": {
+    defaultMessage: "The permissions stay as they are.",
+    description: "F8 preview: no change.",
+  },
+  "admin.access.roleDiff.judged": {
+    defaultMessage: "The server checks your right to make this change when you save.",
+    description: "F8 preview: the server decides.",
+  },
+  "admin.access.roleDiff.member": {
+    defaultMessage: "What this changes for {subject}",
+    description: "F8 preview heading for one person.",
+  },
+  "admin.access.roleDiff.memberKeys": {
+    defaultMessage: "Keys of this person lose what their roles no longer give.",
+    description: "F8 preview note on API keys.",
+  },
+  "admin.access.changeCustomRole": {
+    defaultMessage: "Change {name}",
+    description: "F8 edit a custom role.",
+  },
+  "admin.access.changeRoleTitle": {
+    defaultMessage: "Change the role {name}",
+    description: "F8 dialog title.",
+  },
+  "admin.access.saveRole": {
+    defaultMessage: "Save role",
+    description: "F8 dialog button.",
+  },
+  "admin.access.deleteHeld": {
+    defaultMessage: "People hold this role ({count}). Take it away from them before you delete it.",
+    description: "F8 why delete is off.",
+  },
+  "admin.access.customRoleNeeds": {
+    defaultMessage: "Give a name and choose at least one permission.",
+    description: "F8 why save is off.",
+  },
+  "assistant.model.none": {
+    defaultMessage: "The model did not write a summary this time. This answer is the cited records only. Ask again to try the model once more.",
+    description: "F76 the model failed or was refused.",
+  },
+  "platform.ha.setup": {
+    defaultMessage: "Regions are added and promoted on the servers, not on this page. Service readiness above shows whether a follower region keeps up.",
+    description: "F41 where federation is set up.",
+  },
+  "admin.system.serviceFederation": {
+    defaultMessage: "Copying from the other region",
+    description: "F41 readiness row.",
+  },
+  "admin.system.checkFederation": {
+    defaultMessage:
+      "Check that the other region's event log is reachable from this server, then read the server log. Setting up and promoting a region happens on the servers.",
+    description: "F41 recovery.",
+  },
+  "admin.system.connections.heading": {
+    defaultMessage: "Encrypted connections",
+    description: "F15 heading.",
+  },
+  "admin.system.connections.api": {
+    defaultMessage: "Web console and API",
+    description: "F15 row.",
+  },
+  "admin.system.connections.agents": {
+    defaultMessage: "Agents",
+    description: "F15 row.",
+  },
+  "admin.system.connections.signer": {
+    defaultMessage: "Signer",
+    description: "F15 row.",
+  },
+  "admin.system.connections.tls": {
+    defaultMessage: "Encrypted. The server proves who it is.",
+    description: "F15 protection.",
+  },
+  "admin.system.connections.mutualTls": {
+    defaultMessage: "Encrypted. Both sides prove who they are.",
+    description: "F15 protection.",
+  },
+  "admin.system.connections.localSocket": {
+    defaultMessage: "A local socket on this machine. Nothing travels over a network.",
+    description: "F15 protection.",
+  },
+  "admin.system.connections.none": {
+    defaultMessage: "Not encrypted. Passwords and keys travel in plain text. Turn encryption on before any real use.",
+    description: "F15 protection.",
+  },
+  "admin.system.connections.off": {
+    defaultMessage: "This installation does not use this connection.",
+    description: "F15 protection.",
+  },
+  "admin.system.connections.minimum": {
+    defaultMessage: "Oldest TLS version accepted: {version}",
+    description: "F15 fact.",
+  },
+  "admin.system.connections.builtIn": {
+    defaultMessage: "Certificate that the server made for itself. Browsers do not trust it until you give them the trust file.",
+    description: "F15 fact.",
+  },
+  "admin.system.connections.files": {
+    defaultMessage: "Certificate from your own files.",
+    description: "F15 fact.",
+  },
+  "admin.system.connections.issuer": {
+    defaultMessage: "Issued by {issuer}",
+    description: "F15 fact.",
+  },
+  "admin.system.connections.ends": {
+    defaultMessage: "Certificate ends {date}",
+    description: "F15 fact.",
+  },
+  "admin.system.connections.issuerEnds": {
+    defaultMessage: "Authority ends {date}",
+    description: "F15 fact.",
+  },
+  "admin.system.connections.unknownEnd": {
+    defaultMessage: "The end date is not known yet. Refresh in a moment.",
+    description: "F15 fact.",
+  },
+  "admin.system.connections.soon": {
+    defaultMessage: "Ends within 30 days. Plan the replacement now.",
+    description: "F15 warning.",
+  },
+  "admin.system.connections.auto": {
+    defaultMessage: "The server renews this certificate by itself.",
+    description: "F15 fact.",
+  },
+  "admin.system.extensions.heading": {
+    defaultMessage: "Extensions",
+    description: "F20 heading.",
+  },
+  "admin.system.extensions.body": {
+    defaultMessage:
+      "Extensions are signed programs that run sealed off from the rest of the product. A certificate authority or DNS extension is added or removed in the server settings, followed by a restart. A connector extension on a relay is approved and removed on that relay.",
+    description: "F20 where extensions are managed.",
+  },
+  "admin.system.extensions.link": {
+    defaultMessage: "See the connector extensions and what each may do",
+    description: "F20 link to Connectors.",
+  },
+  "connectors.module.manage": {
+    defaultMessage:
+      "Add, approve or remove an extension on the relay itself, not here. To take one away, delete its files from the relay's module folder and restart the agent.",
+    description: "F20 how to manage relay modules.",
+  },
+  "secrets.scopedSyncs.remove": {
+    defaultMessage: "Stop this sync",
+    description: "F-scoped sync remove.",
+  },
+  "secrets.scopedSyncs.removeConfirm": {
+    defaultMessage: "Stop {name}? The copies already at the destination stay there. trstctl no longer updates or deletes them.",
+    description: "Confirmation.",
+  },
+  "secrets.scopedSyncs.removeNow": {
+    defaultMessage: "Yes, stop it",
+    description: "Confirm button.",
+  },
+  "secrets.scopedSyncs.removeKeep": {
+    defaultMessage: "Keep syncing",
+    description: "Cancel button.",
+  },
+  "secrets.scopedSyncs.removed": {
+    defaultMessage: "Sync stopped. The destination keeps its copies.",
+    description: "Notice.",
+  },
+  "secrets.scopedSyncs.removeFailed": {
+    defaultMessage: "The sync was not stopped.",
+    description: "Error.",
+  },
+  "codesign.keyCertificate.detach": {
+    defaultMessage: "Remove attached certificate",
+    description: "Detach button.",
+  },
+  "codesign.keyCertificate.detachConfirm": {
+    defaultMessage: "Remove the attached certificate from this key? Signing tools get the certificate from the server settings, if there is one, or none.",
+    description: "Confirmation.",
+  },
+  "codesign.keyCertificate.detachNow": {
+    defaultMessage: "Yes, remove it",
+    description: "Confirm.",
+  },
+  "codesign.keyCertificate.detachKeep": {
+    defaultMessage: "Keep it",
+    description: "Cancel.",
+  },
+  "codesign.keyCertificate.detached": {
+    defaultMessage: "The attached certificate of {keyId} was removed.",
+    description: "Notice.",
+  },
+  "admin.access.recordingHeld": {
+    defaultMessage: "Kept past the deletion date: {reason}",
+    description: "Recording hold state.",
+  },
+  "admin.access.recordingHold": {
+    defaultMessage: "Keep this recording",
+    description: "Place a hold.",
+  },
+  "admin.access.recordingHoldReason": {
+    defaultMessage: "Why keep this recording",
+    description: "Field.",
+  },
+  "admin.access.recordingHoldHelp": {
+    defaultMessage: "A kept recording is not deleted when its retention time ends.",
+    description: "Help.",
+  },
+  "admin.access.recordingRelease": {
+    defaultMessage: "Stop keeping it",
+    description: "Release a hold.",
+  },
+  "admin.access.recordingHoldNeeds": {
+    defaultMessage: "Give a reason to keep the recording.",
+    description: "Why off.",
+  },
+  "admin.access.recordingHoldFailed": {
+    defaultMessage: "The hold was not changed.",
+    description: "Error.",
+  },
+  "admin.access.recordingHoldNoRight": {
+    defaultMessage: "Someone who may export recordings can keep this one past its deletion date.",
+    description: "Who can help.",
+  },
+  "admin.access.terminate": {
+    defaultMessage: "End this session",
+    description: "Terminate a gateway session.",
+  },
+  "admin.access.terminateExplanation": {
+    defaultMessage: "The gateway closes the connection and the login is revoked. Give a reason.",
+    description: "Help.",
+  },
+  "discovery.findings.secretMove.how": {
+    defaultMessage: "To move this secret into the vault, run this on the computer that holds the repository. The value never passes through the browser.",
+    description: "Where a leaked secret is moved.",
+  },
+  "posture.pqcCampaign.editElsewhere": {
+    defaultMessage: "This page cannot change a campaign's owner, deadline, wave or gate. Change them with trstctl-cli pqc campaigns update.",
+    description: "Where a PQC campaign is edited.",
+  },
+  "signin.own.settingsOnly": {
+    defaultMessage:
+      "This installation's sign-in through an identity provider is set in the server settings. The person who runs the server changes it there, then restarts it.",
+    description: "F13 where sign-in is set when it cannot be recorded in the product.",
+  },
+  "discovery.findings.secretMove.notMoved": {
+    defaultMessage: "Move it into the vault",
+    description: "Heading of a leaked-secret finding that was not moved yet.",
   },
 } as const;
 

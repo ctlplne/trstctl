@@ -36379,6 +36379,8 @@ export interface components {
             description?: string;
             /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
             edit_revision?: string;
+            /** @description For a custom role: how many members hold it now. */
+            holders?: number;
             name: string;
             permissions: string[];
         };
@@ -39139,6 +39141,25 @@ export interface components {
         SwitchingWaveRollbackRequest: {
             reason: string;
         };
+        SystemConnection: {
+            /** Format: date-time */
+            certificate_expires_at?: string;
+            /** @enum {string} */
+            certificate_source?: "built_in" | "operator_files";
+            /** @description Name on the certificate authority behind the connection. */
+            issuer?: string;
+            /** Format: date-time */
+            issuer_expires_at?: string;
+            /** @description Lowest TLS version the web and API listener accepts. */
+            minimum_version?: string;
+            /** @enum {string} */
+            name: "api" | "agents" | "signer";
+            /**
+             * @description none means plain text; off means this deployment does not serve the connection.
+             * @enum {string}
+             */
+            protection: "tls" | "mutual_tls" | "local_socket" | "none" | "off";
+        };
         SystemDependency: {
             error?: string;
             name: string;
@@ -39147,6 +39168,8 @@ export interface components {
         SystemReadout: {
             build_date: string;
             commit: string;
+            /** @description The control plane's own connections (web and API, agents, signer), how each is protected and when its certificates end. */
+            connections?: components["schemas"]["SystemConnection"][];
             dependencies: components["schemas"]["SystemDependency"][];
             deployment?: components["schemas"]["DeploymentTriState"];
             /** @description Whether this control plane opened a deployment encryption key wrapper. */
@@ -39415,6 +39438,8 @@ export interface components {
                 kind: "own" | "group";
                 scopes?: string[];
             };
+            /** @description Whether this organization records its own sign-in while the product runs. When false, the settings file of the installation decides. */
+            recordable: boolean;
             sign_in_path: string;
             test_path: string;
             /** @description A test sign-in of the draft let an administrator in. */

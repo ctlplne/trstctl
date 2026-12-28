@@ -46,6 +46,22 @@ func (r *servedRenewal) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, 
 	return r.current.Load(), nil
 }
 
+// Presented is the public certificate (DER) a listener of s presents now: the pair read from
+// an operator's files, the renewed built-in certificate, or the one it started with.
+func (s *ServerCert) Presented() []byte {
+	current := &s.cert
+	switch {
+	case s.reload != nil:
+		current = s.reload.current.Load()
+	case s.renewal != nil:
+		current = s.renewal.current.Load()
+	}
+	if current == nil || len(current.Certificate) == 0 {
+		return nil
+	}
+	return current.Certificate[0]
+}
+
 // present configures cfg to serve this certificate: an operator's files are read again when
 // they change, and the built-in certificate is renewed when it is due.
 func (s *ServerCert) present(cfg *tls.Config) {

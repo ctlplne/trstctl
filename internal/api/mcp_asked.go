@@ -87,6 +87,7 @@ var mcpNotSecretArguments = map[string]string{ // #nosec G101 -- names of argume
 	"public_jwks":                  "public keys",
 	"acme_device_attestation":      "a rule for checking attestations, judged field by field",
 	"host_key_attestation":         "a rule for checking attestations, judged field by field",
+	"assistant_keys":               "a rule: which keys people may make for their own assistants",
 	"attestation_roots_pem":        "public trust anchors",
 	"device_attestation_roots_pem": "public trust anchors",
 	"pkcs11_attestation_roots_pem": "public trust anchors",

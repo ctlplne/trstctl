@@ -19981,6 +19981,7 @@ Role = TypedDict(
         'custom': bool,
         'description': str,
         'edit_revision': str,
+        'holders': int,
         'name': str,
         'permissions': list[str],
     },
@@ -22569,6 +22570,20 @@ SwitchingWaveRollbackRequest = TypedDict(
     total=False,
 )
 
+SystemConnection = TypedDict(
+    'SystemConnection',
+    {
+        'certificate_expires_at': str,
+        'certificate_source': str,
+        'issuer': str,
+        'issuer_expires_at': str,
+        'minimum_version': str,
+        'name': str,
+        'protection': str,
+    },
+    total=False,
+)
+
 SystemDependency = TypedDict(
     'SystemDependency',
     {
@@ -22584,6 +22599,7 @@ SystemReadout = TypedDict(
     {
         'build_date': str,
         'commit': str,
+        'connections': list[dict[str, Any]],
         'dependencies': list[dict[str, Any]],
         'deployment': dict[str, Any],
         'deployment_key_loaded': bool,
@@ -22846,6 +22862,7 @@ TenantSignIn = TypedDict(
         'edit_revision': str,
         'fixed_mappings': list[dict[str, Any]],
         'live': dict[str, Any],
+        'recordable': bool,
         'sign_in_path': str,
         'test_path': str,
         'tested': bool,

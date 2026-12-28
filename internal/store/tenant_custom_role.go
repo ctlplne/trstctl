@@ -116,3 +116,28 @@ func (s *Store) TenantCustomRoleHolders(ctx context.Context, tenantID, name stri
 	})
 	return n, err
 }
+
+// TenantRoleHolderCounts counts, per role name, the members who hold it and are not
+// offboarded.
+func (s *Store) TenantRoleHolderCounts(ctx context.Context, tenantID string) (map[string]int, error) {
+	out := map[string]int{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT held, count(*) FROM tenant_members, unnest(roles) AS held
+			  WHERE tenant_id = $1 AND status <> 'offboarded' GROUP BY held`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			var count int
+			if err := rows.Scan(&name, &count); err != nil {
+				return err
+			}
+			out[name] = count
+		}
+		return rows.Err()
+	})
+	return out, err
+}

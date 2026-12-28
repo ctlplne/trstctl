@@ -8,6 +8,8 @@ import { AdminHeaderActions } from "@/components/AdminHeaderActions";
 import { SupportAddendumAction } from "@/components/SupportAddendumAction";
 import { PageHeader } from "@/components/PageHeader";
 import { RevocationGapNotice } from "@/components/RevocationGapNotice";
+import { ConnectionsPanel } from "@/components/ConnectionsPanel";
+import { cn } from "@/lib/utils";
 import { DRPosturePanel } from "@/components/DRPosturePanel";
 import { UpgradePreflightPanel } from "@/components/UpgradePreflightPanel";
 import { DetailDrawer } from "@/components/DetailDrawer";
@@ -455,6 +457,17 @@ export function AdminSystem() {
             <SingleOperatorPanel />
             {user && <LocalSigninPolicyPanel key={JSON.stringify([user.tenant_id, user.subject])} tenant={user.tenant_id} subject={user.subject} />}
             <ControlPlaneKeygenPanel />
+            <section className="ui-panel grid justify-items-start gap-2 p-comfortable" aria-labelledby="extensions-heading">
+              <h2 id="extensions-heading" className="text-title font-semibold">
+                {t("admin.system.extensions.heading")}
+              </h2>
+              <p className="max-w-3xl text-sm text-muted-foreground">{t("admin.system.extensions.body")}</p>
+              {hasPermission(user, "connectors:read") ? (
+                <Link className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-auto whitespace-normal py-1 text-left")} to="/connectors">
+                  {t("admin.system.extensions.link")}
+                </Link>
+              ) : null}
+            </section>
           </div>
         </SystemDisclosure>
 
@@ -466,6 +479,7 @@ export function AdminSystem() {
           onToggle={(value) => setOpen((current) => ({ ...current, dependencies: value }))}
         >
           <div className="grid gap-6">
+            <ConnectionsPanel connections={systemReadout?.connections ?? []} formatPolicy={formatPolicy} />
             {dependencies.length > 0 ? (
               <section className="grid gap-3" aria-labelledby="dependency-readiness-heading">
                 <h2 id="dependency-readiness-heading" className="text-title font-semibold">
@@ -966,6 +980,7 @@ const dependencyMessages = new Map<string, { labelKey: MessageKey; recoveryKey: 
   ["nats", { labelKey: "admin.system.serviceEventLog", recoveryKey: "admin.system.checkEventLog" }],
   ["projection", { labelKey: "admin.system.serviceProjection", recoveryKey: "admin.system.checkProjection" }],
   ["signer", { labelKey: "admin.system.serviceSigner", recoveryKey: "admin.system.checkSigner" }],
+  ["federation_import", { labelKey: "admin.system.serviceFederation", recoveryKey: "admin.system.checkFederation" }],
 ]);
 
 function SystemCheck({ label, value, issue }: { label: string; value: string; issue: boolean }) {
@@ -1439,6 +1454,7 @@ function RegionalIssuanceEvidence({ plan, formatPolicy }: { plan: ActiveActiveIs
         </span>
       </div>
       <p className="mt-2 text-sm text-muted-foreground">{t("platform.ha.description")}</p>
+      <p className="mt-2 text-sm text-muted-foreground">{t("platform.ha.setup")}</p>
       {/* TRACE-014 source anchor: follower regions expose a served worker's
           projected read state; they never become a second tenant writer. */}
       <p className="mt-2 text-sm text-muted-foreground">{t("source.passive.read.state.model.projections.can.b.9f2d6a2da6")}</p>

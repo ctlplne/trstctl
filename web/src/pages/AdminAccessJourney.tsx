@@ -47,6 +47,7 @@ import {
   type PAMOwnRequest,
   type PAMSession,
   type PAMSessionRequest,
+  type Role,
   type RoleList,
   ReauthenticationRequiredError,
 } from "@/lib/api";
@@ -70,6 +71,9 @@ import { PAMSignInsPanel } from "@/pages/PAMSignInsPanel";
 import { PaidPanel } from "@/edition/PaidPanel";
 import { PAMAccountFlagsPanel } from "@/pages/PAMAccountFlagsPanel";
 import { CustomRoleDialog } from "@/pages/access/CustomRoleDialog";
+import { MemberRoleSummary } from "@/pages/access/RoleChange";
+import { holdPAMRecording, releasePAMRecording, terminatePAMSession } from "@/lib/pamControlApi";
+import { TenantSignInPanel } from "@/components/TenantSignInPanel";
 import { OwnProfileDialog } from "@/pages/access/OwnProfileDialog";
 import { PersonalKeyRule } from "@/pages/access/PersonalKeyRule";
 import { SSOPeoplePanel } from "@/pages/access/SSOPeoplePanel";
@@ -267,6 +271,7 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
   const editMemberTriggerRef = useRef<HTMLButtonElement | null>(null);
   const customRoleTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [customRoleOpen, setCustomRoleOpen] = useState(false);
+  const [editingRole, setEditingRole] = useState<Role | undefined>(undefined);
   const [ownProfileOpen, setOwnProfileOpen] = useState(false);
   const ownProfileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [roleNotice, setRoleNotice] = useState<string | null>(null);
@@ -1270,6 +1275,8 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
             </div>
           ) : null}
 
+          {rosterShown ? <TenantSignInPanel roles={roleRows.map((role) => role.name)} /> : null}
+
           <section aria-labelledby="role-catalog-heading" className="grid gap-2">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 id="role-catalog-heading" className="text-body font-semibold">
@@ -1284,6 +1291,7 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
                   onClick={() => {
                     setRoleNotice(null);
                     setRoleError(null);
+                    setEditingRole(undefined);
                     setCustomRoleOpen(true);
                   }}
                 >
@@ -1343,9 +1351,36 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
                       </td>
                       <td>
                         {role.custom && canWriteAccess ? (
-                          <Button type="button" size="sm" variant="ghost" onClick={() => void deleteCustomRole(role.name)}>
-                            {t("admin.access.deleteCustomRole", { name: role.name })}
-                          </Button>
+                          <div className="grid justify-items-start gap-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setRoleNotice(null);
+                                setRoleError(null);
+                                setEditingRole(role);
+                                setCustomRoleOpen(true);
+                              }}
+                            >
+                              {t("admin.access.changeCustomRole", { name: role.name })}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={(role.holders ?? 0) > 0}
+                              aria-describedby={(role.holders ?? 0) > 0 ? `role-held-${role.name}` : undefined}
+                              onClick={() => void deleteCustomRole(role.name)}
+                            >
+                              {t("admin.access.deleteCustomRole", { name: role.name })}
+                            </Button>
+                            {(role.holders ?? 0) > 0 ? (
+                              <p id={`role-held-${role.name}`} className="max-w-56 text-caption text-muted-foreground">
+                                {t("admin.access.deleteHeld", { count: String(role.holders) })}
+                              </p>
+                            ) : null}
+                          </div>
                         ) : null}
                       </td>
                     </tr>
@@ -1583,6 +1618,7 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
       {customRoleOpen ? (
         <CustomRoleDialog
           roles={roleRows}
+          editing={editingRole}
           returnFocusRef={customRoleTriggerRef}
           onClose={() => setCustomRoleOpen(false)}
           onDefined={(role) => {
@@ -1728,6 +1764,9 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
                 </p>
               )}
             </fieldset>
+            {editingMember ? (
+              <MemberRoleSummary catalog={roleRows} subject={editingMember.subject} before={editingMember.roles ?? []} after={memberRoles} />
+            ) : null}
             {editingMember ? (
               <section
                 aria-label={t("admin.access.memberKeysHeading", { subject: editingMember.subject })}
@@ -2101,9 +2140,27 @@ function ProblemDetail({ message, fallback }: { message: string; fallback: strin
 // once none wait).
 function PAMRecordingRow({ sessionID }: { sessionID: string }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const canKeep = hasPermission(user, "recordings:export");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [holdError, setHoldError] = useState<string | null>(null);
   const recording = useApiQuery(["pam-recording", sessionID], () => api.pamRecording(sessionID), { retry: false, live: { intervalMs: 10_000 } });
   const rec = recording.data;
   if (!rec) return null;
+  async function change(action: () => Promise<unknown>) {
+    setBusy(true);
+    setHoldError(null);
+    try {
+      await action();
+      setReason("");
+      recording.refetch();
+    } catch (err) {
+      setHoldError(accessProblemMessage(err, t("admin.access.recordingHoldFailed")));
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <DetailRow term={t("admin.access.recording")}>
       {rec.status === "sealed" ? (
@@ -2121,6 +2178,42 @@ function PAMRecordingRow({ sessionID }: { sessionID: string }) {
       ) : (
         t("admin.access.recordingOpen", { chunks: rec.chunks })
       )}
+      {rec.legal_hold ? <p>{t("admin.access.recordingHeld", { reason: rec.legal_hold_reason ?? "" })}</p> : null}
+      {rec.status === "deleted" ? null : !canKeep ? (
+        <p className="text-muted-foreground">{t("admin.access.recordingHoldNoRight")}</p>
+      ) : rec.legal_hold ? (
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void change(() => releasePAMRecording(sessionID))}>
+          {t("admin.access.recordingRelease")}
+        </Button>
+      ) : (
+        <div className="mt-2 grid justify-items-start gap-1">
+          <label htmlFor="pam-hold-reason" className="font-medium">
+            {t("admin.access.recordingHoldReason")}
+          </label>
+          <Input id="pam-hold-reason" value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} />
+          <p className="text-caption text-muted-foreground">{t("admin.access.recordingHoldHelp")}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy || !reason.trim()}
+            aria-describedby={reason.trim() ? undefined : "pam-hold-why"}
+            onClick={() => void change(() => holdPAMRecording(sessionID, reason.trim()))}
+          >
+            {t("admin.access.recordingHold")}
+          </Button>
+          {reason.trim() ? null : (
+            <p id="pam-hold-why" className="text-caption text-muted-foreground">
+              {t("admin.access.recordingHoldNeeds")}
+            </p>
+          )}
+        </div>
+      )}
+      {holdError ? (
+        <p role="alert" className="text-destructive">
+          {holdError}
+        </p>
+      ) : null}
     </DetailRow>
   );
 }
@@ -2140,6 +2233,8 @@ function PAMDetailDialog({
 }) {
   const { t } = useTranslation();
   const { user } = useAuth();
+  // A gateway session of somebody else ends with access:terminate, without the right to revoke.
+  const canTerminate = !canRevoke && session.delivery === "gateway" && hasPermission(user, "access:terminate");
   const [revokeReason, setRevokeReason] = useState("");
   const [revokeBusy, setRevokeBusy] = useState(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
@@ -2162,7 +2257,7 @@ function PAMDetailDialog({
     try {
       const key =
         current.status === "revocation_failed" ? (retryKeyRef.current ??= `pam-revoke-${current.id}-${crypto.randomUUID()}`) : `pam-revoke-${current.id}`;
-      const next = await api.revokePAMSession(current.id, reason, key);
+      const next = canRevoke ? await api.revokePAMSession(current.id, reason, key) : await terminatePAMSession(current.id, reason, key);
       retryKeyRef.current = null;
       setMutated(next);
       onUpdate(next);
@@ -2273,14 +2368,20 @@ function PAMDetailDialog({
       {canRevoke && current.status === "active" ? (
         <p className="border-t border-border px-5 py-3 text-sm text-muted-foreground">{t("admin.access.lostCredential")}</p>
       ) : null}
-      {canRevoke && (current.status === "active" || current.status === "revocation_failed") ? (
+      {(canRevoke || canTerminate) && (current.status === "active" || current.status === "revocation_failed") ? (
         <div className="grid gap-2 border-t border-border px-5 py-4">
           <label htmlFor="pam-revoke-reason" className="text-sm font-medium">
             {t("admin.access.revokeReason")}
           </label>
           <Textarea id="pam-revoke-reason" value={revokeReason} maxLength={1000} onChange={(event) => setRevokeReason(event.target.value)} />
           <p className="text-xs text-muted-foreground">
-            {t(current.status === "revocation_failed" ? "admin.access.retryRevokeExplanation" : "admin.access.revokeExplanation")}
+            {t(
+              canTerminate
+                ? "admin.access.terminateExplanation"
+                : current.status === "revocation_failed"
+                  ? "admin.access.retryRevokeExplanation"
+                  : "admin.access.revokeExplanation",
+            )}
           </p>
           {revokeError ? (
             <ErrorState title={t("admin.access.revokeFailed")}>
@@ -2288,7 +2389,9 @@ function PAMDetailDialog({
             </ErrorState>
           ) : null}
           <Button type="button" variant="destructive" disabled={!revokeReason.trim() || revokeBusy} onClick={() => void revoke()}>
-            {revokeBusy ? t("admin.access.revoking") : t(current.status === "revocation_failed" ? "admin.access.retryRevoke" : "admin.access.revokeSession")}
+            {revokeBusy
+              ? t("admin.access.revoking")
+              : t(canTerminate ? "admin.access.terminate" : current.status === "revocation_failed" ? "admin.access.retryRevoke" : "admin.access.revokeSession")}
           </Button>
         </div>
       ) : null}

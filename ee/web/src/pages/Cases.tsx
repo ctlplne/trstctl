@@ -210,6 +210,8 @@ function Sessions({ c, act }: { c: CaseDetail; act: Act }) {
           </ul>
         </section>
       ) : null}
+      {frozen ? <p className="text-sm text-muted-foreground">{t("pamCases.frozen")}</p> : null}
+      {c.holds.length === 0 ? <p className="text-sm text-muted-foreground">{t("pamCases.noHolds")}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" disabled={c.state === "closed" || act.busy} onClick={() => void act.run(() => casesApi.hold(c.id))}>
           {t("pamCases.hold")}

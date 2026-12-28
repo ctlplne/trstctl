@@ -43,12 +43,13 @@ describe("a leaked secret moved into the vault", () => {
     expect(screen.getByText(/A scan last re-checked the history on .* \(run bad43c12-26c2-4e79-bc53-49f92f75c924\)\./)).toBeInTheDocument();
   });
 
-  it("says no scan has looked again yet, and shows nothing for an unmoved finding", () => {
-    const { container, rerender } = render(<FindingSecretMove finding={finding({ ...moved, history_residue: [] })} />);
+  it("says no scan has looked again yet, and says how an unmoved leak is moved", () => {
+    const { rerender } = render(<FindingSecretMove finding={finding({ ...moved, history_residue: [] })} />);
     expect(screen.getByText("History commits that still hold the value: 0")).toBeInTheDocument();
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
     expect(screen.getByText("No scan has re-checked the history since the move; the commits are as the move found them.")).toBeInTheDocument();
     rerender(<FindingSecretMove finding={finding(undefined)} />);
-    expect(container).toBeEmptyDOMElement();
+    expect(screen.getByRole("heading", { name: "Move it into the vault" })).toBeInTheDocument();
+    expect(screen.getByText(/trstctl-cli secrets scans move .* --repo <folder>/)).toBeInTheDocument();
   });
 });

@@ -25,6 +25,8 @@ type roleResponse struct {
 	Permissions []string `json:"permissions"`
 	// Custom marks a tenant custom role (A207).
 	Custom bool `json:"custom,omitempty"`
+	// Holders counts the members who hold a custom role: whom a change of it reaches.
+	Holders *int `json:"holders,omitempty"`
 }
 
 type roleListResponse struct {
@@ -196,8 +198,16 @@ func (a *API) listAccessRoles(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, err)
 			return
 		}
+		var holders map[string]int
+		if len(custom) > 0 {
+			if holders, err = a.store.TenantRoleHolderCounts(r.Context(), tenantID); err != nil {
+				a.writeError(w, err)
+				return
+			}
+		}
 		for _, role := range custom {
-			items = append(items, roleResponse{Name: role.Name, Description: role.Description, Permissions: role.Permissions, Custom: true})
+			count := holders[role.Name]
+			items = append(items, roleResponse{Name: role.Name, Description: role.Description, Permissions: role.Permissions, Custom: true, Holders: &count})
 		}
 	}
 	a.writeJSON(w, http.StatusOK, roleListResponse{Items: items})

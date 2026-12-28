@@ -1931,6 +1931,8 @@ func (s *Server) serveAgentChannelWithLifetime(ctx context.Context, ln net.Liste
 	}
 	stopRenewal := s.startAgentServerRenewal(ctx, cert, "grpc")
 	defer stopRenewal()
+	s.agentServing.Store(cert)
+	defer s.agentServing.Store(nil)
 	// Keep an explicit inbound frame ceiling as the agent protocol evolves.
 	options := []grpc.ServerOption{grpc.MaxConcurrentStreams(agentMaxConcurrentStreams), grpc.MaxRecvMsgSize(4 << 20)}
 	if s.agentRenewExpiredFor > 0 {

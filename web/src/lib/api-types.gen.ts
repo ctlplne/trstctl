@@ -14417,6 +14417,7 @@ export interface Role {
   custom?: boolean;
   description?: string;
   edit_revision?: string;
+  holders?: number;
   name: string;
   permissions: string[];
 }
@@ -16291,6 +16292,16 @@ export interface SwitchingWaveRollbackRequest {
   reason: string;
 }
 
+export interface SystemConnection {
+  certificate_expires_at?: string;
+  certificate_source?: "built_in" | "operator_files";
+  issuer?: string;
+  issuer_expires_at?: string;
+  minimum_version?: string;
+  name: "api" | "agents" | "signer";
+  protection: "tls" | "mutual_tls" | "local_socket" | "none" | "off";
+}
+
 export interface SystemDependency {
   error?: string;
   name: string;
@@ -16300,6 +16311,7 @@ export interface SystemDependency {
 export interface SystemReadout {
   build_date: string;
   commit: string;
+  connections?: SystemConnection[];
   dependencies: SystemDependency[];
   deployment?: DeploymentTriState;
   deployment_key_loaded?: boolean;
@@ -16482,6 +16494,7 @@ export interface TenantSignIn {
   edit_revision?: string;
   fixed_mappings: { claim?: string; group?: string; roles?: string[]; subject?: string; subject_person?: string; tenant_id: string }[];
   live?: { client_id?: string; client_secret_ref?: string; groups: { group: string; roles: string[] }[]; groups_claim?: string; issuer?: string; kind: "own" | "group"; scopes?: string[] };
+  recordable: boolean;
   sign_in_path: string;
   test_path: string;
   tested: boolean;

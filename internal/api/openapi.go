@@ -5073,9 +5073,19 @@ func componentSchemas() map[string]*Schema {
 		"idempotency_results":   ref("IdempotencyResultProtectionReadout"),
 		"deployment":            ref("DeploymentTriState"),
 		"replica":               ref("SystemReplica"),
+		"connections":           {Type: "array", Description: "The control plane's own connections (web and API, agents, signer), how each is protected and when its certificates end.", Items: ref("SystemConnection")},
 		"unbounded_logins": {Type: "array", Description: "Machine login methods that accept every subject of their issuer. Set bound_subjects or bound_claims on them.",
 			Items: object(map[string]*Schema{"method": str(), "issuer": str()}, "method", "issuer")},
 	}, "version", "commit", "build_date", "go_version", "started_at", "uptime_seconds", "signer_mode", "fips_module_active", "dependencies", "idempotency_results")
+	systemConnection := object(map[string]*Schema{
+		"name":                   {Type: "string", Enum: []string{ConnectionAPI, ConnectionAgents, ConnectionSigner}},
+		"protection":             {Type: "string", Enum: []string{ProtectionTLS, ProtectionMutualTLS, ProtectionLocalSocket, ProtectionNone, ProtectionOff}, Description: "none means plain text; off means this deployment does not serve the connection."},
+		"minimum_version":        {Type: "string", Description: "Lowest TLS version the web and API listener accepts."},
+		"certificate_source":     {Type: "string", Enum: []string{CertificateBuiltIn, CertificateFromFiles}},
+		"issuer":                 {Type: "string", Description: "Name on the certificate authority behind the connection."},
+		"certificate_expires_at": timestamp(),
+		"issuer_expires_at":      timestamp(),
+	}, "name", "protection")
 	systemReplica := object(map[string]*Schema{
 		"name":            {Type: "string", Description: "The control plane that answered: its host name and listener port."},
 		"leads":           {Type: "boolean", Description: "Whether it runs the scheduled and background work now. Every replica serves requests."},
@@ -5600,6 +5610,7 @@ func componentSchemas() map[string]*Schema {
 	role := object(map[string]*Schema{
 		"name": str(), "permissions": {Type: "array", Items: str()},
 		"description": str(), "custom": {Type: "boolean", Description: "true for a role the tenant defined"},
+		"holders": {Type: "integer", Description: "For a custom role: how many members hold it now."},
 	}, "name", "permissions")
 	tenantCustomRoleRequest := object(map[string]*Schema{
 		"reason":      {Type: "string", Description: "Why, where a second person decides a change that lets the holders of the role decide requests or administer."},
@@ -8075,7 +8086,8 @@ func componentSchemas() map[string]*Schema {
 		"used":          {Type: "boolean", Description: "Somebody has signed in through the recorded way."},
 		"sign_in_path":  str(),
 		"test_path":     str(),
-	}, "fixed_mappings", "draft_version", "tested", "used", "sign_in_path", "test_path")
+		"recordable":    {Type: "boolean", Description: "Whether this organization records its own sign-in while the product runs. When false, the settings file of the installation decides."},
+	}, "fixed_mappings", "draft_version", "tested", "used", "recordable", "sign_in_path", "test_path")
 	uncertainDelivery := object(map[string]*Schema{
 		"ref":                       {Type: "integer", Format: "int64", Description: "The tenant's own reference for this delivery, the value the release route takes. It is not a deployment-wide row number."},
 		"destination":               str(),
@@ -10526,6 +10538,7 @@ func componentSchemas() map[string]*Schema {
 		"SSHHostTrustSummary":                   sshHostTrustSummary,
 		"SSHHostTrustView":                      sshHostTrustView,
 		"SystemDependency":                      systemDependency,
+		"SystemConnection":                      systemConnection,
 		"IdempotencyResultProtectionReadout":    idempotencyResultProtection,
 		"CertificateKeyAttestation":             certificateKeyAttestation,
 		"TenantKeyDomainMigrateRequest":         tenantKeyDomainMigrateRequest,

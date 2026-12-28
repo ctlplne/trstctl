@@ -227,6 +227,9 @@ type TenantSignIn struct {
 	// FixedMappings are the lines of the settings file that lead to this organization.
 	FixedMappings []AuthTenantMapping `json:"fixed_mappings"`
 	tenantsignin.State
+	// Recordable is true where this organization records its own sign-in while the product
+	// runs. Elsewhere the settings file of the installation decides, and only it.
+	Recordable bool `json:"recordable"`
 	// SignInPath and TestPath are where a sign-in and a test of the draft start.
 	SignInPath string `json:"sign_in_path"`
 	TestPath   string `json:"test_path"`
@@ -250,6 +253,11 @@ func (a *API) tenantSignIn(ctx context.Context, tenantID string) (TenantSignIn, 
 	if a.signInSource == nil {
 		return out, nil
 	}
+	_, kept, err := a.signInSource.Organization(ctx, tenantID)
+	if err != nil {
+		return out, err
+	}
+	out.Recordable = kept
 	state, err := a.signInSource.State(ctx, tenantID)
 	out.State = state
 	return out, err

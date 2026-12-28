@@ -87,9 +87,41 @@ type SystemReadout struct {
 	// Replica is the control plane that answered, among the replicas of this
 	// deployment. It is absent until the background workers have started.
 	Replica *SystemReplica `json:"replica,omitempty"`
+	// Connections are the control plane's own encrypted connections and their ends.
+	Connections []SystemConnection `json:"connections,omitempty"`
 	// UnboundedLogins are the tenant's login methods without subject or claim
 	// bounds.
 	UnboundedLogins []UnboundedLoginMethod `json:"unbounded_logins,omitempty"`
+}
+
+// The connections of the control plane and how each is protected.
+const (
+	ConnectionAPI    = "api"
+	ConnectionAgents = "agents"
+	ConnectionSigner = "signer"
+
+	ProtectionTLS         = "tls"
+	ProtectionMutualTLS   = "mutual_tls"
+	ProtectionLocalSocket = "local_socket"
+	ProtectionNone        = "none"
+	ProtectionOff         = "off"
+
+	CertificateBuiltIn   = "built_in"
+	CertificateFromFiles = "operator_files"
+)
+
+// SystemConnection is one of the control plane's own connections: browsers and API
+// callers, agents, and the signer. It carries no address and no file name.
+type SystemConnection struct {
+	Name       string `json:"name"`
+	Protection string `json:"protection"`
+	// MinimumVersion is the lowest TLS version the web and API listener accepts.
+	MinimumVersion    string `json:"minimum_version,omitempty"`
+	CertificateSource string `json:"certificate_source,omitempty"`
+	// Issuer is the name on the certificate authority behind the connection.
+	Issuer               string     `json:"issuer,omitempty"`
+	CertificateExpiresAt *time.Time `json:"certificate_expires_at,omitempty"`
+	IssuerExpiresAt      *time.Time `json:"issuer_expires_at,omitempty"`
 }
 
 // SystemReplica says which replica answered and which one leads. Every replica

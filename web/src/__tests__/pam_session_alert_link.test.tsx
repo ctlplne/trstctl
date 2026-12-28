@@ -36,6 +36,9 @@ vi.mock("@/lib/api", async (original) => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
+const control = vi.hoisted(() => ({ terminatePAMSession: vi.fn(), holdPAMRecording: vi.fn(), releasePAMRecording: vi.fn() }));
+vi.mock("@/lib/pamControlApi", () => control);
+
 const sessionID = "a2750000-0000-4000-8000-000000000001";
 
 beforeEach(() => {
@@ -219,4 +222,34 @@ it("warns that a sealed recording is incomplete when its final chunk is missing 
   const dialog = await screen.findByRole("dialog");
   expect(await within(dialog).findByRole("alert", { name: /recording is incomplete/i })).toBeInTheDocument();
   expect(within(dialog).queryByText("Sealed: 15 chunks")).not.toBeInTheDocument();
+});
+
+it("ends another person's gateway session for a holder of the right to terminate who may not revoke", async () => {
+  const user = userEvent.setup();
+  apiMock.me.mockResolvedValue({ subject: "sam", tenant_id: "tenant-a", permissions: ["access:read", "access:terminate"] });
+  control.terminatePAMSession.mockResolvedValue({ id: sessionID, status: "revoking", delivery: "gateway" });
+  mount(`/admin/access?session=${sessionID}`);
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.type(await dialog.findByRole("textbox", { name: "Revocation reason" }), "left the laptop");
+  await user.click(dialog.getByRole("button", { name: "End this session" }));
+  expect(control.terminatePAMSession).toHaveBeenCalledWith(sessionID, "left the laptop", expect.any(String));
+});
+
+it("keeps a recording past its deletion date, and says who can when the reader may not", async () => {
+  const user = userEvent.setup();
+  apiMock.pamRecording.mockResolvedValue({ session_id: sessionID, status: "sealed", chunks: 3, final_received: true, legal_hold: false, pending_chunks: 0 });
+  control.holdPAMRecording.mockResolvedValue({});
+  apiMock.me.mockResolvedValue({ subject: "sam", tenant_id: "tenant-a", permissions: ["access:read", "recordings:read"] });
+  const first = mount(`/admin/access?session=${sessionID}`);
+  expect(await screen.findByText(/Someone who may export recordings can keep this one/)).toBeInTheDocument();
+  first.unmount();
+
+  apiMock.me.mockResolvedValue({ subject: "sam", tenant_id: "tenant-a", permissions: ["access:read", "recordings:export"] });
+  mount(`/admin/access?session=${sessionID}`);
+  const keep = await screen.findByRole("button", { name: "Keep this recording" });
+  expect(keep).toBeDisabled();
+  expect(keep).toHaveAccessibleDescription("Give a reason to keep the recording.");
+  await user.type(screen.getByRole("textbox", { name: "Why keep this recording" }), "case 12");
+  await user.click(keep);
+  expect(control.holdPAMRecording).toHaveBeenCalledWith(sessionID, "case 12");
 });

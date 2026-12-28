@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
@@ -348,6 +349,26 @@ func TestServedRCAGroundedAndCited(t *testing.T) {
 	}
 	if !strings.Contains(ans.Text, "CA unreachable") {
 		t.Errorf("RCA answer omitted the recorded renewal failure cause: %q", ans.Text)
+	}
+}
+
+// F76, F77: an answer that opens with a model-written summary says so in its own field, so
+// a console can tell it from an answer that is the cited records alone.
+func TestServedRCAMarksModelSummary(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withAIEnabled(), func(d *Deps) {
+		d.AIModel = aimodel.New(servedStatusModel{}, nil)
+	})
+	seedTenantAIData(t, h.store, h.log, h.tenant, "payments-api")
+	tok := seedScopedToken(t, h.store, h.tenant, "graph:read", "owners:read", "risk:read", "audit:read")
+	status, body := aiReq(t, h, http.MethodPost, "/api/v1/ai/rca", tok, map[string]any{
+		"subject":  "payments-api",
+		"question": "why did the renewal fail for this workload",
+	})
+	var ans struct {
+		ModelGenerated bool `json:"model_generated"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &ans) != nil || !ans.ModelGenerated {
+		t.Fatalf("served RCA with a model = %d %s, want model_generated", status, body)
 	}
 }
 

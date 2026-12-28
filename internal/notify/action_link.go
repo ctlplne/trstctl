@@ -10,7 +10,7 @@ import (
 
 // consolePages are the names of the console's pages, as its menu says them.
 var consolePages = map[string]string{
-	"/": "Home", "/access/campaigns": "Recurring reviews", "/admin/access": "Access", "/admin/system": "System", "/agents": "Agents",
+	"/": "Home", "/access/campaigns": "Recurring access reviews", "/admin/access": "Access", "/admin/system": "System", "/agents": "Agents",
 	"/approvals": "Requests waiting for approval", "/ca-hierarchy": "Certificate authorities", "/central-policy": "Central policy", "/certificates": "Certificates",
 	"/cmdb-sync": "ServiceNow sync", "/connectors": "Where credentials are installed", "/discovery": "Discover",
 	"/identities": "Machine identities", "/incidents": "Security incidents", "/notifications": "Alerts and delivery",

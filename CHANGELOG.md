@@ -7,6 +7,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
   license it needs and what stays when a license ends. The support status now says what is offered,
   contracted, evidenced and unavailable (a new `coverage` field), and states no response times.
+- The console now has a way for more actions: your own identity provider for an organization that a
+  provider keeps (draft, test sign-in, switch on, switch off), what a change of roles does before you
+  save it, the encrypted connections with their certificate ends, stopping a scoped secret sync,
+  removing an attached code-signing certificate, keeping a session recording past retention, and ending
+  another person's gateway session. A disabled button now says why.
+- A cause investigation that a model did not summarize says so, and the API now reports
+  `model_generated` for it.
 - An outage of a CA (no connection, too many requests, refused sign-in) is told as that, with the CA, the error,
   until when the certificate in service lasts and when the next attempt is, instead of as a fault of the host.
   The connection can be tested from there.

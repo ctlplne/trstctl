@@ -1585,6 +1585,7 @@ public final class OpenApiSchemas {
       "SwitchingWaveRequest",
       "SwitchingWaveResumeRequest",
       "SwitchingWaveRollbackRequest",
+      "SystemConnection",
       "SystemDependency",
       "SystemReadout",
       "SystemReplica",

@@ -29,7 +29,12 @@ const defaultInternalTLSStateFile = "data/tls/internal-server.pem"
 // warn (local development only). It blocks until the server stops, and returns
 // the serving error (nil on a clean shutdown via http.ErrServerClosed handling
 // by the caller).
-func serveControlPlane(srv *http.Server, ln net.Listener, tlsCfg config.TLS, warn io.Writer) error {
+func serveControlPlane(srv *http.Server, ln net.Listener, tlsCfg config.TLS, warn io.Writer, presenting ...func(*mtls.ServerCert)) error {
+	announce := func(sc *mtls.ServerCert) {
+		for _, f := range presenting {
+			f(sc)
+		}
+	}
 	switch tlsCfg.Mode {
 	case config.TLSDisabled:
 		_, _ = fmt.Fprintln(warn, "WARNING: serving the control plane over PLAINTEXT HTTP (server.tls.mode=disabled); credentials, tokens, and sessions travel in the clear — use only for local development")
@@ -40,6 +45,7 @@ func serveControlPlane(srv *http.Server, ln net.Listener, tlsCfg config.TLS, war
 			return err
 		}
 		sc.AllowTLS12 = tlsCfg.AllowsTLS12()
+		announce(sc)
 		return sc.ServeHTTPS(srv, ln)
 	default: // TLSInternal, and the zero value defensively
 		sc, err := publishedInternalServerCert(tlsCfg, warn)
@@ -57,6 +63,7 @@ func serveControlPlane(srv *http.Server, ln net.Listener, tlsCfg config.TLS, war
 		if sc.AllowTLS12 {
 			_, _ = fmt.Fprintln(warn, "serving with a TLS 1.2 floor (server.tls.min_version=1.2, AEAD suites only): an explicit opt-in for device-enrollment clients that cap at TLS 1.2")
 		}
+		announce(sc)
 		_, _ = fmt.Fprintf(warn, "serving the control plane over TLS with a persistent self-signed internal certificate (private state %s, public trust %s); distribute only the public trust file for evaluation, or set server.tls.mode=file with an operator certificate for production\n", internalTLSStateFile(tlsCfg), strings.TrimSpace(tlsCfg.InternalTrustFile))
 		return sc.ServeHTTPS(srv, ln)
 	}
