@@ -278,30 +278,6 @@ func (r *phaseRun) covered(ctx context.Context) (map[string]bool, error) {
 	return out, nil
 }
 
-// behind names the firewalls that did not yet get all of Panorama's committed
-// configuration.
-func (r *phaseRun) behind(ctx context.Context) (map[string]bool, error) {
-	result, err := r.d.c.op(ctx, r.sb, "<show><devicegroups></devicegroups></show>")
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]bool{}
-	if groups := result.child("devicegroups"); groups != nil {
-		for i := range groups.Nodes {
-			devices := groups.Nodes[i].child("devices")
-			if devices == nil {
-				continue
-			}
-			for j := range devices.Nodes {
-				if status := devices.Nodes[j].value("shared-policy-status"); status != "" && status != "In Sync" {
-					out[devices.Nodes[j].name()] = true
-				}
-			}
-		}
-	}
-	return out, nil
-}
-
 // pushScoped reports whether this Panorama can push one administrator's
 // changes, which starts with 10.2.
 func (r *phaseRun) pushScoped() bool { return r.info.holdsSeveral() }
@@ -439,10 +415,12 @@ func (r *phaseRun) panoramaCheck(ctx context.Context, each func(func(int, member
 		all(err)
 		return
 	}
-	behind, err := r.behind(ctx)
-	if err != nil {
-		all(err)
-		return
+	var jobs []deviceJob
+	if !r.pushScoped() {
+		if jobs, err = r.d.c.jobs(ctx, r.sb, ""); err != nil {
+			all(err)
+			return
+		}
 	}
 	each(func(_ int, m member) error {
 		if err := refuseMixed(m); err != nil {
@@ -452,9 +430,8 @@ func (r *phaseRun) panoramaCheck(ctx context.Context, each func(func(int, member
 			return refused("The template "+r.settings.Template+" does not reach this firewall, so the certificate would not arrive.",
 				"Add the template to the firewall's template stack, or name a template of that stack.")
 		}
-		if behind[m.serial] && !r.pushScoped() {
-			return refused("This firewall is behind Panorama: it did not yet get changes that others committed, and a push from this Panorama version would send them.",
-				"Push those changes first, then try again.")
+		if err := r.heldBack(jobs, m.serial); err != nil && !r.pushScoped() {
+			return err
 		}
 		if !m.connected {
 			return waiting("The firewall is not connected to Panorama.", "Bring it back, or leave it out of the run.")
@@ -522,6 +499,29 @@ func (r *phaseRun) deliver(ctx context.Context, intended []member, units []order
 					return err
 				}
 				return waiting("Another firewall of the group cannot take the change yet.", "See the refused firewall.")
+			})
+			return
+		}
+	}
+	// A push from before 10.2 sends everything that is committed. Nothing is
+	// committed here while a firewall has changes of others waiting.
+	if !r.pushScoped() {
+		jobs, err := r.d.c.jobs(ctx, r.sb, "")
+		if err != nil {
+			all(err)
+			return
+		}
+		for i, m := range intended {
+			if err := r.heldBack(jobs, m.serial); err != nil {
+				blocked[i] = err
+			}
+		}
+		if len(blocked) > 0 {
+			each(func(i int, _ member) error {
+				if err := blocked[i]; err != nil {
+					return err
+				}
+				return waiting("Another firewall of the group has changes of somebody else waiting, so nothing was changed.", "See the refused firewall.")
 			})
 			return
 		}
@@ -607,14 +607,6 @@ func (r *phaseRun) push(ctx context.Context, missing []member) map[string]error 
 			ours = append(ours, j)
 		}
 	}
-	// On a Panorama that pushes everything, what others committed since our
-	// commit would go along.
-	if !r.pushScoped() {
-		if admin := r.othersCommitted(jobs); admin != "" {
-			return every(missing, refused(admin+" committed changes on Panorama after trstctl's, and this Panorama version would push them along.",
-				"Push by hand once those changes may go, then try again."))
-		}
-	}
 	// A push that failed moments ago is told, not repeated.
 	var due []member
 	for _, m := range missing {
@@ -640,7 +632,25 @@ func (r *phaseRun) push(ctx context.Context, missing []member) map[string]error 
 	}
 	sort.Strings(names)
 	for _, group := range names {
-		r.pushGroup(ctx, group, groups[group], out)
+		send := groups[group]
+		if !r.pushScoped() {
+			// Asked again directly before each push.
+			jobs, err := r.d.c.jobs(ctx, r.sb, "")
+			if err != nil {
+				every(send, err)
+				continue
+			}
+			send = slices.DeleteFunc(slices.Clone(send), func(m member) bool {
+				held := r.heldBack(jobs, m.serial)
+				if held != nil {
+					out[m.id()] = held
+				}
+				return held != nil
+			})
+		}
+		if len(send) > 0 {
+			r.pushGroup(ctx, group, send, out)
+		}
 	}
 	return out
 }
@@ -713,21 +723,30 @@ func cmpErr(err, fallback error) error {
 	return fallback
 }
 
-// othersCommitted names an administrator who committed after trstctl's first
-// commit of this phase.
-func (r *phaseRun) othersCommitted(jobs []deviceJob) string {
-	first := 0
+// heldBack refuses a push to the firewall from a Panorama that can only push
+// everything, while another administrator committed something after the last
+// push that reached it: the push would send that along, although its author did
+// not push it. What trstctl itself committed and did not yet push is not in the
+// way. Panorama's job list is what says so; without a push to the firewall in
+// it, nothing can be told.
+func (r *phaseRun) heldBack(jobs []deviceJob, serial string) error {
+	pushed := 0
 	for _, j := range jobs {
-		if r.ourJob(j) && j.describe == r.description() && (first == 0 || j.id < first) {
-			first = j.id
+		if j.kind == "CommitAll" && !j.running() && j.devices[serial] == "OK" {
+			pushed = max(pushed, j.id)
 		}
 	}
+	if pushed == 0 {
+		return refused("Panorama's job list shows no push to this firewall, so trstctl cannot tell what a push from this Panorama version would send along.",
+			"Push to the firewall once by hand, then try again.")
+	}
 	for _, j := range jobs {
-		if first > 0 && j.kind == "Commit" && j.id > first && j.user != r.settings.CommitAdmin {
-			return j.user
+		if j.kind == "Commit" && j.id > pushed && j.result != "FAIL" && j.user != r.settings.CommitAdmin {
+			return refused("This firewall is behind Panorama: "+j.user+" committed changes that were not pushed to it, and a push from this Panorama version would send them.",
+				"Push those changes when they may go, then try again.")
 		}
 	}
-	return ""
+	return nil
 }
 
 // observeFleet looks for each connection in the logs of the firewalls that the

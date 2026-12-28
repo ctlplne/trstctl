@@ -4,6 +4,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -122,5 +123,41 @@ func TestServedFirewallInspectionDiscovery(t *testing.T) {
 	code, body = secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/certificates/by-fingerprint?sha256="+info.SHA256Fingerprint, token, nil)
 	if code != http.StatusOK || !strings.Contains(string(body), "firewall fw-1, rule inbound-web") {
 		t.Fatalf("certificate does not name the firewall that holds it: %d %s", code, body)
+	}
+
+	// A firewall that holds more than one run records: the run ends, says what
+	// it cut, and records no more than the limit.
+	code, body = secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/discovery/runs", token, "inspection-run-wide", map[string]any{"source_id": created.ID})
+	if code != http.StatusCreated {
+		t.Fatalf("start the second run: %d %s", code, body)
+	}
+	var eventID string
+	var payload []byte
+	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT idempotency_key, payload FROM outbox WHERE tenant_id=$1 AND destination=$2 ORDER BY id DESC LIMIT 1`,
+		h.tenant, inspectiondiscovery.Destination).Scan(&eventID, &payload); err != nil {
+		t.Fatal(err)
+	}
+	command, err := inspectiondiscovery.DecodeCommand(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commandDigest, err := command.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wide := inspectiondiscovery.Report{CommandDigest: commandDigest, Serial: "007000000000001"}
+	for i := range inspectiondiscovery.MaxRules + 1 {
+		wide.Rules = append(wide.Rules, paloalto.InspectionRule{Vsys: "vsys1", Name: fmt.Sprintf("rule-%d", i), Destinations: []string{"10.0.0.0/8"}})
+	}
+	detail, err := json.Marshal(wide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.srv.recordInspectionDiscovery(t.Context(), h.tenant, h.agent, eventID, payload, string(detail), wide.EvidenceDigest()); err != nil {
+		t.Fatal(err)
+	}
+	code, body = secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/discovery/runs/"+command.ID, token, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"status":"succeeded_with_warnings"`) || !strings.Contains(string(body), inspectiondiscovery.CutMessage) {
+		t.Fatalf("a cut run: %d %s", code, body)
 	}
 }

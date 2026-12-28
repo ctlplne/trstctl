@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -207,4 +208,37 @@ func DecodeReport(raw []byte, command Command) (Report, error) {
 func (r Report) EvidenceDigest() string {
 	raw, _ := json.Marshal(r)
 	return "sha256:" + crypto.SHA256Hex(raw)
+}
+
+// What one report makes is limited: every line of it becomes a record that
+// stays. A firewall that holds more is read up to these limits, and the run
+// says so.
+const (
+	MaxRules            = 500
+	MaxFindings         = 2000
+	MaxDestinations     = 200
+	MaxRuleCertificates = 64
+	MaxNames            = 100
+)
+
+// CutMessage is what a run says that was cut. It is one fixed sentence, so that
+// it is shown as it is.
+const CutMessage = "The result was cut: one run reads at most 500 rules (200 destinations, 64 certificates and 100 names of each) and records at most 2,000 results."
+
+// Bounded cuts a report to the limits and says whether something was left out.
+func Bounded(report Report) (Report, bool) {
+	cut := len(report.Rules) > MaxRules
+	report.Rules = slices.Clone(report.Rules[:min(len(report.Rules), MaxRules)])
+	for i := range report.Rules {
+		rule := &report.Rules[i]
+		cut = cut || len(rule.Destinations) > MaxDestinations || len(rule.Certificates) > MaxRuleCertificates
+		rule.Destinations = rule.Destinations[:min(len(rule.Destinations), MaxDestinations)]
+		rule.Certificates = slices.Clone(rule.Certificates[:min(len(rule.Certificates), MaxRuleCertificates)])
+		for j := range rule.Certificates {
+			names := rule.Certificates[j].Names
+			cut = cut || len(names) > MaxNames
+			rule.Certificates[j].Names = names[:min(len(names), MaxNames)]
+		}
+	}
+	return report, cut
 }

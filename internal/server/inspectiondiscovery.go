@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"trstctl.com/trstctl/internal/connector/paloalto"
+	"trstctl.com/trstctl/internal/discovery"
 	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -90,11 +92,16 @@ func (s *Server) recordInspectionDiscovery(ctx context.Context, tenantID, agentN
 		return finish()
 	}
 	observed := time.Now().UTC()
-	recorded, err := s.recordInspectedServers(ctx, tenantID, eventID, command, report, observed)
+	// The digest is of what the relay sent; what is recorded is bounded.
+	bounded, cut := inspectiondiscovery.Bounded(report)
+	recorded, more, err := s.recordInspectedServers(ctx, tenantID, eventID, command, bounded, observed)
 	if err != nil {
 		return err
 	}
 	complete.Status, complete.Discovered = "succeeded", recorded
+	if cut || more > 0 {
+		complete.Status, complete.Error = "succeeded_with_warnings", inspectiondiscovery.CutMessage
+	}
 	target.Status = "succeeded"
 	complete.TargetResults = []store.DiscoveryTargetResult{target}
 	return finish()
@@ -114,28 +121,30 @@ type inspectionFinding struct {
 	NotAfter     time.Time `json:"not_after"`
 	KeyInHSM     bool      `json:"key_in_hsm,omitempty"`
 	Servers      []string  `json:"servers"`
+	ServerCount  int       `json:"server_count"`
 	MatchedBy    string    `json:"matched_by,omitempty"`
 	Findings     []string  `json:"findings"`
 	ObservedAt   time.Time `json:"observed_at"`
 }
 
-func (s *Server) recordInspectedServers(ctx context.Context, tenantID, eventID string, command inspectiondiscovery.Command, report inspectiondiscovery.Report, observed time.Time) (int, error) {
+func (s *Server) recordInspectedServers(ctx context.Context, tenantID, eventID string, command inspectiondiscovery.Command, report inspectiondiscovery.Report, observed time.Time) (recorded, left int, err error) {
 	sightings, err := s.store.ListServerCertificateSightings(ctx, tenantID, maxServerSightings)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	seen := make([]paloalto.ServerCertificate, 0, len(sightings))
 	for _, sighting := range sightings {
 		seen = append(seen, paloalto.ServerCertificate{Address: sighting.Address, Name: sighting.Address, Names: sighting.Names, Fingerprint: sighting.Fingerprint})
 	}
 	soon := time.Duration(command.ExpiryWarningDays) * 24 * time.Hour
-	recorded := 0
-	for _, match := range paloalto.AssociateServers(report.Rules, seen, observed, soon) {
-		if match.Fingerprint == "" {
-			continue
-		}
+	matches := paloalto.AssociateServers(report.Rules, seen, observed, soon)
+	matches = slices.DeleteFunc(matches, func(m paloalto.InspectedServer) bool { return m.Fingerprint == "" && m.ServerCount < 2 })
+	if len(matches) > inspectiondiscovery.MaxFindings {
+		left, matches = len(matches)-inspectiondiscovery.MaxFindings, matches[:inspectiondiscovery.MaxFindings]
+	}
+	for _, match := range matches {
 		metadata := inspectionFinding{Firewall: report.Hostname, Serial: report.Serial, Version: report.Version,
-			Vsys: match.Vsys, Rule: match.Rule, Object: match.Object, Servers: match.Servers, MatchedBy: match.MatchedBy,
+			Vsys: match.Vsys, Rule: match.Rule, Object: match.Object, Servers: match.Servers, ServerCount: match.ServerCount, MatchedBy: match.MatchedBy,
 			Findings: match.Findings, ObservedAt: observed}
 		for _, rule := range report.Rules {
 			if rule.Vsys != match.Vsys || rule.Name != match.Rule {
@@ -149,12 +158,20 @@ func (s *Server) recordInspectedServers(ctx context.Context, tenantID, eventID s
 			}
 		}
 		encoded, err := json.Marshal(metadata)
+		for err == nil && len(encoded) > discovery.MaxFindingMetadataBytes && len(metadata.Destinations)+len(metadata.Names) > 0 {
+			metadata.Destinations = metadata.Destinations[:len(metadata.Destinations)/2]
+			metadata.Names = metadata.Names[:len(metadata.Names)/2]
+			encoded, err = json.Marshal(metadata)
+		}
 		if err != nil {
-			return recorded, err
+			return recorded, left, err
 		}
 		// A certificate that only a server has, and no rule, has no object.
 		object := match.Object
-		if object == "" {
+		switch {
+		case object == "" && match.ServerCount > 1:
+			object = "servers"
+		case object == "":
 			object = "server"
 		}
 		ref := "panos://" + report.Serial + "/" + match.Vsys + "/" + match.Rule + "/" + object
@@ -170,9 +187,9 @@ func (s *Server) recordInspectedServers(ctx context.Context, tenantID, eventID s
 			orchestrator.DiscoveryRelayEventID(tenantID, eventID, "inspection\x00"+ref+"\x00"+match.Fingerprint),
 			store.DiscoveryFinding{RunID: command.ID, SourceID: command.SourceID, Kind: kind, Ref: ref,
 				Provenance: "panos:" + report.Serial, Fingerprint: match.Fingerprint, RiskScore: risk, Metadata: encoded}); err != nil {
-			return recorded, err
+			return recorded, left, err
 		}
 		recorded++
 	}
-	return recorded, nil
+	return recorded, left, nil
 }

@@ -1629,6 +1629,13 @@ rule that does not log successful handshakes. A certificate's page then lists th
 firewall among the places that hold it, such as `firewall fw-1, rule
 inbound-web`, as the newest successful run found it.
 
+A line names at most ten servers and counts them all. Where more than ten
+servers at a rule's addresses present a certificate that the rule does not
+hold, one result counts them instead of one each. One run reads at most 500
+rules (200 destinations, 64 certificates and 100 names each) and records at
+most 2,000 results; a run that was cut ends `succeeded_with_warnings` and says
+what was left out.
+
 Without a scan or endpoint check of the servers, no server is named: run a
 [network scan](#network-discovery-f2--scanning-from-an-enrolled-network-relay)
 of their addresses first. Panorama is not read yet. No real firewall has

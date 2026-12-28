@@ -161,13 +161,19 @@ func (s *Server) AddPanoramaRule(group, rulebase string, rule Rule) error {
 	return s.setUp(groupPath(group)+"/"+rulebase+"/decryption/rules/entry[@name='"+rule.Name+"']", element)
 }
 
-// Push pushes everything that is committed to every connected firewall.
+// Push pushes everything that is committed to every connected firewall, as an
+// administrator does: the job list keeps it.
 func (s *Server) Push() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, serial := range s.panorama.order {
-		if result := s.pushTo(serial, ""); result.result != "OK" {
-			return errors.New(serial + ": " + result.detail)
+	s.settle()
+	j := &job{id: len(s.jobs) + 1, kind: "CommitAll", admin: Administrator, push: &pushOrder{serials: slices.Clone(s.panorama.order)},
+		readyAt: s.clock(), done: true, finished: s.now()}
+	s.jobs = append(s.jobs, j)
+	s.runPush(j)
+	for _, result := range j.results {
+		if result.result != "OK" {
+			return errors.New(result.serial + ": " + result.detail)
 		}
 	}
 	return nil
@@ -466,34 +472,33 @@ func (s *Server) materialize(serial string, device *managed, view *node) error {
 	defer fw.mu.Unlock()
 	next := fw.active.clone()
 	next.remove([]step{{tag: "config"}, {tag: "panorama"}})
+	// A push carries everything that the groups hold, not the rules alone:
+	// whatever a test changes there shows on the firewall when it was pushed.
 	for _, v := range fw.vsys {
-		base := "/config/panorama/vsys/entry[@name='" + v + "']"
-		var pre, post []*node
-		for _, group := range append([]string{"shared"}, groups...) {
-			pre = append(pre, childrenOf(find(view, groupPath(group)+"/pre-rulebase/decryption/rules"))...)
-			post = append(childrenOf(find(view, groupPath(group)+"/post-rulebase/decryption/rules")), post...)
+		path, err := parseXPath("/config/panorama/vsys/entry[@name='" + v + "']")
+		if err != nil {
+			return err
 		}
-		for rulebase, rules := range map[string][]*node{"pre-rulebase": pre, "post-rulebase": post} {
-			path, err := parseXPath(base + "/" + rulebase + "/decryption/rules")
-			if err != nil {
-				return err
-			}
-			at := next.ensure(path)
-			for _, rule := range rules {
-				copied := rule.clone()
-				if inbound := copied.at("type", "ssl-inbound-inspection"); inbound != nil && !fw.holdsSeveral() {
-					names := copied.members("type", "ssl-inbound-inspection", "certificates")
-					if single := inbound.text; single != "" {
-						names = []string{single}
-					}
-					slices.Sort(names)
-					inbound.children = nil
-					if len(names) > 0 {
-						inbound.text = names[0]
-					}
+		at := next.ensure(path)
+		chain := append([]string{"shared"}, groups...)
+		for i, group := range chain {
+			// What stands after the local rules comes from the innermost group
+			// first.
+			for tag, from := range map[string]string{"pre-rulebase": group, "post-rulebase": chain[len(chain)-1-i]} {
+				if part := find(view, groupPath(from)+"/"+tag); part != nil {
+					at.merge([]*node{part})
 				}
-				at.children = append(at.children, copied)
 			}
+			for _, child := range childrenOf(find(view, groupPath(group))) {
+				switch child.tag {
+				case "devices", "description", "pre-rulebase", "post-rulebase":
+				default:
+					at.merge([]*node{child})
+				}
+			}
+		}
+		if !fw.holdsSeveral() {
+			at.walk(keepFirstCertificate)
 		}
 	}
 	certificates, err := parseXPath(sharedPath + "/certificate")
@@ -508,6 +513,16 @@ func (s *Server) materialize(serial string, device *managed, view *node) error {
 			continue
 		}
 		for _, template := range stack.members("templates") {
+			// Everything else that the template holds goes along.
+			for _, child := range childrenOf(find(view, templatePath(template)+"/config/shared")) {
+				if child.tag != "certificate" && child.tag != "description" {
+					path, err := parseXPath("/config/panorama/template/" + template)
+					if err != nil {
+						return err
+					}
+					next.ensure(path).merge([]*node{child})
+				}
+			}
 			part := templatePath(template) + "/config/shared/certificate"
 			entries := childrenOf(find(view, part))
 			for _, v := range fw.vsys {
@@ -586,4 +601,20 @@ func (s *Server) templateKey(template string, vsys []string, name string) []byte
 		}
 	}
 	return nil
+}
+
+// keepFirstCertificate is what a version before 10.2 makes of a pushed rule.
+func keepFirstCertificate(n *node) {
+	if n.tag != "ssl-inbound-inspection" {
+		return
+	}
+	names := n.members("certificates")
+	if n.text != "" {
+		names = []string{n.text}
+	}
+	slices.Sort(names)
+	n.children = nil
+	if len(names) > 0 {
+		n.text = names[0]
+	}
 }

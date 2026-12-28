@@ -171,9 +171,25 @@ type InspectedServer struct {
 	Object      string   `json:"object,omitempty"`
 	Fingerprint string   `json:"fingerprint"`
 	Servers     []string `json:"servers"`
+	// ServerCount is how many servers there are; Servers names the first of them.
+	ServerCount int `json:"server_count"`
 	// MatchedBy says how the servers were found: "certificate" or "address".
 	MatchedBy string   `json:"matched_by,omitempty"`
 	Findings  []string `json:"findings,omitempty"`
+}
+
+// maxNamedServers is how many servers one line names. A rule whose destination
+// is a wide network covers every server of the inventory, so above this number
+// the servers that are not in the rule are counted in one line, not listed one
+// line each.
+const maxNamedServers = 10
+
+// named keeps the first names of a line and counts them all.
+func (s *InspectedServer) named() {
+	sort.Strings(s.Servers)
+	s.Servers = slices.Compact(s.Servers)
+	s.ServerCount = len(s.Servers)
+	s.Servers = s.Servers[:min(len(s.Servers), maxNamedServers)]
 }
 
 // AssociateServers says which server each certificate of each rule belongs to:
@@ -210,16 +226,26 @@ func AssociateServers(rules []InspectionRule, seen []ServerCertificate, now time
 			if !rule.LogsSuccess {
 				entry.Findings = append(entry.Findings, FindingNotLogged)
 			}
-			sort.Strings(entry.Servers)
-			entry.Servers = slices.Compact(entry.Servers)
+			entry.named()
 			out = append(out, entry)
 		}
+		var missing []InspectedServer
 		for _, s := range atRule {
 			if !slices.ContainsFunc(rule.Certificates, func(c InspectionCertificate) bool { return sameFingerprint(c.Fingerprint, s.Fingerprint) }) {
-				out = append(out, InspectedServer{Vsys: rule.Vsys, Rule: rule.Name, Fingerprint: s.Fingerprint,
-					Servers: []string{s.Name}, MatchedBy: "address", Findings: []string{FindingServerNotInRule}})
+				missing = append(missing, InspectedServer{Vsys: rule.Vsys, Rule: rule.Name, Fingerprint: s.Fingerprint,
+					Servers: []string{s.Name}, ServerCount: 1, MatchedBy: "address", Findings: []string{FindingServerNotInRule}})
 			}
 		}
+		if len(missing) > maxNamedServers {
+			many := missing[0]
+			for _, other := range missing[1:] {
+				many.Servers = append(many.Servers, other.Servers...)
+			}
+			many.named()
+			many.Fingerprint = "" // each of them has a certificate of its own
+			missing = []InspectedServer{many}
+		}
+		out = append(out, missing...)
 	}
 	return out
 }

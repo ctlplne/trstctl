@@ -1608,8 +1608,12 @@ The firewalls of the group and of every group below it are the run's units, one
 for each virtual system. trstctl changes Panorama, commits only its own account's
 changes, and pushes the device group with its templates to exactly those
 firewalls; from PAN-OS 10.2 the push holds only its own account's changes. On an
-older Panorama it pushes only while no firewall is behind because of somebody
-else. Then it asks each firewall, through Panorama, whether its active
+older Panorama a push sends everything that is committed, so trstctl changes
+nothing and pushes nothing while Panorama's job list shows a commit of another
+administrator after the last successful push to a firewall of the run, or no
+push to it at all. It asks before every step and again directly before each
+push; a commit made in the moment between that question and the push still goes
+along. Then it asks each firewall, through Panorama, whether its active
 configuration holds the certificate: a push that Panorama reports as successful
 is not enough. A firewall that is not connected waits, and the push for it is
 repeated when it is back, also weeks later; you are reminded as the old
@@ -1658,7 +1662,7 @@ run and find the session in its decryption log (Monitor, Logs, Decryption).
 
 High availability, Panorama and pairs are proven against a stand-in only: no real
 firewall or Panorama has confirmed them
-([what it assumes](../../internal/connector/paloalto/paloaltotest/ASSUMPTIONS.md)).
+(what it assumes is listed in `internal/connector/paloalto/paloaltotest/ASSUMPTIONS.md`).
 To try them, run `go run ./tools/panos-standin -dir DIR` (one firewall),
 with `-panorama` (a Panorama with two firewalls) or with `-pair` (a pair; type
 `failover` to move the active role). For cloud credentials, see

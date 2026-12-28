@@ -16,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/discovery/netscan"
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
 	"trstctl.com/trstctl/internal/discovery/sourcecatalog"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/outboundcred"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -96,6 +97,7 @@ func (authority DiscoveryDiagnosticAuthority) classifyMessage(detail string) str
 	switch detail {
 	case "", "directory_unreachable", "directory_tls_failed", "directory_authentication_failed",
 		"directory_read_failed", "inventory_empty",
+		inspectiondiscovery.CutMessage,
 		"api_key discovery requires either an observations config or inline findings",
 		"cloud_certificate discovery requires at least one provider", "cloud_secret discovery requires at least one provider",
 		"secret_store discovery requires at least one provider",
