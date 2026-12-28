@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
@@ -159,13 +160,13 @@ func (s *Service) SaveProgram(ctx context.Context, tenantID, newID, command stri
 	if err != nil {
 		return "", err
 	}
-	var previous []Group
+	var previous Plan
 	if req.ProgramID != "" {
 		p, err := s.program(ctx, tenantID, req.ProgramID)
 		if err != nil {
 			return "", err
 		}
-		id, previous = p.ID, p.Plan.Groups
+		id, previous = p.ID, p.Plan
 	} else if len(all) >= maxPrograms {
 		return "", refuse("This organization has 100 programs, the most that one holds.")
 	}
@@ -185,7 +186,8 @@ func (s *Service) SaveProgram(ctx context.Context, tenantID, newID, command stri
 		}
 		windows[w.Wave] = true
 	}
-	plan := Plan{Windows: req.Windows, Groups: []Group{}}
+	plan := Plan{Windows: req.Windows, Groups: []Group{}, Writers: map[string][]string{}}
+	writer, _ := events.ActorFromContext(ctx)
 	seen := map[string]bool{}
 	for _, g := range req.Groups {
 		g.Name, g.Approver, g.CAConfig = strings.TrimSpace(g.Name), strings.TrimSpace(g.Approver), strings.TrimSpace(g.CAConfig)
@@ -227,10 +229,16 @@ func (s *Service) SaveProgram(ctx context.Context, tenantID, newID, command stri
 			return "", invalid(g.Approver + " cannot approve: give them the right to issue certificates, or name someone who has it.")
 		}
 		g.ID = uuid.NewSHA1(idSpace, []byte(id+"\x00"+key)).String()
-		if j := slices.IndexFunc(previous, func(old Group) bool {
+		changed := true
+		if j := slices.IndexFunc(previous.Groups, func(old Group) bool {
 			return old.ForestID == g.ForestID && strings.EqualFold(old.CAConfig, g.CAConfig)
 		}); j >= 0 {
-			g.ID = previous[j].ID
+			g.ID = previous.Groups[j].ID
+			changed = settingsDigest(previous.Groups[j]) != settingsDigest(g)
+		}
+		plan.Writers[g.ID] = previous.Writers[g.ID]
+		if changed && writer.Subject != "" && !slices.Contains(plan.Writers[g.ID], writer.Subject) {
+			plan.Writers[g.ID] = append(plan.Writers[g.ID], writer.Subject)
 		}
 		plan.Groups = append(plan.Groups, g)
 	}
@@ -299,6 +307,12 @@ type groupState struct {
 	pending      []SiteRef
 	planDigest   string
 	certificates []found
+}
+
+// settingsDigest names how a group is moved. Its name and its wave say nothing about that.
+func settingsDigest(g Group) string {
+	g.Name, g.Wave = "", 0
+	return digestOf(g)
 }
 
 func digestOf(v any) string {
@@ -404,9 +418,7 @@ func (s *Service) state(ctx context.Context, moves Moves, tenantID string, g Gro
 		slices.SortStableFunc(sites, func(a, b api.MoveSite) int { return boolOrder(blocked[a.Key]) - boolOrder(blocked[b.Key]) })
 		out.view.Held += max(0, len(sites)-movePage)
 	}
-	settings := g
-	settings.Name, settings.Wave = "", 0
-	out.planDigest = digestOf(settings)
+	out.planDigest = settingsDigest(g)
 	out.view.Digest = digestOf(struct {
 		Plan  string
 		Sites []SiteRef
@@ -711,8 +723,14 @@ func findGroup(p Program, groupID string) (Group, error) {
 	return Group{}, ErrNotFound
 }
 
-// Decide records the named approver's answer for one group. The person who made
-// the program approves it only where the installation lets one person do both.
+// wrote reports whether subject made the program or set how this group is moved.
+func wrote(p Program, g Group, subject string) bool {
+	return subject == p.CreatedBy || slices.Contains(p.Plan.Writers[g.ID], subject)
+}
+
+// Decide records the named approver's answer for one group. A person who made the program
+// or set how the group is moved approves it only where the installation lets one person do
+// both.
 func (s *Service) Decide(ctx context.Context, moves Moves, tenantID, programID, groupID, subject, command string, req DecisionRequest) error {
 	if err := s.writable(); err != nil {
 		return err
@@ -728,7 +746,7 @@ func (s *Service) Decide(ctx context.Context, moves Moves, tenantID, programID, 
 	if subject != g.Approver {
 		return forbid("Only " + g.Approver + ", the named approver of this group, can decide it.")
 	}
-	if subject == p.CreatedBy {
+	if wrote(p, g, subject) {
 		var alone bool
 		if err := s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 			var err error

@@ -59,9 +59,6 @@ func (o *Orchestrator) IssueAdministratorInvitation(ctx context.Context, in Issu
 		in.IdempotencyKey == "" || len(in.IdempotencyKey) > 200 || in.SessionHash == "" || len(in.LinkKey) < 32 {
 		return result, store.ErrInvitationUnavailable
 	}
-	if err := o.requireDecidedInvitation(ctx, in.Tenant, in.Subject, in.Role); err != nil {
-		return result, err
-	}
 	issuer := privacy.SubjectRef(in.Tenant, in.Issuer)
 	subject := privacy.SubjectRef(in.Tenant, in.Subject)
 	digest := crypto.SHA256Sum([]byte("trstctl/invite-issue/v1\x00" + in.Tenant + "\x00" + issuer + "\x00" + in.IdempotencyKey))
@@ -76,6 +73,14 @@ func (o *Orchestrator) IssueAdministratorInvitation(ctx context.Context, in Issu
 		}
 		if err = o.lockInvitationMembers(ctx, tx, in.Tenant, issuer, subject); err != nil {
 			return err
+		}
+		if o.authority.TwoPeople {
+			if err = o.store.LockWhoMayDecideTx(ctx, tx, in.Tenant); err != nil {
+				return err
+			}
+			if err = o.requireDecidedInvitationTx(ctx, tx, in.Tenant, in.Subject, in.Role); err != nil {
+				return err
+			}
 		}
 		seq, source, err := o.store.InvitationIssuerTx(ctx, tx, in.Tenant, issuer)
 		if err != nil {
@@ -205,6 +210,13 @@ func (o *Orchestrator) AcceptAdministratorInvitation(ctx context.Context, in Acc
 		}
 		if err = o.lockInvitationMembers(ctx, tx, in.Tenant, grant.IssuerRef, subject); err != nil {
 			return err
+		}
+		// Accepting gives the role: no redefinition of it comes between the check of the role
+		// and the member record.
+		if o.authority.TwoPeople {
+			if err = o.store.LockWhoMayDecideTx(ctx, tx, in.Tenant); err != nil {
+				return err
+			}
 		}
 		provider := strings.HasPrefix(grant.IssuerRef, store.ProviderInvitationIssuer)
 		if provider {

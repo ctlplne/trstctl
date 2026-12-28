@@ -48,8 +48,20 @@ func MemberDecision(subject string) string { return "member:" + strings.TrimSpac
 // RoleDecision names a change of a custom role.
 func RoleDecision(name string) string { return "role:" + name }
 
-// WithAuthorityDecision records in ctx that the change of resource was decided: the roles a
-// member gets, or the rights a role gains. Only the code that records the decision calls it.
+// RoleGrant names a role together with everything that it allows. A decision about a member
+// covers the role as it was when it was asked for: a role that has gained a right since is
+// decided again.
+func RoleGrant(role string, permissions []authz.Permission) []string {
+	out := make([]string, len(permissions))
+	for i, p := range permissions {
+		out[i] = strings.TrimSpace(role) + " " + string(p)
+	}
+	return out
+}
+
+// WithAuthorityDecision records in ctx that the change of resource was decided: the RoleGrant
+// of each role a member gets, or the rights a role gains. Only the code that records the
+// decision calls it.
 func WithAuthorityDecision(ctx context.Context, resource string, names ...string) context.Context {
 	held, _ := ctx.Value(authorityDecisionKey{}).([]authorityDecision)
 	return context.WithValue(ctx, authorityDecisionKey{},
@@ -66,8 +78,9 @@ func requireDecided(ctx context.Context, resource string, names []string) error 
 	return nil
 }
 
-// governingRolesTx returns which of the roles can decide a request or administer.
-func (o *Orchestrator) governingRolesTx(ctx context.Context, tx pgx.Tx, tenantID string, names []string) ([]string, error) {
+// governingGrantsTx returns the RoleGrant of each of the roles that can decide a request or
+// administer, as the role is now.
+func (o *Orchestrator) governingGrantsTx(ctx context.Context, tx pgx.Tx, tenantID string, names []string) ([]string, error) {
 	var out []string
 	for _, name := range names {
 		var permissions []authz.Permission
@@ -87,7 +100,7 @@ func (o *Orchestrator) governingRolesTx(ctx context.Context, tx pgx.Tx, tenantID
 			}
 		}
 		if len(authz.GoverningRights(permissions)) > 0 {
-			out = append(out, name)
+			out = append(out, RoleGrant(name, permissions)...)
 		}
 	}
 	return out, nil
@@ -123,7 +136,13 @@ func (o *Orchestrator) decidedMember(admit store.TenantMemberAdmission, roles []
 			}
 			added = append(added, signIn...)
 		}
-		governing, err := o.governingRolesTx(ctx, tx, tenantID, added)
+		if len(added) == 0 {
+			return nil
+		}
+		if err := o.store.LockWhoMayDecideTx(ctx, tx, tenantID); err != nil {
+			return err
+		}
+		governing, err := o.governingGrantsTx(ctx, tx, tenantID, added)
 		if err != nil {
 			return err
 		}
@@ -135,19 +154,14 @@ func namesARole(roles []string) bool {
 	return slices.ContainsFunc(roles, func(role string) bool { return strings.TrimSpace(role) != "" })
 }
 
-// requireDecidedInvitation holds an invitation, which gives its role when it is accepted, to
-// the same rule as a grant.
-func (o *Orchestrator) requireDecidedInvitation(ctx context.Context, tenantID, subject, role string) error {
-	if !o.authority.TwoPeople {
-		return nil
+// requireDecidedInvitationTx holds an invitation, which gives its role when it is accepted,
+// to the same rule as a grant. The caller holds the lock of who may decide.
+func (o *Orchestrator) requireDecidedInvitationTx(ctx context.Context, tx pgx.Tx, tenantID, subject, role string) error {
+	governing, err := o.governingGrantsTx(ctx, tx, tenantID, []string{role})
+	if err != nil {
+		return err
 	}
-	return o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		governing, err := o.governingRolesTx(ctx, tx, tenantID, []string{role})
-		if err != nil {
-			return err
-		}
-		return requireDecided(ctx, MemberDecision(subject), governing)
-	})
+	return requireDecided(ctx, MemberDecision(subject), governing)
 }
 
 // GainedRights returns the rights to decide or administer that a role gets and did not have.
@@ -171,28 +185,47 @@ func governing(permissions []string) []string {
 // RoleGain reports what a definition of a custom role would give the people who hold it:
 // the rights to decide or administer that are new, how many people get them, and whether a
 // group rule gives the role to people who may not have signed in yet.
-func (o *Orchestrator) RoleGain(ctx context.Context, tenantID, name string, permissions []string) ([]string, int, bool, error) {
-	existing, err := o.store.GetTenantCustomRole(ctx, tenantID, name)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) && !store.IsNotFound(err) {
+func (o *Orchestrator) RoleGain(ctx context.Context, tenantID, name string, permissions []string) (gained []string, holders int, byRule bool, err error) {
+	if byRule, err = o.givenByRule(ctx, tenantID, name); err != nil {
 		return nil, 0, false, err
 	}
-	gained := GainedRights(existing.Permissions, permissions)
-	if len(gained) == 0 {
-		return nil, 0, false, nil
-	}
-	holders, err := o.store.TenantCustomRoleReach(ctx, tenantID, name)
-	if err != nil || o.authority.ByRule == nil {
-		return gained, holders, false, err
-	}
-	byRule, err := o.authority.ByRule(ctx, tenantID, name)
-	return gained, holders, byRule, err
+	err = o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		gained, holders, err = o.roleGainTx(ctx, tx, tenantID, name, permissions)
+		return err
+	})
+	return gained, holders, byRule && len(gained) > 0, err
 }
 
-func (o *Orchestrator) requireDecidedRole(ctx context.Context, tenantID string, def projections.TenantCustomRoleUpserted) error {
-	if !o.authority.TwoPeople {
-		return nil
+// givenByRule is asked outside the lock of who may decide. A rule cannot start to give a role
+// of the organization meanwhile: the settings file is read at start, and a sign-in that is
+// recorded at run time names built-in roles only.
+func (o *Orchestrator) givenByRule(ctx context.Context, tenantID, role string) (bool, error) {
+	if o.authority.ByRule == nil {
+		return false, nil
 	}
-	gained, holders, byRule, err := o.RoleGain(ctx, tenantID, def.Name, append(slices.Clone(def.Permissions), def.AddedPermissions...))
+	return o.authority.ByRule(ctx, tenantID, role)
+}
+
+func (o *Orchestrator) roleGainTx(ctx context.Context, tx pgx.Tx, tenantID, name string, permissions []string) ([]string, int, error) {
+	existing, err := o.store.MemberCustomRolePermissionsTx(ctx, tx, tenantID, name)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, 0, err
+	}
+	gained := GainedRights(existing, permissions)
+	if len(gained) == 0 {
+		return nil, 0, nil
+	}
+	holders, err := o.store.RoleReachTx(ctx, tx, tenantID, name)
+	return gained, holders, err
+}
+
+// requireDecidedRoleTx takes the lock of who may decide and holds a definition to the rule.
+// The caller writes the definition in the same transaction.
+func (o *Orchestrator) requireDecidedRoleTx(ctx context.Context, tx pgx.Tx, tenantID string, def projections.TenantCustomRoleUpserted, byRule bool) error {
+	if err := o.store.LockWhoMayDecideTx(ctx, tx, tenantID); err != nil {
+		return err
+	}
+	gained, holders, err := o.roleGainTx(ctx, tx, tenantID, def.Name, append(slices.Clone(def.Permissions), def.AddedPermissions...))
 	if err != nil || (holders == 0 && !byRule) {
 		return err
 	}

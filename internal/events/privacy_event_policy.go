@@ -1978,11 +1978,10 @@ func PrivacyPayloadFields() []PrivacyPayloadField {
 			for name, child := range node.fields {
 				at := appendPrivacyPath(path, name)
 				mode := modeAt(at, inherited)
-				element := child
+				element, inside := child, at
 				for element.element != nil {
-					element = element.element
-					at := appendPrivacyPath(at, "*")
-					mode = modeAt(at, mode)
+					element, inside = element.element, appendPrivacyPath(inside, "*")
+					mode = modeAt(inside, mode)
 				}
 				out = append(out, PrivacyPayloadField{EventType: key.eventType, SchemaVersion: key.schemaVersion,
 					Name: name, Path: "/" + strings.Join(at, "/"), Bytes: child.bytes, Mode: mode,

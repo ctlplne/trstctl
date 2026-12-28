@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -87,7 +88,9 @@ func (a *API) WithdrawAccess(ctx context.Context, tenantID string, actor authz.P
 	if actor.TenantID != tenantID || actor.Subject == "" || a.orch == nil {
 		return false, "nobody with the right to take this away is acting"
 	}
-	ctx = context.WithValue(ctx, principalCtxKey, actor)
+	// The event says whose rights took the access away, as a request's own event does. Who
+	// removed a right is what keeps that person from deciding alone afterwards.
+	ctx = events.ContextWithActor(context.WithValue(ctx, principalCtxKey, actor), events.Actor{Subject: actor.Subject})
 	kind, id, _ := strings.Cut(ref, ":")
 	if kind == "secret-member" {
 		return a.withdrawProjectMember(ctx, tenantID, actor, id, reason)

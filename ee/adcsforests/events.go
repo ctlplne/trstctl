@@ -100,6 +100,9 @@ type Window struct {
 type Plan struct {
 	Groups  []Group  `json:"groups"`
 	Windows []Window `json:"windows"`
+	// Writers names, for each group, everybody who set how it is moved. None of them
+	// approves it alone.
+	Writers map[string][]string `json:"writers,omitempty"`
 }
 
 // ProgramSaved records a program and its plan.

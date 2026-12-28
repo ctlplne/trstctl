@@ -457,6 +457,7 @@ code_signing_operations.approval_resource_id
 code_signing_operations.approval_resource_kind
 code_signing_operations.cleanup_status
 code_signing_operations.ephemeral_handle
+code_signing_operations.key_id
 code_signing_operations.last_error
 code_signing_operations.mode
 code_signing_operations.privacy_disposition
@@ -844,7 +845,6 @@ host_file_changes.differences
 host_file_changes.fingerprint
 host_file_changes.path
 host_file_changes.target_id
-idempotency_keys.key
 idempotency_keys.request_binding
 idempotency_keys.result_codec
 idempotency_keys.status

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/orderedrollout"
@@ -210,7 +211,8 @@ func TestServedOrderedRolloutApprovalReadsReadinessBesideTheStatement(t *testing
 		}
 	}
 	report(transport.ExecutorKind{Kind: agentJobKindEndpointRenew})
-	decided := orchestrator.WithAuthorityDecision(t.Context(), orchestrator.MemberDecision("second@example.test"), "admin")
+	decided := orchestrator.WithAuthorityDecision(t.Context(), orchestrator.MemberDecision("second@example.test"),
+		orchestrator.RoleGrant("admin", authz.BuiltinRoles()["admin"].Permissions)...)
 	if _, err := lab.srv.orch.UpsertTenantMember(decided, lab.tenant, store.TenantMember{
 		Subject: "second@example.test", DisplayName: "Second Person", Roles: []string{"admin"}, Source: "test"}); err != nil {
 		t.Fatal(err)

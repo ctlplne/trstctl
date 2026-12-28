@@ -105,8 +105,9 @@ has no owner. The owner must be attested (**Ownership**, **Attest**), or the pre
 certificate can be installed for it.
 
 The approver signs in with their own account or access key that holds `certs:issue`, `certs:read` and
-`discovery:read`; their sign-in name is the `approver` value. The person who made the plan cannot approve it, unless
-single-operator mode is on and they are the only one who can.
+`discovery:read`; their sign-in name is the `approver` value. The person who made the plan cannot approve it, and neither
+can somebody who later set how the group is moved (its issuer, profile, owner, approver or sites),
+unless single-operator mode is on and they are the only one who can.
 
 To replace a plan, send it again with `"program_id"`. A group whose settings changed needs a new
 approval.

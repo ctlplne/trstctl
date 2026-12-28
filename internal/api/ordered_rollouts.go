@@ -710,7 +710,9 @@ func (a *API) saveOrderedRollout(ctx context.Context, tenantID, command string, 
 	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 	if err := a.decideGovernanceChange(ctx, tenantID, principal.Subject, command, governedChange{
 		Change: "ordered_rollout.save", ResourceKind: "ordered_rollout", Action: "approve", ResourceID: draft.plan.IdentityID,
-		Name: draft.plan.Name, From: fmt.Sprintf("revision:%d", revision-1), Reason: req.Reason, Statement: draft.statement,
+		// The request names this rollout and this command: an approval that was spent for one
+		// does not answer for the next one.
+		Name: draft.plan.Name, From: fmt.Sprintf("rollout:%s revision:%d %s", id, revision-1, command), Reason: req.Reason, Statement: draft.statement,
 		Beside: draft.needs, Warnings: draft.notReady,
 	}); err != nil {
 		return none, err
@@ -800,7 +802,7 @@ func (a *API) endOrderedRollout(w http.ResponseWriter, r *http.Request) {
 		if saved.Status == store.OrderedRolloutActive {
 			if err := a.decideGovernanceChange(ctx, tenantID, principal.Subject, idempotencyKey, governedChange{
 				Change: "ordered_rollout.end", ResourceKind: "ordered_rollout", Action: "approve", ResourceID: saved.IdentityID,
-				Name: saved.Name, From: fmt.Sprintf("end:%d", saved.Revision), Reason: req.Reason,
+				Name: saved.Name, From: fmt.Sprintf("end:%s revision:%d %s", saved.ID, saved.Revision, idempotencyKey), Reason: req.Reason,
 				Statement: []string{fmt.Sprintf("End the ordered rollout %s. Later renewals change one destination only, and nothing keeps the others in step.", saved.Name)},
 			}); err != nil {
 				return 0, nil, err

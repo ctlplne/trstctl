@@ -134,18 +134,49 @@ func (e *decisionPendingError) Unwrap() error { return e.apiError }
 
 // rolesThatGovern returns which of the roles can decide a request or administer the tenant.
 func (a *API) rolesThatGovern(ctx context.Context, tenantID string, roles []string) ([]string, error) {
+	governing, err := a.governingRoles(ctx, tenantID, roles)
+	var out []string
+	for _, role := range governing {
+		out = append(out, role.Name)
+	}
+	return out, err
+}
+
+// governingRoles is rolesThatGovern with everything that each of them allows.
+func (a *API) governingRoles(ctx context.Context, tenantID string, roles []string) ([]authz.Role, error) {
 	resolved, err := a.resolveRoles(ctx, tenantID, roles)
 	if err != nil {
 		return nil, err
 	}
-	var out []string
+	var out []authz.Role
 	for _, name := range roles {
 		role, ok := resolved[strings.TrimSpace(name)]
 		if ok && len(authz.GoverningRights(role.Permissions)) > 0 {
-			out = append(out, name)
+			out = append(out, authz.Role{Name: name, Permissions: role.Permissions})
 		}
 	}
 	return out, nil
+}
+
+// roleContents says, for each role that is not built in, everything that it allows now. It is
+// part of what a second person approves: a role that changed since is a new request.
+func roleContents(roles []authz.Role) []string {
+	var out []string
+	for _, role := range roles {
+		if _, builtin := authz.BuiltinRoles()[role.Name]; builtin {
+			continue
+		}
+		permissions := make([]string, len(role.Permissions))
+		for i, p := range role.Permissions {
+			permissions[i] = string(p)
+		}
+		slices.Sort(permissions)
+		line := fmt.Sprintf("The %s role allows: %s.", role.Name, strings.Join(permissions, ", "))
+		if !slices.Contains(out, line) {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // decideRoleGrant holds the grant of a role that decides or administers to a second person.
@@ -163,11 +194,16 @@ func (a *API) decideRoleGrant(ctx context.Context, tenantID, requester, command,
 	if len(granted) == 0 {
 		return ctx, nil
 	}
-	governing, err := a.rolesThatGovern(ctx, tenantID, granted)
-	if err != nil || len(governing) == 0 {
+	roleSet, err := a.governingRoles(ctx, tenantID, granted)
+	if err != nil || len(roleSet) == 0 {
 		return ctx, err
 	}
-	decided := orchestrator.WithAuthorityDecision(ctx, orchestrator.MemberDecision(subject), governing...)
+	var governing, grants []string
+	for _, role := range roleSet {
+		governing = append(governing, role.Name)
+		grants = append(grants, orchestrator.RoleGrant(role.Name, role.Permissions)...)
+	}
+	decided := orchestrator.WithAuthorityDecision(ctx, orchestrator.MemberDecision(subject), grants...)
 	since, err := a.memberVersion(ctx, tenantID, subject)
 	if err != nil {
 		return ctx, err
@@ -181,7 +217,7 @@ func (a *API) decideRoleGrant(ctx context.Context, tenantID, requester, command,
 	// command is a new request, and an approval that was spent does not answer for it.
 	change := governedChange{Change: "role.grant", ResourceKind: "member_role", Action: "assign", ResourceID: subject,
 		Name: subject, From: "roles:" + strings.Join(held, ",") + " since:" + since + " " + command, Reason: reason,
-		Statement: []string{statement}}
+		Statement: append([]string{statement}, roleContents(roleSet)...)}
 	if a.governsChanges() && a.store != nil {
 		required := a.requiredApprovals()
 		others, err := a.store.OthersWhoCouldDecide(ctx, tenantID, requester, authz.ApprovalAccessChanges, required)
@@ -267,7 +303,7 @@ func (a *API) decideDirectoryRole(ctx context.Context, tenantID, token, group, s
 	if err := a.refuseRoleToItsApprover(ctx, tenantID, token, group, subject, role); err != nil {
 		return ctx, err
 	}
-	return orchestrator.WithAuthorityDecision(ctx, orchestrator.MemberDecision(subject), role), nil
+	return orchestrator.WithAuthorityDecision(ctx, orchestrator.MemberDecision(subject), orchestrator.RoleGrant(role, resolved[role].Permissions)...), nil
 }
 
 // refuseRoleToItsApprover keeps the approval of a group's role from being the approver's own

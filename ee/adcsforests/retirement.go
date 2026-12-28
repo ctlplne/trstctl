@@ -257,8 +257,8 @@ type ExceptionRequest struct {
 }
 
 // Accept records that a certificate is left at the old authority. Only the
-// approver of the authority's group may, and the person who made the program
-// only where one person is allowed to do both.
+// approver of the authority's group may, and one who made the program or set how
+// the group is moved only where one person is allowed to do both.
 func (s *Service) Accept(ctx context.Context, moves Moves, tenantID, programID, subject, command string, req ExceptionRequest) error {
 	if err := s.writable(); err != nil {
 		return err
@@ -275,7 +275,7 @@ func (s *Service) Accept(ctx context.Context, moves Moves, tenantID, programID, 
 	if subject != g.Approver {
 		return forbid("Only " + g.Approver + ", the named approver of this group, can accept what it leaves behind.")
 	}
-	if subject == p.CreatedBy {
+	if wrote(p, g, subject) {
 		var alone bool
 		if err := s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 			var err error

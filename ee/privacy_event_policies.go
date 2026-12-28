@@ -510,6 +510,7 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 				licensedPrivacyRule("/name", events.PrivacyFieldSubjectToken),
 				licensedPrivacyRule("/plan/groups/*/name", events.PrivacyFieldSubjectToken),
 				licensedPrivacyRule("/plan/groups/*/approver", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/plan/writers/*/*", events.PrivacyFieldIdentityExact),
 			)),
 		entry(adcsforests.EventProgramRemoved, 1, rejectingTypedLicensedPrivacyPolicy[adcsforests.ProgramRef]()),
 		entry(adcsforests.EventGroupDecided, 1,

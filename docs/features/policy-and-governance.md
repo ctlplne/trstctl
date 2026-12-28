@@ -1785,7 +1785,14 @@ It does not matter which way the change comes: the member and role pages, a
 change set, a tenant baseline, a provider template, an invitation or a directory.
 A change set or baseline reports such a step as waiting for approval; apply it
 again after the approval. A person whom you took the right to decide from in the
-last 30 days still counts as somebody who could decide.
+last 30 days still counts as somebody who could decide. That holds too when a review took
+the right away: by an exception that ran out, or because nobody answered. A removal whose
+record names nobody counts for everyone.
+
+A request about a role of your organization lists everything that the role allows. When the
+role changes before the approved command is sent, that command asks again. A grant, an
+accepted invitation and a change of a role are checked and written one at a time, so two
+commands sent together cannot slip past the rule.
 
 An approval is spent by the one change that it was asked for. After the member, the
 feed, the role or the hold has changed since, the same command asks again.

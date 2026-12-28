@@ -20,11 +20,19 @@ const noteRemovedSQL = `
 	       permissions = ARRAY(SELECT DISTINCT unnest(kept.permissions || EXCLUDED.permissions) ORDER BY 1)
 	 WHERE kept.event_sequence < EXCLUDED.event_sequence`
 
+// removedByNobodyKnown stands for a removal that names no actor. It is in the namespace of
+// the control plane (auth.ReservedSubjectPrefix), so no person has this name. Such a removal
+// counts as done by everybody.
+const removedByNobodyKnown = "trstctl:unnamed-remover"
+
 // NoteRemovedRolesTx records the roles that a member event takes from subject. next are the
 // roles that stay. It runs before the event changes the member.
 func (s *Store) NoteRemovedRolesTx(ctx context.Context, tx pgx.Tx, tenantID, subject string, next []string, by string, at time.Time, sequence uint64) error {
-	if by == "" || sequence == 0 {
+	if sequence == 0 {
 		return nil
+	}
+	if by == "" {
+		by = removedByNobodyKnown
 	}
 	if next == nil {
 		next = []string{}
@@ -51,8 +59,11 @@ func (s *Store) NoteRemovedRolesTx(ctx context.Context, tx pgx.Tx, tenantID, sub
 // NoteRemovedRolePermissionsTx records what a change of a custom role takes from the people
 // who hold it. next are the permissions the role keeps. It runs before the role changes.
 func (s *Store) NoteRemovedRolePermissionsTx(ctx context.Context, tx pgx.Tx, tenantID, role string, next []string, by string, at time.Time, sequence uint64) error {
-	if by == "" || sequence == 0 {
+	if sequence == 0 {
 		return nil
+	}
+	if by == "" {
+		by = removedByNobodyKnown
 	}
 	if next == nil {
 		next = []string{}
@@ -80,15 +91,6 @@ const roleHoldersSQL = `
 	 WHERE p.tenant_id = $1 AND p.roles_from = 'group_rule' AND $2 = ANY(p.roles)
 	   AND NOT EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.subject = p.subject
 	         AND (m.status = 'offboarded' OR EXISTS (SELECT 1 FROM unnest(m.roles) AS named WHERE btrim(named) <> '')))`
-
-// TenantCustomRoleReach counts the people a change of the role reaches.
-func (s *Store) TenantCustomRoleReach(ctx context.Context, tenantID, name string) (int, error) {
-	var n int
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM (`+roleHoldersSQL+`) AS holders WHERE holders.tenant_id = $1`, tenantID, name).Scan(&n)
-	})
-	return n, err
-}
 
 // countsFormerDeciders names the kinds of request that change who may decide, what decides,
 // or what stands as evidence. For these a person whom the requester took the right from
@@ -123,9 +125,11 @@ func (s *Store) formerDecidersTx(ctx context.Context, tx pgx.Tx, tenantID, subje
 	}
 	var former []string
 	for _, r := range removals {
-		own, err := s.OwnRequestTx(ctx, tx, tenantID, r.RemovedBy, subject)
-		if err != nil {
-			return nil, err
+		own := r.RemovedBy == removedByNobodyKnown
+		if !own {
+			if own, err = s.OwnRequestTx(ctx, tx, tenantID, r.RemovedBy, subject); err != nil {
+				return nil, err
+			}
 		}
 		if own && !authz.SameApprovalPrincipal(subject, r.Subject) && !slices.Contains(former, r.Subject) {
 			former = append(former, r.Subject)

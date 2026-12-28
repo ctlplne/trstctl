@@ -63,6 +63,7 @@ type claimLabOptions struct {
 	limits         *api.SpecialRouteAbuseLimits
 	local          func(*api.LocalSignInConfig)
 	settings       func(*FirstRunSettings)
+	deps           func(*Deps)
 }
 
 func newClaimLab(t *testing.T) *claimLab { return newClaimLabWith(t, claimLabOptions{}) }
@@ -95,6 +96,9 @@ func newClaimLabWith(t *testing.T, o claimLabOptions) *claimLab {
 				t.Fatal(err)
 			}
 			d.TrustedProxies = proxies
+		}
+		if o.deps != nil {
+			o.deps(d)
 		}
 		if o.limits != nil {
 			d.APIOptions = append(d.APIOptions, api.WithSpecialRouteAbuseLimits(*o.limits))
