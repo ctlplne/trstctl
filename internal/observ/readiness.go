@@ -28,6 +28,8 @@ type Readiness struct {
 	publicPending  chan struct{}
 	publicResult   *publicReadinessResult
 	publicValidTil time.Time
+	// since is when each check took the state it has, as this process saw it.
+	since map[string]CheckState
 }
 
 type publicReadinessResult struct {
@@ -35,6 +37,30 @@ type publicReadinessResult struct {
 	checks   map[string]string
 	degraded []string
 	public   map[string]any
+	states   []CheckState
+}
+
+// The states of a check. Only StateFailed takes a server out of rotation.
+const (
+	StateOK       = "ok"
+	StateDegraded = "degraded"
+	StateFailed   = "failed"
+)
+
+// CheckState is one check of the public answer with the detail that only signed-in
+// readers may see.
+type CheckState struct {
+	Name, State, Detail string
+	Since               time.Time
+}
+
+// Report is the answer that GET /readyz gives now, check by check in check order:
+// both read one shared evaluation, so they cannot disagree. public are the counts
+// that the public answer carries beside the checks. available is false when ctx
+// ended while somebody else's evaluation was still running.
+func (r *Readiness) Report(ctx context.Context) (ready bool, states []CheckState, public map[string]any, available bool) {
+	result, available := r.publicEvaluation(ctx)
+	return result.ready, result.states, result.public, available
 }
 
 const publicReadinessCacheTTL = time.Second
@@ -108,7 +134,7 @@ func (r *Readiness) evaluate(ctx context.Context) (bool, map[string]string, []st
 }
 
 // publicEvaluation bounds probe work across concurrent public requests. The
-// authenticated operations view still evaluates fresh and keeps probe detail.
+// signed-in views read the same result through Report, with the probe detail.
 func (r *Readiness) publicEvaluation(requestCtx context.Context) (publicReadinessResult, bool) {
 	for {
 		r.publicMu.Lock()
@@ -148,22 +174,40 @@ func (r *Readiness) runPublicEvaluation(requestCtx context.Context, pending chan
 		degradedNames[name] = true
 	}
 	checks := make(map[string]string, len(detailed))
-	for name, value := range detailed {
+	states := make([]CheckState, 0, len(r.checks))
+	for _, check := range r.checks {
+		state := CheckState{Name: check.Name, State: StateFailed, Detail: detailed[check.Name]}
 		switch {
-		case value == "ok":
-			checks[name] = "ok"
-		case degradedNames[name]:
-			checks[name] = "degraded"
-		default:
-			checks[name] = "failed"
+		case state.Detail == "ok":
+			state.State, state.Detail = StateOK, ""
+		case degradedNames[check.Name]:
+			state.State = StateDegraded
 		}
+		checks[check.Name] = state.State
+		states = append(states, state)
 	}
-	result := publicReadinessResult{ready: ready, checks: checks, degraded: degraded, public: public}
+	result := publicReadinessResult{ready: ready, checks: checks, degraded: degraded, public: public, states: states}
 	r.publicMu.Lock()
+	r.stampSince(states, time.Now().UTC())
 	r.publicResult = &result
 	r.publicValidTil = time.Now().Add(publicReadinessCacheTTL)
 	r.publicMu.Unlock()
 	return result
+}
+
+// stampSince keeps each state's first sighting. The caller holds publicMu.
+func (r *Readiness) stampSince(states []CheckState, now time.Time) {
+	if r.since == nil {
+		r.since = map[string]CheckState{}
+	}
+	for i := range states {
+		seen, ok := r.since[states[i].Name]
+		if !ok || seen.State != states[i].State {
+			seen = CheckState{State: states[i].State, Since: now}
+			r.since[states[i].Name] = seen
+		}
+		states[i].Since = seen.Since
+	}
 }
 
 // Handler serves GET /readyz: 200 with per-dependency status when ready, 503 when

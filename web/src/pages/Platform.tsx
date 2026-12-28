@@ -9,6 +9,8 @@ import { SupportAddendumAction } from "@/components/SupportAddendumAction";
 import { PageHeader } from "@/components/PageHeader";
 import { RevocationGapNotice } from "@/components/RevocationGapNotice";
 import { ConnectionsPanel } from "@/components/ConnectionsPanel";
+import { SystemChecksPanel, SystemExtensionList, SystemRegionPanel } from "@/components/SystemChecks";
+import { systemChecks } from "@/lib/systemChecks";
 import { cn } from "@/lib/utils";
 import { RecordingNotices } from "@/components/RecordingNotices";
 import { DRPosturePanel } from "@/components/DRPosturePanel";
@@ -31,7 +33,6 @@ import {
   type SystemReadout,
   type DRPosture,
 } from "@/lib/api";
-import type { MessageKey } from "@/i18n/messages";
 import { optionalApiCall } from "@/lib/optionalApi";
 import { PaidPanel } from "@/edition/PaidPanel";
 import { TenantProviderPermissionsPanel } from "@/components/TenantProviderPermissionsPanel";
@@ -295,25 +296,34 @@ export function AdminSystem() {
   const deliveryIssues = systemReadout?.deployment?.verify_failed ?? 0;
   const silentSignIns = systemReadout?.silent_sign_ins ? 1 : 0;
   const issueCount = dependencyIssues.length + (resultProtectionNeedsWork ? 1 : 0) + deliveryIssues + silentSignIns;
+  // "Healthy" is the load balancer's answer: only a failed check takes it away.
+  const takesRequests = systemReadout?.ready;
+  const unknownHealth = Boolean(protectionError) || (systemReadout !== null && takesRequests === undefined);
   const healthTitle = protectionLoading
     ? t("admin.system.healthChecking")
-    : protectionError
+    : unknownHealth
       ? t("admin.system.healthUnknown")
-      : issueCount === 0
-        ? t("admin.system.healthReady")
-        : issueCount === 1
-          ? t("admin.system.healthIssueOne")
-          : t("admin.system.healthIssues", { count: String(issueCount) });
+      : takesRequests === false
+        ? issueCount === 1
+          ? t("admin.system.notHealthyOne")
+          : t("admin.system.notHealthy", { count: String(issueCount) })
+        : issueCount === 0
+          ? t("admin.system.healthReady")
+          : issueCount === 1
+            ? t("admin.system.healthIssueOne")
+            : t("admin.system.healthIssues", { count: String(issueCount) });
   const healthBody = protectionLoading
     ? t("admin.system.healthCheckingBody")
-    : protectionError
+    : unknownHealth
       ? t("admin.system.healthUnknownBody")
-      : issueCount === 0
-        ? t("admin.system.healthReadyBody")
-        : t("admin.system.healthIssuesBody");
+      : takesRequests === false
+        ? t("admin.system.notHealthyBody")
+        : issueCount === 0
+          ? t("admin.system.healthReadyBody")
+          : t("admin.system.healthIssuesBody");
 
   function openFirstIssue() {
-    const target = dependencyIssues.length > 0 || deliveryIssues > 0 ? "dependencies" : silentSignIns > 0 ? "checks" : "configuration";
+    const target = dependencyIssues.length > 0 || silentSignIns > 0 ? "checks" : deliveryIssues > 0 ? "dependencies" : "configuration";
     setOpen((current) => ({ ...current, [target]: true }));
     window.setTimeout(() => document.getElementById(`admin-system-${target}-summary`)?.focus(), 0);
   }
@@ -343,13 +353,15 @@ export function AdminSystem() {
           {dependencyIssues.length > 0 && !protectionLoading && !protectionError ? (
             <ul className="mt-1 grid max-w-3xl gap-1 text-sm" aria-label={t("admin.system.servicesNotReady")}>
               {dependencyIssues.map((dependency) => {
-                const copy = dependencyMessages.get(dependency.name);
+                const copy = systemChecks[dependency.name];
                 return (
                   <li key={dependency.name}>
                     <span className="font-medium text-status-warning">
-                      {t("admin.system.serviceNotReady", { service: copy ? t(copy.labelKey) : dependency.name })}
+                      {t(dependency.state === "degraded" ? "admin.system.serviceAttention" : "admin.system.serviceNotReady", {
+                        service: copy ? t(copy.titleKey) : dependency.name,
+                      })}
                     </span>{" "}
-                    {copy ? t(copy.recoveryKey) : null}
+                    {copy ? t(copy.adviceKey) : null}
                     {dependency.name === "approval_authority" ? <span className="block">{dependency.error}</span> : null}
                   </li>
                 );
@@ -392,6 +404,7 @@ export function AdminSystem() {
             ) : null}
             {systemReadout ? (
               <>
+                {systemReadout.own_organization_only ? <p className="text-sm text-muted-foreground">{t("admin.check.ownOnly")}</p> : null}
                 <dl className="grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-3">
                   <SystemFact label={t("admin.system.runningBuild")} value={systemReadout.version || "-"} />
                   <SystemFact label={t("admin.system.runningCommit")} value={systemReadout.commit || "-"} mono />
@@ -451,6 +464,8 @@ export function AdminSystem() {
                   </p>
                 ))}
                 <p className="text-caption text-muted-foreground">{t("admin.system.deliveryScope")}</p>
+                <SystemChecksPanel dependencies={dependencies} formatPolicy={formatPolicy} />
+                <SystemRegionPanel peers={systemReadout.region ?? []} ownOnly={Boolean(systemReadout.own_organization_only)} formatPolicy={formatPolicy} />
               </>
             ) : null}
           </div>
@@ -479,6 +494,7 @@ export function AdminSystem() {
                 {t("admin.system.extensions.heading")}
               </h2>
               <p className="max-w-3xl text-sm text-muted-foreground">{t("admin.system.extensions.body")}</p>
+              {systemReadout ? <SystemExtensionList extensions={systemReadout.extensions ?? []} /> : null}
               {hasPermission(user, "connectors:read") ? (
                 <Link className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-auto whitespace-normal py-1 text-left")} to="/connectors">
                   {t("admin.system.extensions.link")}
@@ -497,27 +513,6 @@ export function AdminSystem() {
         >
           <div className="grid gap-6">
             <ConnectionsPanel connections={systemReadout?.connections ?? []} formatPolicy={formatPolicy} />
-            {dependencies.length > 0 ? (
-              <section className="grid gap-3" aria-labelledby="dependency-readiness-heading">
-                <h2 id="dependency-readiness-heading" className="text-title font-semibold">
-                  {t("admin.system.serviceReadiness")}
-                </h2>
-                <dl className="grid gap-3 text-sm sm:grid-cols-2">
-                  {dependencies.map((dependency) => {
-                    const copy = dependencyMessages.get(dependency.name);
-                    return (
-                      <div key={dependency.name} className="rounded-control border border-border p-3">
-                        <dt className="font-medium">{copy ? t(copy.labelKey) : dependency.name}</dt>
-                        <dd className={dependency.ready ? "text-status-success" : "text-status-warning"}>
-                          {dependency.ready ? t("admin.system.serviceReady") : t("admin.system.serviceUnavailable")}
-                        </dd>
-                        {!dependency.ready && copy ? <dd className="mt-1 text-muted-foreground">{t(copy.recoveryKey)}</dd> : null}
-                      </div>
-                    );
-                  })}
-                </dl>
-              </section>
-            ) : null}
             <DRPosturePanel posture={drPosture} error={drError} formatPolicy={formatPolicy} />
             {open.dependencies ? <UpgradePreflightPanel /> : null}
 
@@ -992,15 +987,6 @@ function SystemDisclosure({
   );
 }
 
-const dependencyMessages = new Map<string, { labelKey: MessageKey; recoveryKey: MessageKey }>([
-  ["db", { labelKey: "admin.system.serviceDatabase", recoveryKey: "admin.system.checkDatabase" }],
-  ["nats", { labelKey: "admin.system.serviceEventLog", recoveryKey: "admin.system.checkEventLog" }],
-  ["projection", { labelKey: "admin.system.serviceProjection", recoveryKey: "admin.system.checkProjection" }],
-  ["signer", { labelKey: "admin.system.serviceSigner", recoveryKey: "admin.system.checkSigner" }],
-  ["federation_import", { labelKey: "admin.system.serviceFederation", recoveryKey: "admin.system.checkFederation" }],
-  ["approval_authority", { labelKey: "admin.system.serviceAuthority", recoveryKey: "admin.system.checkAuthority" }],
-]);
-
 function SystemCheck({ label, value, issue }: { label: string; value: string; issue: boolean }) {
   return (
     <div className="rounded-control border border-border bg-background p-3">
@@ -1061,7 +1047,8 @@ export function AdminEditions() {
   // The fips row records commercial assurance packaging, while the crypto
   // module itself is selected by the artifact and checked at startup.
   const runtimeLicensedFeatures = editions?.features.filter((feature) => feature.name !== "fips") ?? [];
-  const licensedFeatures = runtimeLicensedFeatures.filter((feature) => feature.licensed && feature.mode !== "off").length;
+  const licensedFeatures = runtimeLicensedFeatures.filter((feature) => feature.licensed && feature.mode === "enabled").length;
+  const readOnlyFeatures = runtimeLicensedFeatures.filter((feature) => feature.licensed && feature.mode === "read_only").length;
 
   useEffect(() => {
     let active = true;
@@ -1179,7 +1166,13 @@ export function AdminEditions() {
                 <div className="rounded-control border border-border bg-background p-3">
                   <dt className="text-sm text-muted-foreground">{t("admin.editions.featuresEnabled")}</dt>
                   <dd className="mt-1 font-semibold">
-                    {t("admin.editions.featureCount", { enabled: licensedFeatures, total: runtimeLicensedFeatures.length })}
+                    {readOnlyFeatures > 0
+                      ? t("admin.editions.readOnlyCount", {
+                          readOnly: readOnlyFeatures,
+                          enabled: licensedFeatures,
+                          total: runtimeLicensedFeatures.length,
+                        })
+                      : t("admin.editions.featureCount", { enabled: licensedFeatures, total: runtimeLicensedFeatures.length })}
                   </dd>
                 </div>
                 <div className="rounded-control border border-border bg-background p-3">

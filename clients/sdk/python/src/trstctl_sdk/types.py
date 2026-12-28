@@ -23228,9 +23228,30 @@ SystemConnection = TypedDict(
 SystemDependency = TypedDict(
     'SystemDependency',
     {
+        'advice': str,
         'error': str,
+        'guide': str,
+        'in_readiness': bool,
         'name': str,
         'ready': bool,
+        'since': str,
+        'state': str,
+        'stops': str,
+        'title': str,
+    },
+    total=False,
+)
+
+SystemExtension = TypedDict(
+    'SystemExtension',
+    {
+        'digest': str,
+        'kind': str,
+        'limits': list[str],
+        'name': str,
+        'publisher': str,
+        'rights': list[str],
+        'version': str,
     },
     total=False,
 )
@@ -23245,10 +23266,14 @@ SystemReadout = TypedDict(
         'dependencies': list[dict[str, Any]],
         'deployment': dict[str, Any],
         'deployment_key_loaded': bool,
+        'extensions': list[dict[str, Any]],
         'fips_module_active': bool,
         'go_version': str,
         'idempotency_results': dict[str, Any],
+        'own_organization_only': bool,
+        'ready': bool,
         'recording_notices': list[str],
+        'region': list[dict[str, Any]],
         'replica': dict[str, Any],
         'signer_mode': str,
         'silent_sign_ins': dict[str, Any],
@@ -23256,6 +23281,22 @@ SystemReadout = TypedDict(
         'unbounded_logins': list[dict[str, Any]],
         'uptime_seconds': int,
         'version': str,
+    },
+    total=False,
+)
+
+SystemRegionPeer = TypedDict(
+    'SystemRegionPeer',
+    {
+        'behind_records': int,
+        'behind_seconds': int,
+        'held': list[dict[str, Any]],
+        'id': str,
+        'last_import_at': str,
+        'problem': str,
+        'problem_since': str,
+        'reachable': bool,
+        'region': str,
     },
     total=False,
 )

@@ -4,7 +4,8 @@ package server
 
 import (
 	"context"
-	"sort"
+	"slices"
+	"strings"
 
 	"trstctl.com/trstctl/internal/api"
 )
@@ -15,22 +16,16 @@ import (
 func (s *Server) OperationsHealth(ctx context.Context) (api.OperationsHealth, error) {
 	var out api.OperationsHealth
 	if s.readiness != nil {
-		_, results, _ := s.readiness.EvaluateDetailed(ctx)
-		names := make([]string, 0, len(results))
-		for name := range results {
-			names = append(names, name)
+		_, dependencies := s.readinessDependencies(ctx)
+		markRegionOfOthers(dependencies, s.regionPeers(ctx))
+		if dependency, configured := s.approvalDependency(ctx); configured {
+			dependencies = append(dependencies, dependency)
 		}
-		sort.Strings(names)
-		for _, name := range names {
-			dep := api.OperationsDependency{Name: name, Healthy: results[name] == "ok"}
-			if !dep.Healthy {
-				dep.Detail = results[name]
-			}
-			out.Dependencies = append(out.Dependencies, dep)
+		for _, d := range dependencies {
+			out.Dependencies = append(out.Dependencies, api.OperationsDependency{Name: d.Name, Healthy: d.Ready,
+				Detail: d.Error, Shared: d.Shared, OthersOnly: d.OthersOnly})
 		}
-	}
-	if problem, configured := s.approvalAuthorityHealth(ctx); configured {
-		out.Dependencies = append(out.Dependencies, api.OperationsDependency{Name: approvalAuthorityDependency, Healthy: problem == "", Detail: problem})
+		slices.SortFunc(out.Dependencies, func(a, b api.OperationsDependency) int { return strings.Compare(a.Name, b.Name) })
 	}
 	if s.log != nil {
 		head, err := s.log.LastSequence(ctx)

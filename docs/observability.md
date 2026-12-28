@@ -63,6 +63,114 @@ cache: sharing that object between `Info` and message reads is not concurrency-s
 The private handles isolate only client memory; they do not create another event
 stream, weaken the generation fence, or serialize unrelated readers.
 
+## What each readiness check means
+
+System health in the console, `trstctl-cli platform system` and
+`GET /api/v1/platform/system` list every check of `/readyz` with its state
+(`ok`, `degraded` or `failed`), since when this server has seen that state, what
+stops working, and what to do. The answer's `ready` field is what `/readyz`
+answers: **only a failed check takes a server out of rotation**. Each replica
+answers for itself.
+
+An installation with more than one organization shows the state of other
+organizations (stopped organizations, organizations held back by an import) only
+to the deployment operator organization (`secrets.kek_operator_tenant_id`) or the
+Provider organization (`server.managed_offering_provider_tenant_id`). Everybody else sees their own organization, and
+`own_organization_only` is true. Without one of the two settings nobody sees the
+others on this page; `/readyz` still counts stopped organizations and the server
+log names them.
+
+### Check: Database
+
+`db`. PostgreSQL answers on a connection of its own.
+
+- **Stops:** Everything. Nobody can sign in, read or change anything.
+- **What to do:** Check that PostgreSQL runs and that this server can reach it. Check its disk space and its connection limit.
+
+### Check: Event log
+
+`nats`. NATS JetStream answers and keeps the configured number of copies.
+
+- **Stops:** No change can be recorded, so nothing can be issued, renewed or revoked.
+- **What to do:** Check that NATS runs and that this server can reach it. Check its disk space and the number of copies of the event stream.
+
+### Check: Read model
+
+`projection`. The tables that pages and answers read have applied every record that they were given.
+
+- **Stops:** Pages and answers stop showing new changes.
+- **What to do:** Read the server log for the record that could not be applied, then fix the cause. Do not edit the database by hand.
+
+### Check: Signing service
+
+`signer`. The isolated signer answers.
+
+- **Stops:** Nothing can be signed: no certificate, revocation list or token.
+- **What to do:** Check that the signing service runs, that this server can reach it and that it can open its key store. See [signer recovery](runbooks/signer-recovery.md).
+
+### Check: Copy from the other region
+
+`federation_import`. This installation imports the records of another one. Listed only where that is configured. It never takes the server out of rotation.
+
+- **Stops:** Recent changes of the other region are missing here. A failover now would lose them.
+- **What to do:** Read **The other region** on System health. Check the network and the event log of the other region before you fail over. See [failover](runbooks/failover.md).
+
+### Check: Audit history
+
+`audit_read`. The history can be read, for example not while a restore waits for its cutover.
+
+- **Stops:** The audit history cannot be searched or exported.
+- **What to do:** If a restore is running, wait for it to finish. Otherwise check the event log and read the server log.
+
+### Check: SSH revocation list
+
+`ssh_krl`. The list can be served current. It passes where the SSH certificate authority is off.
+
+- **Stops:** SSH servers cannot fetch a current list of revoked SSH certificates.
+- **What to do:** Check the event log. The list catches up by itself once the log can be read.
+
+### Check: Organizations
+
+`organizations`. No organization is stopped. A stopped one never takes the server out of rotation.
+
+- **Stops:** A stopped organization refuses every request. The others are not affected.
+- **What to do:** Read the server log, which names the stopped organizations, and follow [the guide for a stopped organization](runbooks/poisoned-event-quarantine.md).
+
+### Check: Event key custody
+
+`event_key_custody`. The key that protects event fields is still held where this installation requires it. Listed only where field protection is configured.
+
+- **Stops:** Events cannot be protected with the required key, so the server takes no requests.
+- **What to do:** Check that the key custodian runs and that its key files or key service are reachable. A very slow database fails this check too.
+
+### Check: Unfinished secret changes
+
+`application_secret_reconciliation`. Changes of application secrets that a restart interrupted were settled.
+
+- **Stops:** Secrets with an unfinished change stay locked until it is settled.
+- **What to do:** Read the server log for what blocks the recovery. It usually waits for the encryption key of an organization.
+
+### Check: Sending secrets after a restore
+
+`secret_sync_recovery_authority`. The database may still send secrets to outside stores. Only a restore from events alone turns this off.
+
+- **Stops:** No secret is sent to an outside store.
+- **What to do:** Finish the restore with the full backup. Do not change the database by hand.
+
+### Check: Cloud key services
+
+`managed_key_providers`. The signing service could sign in to each cloud key service that uses a workload identity.
+
+- **Stops:** Keys in the named cloud key service cannot be used. Other keys keep working.
+- **What to do:** Check the workload identity of the signing service in that cloud. It retries by itself.
+
+### Check: Approval authority
+
+`approval_authority`. Listed only where an approval authority approves signatures. It is **not** part of `/readyz`.
+
+- **Stops:** Once no authority answers, no certificate, revocation list or token can be signed.
+- **What to do:** Start the approval authority, or check the network and the certificates between it and this server.
+
 ## Metrics
 
 The control plane emits, at minimum:

@@ -110,4 +110,6 @@ generate a new issuing key to get through an outage.
 Cross-region failover (federation of a passive region) is an edition
 capability: [Cross-cluster federation](../configuration.md#cross-cluster-federation).
 Do not promote until the peer cursor and projection lag are inside
-`TRSTCTL_FEDERATION_RPO`.
+`TRSTCTL_FEDERATION_RPO`. **The other region** on System health, and `region` in
+`trstctl-cli platform system`, show how far behind each peer is, the last import and
+the organizations that are held back.

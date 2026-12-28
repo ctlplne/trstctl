@@ -16760,9 +16760,26 @@ export interface SystemConnection {
 }
 
 export interface SystemDependency {
+  advice?: string;
   error?: string;
+  guide?: string;
+  in_readiness: boolean;
   name: string;
   ready: boolean;
+  since?: string;
+  state?: "ok" | "degraded" | "failed";
+  stops?: string;
+  title?: string;
+}
+
+export interface SystemExtension {
+  digest: string;
+  kind: "connector" | "certificate_authority" | "dns";
+  limits?: string[];
+  name: string;
+  publisher: string;
+  rights: string[];
+  version: string;
 }
 
 export interface SystemReadout {
@@ -16773,10 +16790,14 @@ export interface SystemReadout {
   dependencies: SystemDependency[];
   deployment?: DeploymentTriState;
   deployment_key_loaded?: boolean;
+  extensions?: SystemExtension[];
   fips_module_active: boolean;
   go_version: string;
   idempotency_results: IdempotencyResultProtectionReadout;
+  own_organization_only?: boolean;
+  ready?: boolean;
   recording_notices?: string[];
+  region?: SystemRegionPeer[];
   replica?: SystemReplica;
   signer_mode: "child" | "external" | "none";
   silent_sign_ins?: { sessions: number; since: string };
@@ -16784,6 +16805,18 @@ export interface SystemReadout {
   unbounded_logins?: { issuer: string; method: string }[];
   uptime_seconds: number;
   version: string;
+}
+
+export interface SystemRegionPeer {
+  behind_records: number;
+  behind_seconds: number;
+  held: { from_record: number; reason: string; since?: string; tenant_id: string }[];
+  id: string;
+  last_import_at?: string;
+  problem?: string;
+  problem_since?: string;
+  reachable: boolean;
+  region?: string;
 }
 
 export interface SystemReplica {

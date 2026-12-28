@@ -153,7 +153,10 @@ export function TrustOperations() {
   const agentHealthy = Boolean(agentJobs.data?.served) && waitingAgentJobs === 0 && (agentJobs.data?.receipts?.rejected ?? 0) === 0;
   const systemDependencies = system.data?.dependencies ?? [];
   const systemReady =
-    system.data !== null && system.data.signer_mode !== "none" && systemDependencies.length > 0 && systemDependencies.every((dependency) => dependency.ready);
+    system.data !== null &&
+    system.data.signer_mode !== "none" &&
+    systemDependencies.length > 0 &&
+    (system.data.ready ?? systemDependencies.every((dependency) => dependency.ready));
   const primaryTo =
     can.notifications && deadDeliveries > 0
       ? "/notifications?view=failures"

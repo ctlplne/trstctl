@@ -379,7 +379,7 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
 
     renderAt("/admin/editions");
     expect(await screen.findByRole("heading", { name: "Free plan is active" })).toBeInTheDocument();
-    expect(screen.getByText("Licensed features enabled").parentElement).toHaveTextContent("0 of 1 enabled (FIPS is shown with the build, not counted here)");
+    expect(screen.getByText("Licensed features").parentElement).toHaveTextContent("0 of 1 enabled (FIPS is shown with the build, not counted here)");
     await userEvent.click(screen.getByText("Feature table", { exact: true }));
     const rows = within(screen.getByRole("table", { name: "Feature table" })).getAllByRole("row");
     const fipsRow = rows.find((row) => within(row).queryAllByText("fips", { exact: true }).length > 0);
@@ -396,17 +396,17 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
 
   it("identifies a stopped signer, rechecks it after restart and clears stale evidence on a failed read", async () => {
     const user = userEvent.setup();
-    const readout = { signer_mode: "external", idempotency_results: { state: "complete" } };
+    const readout = { ready: true, signer_mode: "external", idempotency_results: { state: "complete" } };
     apiMock.platformSystem
-      .mockResolvedValueOnce({ ...readout, dependencies: [{ name: "signer", ready: false, error: "private transport detail" }] })
+      .mockResolvedValueOnce({ ...readout, ready: false, dependencies: [{ name: "signer", ready: false, error: "private transport detail" }] })
       .mockResolvedValueOnce({ ...readout, dependencies: [{ name: "signer", ready: true }] })
       .mockRejectedValueOnce(new Error("private transport detail"));
 
     renderAt("/admin/system");
-    await screen.findByRole("heading", { name: "1 issue needs attention" });
+    await screen.findByRole("heading", { name: "Not healthy: 1 issue needs attention" });
     // The answer itself names the service and the next step.
     const notReady = screen.getByRole("list", { name: "Services that are not ready" });
-    expect(notReady).toHaveTextContent(/Signing service is not ready\. Check that the signer process is running/);
+    expect(notReady).toHaveTextContent(/Signing service is not ready\. Check that the signing service runs/);
     expect(notReady).not.toHaveTextContent("private transport detail");
     // The signer isolation card says the signer does not answer, not only how it runs.
     expect(screen.getByText("external, not answering")).toBeVisible();
@@ -414,13 +414,13 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     const checks = await screen.findByRole("region", { name: "Service readiness" });
     expect(within(checks).getByText("Signing service")).toBeVisible();
     expect(within(checks).getByText("Unavailable")).toBeVisible();
-    expect(within(checks).getByText(/check that the signer process is running/i)).toBeVisible();
+    expect(within(checks).getByText(/check that the signing service runs/i)).toBeVisible();
     expect(screen.queryByText("private transport detail")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Refresh health" }));
-    await screen.findByRole("heading", { name: "Core services are ready" });
+    await screen.findByRole("heading", { name: "Healthy" });
     expect(within(screen.getByRole("region", { name: "Service readiness" })).getByText("Ready")).toBeVisible();
-    expect(screen.queryByText(/check that the signer process is running/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Services that are not ready" })).not.toBeInTheDocument();
     expect(screen.queryByText("external, not answering")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Fix first issue" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Refresh health" }));
@@ -431,33 +431,52 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
   });
 
   it.each([
-    ["empty", "Core services are ready"],
-    ["ready_for_ratchet", "Core services are ready"],
-    ["complete", "Core services are ready"],
-    ["partial", "1 issue needs attention"],
-    ["failed", "1 issue needs attention"],
-    ["recovery_required", "1 issue needs attention"],
-    ["unavailable", "1 issue needs attention"],
+    ["empty", "Healthy"],
+    ["ready_for_ratchet", "Healthy"],
+    ["complete", "Healthy"],
+    ["partial", "Healthy, but 1 issue needs attention"],
+    ["failed", "Healthy, but 1 issue needs attention"],
+    ["recovery_required", "Healthy, but 1 issue needs attention"],
+    ["unavailable", "Healthy, but 1 issue needs attention"],
   ])("answers for result protection in state %s: %s", async (state, answer) => {
-    apiMock.platformSystem.mockResolvedValue({ signer_mode: "external", idempotency_results: { state }, dependencies: [{ name: "signer", ready: true }] });
+    apiMock.platformSystem.mockResolvedValue({
+      ready: true,
+      signer_mode: "external",
+      idempotency_results: { state },
+      dependencies: [{ name: "signer", ready: true }],
+    });
     renderAt("/admin/system");
     expect(await screen.findByRole("heading", { name: answer })).toBeInTheDocument();
+  });
+
+  it("counts the features of a read-only license as read-only", async () => {
+    apiMock.editions.mockResolvedValue({
+      tier: "enterprise",
+      state: "read_only",
+      features: [
+        { name: "ha_support", tier: "enterprise", licensed: true, mode: "read_only" },
+        { name: "pcas", tier: "enterprise", licensed: true, mode: "read_only" },
+      ],
+      fips: { module_active: false, required: false, self_test_passed: true },
+    });
+    renderAt("/admin/editions");
+    expect(await screen.findByText(/^2 of 2 read-only, 0 enabled/)).toBeInTheDocument();
   });
 
   it("notices an outage and its end while the page stays open", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      const readout = { signer_mode: "external", idempotency_results: { state: "complete" } };
+      const readout = { ready: true, signer_mode: "external", idempotency_results: { state: "complete" } };
       apiMock.platformSystem
         .mockReset()
         .mockResolvedValueOnce({ ...readout, dependencies: [{ name: "signer", ready: true }] })
-        .mockResolvedValueOnce({ ...readout, dependencies: [{ name: "signer", ready: false }] })
+        .mockResolvedValueOnce({ ...readout, ready: false, dependencies: [{ name: "signer", ready: false }] })
         .mockRejectedValueOnce(new Error("private transport detail"))
         .mockResolvedValue({ ...readout, dependencies: [{ name: "signer", ready: true }] });
       renderAt("/admin/system");
-      await screen.findByRole("heading", { name: "Core services are ready" });
+      await screen.findByRole("heading", { name: "Healthy" });
       expect(screen.getByText("This page checks again every 30 seconds while it is open.")).toBeInTheDocument();
-      for (const answer of ["1 issue needs attention", "System health is unknown", "Core services are ready"]) {
+      for (const answer of ["Not healthy: 1 issue needs attention", "System health is unknown", "Healthy"]) {
         await vi.advanceTimersByTimeAsync(30_000);
         expect(await screen.findByRole("heading", { name: answer })).toBeInTheDocument();
       }

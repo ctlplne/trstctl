@@ -47,6 +47,19 @@ func (s *Checkpoints) FederationCheckpoint(ctx context.Context, peerID string) (
 	return uint64(seq), nil
 }
 
+// FederationCheckpointMoved is when peerID's row last changed: when a record was
+// last taken from the peer or an organization was held.
+func (s *Checkpoints) FederationCheckpointMoved(ctx context.Context, peerID string) (time.Time, error) {
+	var moved time.Time
+	err := s.pool.QueryRow(ctx,
+		//trstctl:system-query — cross-tenant by design: the time of the deployment-wide peer cursor, no tenant data.
+		`SELECT updated_at FROM federation_peer_checkpoints WHERE peer_id = $1`, peerID).Scan(&moved)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("federation: read checkpoint time for peer %q: %w", peerID, err)
+	}
+	return moved, nil
+}
+
 // EnsureFederationCheckpoint creates the peer cursor row at zero if it does not
 // already exist. Keeping the create separate from reads makes missing migrations
 // and invalid peer ids fail visibly.

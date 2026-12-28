@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- System health lists every check of `/readyz` with since when, what stops and what to do, and says "Healthy" exactly
+  when `/readyz` answers 200. It also shows how far behind the other region is and which organizations are held back,
+  and the admitted extension modules. A read-only license shows its features as read-only.
+
 - A delivery is checked before it is sent: certificate first, issuers in order, the matching key, and RSA or ECDSA for
   appliances and cloud stores. F5 and NetScaler now install the intermediates, F5 removes what it uploads, A10 can
   write memory (`configuration_save=exclusive_device`), and a NetScaler that makes its own key needs `csr_country`,

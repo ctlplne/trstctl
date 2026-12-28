@@ -67,6 +67,9 @@ type PluginManager struct {
 	caAdapters     map[string]*wasmCA
 	caBindings     map[string]config.PluginCABinding
 	caIssuer       *Server
+	// admitted is what loadDir checked and loaded, kept for System health. It is
+	// written only while the manager is built.
+	admitted []admittedModule
 }
 
 // PluginConfig configures the served plugin surface. It is fail-closed: enabling
@@ -271,6 +274,7 @@ func (pm *PluginManager) loadDir(ctx context.Context, kind, dir string, grant pl
 			_ = p.Close(ctx)
 			return err
 		}
+		pm.admitted = append(pm.admitted, admittedModule{id: id, provenance: provenance, grant: grant})
 		// The record is raised only for a module that loaded and was bound;
 		// the caller closes every plugin if this fails.
 		if err := pm.highWater.Admit(id, digest); err != nil {

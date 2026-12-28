@@ -92,8 +92,10 @@ func TestProjectionTailFailureDegradesServedReadinessUntilCheckpointCoversIt(t *
 
 	token := seedScopedToken(t, st, tenantID, string(authz.AccessRead))
 	readout := projectionSystemReadout(t, srv.Handler(), token, tenantID)
-	wantNames := []string{"db", "nats", "projection"}
-	if len(readout.Dependencies) != len(wantNames) {
+	// Every check of /readyz, in the order of the guide table.
+	wantNames := []string{"db", "nats", "projection", "audit_read", "ssh_krl", "organizations",
+		"application_secret_reconciliation", "secret_sync_recovery_authority"}
+	if len(readout.Dependencies) != len(wantNames) || len(readyChecks) != len(wantNames) {
 		t.Fatalf("system dependencies = %+v, want stable order %v", readout.Dependencies, wantNames)
 	}
 	for i, want := range wantNames {

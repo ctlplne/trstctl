@@ -146,6 +146,13 @@ type FederationLagReporter interface {
 	Behind() (events uint64, lasting time.Duration)
 }
 
+// FederationStatusReporter is implemented by a federation worker that can say,
+// peer by peer, how far this cluster is behind and which organizations it passes
+// over, and why.
+type FederationStatusReporter interface {
+	PeerStatus(context.Context) []api.SystemRegionPeer
+}
+
 // FederationFactory constructs the licensed federation worker from the server
 // spine. Nil means no Enterprise HA/federation worker is mounted.
 type FederationFactory func(context.Context, *events.Log, *projections.Projector, FederationCheckpointStore, *slog.Logger) (FederationWorker, error)

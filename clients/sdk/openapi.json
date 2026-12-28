@@ -84089,19 +84089,94 @@
       },
       "SystemDependency": {
         "properties": {
+          "advice": {
+            "type": "string"
+          },
           "error": {
             "type": "string"
+          },
+          "guide": {
+            "type": "string"
+          },
+          "in_readiness": {
+            "description": "Whether the check is part of the answer that a load balancer reads.",
+            "type": "boolean"
           },
           "name": {
             "type": "string"
           },
           "ready": {
             "type": "boolean"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "description": "Only failed takes the server out of rotation.",
+            "enum": [
+              "ok",
+              "degraded",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "stops": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
           }
         },
         "required": [
           "name",
-          "ready"
+          "ready",
+          "in_readiness"
+        ],
+        "type": "object"
+      },
+      "SystemExtension": {
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "connector",
+              "certificate_authority",
+              "dns"
+            ],
+            "type": "string"
+          },
+          "limits": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "rights": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "version",
+          "digest",
+          "publisher",
+          "rights"
         ],
         "type": "object"
       },
@@ -84140,6 +84215,13 @@
             "description": "Whether this control plane opened a deployment encryption key wrapper.",
             "type": "boolean"
           },
+          "extensions": {
+            "description": "The modules that this server admitted at its start.",
+            "items": {
+              "$ref": "#/components/schemas/SystemExtension"
+            },
+            "type": "array"
+          },
           "fips_module_active": {
             "type": "boolean"
           },
@@ -84149,9 +84231,24 @@
           "idempotency_results": {
             "$ref": "#/components/schemas/IdempotencyResultProtectionReadout"
           },
+          "own_organization_only": {
+            "description": "The installation serves other organizations too, and their state is left out.",
+            "type": "boolean"
+          },
+          "ready": {
+            "description": "What GET /readyz answers now. Absent when it could not be found out.",
+            "type": "boolean"
+          },
           "recording_notices": {
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "region": {
+            "description": "The installations that this one copies records from.",
+            "items": {
+              "$ref": "#/components/schemas/SystemRegionPeer"
             },
             "type": "array"
           },
@@ -84224,6 +84321,70 @@
           "fips_module_active",
           "dependencies",
           "idempotency_results"
+        ],
+        "type": "object"
+      },
+      "SystemRegionPeer": {
+        "properties": {
+          "behind_records": {
+            "type": "integer"
+          },
+          "behind_seconds": {
+            "type": "integer"
+          },
+          "held": {
+            "items": {
+              "properties": {
+                "from_record": {
+                  "type": "integer"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "since": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tenant_id",
+                "reason",
+                "from_record"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_import_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "problem_since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reachable": {
+            "type": "boolean"
+          },
+          "region": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reachable",
+          "behind_records",
+          "behind_seconds",
+          "held"
         ],
         "type": "object"
       },

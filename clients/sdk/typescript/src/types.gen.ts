@@ -40401,9 +40401,32 @@ export interface components {
             protection: "tls" | "mutual_tls" | "local_socket" | "none" | "off";
         };
         SystemDependency: {
+            advice?: string;
             error?: string;
+            guide?: string;
+            /** @description Whether the check is part of the answer that a load balancer reads. */
+            in_readiness: boolean;
             name: string;
             ready: boolean;
+            /** Format: date-time */
+            since?: string;
+            /**
+             * @description Only failed takes the server out of rotation.
+             * @enum {string}
+             */
+            state?: "ok" | "degraded" | "failed";
+            stops?: string;
+            title?: string;
+        };
+        SystemExtension: {
+            digest: string;
+            /** @enum {string} */
+            kind: "connector" | "certificate_authority" | "dns";
+            limits?: string[];
+            name: string;
+            publisher: string;
+            rights: string[];
+            version: string;
         };
         SystemReadout: {
             /** @description Where a second person decides: the requests for which the organization has too few people, one sentence each. */
@@ -40416,10 +40439,18 @@ export interface components {
             deployment?: components["schemas"]["DeploymentTriState"];
             /** @description Whether this control plane opened a deployment encryption key wrapper. */
             deployment_key_loaded?: boolean;
+            /** @description The modules that this server admitted at its start. */
+            extensions?: components["schemas"]["SystemExtension"][];
             fips_module_active: boolean;
             go_version: string;
             idempotency_results: components["schemas"]["IdempotencyResultProtectionReadout"];
+            /** @description The installation serves other organizations too, and their state is left out. */
+            own_organization_only?: boolean;
+            /** @description What GET /readyz answers now. Absent when it could not be found out. */
+            ready?: boolean;
             recording_notices?: string[];
+            /** @description The installations that this one copies records from. */
+            region?: components["schemas"]["SystemRegionPeer"][];
             replica?: components["schemas"]["SystemReplica"];
             /** @enum {string} */
             signer_mode: "child" | "external" | "none";
@@ -40438,6 +40469,25 @@ export interface components {
             }[];
             uptime_seconds: number;
             version: string;
+        };
+        SystemRegionPeer: {
+            behind_records: number;
+            behind_seconds: number;
+            held: {
+                from_record: number;
+                reason: string;
+                /** Format: date-time */
+                since?: string;
+                tenant_id: string;
+            }[];
+            id: string;
+            /** Format: date-time */
+            last_import_at?: string;
+            problem?: string;
+            /** Format: date-time */
+            problem_since?: string;
+            reachable: boolean;
+            region?: string;
         };
         SystemReplica: {
             /** @description The replica that leads. Absent for a few seconds after a leader stopped. */

@@ -13068,33 +13068,187 @@ export const messages = {
   "admin.system.serviceReadiness": { defaultMessage: "Service readiness", description: "Heading above the four control-plane dependency probes." },
   "admin.system.serviceReady": { defaultMessage: "Ready", description: "A service passed its latest readiness probe." },
   "admin.system.serviceUnavailable": { defaultMessage: "Unavailable", description: "A service failed its latest readiness probe." },
-  "admin.system.serviceDatabase": { defaultMessage: "PostgreSQL database", description: "Database readiness probe." },
-  "admin.system.serviceEventLog": { defaultMessage: "NATS event log", description: "JetStream readiness probe." },
-  "admin.system.serviceProjection": { defaultMessage: "Read model", description: "Ordered projection readiness probe." },
-  "admin.system.serviceSigner": { defaultMessage: "Signing service", description: "Isolated signer readiness probe." },
-  "admin.system.serviceAuthority": {
-    defaultMessage: "Approval authority",
-    description: "The separate service that approves each privileged signature.",
+  "admin.check.Db.title": { defaultMessage: "PostgreSQL database", description: "System health: name of the db check." },
+  "admin.check.Db.stops": {
+    defaultMessage: "Everything. Nobody can sign in, read or change anything.",
+    description: "System health: what stops working when db is not ok.",
   },
-  "admin.system.checkAuthority": {
-    defaultMessage: "Run the check command on the approval authority's host. What it reports is below.",
-    description: "Approval authority recovery step.",
+  "admin.check.Db.advice": {
+    defaultMessage: "Check that PostgreSQL runs and that this server can reach it. Check its disk space and its connection limit.",
+    description: "System health: what to do about db.",
   },
-  "admin.system.checkDatabase": {
-    defaultMessage: "Check that PostgreSQL is accepting connections from the control plane.",
-    description: "Database readiness recovery step.",
+  "admin.check.Nats.title": { defaultMessage: "NATS event log", description: "System health: name of the nats check." },
+  "admin.check.Nats.stops": {
+    defaultMessage: "No change can be recorded, so nothing can be issued, renewed or revoked.",
+    description: "System health: what stops working when nats is not ok.",
   },
-  "admin.system.checkEventLog": {
-    defaultMessage: "Check that NATS is running and JetStream storage is available.",
-    description: "Event log readiness recovery step.",
+  "admin.check.Nats.advice": {
+    defaultMessage: "Check that NATS runs and that this server can reach it. Check its disk space and the number of copies of the event stream.",
+    description: "System health: what to do about nats.",
   },
-  "admin.system.checkProjection": {
-    defaultMessage: "Check the control-plane logs for the event sequence that stopped the read model.",
-    description: "Projection readiness recovery step.",
+  "admin.check.Projection.title": { defaultMessage: "Read model", description: "System health: name of the projection check." },
+  "admin.check.Projection.stops": {
+    defaultMessage: "Pages and answers stop showing new changes.",
+    description: "System health: what stops working when projection is not ok.",
   },
-  "admin.system.checkSigner": {
-    defaultMessage: "Check that the signer process is running and the control plane can reach it.",
-    description: "Signer readiness recovery step.",
+  "admin.check.Projection.advice": {
+    defaultMessage: "Read the server log for the record that could not be applied, then fix the cause. Do not edit the database by hand.",
+    description: "System health: what to do about projection.",
+  },
+  "admin.check.Signer.title": { defaultMessage: "Signing service", description: "System health: name of the signer check." },
+  "admin.check.Signer.stops": {
+    defaultMessage: "Nothing can be signed: no certificate, revocation list or token.",
+    description: "System health: what stops working when signer is not ok.",
+  },
+  "admin.check.Signer.advice": {
+    defaultMessage: "Check that the signing service runs, that this server can reach it and that it can open its key store.",
+    description: "System health: what to do about signer.",
+  },
+  "admin.check.FederationImport.title": { defaultMessage: "Copying from the other region", description: "System health: name of the federation_import check." },
+  "admin.check.FederationImport.stops": {
+    defaultMessage: "Recent changes of the other region are missing here. A failover now would lose them.",
+    description: "System health: what stops working when federation_import is not ok.",
+  },
+  "admin.check.FederationImport.advice": {
+    defaultMessage: "Look at The other region on this page. Check the network and the event log of the other region before you fail over.",
+    description: "System health: what to do about federation_import.",
+  },
+  "admin.check.AuditRead.title": { defaultMessage: "Audit history", description: "System health: name of the audit_read check." },
+  "admin.check.AuditRead.stops": {
+    defaultMessage: "The audit history cannot be searched or exported.",
+    description: "System health: what stops working when audit_read is not ok.",
+  },
+  "admin.check.AuditRead.advice": {
+    defaultMessage: "If a restore is running, wait for it to finish. Otherwise check the event log and read the server log.",
+    description: "System health: what to do about audit_read.",
+  },
+  "admin.check.SshKrl.title": { defaultMessage: "SSH revocation list", description: "System health: name of the ssh_krl check." },
+  "admin.check.SshKrl.stops": {
+    defaultMessage: "SSH servers cannot fetch a current list of revoked SSH certificates.",
+    description: "System health: what stops working when ssh_krl is not ok.",
+  },
+  "admin.check.SshKrl.advice": {
+    defaultMessage: "Check the event log. The list catches up by itself once the log can be read.",
+    description: "System health: what to do about ssh_krl.",
+  },
+  "admin.check.Organizations.title": { defaultMessage: "Organizations", description: "System health: name of the organizations check." },
+  "admin.check.Organizations.stops": {
+    defaultMessage: "A stopped organization refuses every request. The others are not affected.",
+    description: "System health: what stops working when organizations is not ok.",
+  },
+  "admin.check.Organizations.advice": {
+    defaultMessage: "Read the server log, which names the stopped organizations, and follow the guide for a stopped organization.",
+    description: "System health: what to do about organizations.",
+  },
+  "admin.check.EventKeyCustody.title": { defaultMessage: "Event key custody", description: "System health: name of the event_key_custody check." },
+  "admin.check.EventKeyCustody.stops": {
+    defaultMessage: "Events cannot be protected with the key that this installation requires, so the server takes no requests.",
+    description: "System health: what stops working when event_key_custody is not ok.",
+  },
+  "admin.check.EventKeyCustody.advice": {
+    defaultMessage: "Check that the key custodian runs and that its key files or key service are reachable. A very slow database fails this check too.",
+    description: "System health: what to do about event_key_custody.",
+  },
+  "admin.check.ApplicationSecretReconciliation.title": {
+    defaultMessage: "Unfinished secret changes",
+    description: "System health: name of the application_secret_reconciliation check.",
+  },
+  "admin.check.ApplicationSecretReconciliation.stops": {
+    defaultMessage: "Secrets with an unfinished change stay locked until it is settled.",
+    description: "System health: what stops working when application_secret_reconciliation is not ok.",
+  },
+  "admin.check.ApplicationSecretReconciliation.advice": {
+    defaultMessage: "Read the server log for what blocks the recovery. It usually waits for the encryption key of an organization.",
+    description: "System health: what to do about application_secret_reconciliation.",
+  },
+  "admin.check.SecretSyncRecoveryAuthority.title": {
+    defaultMessage: "Sending secrets after a restore",
+    description: "System health: name of the secret_sync_recovery_authority check.",
+  },
+  "admin.check.SecretSyncRecoveryAuthority.stops": {
+    defaultMessage: "No secret is sent to an outside store.",
+    description: "System health: what stops working when secret_sync_recovery_authority is not ok.",
+  },
+  "admin.check.SecretSyncRecoveryAuthority.advice": {
+    defaultMessage: "Finish the restore with the full backup. Do not change the database by hand.",
+    description: "System health: what to do about secret_sync_recovery_authority.",
+  },
+  "admin.check.ManagedKeyProviders.title": { defaultMessage: "Cloud key services", description: "System health: name of the managed_key_providers check." },
+  "admin.check.ManagedKeyProviders.stops": {
+    defaultMessage: "Keys in the named cloud key service cannot be used. Other keys keep working.",
+    description: "System health: what stops working when managed_key_providers is not ok.",
+  },
+  "admin.check.ManagedKeyProviders.advice": {
+    defaultMessage: "Check the workload identity of the signing service in that cloud. It retries by itself.",
+    description: "System health: what to do about managed_key_providers.",
+  },
+  "admin.check.ApprovalAuthority.title": { defaultMessage: "Approval authority", description: "System health: name of the approval_authority check." },
+  "admin.check.ApprovalAuthority.stops": {
+    defaultMessage: "Once no authority answers, no certificate, revocation list or token can be signed. It does not take the server out of rotation.",
+    description: "System health: what stops working when approval_authority is not ok.",
+  },
+  "admin.check.ApprovalAuthority.advice": {
+    defaultMessage: "Start the approval authority, or check the network and the certificates between it and this server.",
+    description: "System health: what to do about approval_authority.",
+  },
+  "admin.check.since": { defaultMessage: "Since {time}", description: "Since when this server has seen the state of a check." },
+  "admin.check.stops": { defaultMessage: "Stops working if it fails:", description: "Label before what a check stops." },
+  "admin.check.advice": { defaultMessage: "What to do:", description: "Label before the advice of a check." },
+  "admin.check.guide": { defaultMessage: "Read the guide", description: "Link to the guide entry of one check." },
+  "admin.check.guideFor": { defaultMessage: "Read the guide for {check}", description: "Accessible name of the guide link." },
+  "admin.check.degraded": { defaultMessage: "Needs attention", description: "A check that works with limits and does not take the server out of rotation." },
+  "admin.check.rule": {
+    defaultMessage: "Only a failed check makes a load balancer send no requests here.",
+    description: "How checks relate to the load balancer.",
+  },
+  "admin.check.ownOnly": {
+    defaultMessage:
+      "This installation serves other organizations too. Only the state of your organization is shown here; the operator of the installation sees the rest.",
+    description: "Shown to an organization of a shared installation.",
+  },
+  "admin.system.notHealthyOne": {
+    defaultMessage: "Not healthy: 1 issue needs attention",
+    description: "Health answer when a load balancer sends no requests here.",
+  },
+  "admin.system.notHealthy": {
+    defaultMessage: "Not healthy: {count} issues need attention",
+    description: "Health answer when a load balancer sends no requests here.",
+  },
+  "admin.system.notHealthyBody": {
+    defaultMessage: "A load balancer sends no requests to this server until the failed check passes.",
+    description: "Body when not healthy.",
+  },
+  "admin.region.heading": { defaultMessage: "The other region", description: "Heading of the state of the installation that this one copies from." },
+  "admin.region.body": { defaultMessage: "Setting up and promoting a region happens on the servers.", description: "Where regions are managed." },
+  "admin.region.behind": { defaultMessage: "Behind", description: "Label: how far behind the other region this installation is." },
+  "admin.region.upToDate": { defaultMessage: "Up to date", description: "Nothing waits at the other region." },
+  "admin.region.records": { defaultMessage: "{records} records, waiting for {time}", description: "How far behind, for those who may see record counts." },
+  "admin.region.waiting": { defaultMessage: "Records waiting for {time}", description: "How far behind, without a count." },
+  "admin.region.unreachable": { defaultMessage: "The other region does not answer, so how far behind is unknown.", description: "The peer cannot be asked." },
+  "admin.region.lastImport": { defaultMessage: "Last import", description: "Label: when a record was last taken from the other region." },
+  "admin.region.never": { defaultMessage: "Nothing imported yet", description: "No record was ever taken from the peer." },
+  "admin.region.held": { defaultMessage: "Organizations held back", description: "Heading of organizations that the import passes over." },
+  "admin.region.heldSince": { defaultMessage: "Since {time}", description: "Since when an organization is held." },
+  "admin.extensions.none": { defaultMessage: "This server admitted no certificate authority, DNS or connector extension.", description: "No modules." },
+  "admin.extensions.refused": {
+    defaultMessage: "A module that fails its check stops the server from starting, so this list has no refused ones.",
+    description: "Why no refused modules are listed.",
+  },
+  "admin.extensions.connector": { defaultMessage: "Connector", description: "Kind of extension." },
+  "admin.extensions.certificate_authority": { defaultMessage: "Certificate authority", description: "Kind of extension." },
+  "admin.extensions.dns": { defaultMessage: "DNS", description: "Kind of extension." },
+  "admin.extensions.version": { defaultMessage: "Version", description: "Label." },
+  "admin.extensions.digest": { defaultMessage: "Digest", description: "Label: fingerprint of the module file." },
+  "admin.extensions.publisher": { defaultMessage: "Publisher key", description: "Label: fingerprint of the key that signed the module." },
+  "admin.extensions.rights": { defaultMessage: "Rights", description: "Label: what the module may do." },
+  "admin.extensions.noRights": { defaultMessage: "Computation only", description: "A module without rights." },
+  "admin.editions.readOnlyCount": {
+    defaultMessage: "{readOnly} of {total} read-only, {enabled} enabled (FIPS is shown with the build, not counted here)",
+    description: "Paid features of a license that is read-only.",
+  },
+  "admin.system.serviceAttention": {
+    defaultMessage: "{service}: needs attention.",
+    description: "One check that works with limits and does not take the server out of rotation.",
   },
   "admin.system.fixFirstIssue": { defaultMessage: "Fix first issue", description: "Primary action that opens the evidence for the first health issue." },
   "admin.system.healthChecking": { defaultMessage: "Checking system health", description: "Health summary while the minimal read is loading." },
@@ -13107,13 +13261,13 @@ export const messages = {
     defaultMessage: "The health read failed, so this page will not guess. Try again; if it still fails, inspect the control-plane logs.",
     description: "Safe recovery copy that does not print a raw backend error.",
   },
-  "admin.system.healthReady": { defaultMessage: "Core services are ready", description: "Health answer when the minimal served checks have no issue." },
+  "admin.system.healthReady": { defaultMessage: "Healthy", description: "Health answer when the minimal served checks have no issue." },
   "admin.system.healthReadyBody": {
     defaultMessage: "The core health read found no immediate problem. Open the evidence below before making a production-readiness claim.",
     description: "Honest boundary for a green minimal health read.",
   },
-  "admin.system.healthIssueOne": { defaultMessage: "1 issue needs attention", description: "Health answer for one served issue." },
-  "admin.system.healthIssues": { defaultMessage: "{count} issues need attention", description: "Health answer for multiple served issues." },
+  "admin.system.healthIssueOne": { defaultMessage: "Healthy, but 1 issue needs attention", description: "Health answer for one served issue." },
+  "admin.system.healthIssues": { defaultMessage: "Healthy, but {count} issues need attention", description: "Health answer for multiple served issues." },
   "admin.system.servicesNotReady": {
     defaultMessage: "Services that are not ready",
     description: "Label of the list of failed dependency probes in the health answer.",
@@ -13565,7 +13719,7 @@ export const messages = {
     description: "Sanitized, fail-closed license read error.",
   },
   "admin.editions.featuresEnabled": {
-    defaultMessage: "Licensed features enabled",
+    defaultMessage: "Licensed features",
     description: "Enabled runtime license-feature answer metric; excludes artifact-gated FIPS.",
   },
   "admin.editions.featureCount": {
@@ -55307,17 +55461,9 @@ export const messages = {
     description: "F76 the model failed or was refused.",
   },
   "platform.ha.setup": {
-    defaultMessage: "Regions are added and promoted on the servers, not on this page. Service readiness above shows whether a follower region keeps up.",
-    description: "F41 where federation is set up.",
-  },
-  "admin.system.serviceFederation": {
-    defaultMessage: "Copying from the other region",
-    description: "F41 readiness row.",
-  },
-  "admin.system.checkFederation": {
     defaultMessage:
-      "Check that the other region's event log is reachable from this server, then read the server log. Setting up and promoting a region happens on the servers.",
-    description: "F41 recovery.",
+      "Regions are added and promoted on the servers, not on this page. The other region, under Checks above, shows how far a follower region is behind.",
+    description: "F41 where federation is set up.",
   },
   "admin.system.connections.heading": {
     defaultMessage: "Encrypted connections",

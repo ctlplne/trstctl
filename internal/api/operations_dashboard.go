@@ -31,6 +31,9 @@ type OperationsDependency struct {
 	Name    string `json:"name"`
 	Healthy bool   `json:"healthy"`
 	Detail  string `json:"detail,omitempty"`
+	// Shared and OthersOnly as in SystemDependency.
+	Shared     bool `json:"-"`
+	OthersOnly bool `json:"-"`
 }
 
 // OperationsHealth is what the server measures for the dashboard: the event
@@ -233,6 +236,9 @@ func (a *API) getOperationsDashboard(w http.ResponseWriter, r *http.Request) {
 			out.DataFreshness.EventHead, out.DataFreshness.ProjectionApplied = 0, 0
 			out.DataFreshness.LagEvents, out.DataFreshness.FailedSequence = 0, 0
 		}
+		if !a.deploymentPostureVisible(r.Context(), tenantID) {
+			health.Dependencies = ownDependencies(health.Dependencies)
+		}
 		out.Dependencies = append(out.Dependencies, health.Dependencies...)
 		sort.Slice(out.Dependencies, func(i, j int) bool { return out.Dependencies[i].Name < out.Dependencies[j].Name })
 		for _, dep := range health.Dependencies {
@@ -246,6 +252,21 @@ func (a *API) getOperationsDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.writeJSON(w, http.StatusOK, out)
+}
+
+// ownDependencies leaves out what a check says about other organizations.
+func ownDependencies(all []OperationsDependency) []OperationsDependency {
+	out := make([]OperationsDependency, 0, len(all))
+	for _, dependency := range all {
+		if dependency.OthersOnly {
+			dependency.Healthy, dependency.Detail = true, ""
+		}
+		if dependency.Shared {
+			dependency.Detail = ""
+		}
+		out = append(out, dependency)
+	}
+	return out
 }
 
 func operationsDashboardRoutes(a *API) []route {

@@ -5018,7 +5018,22 @@ func componentSchemas() map[string]*Schema {
 	// B-5: running build, uptime, signer topology, and spine reachability.
 	systemDependency := object(map[string]*Schema{
 		"name": str(), "ready": {Type: "boolean"}, "error": str(),
-	}, "name", "ready")
+		"state": {Type: "string", Enum: []string{"ok", "degraded", "failed"}, Description: "Only failed takes the server out of rotation."},
+		"since": timestamp(), "title": str(), "stops": str(), "advice": str(), "guide": str(),
+		"in_readiness": {Type: "boolean", Description: "Whether the check is part of the answer that a load balancer reads."},
+	}, "name", "ready", "in_readiness")
+	systemExtension := object(map[string]*Schema{
+		"name": str(), "kind": {Type: "string", Enum: []string{ExtensionConnector, ExtensionCertificateAuthority, ExtensionDNS}},
+		"version": str(), "digest": str(), "publisher": str(),
+		"rights": {Type: "array", Items: str()}, "limits": {Type: "array", Items: str()},
+	}, "name", "kind", "version", "digest", "publisher", "rights")
+	systemRegionPeer := object(map[string]*Schema{
+		"id": str(), "region": str(), "reachable": {Type: "boolean"},
+		"behind_records": {Type: "integer"}, "behind_seconds": {Type: "integer"},
+		"last_import_at": timestamp(), "problem": str(), "problem_since": timestamp(),
+		"held": {Type: "array", Items: object(map[string]*Schema{"tenant_id": str(), "reason": str(), "since": timestamp(), "from_record": {Type: "integer"}},
+			"tenant_id", "reason", "from_record")},
+	}, "id", "reachable", "behind_records", "behind_seconds", "held")
 	idempotencyResultProtection := object(map[string]*Schema{
 		"state":       {Type: "string", Enum: []string{"unavailable", "empty", "ready_for_ratchet", "partial", "failed", "recovery_required", "complete"}},
 		"fleet_ready": {Type: "boolean"}, "sealed_only_floor": {Type: "boolean"},
@@ -5098,6 +5113,10 @@ func componentSchemas() map[string]*Schema {
 		"started_at": timestamp(), "uptime_seconds": {Type: "integer"},
 		"signer_mode":           {Type: "string", Enum: []string{"child", "external", "none"}},
 		"deployment_key_loaded": {Type: "boolean", Description: "Whether this control plane opened a deployment encryption key wrapper."},
+		"ready":                 {Type: "boolean", Description: "What GET /readyz answers now. Absent when it could not be found out."},
+		"own_organization_only": {Type: "boolean", Description: "The installation serves other organizations too, and their state is left out."},
+		"region":                {Type: "array", Description: "The installations that this one copies records from.", Items: ref("SystemRegionPeer")},
+		"extensions":            {Type: "array", Description: "The modules that this server admitted at its start.", Items: ref("SystemExtension")},
 		"fips_module_active":    {Type: "boolean"},
 		"dependencies":          {Type: "array", Items: ref("SystemDependency")},
 		"idempotency_results":   ref("IdempotencyResultProtectionReadout"),
@@ -10588,6 +10607,8 @@ func componentSchemas() map[string]*Schema {
 		"SSHHostTrustSummary":                   sshHostTrustSummary,
 		"SSHHostTrustView":                      sshHostTrustView,
 		"SystemDependency":                      systemDependency,
+		"SystemExtension":                       systemExtension,
+		"SystemRegionPeer":                      systemRegionPeer,
 		"SystemConnection":                      systemConnection,
 		"IdempotencyResultProtectionReadout":    idempotencyResultProtection,
 		"CertificateKeyAttestation":             certificateKeyAttestation,

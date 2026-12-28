@@ -28,6 +28,22 @@ type SystemDependency struct {
 	// sanitized by the probe (never a DSN or address).
 	Ready bool   `json:"ready"`
 	Error string `json:"error,omitempty"`
+	// State is ok, degraded or failed. Only failed takes the server out of rotation.
+	State string     `json:"state,omitempty"`
+	Since *time.Time `json:"since,omitempty"`
+	// Title, Stops, Advice and Guide say in plain words what the check is, what
+	// stops working when it is not ok, what to do, and where the guide says more.
+	Title  string `json:"title,omitempty"`
+	Stops  string `json:"stops,omitempty"`
+	Advice string `json:"advice,omitempty"`
+	Guide  string `json:"guide,omitempty"`
+	// InReadiness is true for a check of the answer that the load balancer reads.
+	InReadiness bool `json:"in_readiness"`
+	// Shared marks a detail that describes the whole installation. OthersOnly marks
+	// a check that is not ok only because of other organizations than the reader's
+	// own, as far as the server can tell before it knows the reader.
+	Shared     bool `json:"-"`
+	OthersOnly bool `json:"-"`
 }
 
 // SystemReadoutProvider is the server-side seam: internal/server owns the
@@ -71,6 +87,16 @@ type SystemReadout struct {
 	// separate process, and an operator should be able to confirm which
 	// topology is live without reading the config.
 	SignerMode string `json:"signer_mode"`
+	// Ready is what GET /readyz answers now: whether a load balancer sends requests
+	// here. It is absent when that could not be found out.
+	Ready *bool `json:"ready,omitempty"`
+	// OwnOrganizationOnly is true when the installation serves others too, whose
+	// state this answer leaves out.
+	OwnOrganizationOnly bool `json:"own_organization_only,omitempty"`
+	// Region is the installations that this one copies records from.
+	Region []SystemRegionPeer `json:"region,omitempty"`
+	// Extensions are the modules that this server admitted at its start.
+	Extensions []SystemExtension `json:"extensions,omitempty"`
 	// DeploymentKeyLoaded reports whether this process opened a deployment
 	// wrapper. Attestation that a separate copy exists is a tenant setup fact.
 	DeploymentKeyLoaded *bool `json:"deployment_key_loaded,omitempty"`
@@ -252,5 +278,6 @@ func (a *API) getPlatformSystem(w http.ResponseWriter, r *http.Request) {
 	} else {
 		readout.ApproverGaps = gaps
 	}
+	readout.forTenant(tenantID, a.deploymentPostureVisible(r.Context(), tenantID))
 	a.writeJSON(w, http.StatusOK, readout)
 }
