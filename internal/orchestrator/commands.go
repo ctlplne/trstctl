@@ -1397,6 +1397,8 @@ func (o *Orchestrator) erasePrivacySubjectBound(
 		)
 	}
 
+	// The command knows the name; the events carry only its reference.
+	ctx = store.WithErasedSubject(ctx, subject)
 	if authoritative, found, err := o.recoverPrivacyErasure(
 		ctx, tenantID, subject, identity, requestBinding,
 	); err != nil {

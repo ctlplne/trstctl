@@ -27,7 +27,8 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	if a.store != nil && (state == orchestrator.StateIssued || state == orchestrator.StateRenewing) {
 		ctx = a.store.WithUpcomingReads(ctx, tenantID,
 			store.IdentityApprovalTargetRead(tenantID, id), store.IdentityRead(tenantID, id).Times(2),
-			store.IdentityInitialIssuanceRead(tenantID, id), store.ControlPlaneKeygenRead(tenantID))
+			store.IdentityInitialIssuanceRead(tenantID, id), store.ControlPlaneKeygenRead(tenantID),
+			store.LiveSwitchingIssuanceSubjectRead(tenantID, id))
 	}
 	identity, targetVersion, err := a.store.IdentityApprovalTarget(ctx, tenantID, id)
 	if err != nil {
@@ -251,10 +252,16 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	if csrPEM != "" {
 		gateCtx = contextWithCSR(ctx, []byte(csrPEM))
 	}
+	var facts []string
+	if gate.RequireApproval && issuanceBinding != nil {
+		if facts, err = a.furtherNamesAsked(ctx, tenantID, identity, profileReq.ProtectedBy); err != nil {
+			return 0, nil, err
+		}
+	}
 	authority, err := gate.checkWithApproval(gateCtx, principal, tenantID, id, state, resourceAttrs, &ApprovalIntent{
 		ResourceKind: "identity", ResourceID: id, ResourceName: identity.Name,
 		FromState: identity.Status, ToState: req.To, TargetVersion: targetVersion,
-		Reason: req.Reason, EvidenceRefs: evidenceRefs,
+		Reason: req.Reason, EvidenceRefs: evidenceRefs, Facts: facts,
 	})
 	if err != nil {
 		var ge *gateError

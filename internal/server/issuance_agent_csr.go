@@ -27,6 +27,7 @@ import (
 	"trstctl.com/trstctl/internal/decommission/reprotect"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/usage"
 )
@@ -281,6 +282,10 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 	claimCtx := orchestrator.WithExclusiveClaim(ctx, idemKey) // the identity's fence is held
 	out, err := d.idem.Do(claimCtx, tenantID, idemKey, func(ctx context.Context) ([]byte, error) {
 		if err := d.authorizeAgentCSRMigrationBinding(ctx, tenantID, job.RequiredAgentID, intent); err != nil {
+			return nil, err
+		}
+		// Asked inside the claim: a retry gets the certificate that was signed already.
+		if err := d.protectHostRequestNames(ctx, tenantID, ident, intent, csrDER); err != nil {
 			return nil, err
 		}
 		responder, err := d.hostRenewalResponder(ctx, tenantID, ident, intent)
@@ -553,6 +558,9 @@ func agentCSRSigningError(err error) error {
 	}
 	if errors.Is(err, ca.ErrExternalIssuePending) || errors.Is(err, orchestrator.ErrInProgress) {
 		return transport.CSRPendingError()
+	}
+	if errors.Is(err, profile.ErrApprovalRequired) {
+		return status.Error(codes.PermissionDenied, err.Error())
 	}
 	if crypto.IsLeafValidityViolation(err) {
 		return transport.CSRValidityRefusalError()

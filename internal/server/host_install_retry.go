@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -52,10 +53,7 @@ func (d *issuanceDispatcher) retryHostInstall(ctx context.Context, tenantID, ide
 	if err != nil {
 		return none, err
 	}
-	names := reviewed
-	if len(names) == 0 {
-		names = hostFirstIssuanceNames(ident, target)
-	}
+	names := orchestrator.IdentitySubjectNames(ident, target.Type, reviewed)
 	if failed.JobID != 0 {
 		if err := d.orch.RecordInstallationRetry(ctx, tenantID, identityID, failed.JobID, retryKey, reason); err != nil {
 			return none, err

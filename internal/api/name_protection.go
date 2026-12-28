@@ -6,15 +6,19 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/switchkit"
 )
 
 // protectNames applies the rules that protect names to what the chosen rule asks. It makes
@@ -57,14 +61,11 @@ func askedInfoNames(info crypto.CSRInfo) profile.AskedNames {
 }
 
 // identityAskedNames are the names the next certificate of an identity carries: those of the
-// request that comes with the command or is stored with the identity, else its name and,
-// for a Kubernetes destination, the further hosts it lists.
-func identityAskedNames(identity store.Identity, csrPEM string) profile.AskedNames {
+// request that comes with the command or is stored with the identity, else its name and the
+// subject names that a certificate without a request gets.
+func identityAskedNames(identity store.Identity, csrPEM string, subject []string) profile.AskedNames {
 	var attrs struct {
-		CSR        string `json:"subject_csr_pem"`
-		Kubernetes struct {
-			Hosts []string `json:"hosts"`
-		} `json:"kubernetes_tls"`
+		CSR string `json:"subject_csr_pem"`
 	}
 	_ = json.Unmarshal(identity.Attributes, &attrs)
 	if csrPEM = strings.TrimSpace(csrPEM); csrPEM == "" {
@@ -74,10 +75,58 @@ func identityAskedNames(identity store.Identity, csrPEM string) profile.AskedNam
 		return names
 	}
 	names := profile.AskedFromNames(identity.Name)
-	if hosts := attrs.Kubernetes.Hosts; len(hosts) > 0 && strings.EqualFold(hosts[0], identity.Name) {
-		names.Add(hosts...)
-	}
+	names.Add(subject...)
 	return names
+}
+
+// identitySubjectNames reads what orchestrator.IdentitySubjectNames needs for one identity.
+func (a *API) identitySubjectNames(ctx context.Context, tenantID string, identity store.Identity) ([]string, error) {
+	handoff, err := a.store.LiveSwitchingIssuanceSubject(ctx, tenantID, identity.ID)
+	if err != nil {
+		return nil, err
+	}
+	var reviewed []string
+	if handoff != nil {
+		// An imported certificate that cannot be read is refused where it would be signed.
+		reviewed, _ = switchkit.RenewalDNSNames(handoff.CommonName, handoff.Fingerprint, handoff.SANs, handoff.DER)
+	}
+	targetType := ""
+	if id := orchestrator.IdentityDeploymentTargetID(identity.Attributes); id != "" && len(orchestrator.KubernetesTLSHosts(identity.Attributes)) > 1 {
+		target, err := a.store.GetDeploymentTarget(ctx, tenantID, id)
+		if err != nil && !store.IsNotFound(err) {
+			return nil, err
+		}
+		targetType = target.Type
+	}
+	return orchestrator.IdentitySubjectNames(identity, targetType, reviewed), nil
+}
+
+// furtherNamesAsked is what the second person reads about a certificate for more names than
+// the identity's own: the request itself names only the identity. A certificate request sent
+// with the command is shown from the request. The list is cut only past the most names that a
+// host's request can carry, and then says so.
+func (a *API) furtherNamesAsked(ctx context.Context, tenantID string, identity store.Identity, why string) ([]string, error) {
+	if identity.Kind != store.KindX509Certificate && identity.Kind != "x509" {
+		return nil, nil
+	}
+	subject, err := a.identitySubjectNames(ctx, tenantID, identity)
+	if err != nil {
+		return nil, err
+	}
+	asked := identityAskedNames(identity, "", subject)
+	if asked.Within(profile.AskedFromNames(identity.Name)) {
+		return nil, nil
+	}
+	names := asked.All()
+	var facts approvalresource.Asked
+	for i, name := range names[:min(len(names), custody.MaxAgentCSRNames)] {
+		facts.Add(fmt.Sprintf("certificate name %d of %d", i+1, len(names)), name)
+	}
+	if more := len(names) - custody.MaxAgentCSRNames; more > 0 {
+		facts.Add("certificate names not listed", fmt.Sprintf("and %d more", more))
+	}
+	facts.Add("why a second person", why)
+	return facts, nil
 }
 
 // renewsSameNames reports whether the next certificate of an identity is one that it has:
@@ -105,7 +154,11 @@ func (a *API) protectIdentityNames(ctx context.Context, tenantID, identityID, cs
 	if err != nil || (identity.Kind != store.KindX509Certificate && identity.Kind != "x509") {
 		return err
 	}
-	asked, renewal := identityAskedNames(identity, csrPEM), false
+	subject, err := a.identitySubjectNames(ctx, tenantID, identity)
+	if err != nil {
+		return err
+	}
+	asked, renewal := identityAskedNames(identity, csrPEM, subject), false
 	if to == orchestrator.StateRenewing {
 		if renewal, err = a.renewsSameNames(ctx, tenantID, identity, requirement.ProfileName, asked); err != nil {
 			return err
@@ -135,7 +188,9 @@ func (a *API) namesAtGate(ctx context.Context, tenantID, path string) []string {
 		if err != nil || (identity.Kind != store.KindX509Certificate && identity.Kind != "x509") {
 			return nil
 		}
-		return identityAskedNames(identity, "").All()
+		// The record of a refusal names what it can read.
+		subject, _ := a.identitySubjectNames(ctx, tenantID, identity)
+		return identityAskedNames(identity, "", subject).All()
 	case "issuance-requests":
 		request, err := a.store.GetIssuanceRequest(ctx, tenantID, id)
 		if err != nil {

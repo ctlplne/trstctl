@@ -87,6 +87,11 @@ and an ACME, EST, SCEP or CMP renewal that proves the certificate it replaces. A
 requester holds the private key, the next certificate is a new request, and a protected name then waits for a second
 person again.
 
+**Certificates for several names.** A Kubernetes Secret serves one certificate for every host of its TLS block, and an
+identity that took over the renewal of an imported certificate keeps all of its names. The rules judge every one of
+these names, however the list spells them, and the second person reads each of them in the request. The rules are asked
+again when the host sends its certificate request.
+
 **Exceptions.** Write one into the protecting rule. Changing it is a change to the rule, so a second person decides it.
 `by` is the requester as a refusal names them: an ACME account as `acme:<account URL>`, else the signed-in subject or
 enrollment client. An excepted requester may get and renew exactly the listed names.

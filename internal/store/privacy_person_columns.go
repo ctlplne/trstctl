@@ -4,7 +4,6 @@ package store
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -529,9 +528,6 @@ func erasePersonColumns(ctx context.Context, tx pgx.Tx, tenantID, subjectRef, pl
 }
 
 func (c privacyPersonColumn) distinctSQL() string {
-	if c.kind == bytesColumn {
-		return `SELECT DISTINCT encode(` + c.column + `, 'hex') FROM ` + c.table + ` WHERE tenant_id = $1 AND ` + c.column + ` IS NOT NULL`
-	}
 	if c.kind == jsonColumn {
 		return `SELECT DISTINCT ` + c.column + `::text FROM ` + c.table + ` WHERE tenant_id = $1 AND ` + c.column + ` IS NOT NULL`
 	}
@@ -546,8 +542,6 @@ func (c privacyPersonColumn) updateSQL() string {
 		return `UPDATE ` + c.table + ` SET ` + c.column + ` = $3 WHERE tenant_id = $1 AND ` + c.column + ` = $2`
 	case jsonColumn:
 		return `UPDATE ` + c.table + ` SET ` + c.column + ` = $3::jsonb WHERE tenant_id = $1 AND ` + c.column + `::text = $2`
-	case bytesColumn:
-		return `UPDATE ` + c.table + ` SET ` + c.column + ` = decode($3, 'hex') WHERE tenant_id = $1 AND ` + c.column + ` = decode($2, 'hex')`
 	}
 	return `UPDATE ` + c.table + ` SET ` + c.column + ` = $3 WHERE tenant_id = $1 AND ` + c.column + ` = ANY($2::text[])`
 }
@@ -556,6 +550,9 @@ func (c privacyPersonColumn) erase(ctx context.Context, tx pgx.Tx, tenantID, sub
 	if c.kind == clearedColumn {
 		_, err := tx.Exec(ctx, c.updateSQL(), tenantID, subjectRef)
 		return err
+	}
+	if c.kind == bytesColumn {
+		return c.eraseMessages(ctx, tx, tenantID, subjectRef, placeholder)
 	}
 	values, err := selectStrings(ctx, tx, c.distinctSQL(), tenantID)
 	if err != nil {
@@ -585,12 +582,14 @@ func (c privacyPersonColumn) erase(ctx context.Context, tx pgx.Tx, tenantID, sub
 		})
 		return err
 	}
-	if c.kind == bytesColumn {
-		return c.eraseMessages(ctx, tx, tenantID, subjectRef, placeholder, values)
-	}
 	for _, v := range values {
-		next := redactSubjectTokens(tenantID, subjectRef, placeholder, v)
-		if c.reasons {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var next string
+		if !c.reasons {
+			next = redactSubjectTokens(tenantID, subjectRef, placeholder, v)
+		} else {
 			if next, err = clearNamedReasons(v, func(reason string) bool {
 				return redactSubjectTokens(tenantID, subjectRef, placeholder, reason) != reason
 			}); err != nil {
@@ -660,27 +659,6 @@ func clearNamedReasons(document string, names func(string) bool) (string, error)
 	return string(out), err
 }
 
-// eraseMessages rewrites the readable JSON messages among values, given in hexadecimal.
-func (c privacyPersonColumn) eraseMessages(ctx context.Context, tx pgx.Tx, tenantID, subjectRef, placeholder string, values []string) error {
-	for _, v := range values {
-		raw, err := hex.DecodeString(v)
-		if err != nil {
-			return err
-		}
-		if !json.Valid(raw) {
-			continue
-		}
-		next := redactSubjectTokens(tenantID, subjectRef, placeholder, string(raw))
-		if next == string(raw) {
-			continue
-		}
-		if _, err := tx.Exec(ctx, c.updateSQL(), tenantID, v, hex.EncodeToString([]byte(next))); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // admitted runs one statement and reports false, with the transaction as it was before, when a
 // constraint refuses it. An erasure is an event of the history: a row that it cannot change must
 // not stop the history, neither now nor in a rebuild. The preview goes on counting such a row.
@@ -708,6 +686,18 @@ func (s *Store) CheckPrivacyPersonColumnsTx(ctx context.Context, tx pgx.Tx, tena
 		return err
 	}
 	for _, c := range registry {
+		if c.kind == bytesColumn {
+			statements := privacyMessageStatements[c.table+"."+c.column]
+			var none *string
+			_, err := tx.Exec(ctx, statements.page, tenantID, none, 0)
+			if err == nil {
+				_, err = tx.Exec(ctx, statements.update, tenantID, "0", []byte{0})
+			}
+			if err != nil {
+				return errors.Join(errors.New("store: privacy registry "+c.table+"."+c.column), err)
+			}
+			continue
+		}
 		if _, err := selectStrings(ctx, tx, c.distinctSQL(), tenantID); err != nil {
 			return errors.Join(errors.New("store: privacy registry "+c.table+"."+c.column), err)
 		}
@@ -719,8 +709,6 @@ func (s *Store) CheckPrivacyPersonColumnsTx(ctx context.Context, tx pgx.Tx, tena
 			args = []any{tenantID, "no such text", "erased:000000000000"}
 		case jsonColumn:
 			args = []any{tenantID, "no such text", "[]"}
-		case bytesColumn:
-			args = []any{tenantID, "00", "00"}
 		}
 		if _, err := tx.Exec(ctx, c.updateSQL(), args...); err != nil {
 			return errors.Join(errors.New("store: privacy registry "+c.table+"."+c.column), err)

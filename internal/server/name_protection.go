@@ -73,6 +73,77 @@ func renewsSameEnrollment(ctx context.Context, st *store.Store, tenantID, rule s
 	return err == nil && known.IssuanceProfile == rule && known.Status != "revoked", err
 }
 
+// protectHostRequestNames asks the rules that protect names again where the request of a
+// host's job is signed, about the names it really carries. The command that queued the job
+// judged the identity's own name; only a request with further names costs a read here. An
+// approval of this identity, a renewal of names that it holds and a certificate that no rule
+// protects pass.
+func (d *issuanceDispatcher) protectHostRequestNames(ctx context.Context, tenantID string, ident store.Identity, intent RelayDeployIntent, csrDER []byte) error {
+	info, err := d.inspectSubjectCSR(csrDER)
+	if err != nil {
+		return err
+	}
+	ask := profile.NameAsk{Names: protocolAskedNames(info)}
+	if ask.Names.Within(profile.AskedFromNames(ident.Name)) {
+		return nil
+	}
+	if intent.Issuance != nil {
+		ask.Rule = intent.Issuance.ProfileName
+	}
+	verdict, err := orchestrator.JudgeCertificateNames(ctx, d.store, tenantID, ask)
+	if err != nil || verdict.Rule == "" {
+		return err
+	}
+	if held, err := d.identityHoldsNames(ctx, tenantID, ident, intent, ask.Names); err != nil || held {
+		return err
+	}
+	// Who asked decides which exceptions of a rule apply.
+	requester, approval, err := d.orch.IdentityIssuanceCommand(ctx, tenantID, ident.ID)
+	if err != nil {
+		return err
+	}
+	if approval != nil {
+		if approved, err := approval.ApprovesIdentity(ident); err != nil || approved {
+			return err
+		}
+	}
+	ask.By = requester
+	verdict, err = orchestrator.JudgeCertificateNames(ctx, d.store, tenantID, ask)
+	if err != nil || verdict.Rule == "" {
+		return err
+	}
+	return &profile.NameProtectedError{Verdict: verdict, By: requester}
+}
+
+// identityHoldsNames reports a renewal: every asked name is on the certificate that the job
+// replaces, or on one that the identity has.
+func (d *issuanceDispatcher) identityHoldsNames(ctx context.Context, tenantID string, ident store.Identity, intent RelayDeployIntent, names profile.AskedNames) (bool, error) {
+	held, err := d.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, ident.OwnerID, ident.Name)
+	if err != nil {
+		return false, err
+	}
+	if id := intent.PredecessorCertificateID; id != "" {
+		certificate, err := d.store.GetCertificate(ctx, tenantID, id)
+		if err != nil && !store.IsNotFound(err) {
+			return false, err
+		}
+		held = append(held, certificate)
+	}
+	for _, fingerprint := range []string{intent.PQCPredecessorFingerprint, intent.ReprotectPredecessorFingerprint} {
+		if fingerprint == "" {
+			continue
+		}
+		certificate, err := d.store.GetCertificateByFingerprint(ctx, tenantID, fingerprint)
+		if err != nil && !store.IsNotFound(err) {
+			return false, err
+		}
+		held = append(held, certificate)
+	}
+	return slices.ContainsFunc(held, func(c store.Certificate) bool {
+		return names.Within(profile.AskedFromNames(c.SANs...))
+	}), nil
+}
+
 // refuseProtectedWorkloadName refuses a workload identity that a rule protects by listing its
 // URI. These ways carry no rule and no approval.
 func refuseProtectedWorkloadName(ctx context.Context, st *store.Store, tenantID, spiffeID string) error {

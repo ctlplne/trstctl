@@ -3987,17 +3987,38 @@ func redactSubjectValue(tenantID, subjectRef, placeholder, value string) string 
 // redactSubjectTokens replaces the erased subject where it is a complete token of a structured
 // text such as delegate:<subject>, the way the event history does (events.PrivacyFieldSubjectToken).
 // The event of an erasure carries only the reference of the subject, so each stretch between two
-// token boundaries is compared by its reference; the texts are short.
+// token boundaries, no longer than a name can be, is compared by its reference.
 func redactSubjectTokens(tenantID, subjectRef, placeholder, value string) string {
 	starts, ends := events.PrivacyTokenBoundaries(value)
-	for _, start := range starts {
-		for i := len(ends) - 1; i >= 0 && ends[i] > start; i-- {
+	// match gives where the longest stretch from start that is the subject ends, or start.
+	match := func(start int) int {
+		last, _ := slices.BinarySearch(ends, start+longestSubjectBytes+1)
+		for i := last - 1; i >= 0 && ends[i] > start; i-- {
 			if subjectValueMatches(tenantID, subjectRef, value[start:ends[i]]) {
-				return value[:start] + placeholder + redactSubjectTokens(tenantID, subjectRef, placeholder, value[ends[i]:])
+				return ends[i]
 			}
 		}
+		return start
 	}
-	return value
+	var out strings.Builder
+	done := 0
+	for _, start := range starts {
+		// The subject can follow itself where a boundary before it is none otherwise.
+		for start >= done {
+			end := match(start)
+			if end == start {
+				break
+			}
+			out.WriteString(value[done:start])
+			out.WriteString(placeholder)
+			done, start = end, end
+		}
+	}
+	if done == 0 {
+		return value
+	}
+	out.WriteString(value[done:])
+	return out.String()
 }
 
 func redactSubjectValues(tenantID, subjectRef, placeholder string, values []string) []string {

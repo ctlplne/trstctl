@@ -89,7 +89,7 @@ func addIdentityFacts(ctx context.Context, st *store.Store, orch *orchestrator.O
 		// Without a CSR the certificate is for the identity's name, with an ECDSA P-256 key.
 		facts.CommonName, facts.DNSNames = identity.Name, []string{identity.Name}
 		facts.Key = &policy.KeyFacts{Algorithm: "ECDSA", Bits: 256}
-		for _, host := range kubernetesTLSHosts(identity.Attributes) {
+		for _, host := range orchestrator.KubernetesTLSHosts(identity.Attributes) {
 			if !slices.Contains(facts.DNSNames, host) {
 				facts.DNSNames = append(facts.DNSNames, host)
 			}

@@ -885,10 +885,7 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 			if err != nil {
 				return nil, err
 			}
-			names := reviewedNames
-			if len(names) == 0 {
-				names = hostFirstIssuanceNames(ident, target)
-			}
+			names := orchestrator.IdentitySubjectNames(ident, target.Type, reviewedNames)
 			if err := d.enqueueHostRenewal(ctx, m.TenantID, ident, target,
 				ident.Name, names, nil, nil, nil, "", "", len(reviewedNames) > 0, binding, "host-issue:"+idemKey); err != nil {
 				return nil, err
@@ -2268,14 +2265,7 @@ func deploymentRoutingAttrs(raw json.RawMessage) (string, string) {
 }
 
 func deploymentTargetID(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var attrs map[string]any
-	if err := json.Unmarshal(raw, &attrs); err != nil {
-		return ""
-	}
-	return firstStringAttr(attrs, "deployment_target_id")
+	return orchestrator.IdentityDeploymentTargetID(raw)
 }
 
 func firstStringAttr(attrs map[string]any, keys ...string) string {

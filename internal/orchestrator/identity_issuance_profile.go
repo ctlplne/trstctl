@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -26,30 +27,51 @@ type identityProfileReader interface {
 	GetActiveProfile(context.Context, string, string) (store.ProfileRecord, error)
 }
 
-func (o *Orchestrator) readRetainedIdentityProfile(ctx context.Context, tenantID, identityID string, reader identityProfileReader) (string, error) {
+// IdentityIssuanceCommand reads who asked for the identity's first certificate and the
+// approval that the request spent, from the accepted command itself. Both are empty for an
+// identity that was not issued yet.
+func (o *Orchestrator) IdentityIssuanceCommand(ctx context.Context, tenantID, identityID string) (string, *store.OperationApprovalUse, error) {
+	event, payload, found, err := o.initialIssuanceEvent(ctx, tenantID, identityID, o.store)
+	if err != nil || !found || event.Actor == nil {
+		return "", nil, err
+	}
+	return event.Actor.Subject, payload.Approval, nil
+}
+
+// initialIssuanceEvent reads and checks the event that first issued the identity.
+func (o *Orchestrator) initialIssuanceEvent(ctx context.Context, tenantID, identityID string, reader identityProfileReader) (events.Event, transitionPayload, bool, error) {
+	var none events.Event
+	var payload transitionPayload
 	initial, found, err := reader.IdentityInitialIssuance(ctx, tenantID, identityID)
 	if err != nil || !found {
-		return "", err
+		return none, payload, false, err
 	}
 	if o.log == nil {
-		return "", fmt.Errorf("orchestrator: identity issuance policy event log is unavailable")
+		return none, payload, false, fmt.Errorf("orchestrator: identity issuance policy event log is unavailable")
 	}
 	event, found, err := o.log.EventAtSequence(ctx, initial.Seq)
 	if err != nil {
-		return "", fmt.Errorf("orchestrator: read identity issuance policy evidence: %w", err)
+		return none, payload, false, fmt.Errorf("orchestrator: read identity issuance policy evidence: %w", err)
 	}
 	if !found || event.Sequence != initial.Seq || event.TenantID != tenantID || event.Type != projections.EventIdentityIssued {
-		return "", fmt.Errorf("orchestrator: identity %s issuance policy evidence is missing or does not match its tenant", identityID)
+		return none, payload, false, fmt.Errorf("orchestrator: identity %s issuance policy evidence is missing or does not match its tenant", identityID)
 	}
 	if err := projections.ValidateLifecycleApprovalEvent(event); err != nil {
-		return "", fmt.Errorf("orchestrator: invalid identity issuance policy evidence: %w", err)
+		return none, payload, false, fmt.Errorf("orchestrator: invalid identity issuance policy evidence: %w", err)
 	}
-	var payload transitionPayload
 	if err := json.Unmarshal(event.Data, &payload); err != nil {
-		return "", fmt.Errorf("orchestrator: decode identity issuance policy evidence: %w", err)
+		return none, payload, false, fmt.Errorf("orchestrator: decode identity issuance policy evidence: %w", err)
 	}
 	if payload.IdentityID != identityID || payload.From != StateRequested || payload.To != StateIssued || payload.IdempotencyKey != initial.IdempotencyKey {
-		return "", fmt.Errorf("orchestrator: identity %s issuance policy evidence names a different command", identityID)
+		return none, payload, false, fmt.Errorf("orchestrator: identity %s issuance policy evidence names a different command", identityID)
+	}
+	return event, payload, true, nil
+}
+
+func (o *Orchestrator) readRetainedIdentityProfile(ctx context.Context, tenantID, identityID string, reader identityProfileReader) (string, error) {
+	event, payload, found, err := o.initialIssuanceEvent(ctx, tenantID, identityID, reader)
+	if err != nil || !found {
+		return "", err
 	}
 	var binding *store.OperationApprovalIssuanceBinding
 	switch event.SchemaVersion {
