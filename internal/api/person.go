@@ -159,10 +159,10 @@ func (a *API) requirePersonRoute(r route, next http.HandlerFunc) http.HandlerFun
 		if err == nil {
 			err = authz.MayDecide(req.Context(), principal.TenantID)
 			// Where the service is missing, such as a paid feature without its license, a
-			// person would get no further: the answer names that instead.
+			// person would get no further: the answer names that first.
 			if err != nil {
 				if available, why := a.runtimeRouteAvailability(r, principal.TenantID); !available {
-					err = errStatus(http.StatusForbidden, why)
+					err = errStatus(http.StatusForbidden, why+" Also, "+err.Error())
 				}
 			}
 		}
