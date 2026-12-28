@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -342,6 +343,10 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			return false
 		}
 	}
+	var made []copyMade
+	if ordinaryPending != nil {
+		made = ordinaryPending.Copies
+	}
 	attested, _ := ch.(AttestedCSRSigner)
 	if proofNeeded && len(certPEM) == 0 {
 		proof, refusal := heldKeyProof(profile, intent, job.JobID, job.Attempt, csrDER)
@@ -362,6 +367,15 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			sending.proof = &proving.proof
 		}
 		signer = sending
+		for _, one := range copiesMade(recipients) {
+			if !slices.Contains(made, one) {
+				made = append(made, one)
+			}
+		}
+		if err := hostRollback.markHostRenewCopies(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding, made); err != nil {
+			report(ctx, ch, job, OutcomeFailed, "host subject key could not be locked and retained")
+			return false
+		}
 		logKeyCopies(job, recipients)
 	}
 	if len(certPEM) == 0 && intent.KeyCustody == HostKeyCustodyTPM {
@@ -435,6 +449,21 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			job.JobID, job.Attempt, notAfter.Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339))
 		report(ctx, ch, job, OutcomeFailed, transport.HostRenewCertificateExpiredDetail)
 		return false
+	}
+	if len(made) > 0 {
+		tenantID := ""
+		if channel, ok := ch.(RolloutChannel); ok && channel.RolloutIdentity() != nil {
+			tenantID = channel.RolloutIdentity().TenantID()
+		}
+		if err := checkCopiedCertificate(profile, tenantID, certPEM, made); err != nil {
+			// The key was copied, so no certificate that is refused here may
+			// stay with it for a later attempt.
+			if _, releaseErr := hostRollback.ReleaseEndedHostRenewPending(intent.Connector, intent.TargetID, []int64{job.JobID}, 0); releaseErr != nil {
+				log.Printf("trstctl-agent: job %d attempt %d: the unused key could not be removed: %v", job.JobID, job.Attempt, releaseErr)
+			}
+			report(ctx, ch, job, OutcomeFailed, "the certificate was not installed: "+err.Error())
+			return false
+		}
 	}
 	if claim != nil {
 		if err := claim.confirm(); err != nil {

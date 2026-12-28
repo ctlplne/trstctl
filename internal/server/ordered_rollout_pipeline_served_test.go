@@ -96,6 +96,9 @@ func TestServedOrderedRolloutPipelineWithAFirewall(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	apiKey := []byte("pipeline-api-key")
+	firewall := paloaltotest.New(apiKey)
+	t.Cleanup(firewall.Close)
 	// The server's host allows the copy of the key to that relay.
 	receiver, err := edge.state.ReceiverKey()
 	if err != nil {
@@ -104,9 +107,10 @@ func TestServedOrderedRolloutPipelineWithAFirewall(t *testing.T) {
 	pin := crypto.KeyCopyReceiverPin(receiver.Public().DER)
 	receiver.Destroy()
 	profilePath := filepath.Join(t.TempDir(), "host-profile.json")
-	grants := []agentrelay.KeyCopyGrant{{CertificateNames: []string{name}, Receivers: []agentrelay.KeyCopyReceiver{{Agent: "edge-relay", Pin: pin}}}}
+	grants := []agentrelay.KeyCopyGrant{{CertificateNames: []string{name},
+		Device: strings.TrimPrefix(firewall.URL(), "http://"), Receivers: []agentrelay.KeyCopyReceiver{{Agent: "edge-relay", Pin: pin}}}}
 	raw, err := json.Marshal(agentrelay.HostProfile{AllowedRoots: []string{lab.root},
-		Actions: []agentrelay.HostAction{{LogicalName: "nginx", Command: "/usr/bin/true", PassArgs: true}}, KeyCopies: grants})
+		Actions: []agentrelay.HostAction{{LogicalName: "nginx", Command: regularHostCommand(t, "/usr/bin/true"), PassArgs: true}}, KeyCopies: grants})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,9 +125,6 @@ func TestServedOrderedRolloutPipelineWithAFirewall(t *testing.T) {
 
 	// The firewall as its administrator set it up: the certificate that the
 	// server has, in an inbound inspection rule, with the server behind it.
-	apiKey := []byte("pipeline-api-key")
-	firewall := paloaltotest.New(apiKey)
-	t.Cleanup(firewall.Close)
 	certPEM, err := os.ReadFile(filepath.Join(lab.root, "listener.crt"))
 	if err != nil {
 		t.Fatal(err)
@@ -171,16 +172,27 @@ func TestServedOrderedRolloutPipelineWithAFirewall(t *testing.T) {
 	if code != http.StatusCreated || json.Unmarshal(out, &target) != nil {
 		t.Fatalf("save the firewall = %d %s", code, out)
 	}
-	var created struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(post("/api/v1/ordered-rollouts", "pipeline-create", map[string]any{"name": "inspected shop",
+	order := map[string]any{"name": "inspected shop",
 		"identity_id": lab.identityID, "overlap_hours": 0,
 		"observe": map[string]any{"agent_id": agentRowID(lab.tenant, "edge-relay"), "address": through, "server_name": name},
 		"stages": []map[string]any{
 			{"mode": "beside", "destinations": []map[string]any{{"target_id": target.ID, "copy_key": true}}},
 			{"mode": "serve", "destinations": []map[string]any{{"target_id": lab.target.ID}}}},
-	}, http.StatusCreated), &created); err != nil {
+	}
+	// The preview says what the server's administrator has to allow, with the
+	// device that the relay will name.
+	var preview struct {
+		HostPermissions []struct{ Device, Entry string } `json:"host_permissions"`
+	}
+	entry := orderedrollout.KeyCopyEntry([]string{name}, strings.TrimPrefix(firewall.URL(), "http://"), "edge-relay", "")
+	if err := json.Unmarshal(post("/api/v1/ordered-rollouts/preview", "pipeline-preview", order, http.StatusOK), &preview); err != nil ||
+		len(preview.HostPermissions) != 1 || preview.HostPermissions[0].Entry != entry {
+		t.Fatalf("preview = %+v, %v; want %s", preview, err, entry)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(post("/api/v1/ordered-rollouts", "pipeline-create", order, http.StatusCreated), &created); err != nil {
 		t.Fatal(err)
 	}
 

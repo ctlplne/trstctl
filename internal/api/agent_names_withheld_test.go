@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/store"
@@ -25,6 +26,20 @@ func TestAgentNamesAndStateAreWithheldWithoutTheRight(t *testing.T) {
 	withholdAgent(&wait)
 	if wait.AgentName != "" || wait.Reason != waitDeliveryFailed {
 		t.Errorf("a failed delivery: %+v", wait)
+	}
+	seen := time.Now()
+	for _, waits := range []OrderedRolloutWaiting{
+		{Agent: "web-01", LastSeenAt: &seen, Why: "agent web-01 has not taken the job", LookAt: "the agent has never connected"},
+		{Agent: "web-01", LastSeenAt: &seen, Why: "the firewall is not connected to Panorama", LookAt: "bring it back"},
+	} {
+		why := waits.Why
+		withholdRolloutAgent(&waits)
+		if waits.Agent != "" || waits.LastSeenAt != nil || strings.Contains(waits.Why+waits.LookAt, "web-01") || strings.Contains(waits.LookAt, "never connected") {
+			t.Errorf("a run that waits: %+v", waits)
+		}
+		if strings.Contains(why, "firewall") && waits.Why != why {
+			t.Errorf("what is no word about an agent was withheld: %+v", waits)
+		}
 	}
 	target := store.DeploymentTarget{Type: "nginx", Config: []byte(`{"executor":"agent","required_agent_id":"11111111-1111-4111-8111-111111111111"}`)}
 	host, needs := (&API{}).migrationNeeds(context.Background(), "tenant", target)

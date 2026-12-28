@@ -691,7 +691,8 @@ func agentBinaryFlags(t *testing.T) map[string]bool {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly")
+	// The caller's flags stay: a copy without ee/ builds only with its tag.
+	cmd.Env = append(os.Environ(), "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=readonly"))
 	_ = cmd.Run()
 	re := regexp.MustCompile(`(?m)^\s+-([A-Za-z][\w-]*)`)
 	flags := map[string]bool{}

@@ -57,6 +57,16 @@ type OrderedRolloutWaiting struct {
 	LookAt        string     `json:"look_at"`
 }
 
+// withholdRolloutAgent takes the name and the state of an agent out of a waiting place, for a
+// caller who may not read agents.
+func withholdRolloutAgent(w *OrderedRolloutWaiting) {
+	if w.Agent != "" && strings.Contains(w.Why+" "+w.LookAt, w.Agent) {
+		w.Why = "the agent of this destination has not taken the job"
+		w.LookAt = "which agent it is, and whether it reports, is shown to people with agents:read"
+	}
+	w.Agent, w.LastSeenAt = "", nil
+}
+
 type orderedRolloutDestinationRequest struct {
 	TargetID      string `json:"target_id"`
 	CopyKey       bool   `json:"copy_key,omitempty"`
@@ -127,6 +137,9 @@ type orderedRolloutPreviewResponse struct {
 	// NotReady says what a run would stop at today. It is no part of what is
 	// approved.
 	NotReady []string `json:"not_ready,omitempty"`
+	// HostPermissions says, for each copy of the private key, what the key
+	// home's administrator has to allow.
+	HostPermissions []orderedRolloutPermission `json:"host_permissions,omitempty"`
 }
 
 type orderedRolloutRunDestination struct {
@@ -660,7 +673,12 @@ func (a *API) previewOrderedRollout(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		return orderedRolloutPreviewResponse{Order: withoutDestinationConfig(draft.plan), Statement: draft.statement, NotReady: draft.notReady}, nil
+		permissions, err := a.orderedRolloutPermissions(ctx, tenantID, draft.plan)
+		if err != nil {
+			return nil, err
+		}
+		return orderedRolloutPreviewResponse{Order: withoutDestinationConfig(draft.plan), Statement: draft.statement, NotReady: draft.notReady,
+			HostPermissions: permissions}, nil
 	})
 }
 
@@ -869,6 +887,11 @@ func (a *API) orderedRolloutRunView(ctx context.Context, tenantID, runID string)
 		if out.Waiting, err = a.orderedRolloutAgents.OrderedRolloutWaiting(ctx, tenantID, plan, run); err != nil {
 			return out, err
 		}
+		if !applicationSectionAllowed(ctx, tenantID, authz.AgentsRead) {
+			for i := range out.Waiting {
+				withholdRolloutAgent(&out.Waiting[i])
+			}
+		}
 	}
 	if out.Units, err = a.store.ListOrderedRolloutUnits(ctx, tenantID, runID); err != nil {
 		return out, err
@@ -1016,9 +1039,11 @@ func orderedRolloutSchemas() map[string]*Schema {
 		"OrderedRolloutRequest": object(map[string]*Schema{"name": str(), "identity_id": str(), "stages": list(stage), "key_home": str(),
 			"overlap_hours": integer(), "compromise_overlap_minutes": integer(), "revoke_old": boolean(), "observe": observe,
 			"revision": integer(), "reason": str()}, "name", "identity_id", "stages"),
-		"OrderedRollout":             rollout,
-		"OrderedRolloutList":         object(map[string]*Schema{"items": list(rollout), "next_cursor": str()}, "items"),
-		"OrderedRolloutPreview":      object(map[string]*Schema{"order": open(), "statement": list(str()), "not_ready": list(str())}, "order", "statement"),
+		"OrderedRollout":     rollout,
+		"OrderedRolloutList": object(map[string]*Schema{"items": list(rollout), "next_cursor": str()}, "items"),
+		"OrderedRolloutPreview": object(map[string]*Schema{"order": open(), "statement": list(str()), "not_ready": list(str()),
+			"host_permissions": list(object(map[string]*Schema{"destination_id": str(), "agent": str(), "device": str(), "entry": str(), "why": str()},
+				"destination_id", "agent"))}, "order", "statement"),
 		"OrderedRolloutEndRequest":   object(map[string]*Schema{"reason": str()}),
 		"OrderedRolloutStartRequest": object(map[string]*Schema{"reason": str()}),
 		"OrderedRolloutActRequest":   object(map[string]*Schema{"sequence": integer(), "destination_id": str(), "unit_id": str(), "reason": str()}),

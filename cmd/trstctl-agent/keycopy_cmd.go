@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/orderedrollout"
 )
 
 // What the administrator of a host does about copies of its private keys: see
@@ -21,8 +22,8 @@ import (
 // receiver key that another host pins. See docs/custody.md.
 const keyCopyUsage = `usage:
   trstctl-agent key-copy show  [--profile <host profile>]
-  trstctl-agent key-copy entry --names <name,name> --agent <receiving agent> --pin sha256:...
-  trstctl-agent key-copy check [--profile <host profile>] --names <name,name> --agent <receiving agent> [--pin sha256:...]
+  trstctl-agent key-copy entry --names <name,name> --agent <receiving agent> --device <device> --pin sha256:...
+  trstctl-agent key-copy check [--profile <host profile>] --names <name,name> --agent <receiving agent> --device <device> [--pin sha256:...]
   trstctl-agent key-copy pin   [--state <agent state folder>]      (on the receiving host)`
 
 func defaultKeyCopyPaths() (profile, state string) {
@@ -44,6 +45,7 @@ func keyCopyCommand(out io.Writer, args []string) error {
 	names := flags.String("names", "", "every name of the certificate, separated by commas")
 	agentName := flags.String("agent", "", "the name of the agent that receives the copy")
 	pin := flags.String("pin", "", "the receiver key of that agent, from \"key-copy pin\" on its host")
+	device := flags.String("device", "", "where that agent puts the key, as the preview of the order shows it, such as firewall.example.com:443")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -57,15 +59,15 @@ func keyCopyCommand(out io.Writer, args []string) error {
 		return errors.New("--pin is \"sha256:\" followed by 64 hex digits")
 	}
 	needsTarget := args[0] == "entry" || args[0] == "check"
-	if needsTarget && (len(wanted) == 0 || *agentName == "") {
-		return errors.New("--names and --agent are required")
+	if needsTarget && (len(wanted) == 0 || *agentName == "" || *device == "") {
+		return errors.New("--names, --agent and --device are required")
 	}
 	switch args[0] {
 	case "entry":
 		if *pin == "" {
 			return errors.New("--pin is required: run \"trstctl-agent key-copy pin\" on the receiving agent's host")
 		}
-		_, err := fmt.Fprintf(out, "Add this under \"key_copies\" in the host profile (a list):\n%s\n", relay.KeyCopyEntry(wanted, *agentName, *pin))
+		_, err := fmt.Fprintf(out, "Add this under \"key_copies\" in the host profile (a list):\n%s\n", orderedrollout.KeyCopyEntry(wanted, *device, *agentName, *pin))
 		return err
 	case "show":
 		grants, err := relay.LoadKeyCopyGrants(*profile)
@@ -78,7 +80,7 @@ func keyCopyCommand(out io.Writer, args []string) error {
 		}
 		for _, grant := range grants {
 			for _, receiver := range grant.Receivers {
-				if _, err := fmt.Fprintf(out, "A key for %s may be copied to agent %s with the receiver key %s.\n", strings.Join(grant.CertificateNames, ", "), receiver.Agent, receiver.Pin); err != nil {
+				if _, err := fmt.Fprintf(out, "A key for %s may be copied to agent %s for %s, with the receiver key %s.\n", strings.Join(grant.CertificateNames, ", "), receiver.Agent, grant.Device, receiver.Pin); err != nil {
 					return err
 				}
 			}
@@ -89,10 +91,10 @@ func keyCopyCommand(out io.Writer, args []string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := relay.CheckKeyCopy(grants, relay.KeyCopyWanted{Names: wanted, Agent: *agentName, Pin: *pin}); err != nil {
+		if _, err := relay.CheckKeyCopy(grants, relay.KeyCopyWanted{Names: wanted, Agent: *agentName, Pin: *pin, Device: *device}); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "Allowed: a key for %s may be copied to agent %s.\n", strings.Join(wanted, ", "), *agentName)
+		_, err = fmt.Fprintf(out, "Allowed: a key for %s may be copied to agent %s for %s.\n", strings.Join(wanted, ", "), *agentName, *device)
 		return err
 	case "pin":
 		raw, err := os.ReadFile(filepath.Join(*state, relay.ReceiverPinFile)) // #nosec G304 G703 -- the administrator names the state folder (CWE-22)

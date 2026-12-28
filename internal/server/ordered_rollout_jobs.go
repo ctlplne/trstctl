@@ -185,6 +185,9 @@ func (s *Server) doOrderedRolloutWork(ctx context.Context, tenantID string, plan
 			if agent, err := s.store.GetAgent(ctx, tenantID, receiver.AgentID); err == nil {
 				named.AgentName = agent.Name
 			}
+			// An address that cannot be read is left out; the offer of the
+			// receiver refuses it with the reason.
+			named.Device, _ = orderedrollout.CopyDevice(receiver.Connector, receiver.Config, receiver.VerifyAddress)
 			payload.Recipients = append(payload.Recipients, named)
 		}
 	}

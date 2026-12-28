@@ -209,23 +209,13 @@ func (d *serverDestination) copiesRefusal(old *orderedrollout.Certificate) strin
 	if err != nil {
 		return strings.TrimPrefix(err.Error(), "relay: ")
 	}
-	names := certificateNames(info)
+	names := orderedrollout.CertificateNames(info)
 	for _, to := range d.copiesTo {
-		if _, err := CheckKeyCopy(grants, KeyCopyWanted{TenantID: d.tenantID, Names: names, AgentID: to.AgentID, Named: to.AgentName}); err != nil {
+		if _, err := CheckKeyCopy(grants, KeyCopyWanted{TenantID: d.tenantID, Names: names, AgentID: to.AgentID, Named: to.AgentName, Device: to.Device}); err != nil {
 			return err.Error()
 		}
 	}
 	return ""
-}
-
-func certificateNames(info certinfo.Info) []string {
-	var names []string
-	for _, name := range slices.Concat([]string{info.CommonName}, info.DNSNames, info.IPAddresses, info.EmailAddresses, info.URIs) {
-		if name != "" && !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	return names
 }
 
 const deviceBoundCopyRefusal = "the key of this server is held by the host's TPM and cannot leave it, and a copy in a file would weaken that. " +

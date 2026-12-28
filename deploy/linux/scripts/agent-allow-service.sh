@@ -6,11 +6,15 @@
 #
 # Services: apache, dovecot, haproxy, nginx, postfix, postgresql.
 #
-#   sudo /usr/lib/trstctl-agent/allow-service key-copy <agent> <name>[,<name>] sha256:<pin>|--off
+#   sudo /usr/lib/trstctl-agent/allow-service key-copy <agent> <name>[,<name>] sha256:<pin> --device <device>
+#   sudo /usr/lib/trstctl-agent/allow-service key-copy <agent> <name>[,<name>] --off [--device <device>]
 #
 # key-copy lets this host give a copy of a new private key, for a certificate with
-# only these names, to the named agent. Nothing is copied without it. The pin is what
-# "trstctl-agent key-copy pin" prints on that agent's host; no other receiver gets one.
+# only these names, to the named agent for the one device. Nothing is copied without
+# it. The pin is what "trstctl-agent key-copy pin" prints on that agent's host; no
+# other receiver gets one. The device is where that agent puts the key, as the
+# preview of the order shows it, such as firewall.example.com:443. --off without
+# --device takes back every device of that agent and those names.
 #
 # It makes one folder that the agent may write, and allows the agent to start two units:
 # one checks the service's configuration and one reloads it. The agent gets no other
@@ -32,15 +36,20 @@ fail() {
 }
 usage() {
 	echo "Usage: $0 apache|dovecot|haproxy|nginx|postfix|postgresql [--off]" >&2
-	echo "       $0 key-copy <agent> <name>[,<name>] sha256:<pin>|--off" >&2
+	echo "       $0 key-copy <agent> <name>[,<name>] sha256:<pin> --device <device>" >&2
+	echo "       $0 key-copy <agent> <name>[,<name>] --off [--device <device>]" >&2
 	exit 2
 }
 
 [ "$#" -ge 1 ] || usage
 service="$1"
 if [ "$service" = key-copy ]; then
-	[ "$#" -ge 3 ] && [ "$#" -le 4 ] || usage
-	agent="$2" names="$3" pin="${4:-}" mode=on
+	[ "$#" -ge 3 ] && [ "$#" -le 6 ] || usage
+	agent="$2" names="$3" pin="${4:-}" mode=on device=""
+	if [ "$#" -ge 5 ]; then
+		[ "$#" = 6 ] && [ "$5" = --device ] && [ -n "$6" ] || usage
+		device="$6"
+	fi
 	if [ "$pin" = --off ]; then
 		mode=--off
 	elif [ -z "$pin" ]; then
@@ -55,6 +64,9 @@ if [ "$service" = key-copy ]; then
 	plain "$agent" '[A-Za-z0-9][A-Za-z0-9._-]{0,252}' || fail "$agent is not an agent name"
 	plain "$names" '[A-Za-z0-9*][A-Za-z0-9._*:@/-]*(,[A-Za-z0-9*][A-Za-z0-9._*:@/-]*)*' || fail "give the certificate's names separated by commas, without spaces"
 	[ "$mode" = --off ] || plain "$pin" 'sha256:[0-9a-f]{64}' || fail "a pin is sha256: followed by 64 hex digits"
+	[ "$mode" = --off ] || [ -n "$device" ] ||
+		fail "name the device too: add --device with the address where $agent puts the key, as the preview of the order shows it"
+	[ -z "$device" ] || plain "$device" '[][A-Za-z0-9._:+/-]+' || fail "$device is not a device as the preview of an order shows it"
 else
 	[ "$#" -le 2 ] || usage
 	mode="${2:-on}"
@@ -133,6 +145,7 @@ polkit_rules() {
 # The host profile is written from the services that are switched on. A profile that
 # somebody has changed by hand is left alone.
 write_profile() {
+	left_alone=""
 	new="$(mktemp /etc/trstctl-agent/.host-profile.XXXXXX)"
 	roots="" actions="" sep=""
 	for file in "$records"/*; do
@@ -174,6 +187,7 @@ write_profile() {
 			say "and these key_copies entries:"
 			printf '%s\n' "$copies"
 		fi
+		left_alone=yes
 		return
 	fi
 	if [ -z "$roots$copies" ]; then
@@ -204,22 +218,61 @@ remove_sudo_dropin() {
 }
 
 if [ "$service" = key-copy ]; then
-	install -d -m 0755 "$records" "$records/key-copies"
+	held="$records/key-copies" taken="$records/key-copies-taken-back"
+	install -d -m 0755 "$records" "$held" "$taken"
+	# One record for each agent, set of names and device, however they were typed.
+	sorted="$(printf '%s' "$names" | tr ',' '\n' | LC_ALL=C sort -u | tr '\n' ' ')"
+	pair="$(printf '%s %s' "$agent" "$sorted" | sha256sum | cut -c1-32)"
+	one="$pair-$(printf '%s' "$device" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sha256sum | cut -c1-32)"
 	listed="\"$(printf '%s' "$names" | sed 's/,/", "/g')\""
-	record="$records/key-copies/$(printf '%s %s' "$agent" "$names" | sha256sum | cut -c1-32)"
 	if [ "$mode" = --off ]; then
-		[ -f "$record" ] || fail "no copy to $agent is allowed for $names"
-		rm -f "$record"
+		found=""
+		for file in "$held/$pair"-* "$taken/$pair"-*; do
+			[ -f "$file" ] || continue
+			[ -z "$device" ] || [ "${file##*/}" = "$one" ] || continue
+			found=yes
+			case "$file" in "$held"/*) mv -f "$file" "$taken/${file##*/}" ;; esac
+		done
+		[ -n "$found" ] || fail "no copy to $agent is allowed for $names by this command; if $profile holds such an entry that was written by hand, remove it there"
 	else
-		printf '{"certificate_names": [%s], "receivers": [{"agent": "%s", "pin": "%s"}]}\n' "$listed" "$agent" "$pin" >"$record"
-		chmod 0644 "$record"
+		# An agent has one receiver key, so an older one for these names is stale.
+		for file in "$held/$pair"-*; do
+			[ -f "$file" ] && ! grep -qF "\"$pin\"" "$file" || continue
+			mv -f "$file" "$taken/${file##*/}"
+		done
+		rm -f "$taken/$one"
+		printf '{"certificate_names": [%s], "device": "%s", "receivers": [{"agent": "%s", "pin": "%s"}]}\n' "$listed" "$device" "$agent" "$pin" >"$held/$one"
+		chmod 0644 "$held/$one"
 	fi
 	write_profile
 	restart_agent
+	# A profile that was changed by hand stays as it is, so an entry that was
+	# taken back may still be in it, and then the agent still obeys it. The script
+	# does not read JSON, so it goes by the receiver key: while the profile holds
+	# it, the command does not say that the copy has ended.
+	still=""
+	for file in "$taken/$pair"-*; do
+		[ -f "$file" ] || continue
+		old_pin="$(sed -n 's/.*"pin": "\(sha256:[0-9a-f]*\)".*/\1/p' "$file")"
+		if [ -n "$left_alone" ] && grep -qF "$old_pin" "$profile"; then
+			still="$still$(cat "$file")
+"
+		else
+			rm -f "$file"
+		fi
+	done
+	if [ -n "$still" ]; then
+		say "THE COPY IS STILL ALLOWED. $profile was changed by hand, so this command could not take the permission out." >&2
+		say "Remove these entries from \"key_copies\" in that file, then run this command again:" >&2
+		printf '%s' "$still" >&2
+		say "If the only entries left with that receiver key are for other names or devices, the copy has ended." >&2
+		exit 1
+	fi
 	if [ "$mode" = --off ]; then
-		say "a new key for $names is no longer copied to $agent"
+		say "a new key for $names is no longer copied to $agent${device:+ for $device}"
 	else
-		say "a new key for $names may now be copied to $agent"
+		say "a new key for $names may now be copied to $agent for $device"
+		[ -z "$left_alone" ] || say "once you have added the entry above to $profile"
 	fi
 	exit 0
 fi

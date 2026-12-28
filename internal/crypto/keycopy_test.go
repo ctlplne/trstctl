@@ -73,7 +73,7 @@ func TestACopyOfAKeyArrivesOnlyWhereItWasSealedFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer oneTime.Destroy()
-	place := crypto.KeyCopyPlace{TenantID: copyTenant, RolloutID: "r1", RunID: "run1", DestinationID: "d1", Agent: "fw-relay"}
+	place := crypto.KeyCopyPlace{TenantID: copyTenant, RolloutID: "r1", RunID: "run1", DestinationID: "d1", Agent: "fw-relay", Device: "firewall.example.com:443"}
 	now := time.Now()
 	offer, err := crypto.NewKeyCopyOffer(place, oneTime.Public(), now, receiver, receiver.CertificateDER(), pinKey)
 	if err != nil {
@@ -109,6 +109,7 @@ func TestACopyOfAKeyArrivesOnlyWhereItWasSealedFor(t *testing.T) {
 		"another run":         func(p *crypto.KeyCopyPlace) { p.RunID = "run2" },
 		"another destination": func(p *crypto.KeyCopyPlace) { p.DestinationID = "d2" },
 		"another receiver":    func(p *crypto.KeyCopyPlace) { p.Agent = "other-relay" },
+		"another device":      func(p *crypto.KeyCopyPlace) { p.Device = "collector.example.com:443" },
 	} {
 		elsewhere := place
 		change(&elsewhere)

@@ -466,8 +466,10 @@ stays there.
 | The run is over | the sending server, and each place that was given a copy. The agents delete their one-time keys and pending keys |
 
 The sealed copy is bound to the tenant, the rollout, the run, the destination,
-the receiving agent and the certificate. Moved to another of any of these, it does
-not open. The receiving agent also checks that the key belongs to the
+the receiving agent, the device and the certificate. Moved to another of any of
+these, it does not open. The device is the receiving agent's own reading of its
+destination's settings: it signs it into its offer, and it refuses a step whose
+settings name another one. The receiving agent also checks that the key belongs to the
 certificate before it uses it.
 
 The control plane does not see the private key on this path. It does see the
@@ -488,6 +490,7 @@ given stays where it is until you remove it there.
 "key_copies": [
   {
     "certificate_names": ["shop.example.com", "www.shop.example.com"],
+    "device": "firewall.example.com:443",
     "receivers": [
       {"agent": "edge-relay-1", "pin": "sha256:<64 hex digits>"}
     ]
@@ -495,8 +498,26 @@ given stays where it is until you remove it there.
 ]
 ```
 
-Every name of the certificate must be listed. `agent` is the name of the
-receiving agent and `pin` its receiver key; both are required. The profile counts
+Every name of the certificate must be listed. `device` is the one place where the
+receiving agent may put the key, `agent` is the name of that agent and `pin` its
+receiver key; all are required. The host asks twice: for the names of the request
+before it makes a key, and for the names of the certificate that comes back before
+it installs it. A certificate with one more name is not installed.
+
+| The receiving destination | Write as `device` |
+|---|---|
+| A firewall, load balancer or appliance | its management host and port, such as `firewall.example.com:443` |
+| Managed through Panorama | the Panorama's host and port |
+| A high-availability pair | both, in alphabetical order, joined by `+` |
+| AWS Certificate Manager | host and port, then `/region/access-key-id` |
+| Google Certificate Manager | host and port, then `/project/location` |
+| A server that the agent installs on its own host | `local/` and the listener's host and port, such as `local/web2.example.com:443` |
+
+The preview of the order (`host_permissions`) and the check step of a run show the
+whole entry. Read the device before you allow it: the preview and the step come
+from the control plane, and you decide whether that device may have the key.
+
+The profile counts
 only when no other account
 than an administrator can change it: on Linux the file and every folder above it
 belong to root and are not writable by group or others, and the file does not lie
@@ -517,19 +538,26 @@ given in `--host-rollback-dir`, or with `host-rollbacks` beside its `--key` when
 Then, on a sending Linux host that uses the agent package (replace the pin):
 
 ```bash
-sudo /usr/lib/trstctl-agent/allow-service key-copy edge-relay-1 shop.example.com,www.shop.example.com sha256:<64 hex digits>
+sudo /usr/lib/trstctl-agent/allow-service key-copy edge-relay-1 shop.example.com,www.shop.example.com sha256:<64 hex digits> --device firewall.example.com:443
 ```
+
+To take it back, give `--off` in place of the pin. Without `--device` it takes back
+every device for that agent and those names. When somebody changed the profile by
+hand, the command does not rewrite it: it names the entry to remove and ends with an
+error for as long as the file holds that receiver key.
 
 Elsewhere, including Windows:
 
 ```bash
-trstctl-agent key-copy entry --names shop.example.com --agent edge-relay-1 --pin sha256:<64 hex digits>   # prints the entry to add
-trstctl-agent key-copy check --names shop.example.com --agent edge-relay-1   # says whether the profile allows it
+trstctl-agent key-copy entry --names shop.example.com --agent edge-relay-1 --device firewall.example.com:443 --pin sha256:<64 hex digits>   # prints the entry to add
+trstctl-agent key-copy check --names shop.example.com --agent edge-relay-1 --device firewall.example.com:443   # says whether the profile allows it
 trstctl-agent key-copy show                                                  # lists what the profile allows
 ```
 
 A relay that makes the key for a load balancer (because no server has an agent)
-needs the same entry in its own host profile.
+needs the same entry in its own host profile for each copy. The entry covers the
+copies, not the load balancer that the relay itself installs the key on: that
+address comes with the job, as for any renewal that the relay runs.
 
 ### Why the pin is required
 
@@ -546,9 +574,14 @@ The sending host then refuses it until you put the new pin in the profile.
 
 ### What a party in wrong hands could do
 
-- **The control plane** can read no copy, and gets no key that a host already
+- **The control plane** can read no copy, cannot have a receiver put a copy on a
+  device that the entry does not name, and gets no key that a host already
   has: a copy is made only of a new key, for names the host allowed, for the
-  receiver key the host pinned. It can ask for more renewals, make a receiver
+  receiver key the host pinned. The device is an address: how the receiver resolves
+  its name, and whose certificate authority it trusts for it, are the receiver
+  host's own. The control plane still chooses the management login and the rule or
+  template on that device. Where a relay makes the key for a load balancer itself,
+  the job names that load balancer's address, and no host entry checks it. It can ask for more renewals, make a receiver
   install a certificate and key that it made itself (as it can with any deploy to
   that destination; `certificate_trust` limits which certificates a host
   accepts), leave a run waiting, or tell agents to forget a run.

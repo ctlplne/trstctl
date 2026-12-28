@@ -55918,7 +55918,7 @@ export const messages = {
   "rollout.servers.together": { defaultMessage: "Change the servers all together instead of one after another.", description: "Choice." },
   "rollout.copies.help": {
     defaultMessage:
-      "The firewall, and every further server, need the same private key. Each gets a copy that only its agent can open. The host that makes the key gives none until its own administrator allows it: run these commands on the hosts.",
+      "The firewall, and every further server, need the same private key. Each gets a copy that only its agent can open. The host that makes the key gives none until its own administrator allows it, for one agent and one device: check the device in each command, then run it on that host.",
     description: "Help for the key copies step.",
   },
   "rollout.copies.copy": { defaultMessage: "Copy for {destination}, received by agent {agent}", description: "Legend." },
@@ -55942,7 +55942,7 @@ export const messages = {
   },
   "rollout.copies.elsewhere": {
     defaultMessage:
-      "On Windows or another installation, use “trstctl-agent key-copy entry” with the same names, agent and receiver key, and add the printed entry to the host profile. A key held in a TPM or a hardware security module cannot be copied; make a new key that may be copied, or leave the site uninspected.",
+      "On Windows or another installation, use “trstctl-agent key-copy entry” with the same names, agent, device and receiver key, and add the printed entry to the host profile. A key held in a TPM or a hardware security module cannot be copied; make a new key that may be copied, or leave the site uninspected.",
     description: "Other systems.",
   },
   "rollout.client.help": {

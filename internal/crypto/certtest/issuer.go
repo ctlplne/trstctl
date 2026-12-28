@@ -106,3 +106,24 @@ func (i *Issuer) Server(names ...string) (chainPEM, keyPEM []byte, err error) {
 	chainPEM = append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), i.IntermediatePEM...)
 	return chainPEM, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), nil
 }
+
+// Certify issues a server certificate for the public key of a PKCS #10 request
+// with these names, whatever the request asked for: what whoever runs a CA can
+// do. chainPEM is the certificate followed by the intermediate.
+func (i *Issuer) Certify(csrDER []byte, names ...string) (chainPEM []byte, err error) {
+	request, err := x509.ParseCertificateRequest(csrDER)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(3), Subject: pkix.Name{CommonName: names[0]}, DNSNames: names,
+		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, i.cert, request.PublicKey, i.key)
+	if err != nil {
+		return nil, err
+	}
+	return append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), i.IntermediatePEM...), nil
+}

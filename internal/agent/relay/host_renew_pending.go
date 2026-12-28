@@ -38,6 +38,8 @@ type hostRenewPending struct {
 	// switch, which may take days.
 	RolloutRunID string `json:"rollout_run_id,omitempty"`
 	Held         bool   `json:"held,omitempty"`
+	// Copies are the sealed copies of this key that were made for receivers.
+	Copies []copyMade `json:"copies,omitempty"`
 }
 
 func wipeHostRenewPending(p *hostRenewPending) {
@@ -451,6 +453,18 @@ func (s *HostRollbackStore) PruneSetAsideHostRenewPending(now time.Time) error {
 // MarkHostRenewRollout records which rollout run the pending key belongs to,
 // and whether the control plane holds its certificate back.
 func (s *HostRollbackStore) MarkHostRenewRollout(connectorName, targetID string, jobID int64, binding, runID string, held bool) error {
+	return s.updateHostRenew(connectorName, targetID, jobID, binding, func(p *hostRenewPending) {
+		p.RolloutRunID, p.Held = runID, held
+	})
+}
+
+// markHostRenewCopies records the copies of the pending key before they leave
+// this host.
+func (s *HostRollbackStore) markHostRenewCopies(connectorName, targetID string, jobID int64, binding string, made []copyMade) error {
+	return s.updateHostRenew(connectorName, targetID, jobID, binding, func(p *hostRenewPending) { p.Copies = made })
+}
+
+func (s *HostRollbackStore) updateHostRenew(connectorName, targetID string, jobID int64, binding string, change func(*hostRenewPending)) error {
 	lock := s.targetLock(connectorName, targetID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -462,7 +476,7 @@ func (s *HostRollbackStore) MarkHostRenewRollout(connectorName, targetID string,
 	if p.JobID != jobID || p.Binding != binding {
 		return ErrHostRollbackStateMismatch
 	}
-	p.RolloutRunID, p.Held = runID, held
+	change(p)
 	ciphertext, err := s.sealHostRenew(connectorName, targetID, p)
 	if err != nil {
 		return err

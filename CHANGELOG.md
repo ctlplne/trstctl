@@ -73,7 +73,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A rollout run that waits for a unit, such as a firewall that is away, now reminds the owner as the end of the old
   certificate comes nearer.
 - Agents can take part in an ordered rollout: a key made on one host is copied to another agent only when the
-  sending host's profile allows it by name (`key_copies`, `trstctl-agent key-copy`, or
+  sending host's profile allows it by name and for one device (`key_copies`, `trstctl-agent key-copy`, or
   `allow-service key-copy`); see [a key that two places share](docs/custody.md#a-key-that-two-named-places-share).
 - [Ordered rollouts](docs/features/ordered-rollouts.md): save once the order in which a renewed
   certificate reaches several destinations, such as a firewall that inspects TLS and the server behind

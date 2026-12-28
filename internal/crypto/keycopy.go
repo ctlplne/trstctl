@@ -42,20 +42,25 @@ const (
 
 // ErrKeyCopyOpen is the single failure for a sealed key that is not the one
 // that was sealed for this receiver, run and certificate.
-var ErrKeyCopyOpen = errors.New("crypto: this sealed private key is not for this agent, run and certificate")
+var ErrKeyCopyOpen = errors.New("crypto: this sealed private key is not for this agent, run, certificate and device")
 
 // ErrKeyCopyMismatch says that an opened key is not the certificate's key.
 var ErrKeyCopyMismatch = errors.New("crypto: the sealed private key does not belong to the certificate")
 
 // KeyCopyPlace is where one copy may arrive: one tenant, rollout, run,
-// destination and receiving agent.
+// destination, receiving agent and the device that the agent puts the key into.
 type KeyCopyPlace struct {
 	TenantID      string `json:"tenant_id"`
 	RolloutID     string `json:"rollout_id"`
 	RunID         string `json:"run_id"`
 	DestinationID string `json:"destination_id"`
 	Agent         string `json:"agent"`
+	// Device is the receiving agent's own reading of its destination's settings.
+	// A destination is only a number that the control plane gave out.
+	Device string `json:"device"`
 }
+
+const maxKeyCopyDevice = 1024
 
 // Validate requires every part, so no binding is left open.
 func (p KeyCopyPlace) Validate() error {
@@ -64,11 +69,14 @@ func (p KeyCopyPlace) Validate() error {
 			return errors.New("crypto: a copy of a private key needs a tenant, rollout, run, destination and receiving agent")
 		}
 	}
+	if p.Device == "" || len(p.Device) > maxKeyCopyDevice || strings.ContainsRune(p.Device, 0) {
+		return errors.New("crypto: a copy of a private key needs the device that the receiving agent puts it into")
+	}
 	return nil
 }
 
 func (p KeyCopyPlace) appendCanonical(out []byte) []byte {
-	for _, part := range []string{p.TenantID, p.RolloutID, p.RunID, p.DestinationID, p.Agent} {
+	for _, part := range []string{p.TenantID, p.RolloutID, p.RunID, p.DestinationID, p.Agent, p.Device} {
 		out = appendKeyImportField(out, []byte(part))
 	}
 	return out
@@ -154,7 +162,7 @@ func NewKeyCopyOffer(place KeyCopyPlace, oneTime []byte, now time.Time, agent St
 // agent of this tenant made it, and that it is still current.
 func (o KeyCopyOffer) Verify(want KeyCopyPlace, verify StatementVerifier, now time.Time) error {
 	if o.KeyCopyPlace != want {
-		return errors.New("crypto: the one-time key was offered for another tenant, rollout, run, destination or agent")
+		return errors.New("crypto: the one-time key was offered for another tenant, rollout, run, destination, agent or device")
 	}
 	statement, err := o.transcript()
 	if err != nil {

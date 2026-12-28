@@ -158,7 +158,11 @@ func runRolloutOffer(ctx context.Context, ch Channel, hostRollback *HostRollback
 		return refuseRollout(ctx, ch, job, ref, "this agent has no enrollment identity to sign an offer with")
 	}
 	identity := channel.RolloutIdentity()
-	offer, err := makeKeyCopyOffer(hostRollback, identity, ref, time.Now())
+	device, err := orderedrollout.CopyDevice(payload.Target.Connector, payload.Target.Config, payload.Target.VerifyAddress)
+	if err != nil {
+		return refuseRollout(ctx, ch, job, ref, err.Error())
+	}
+	offer, err := makeKeyCopyOffer(hostRollback, identity, ref, device, time.Now())
 	if err != nil {
 		log.Printf("trstctl-agent: job %d: rollout offer: %v", job.JobID, err)
 		return failRollout(ctx, ch, job, ref, "this agent could not make its one-time key")
@@ -170,7 +174,7 @@ func runRolloutOffer(ctx context.Context, ch Channel, hostRollback *HostRollback
 	return reportRollout(ctx, ch, job, orderedrollout.Report{Ref: ref, Offer: raw})
 }
 
-func makeKeyCopyOffer(store *HostRollbackStore, identity *mtls.AgentIdentity, ref orderedrollout.JobRef, now time.Time) (crypto.KeyCopyOffer, error) {
+func makeKeyCopyOffer(store *HostRollbackStore, identity *mtls.AgentIdentity, ref orderedrollout.JobRef, device string, now time.Time) (crypto.KeyCopyOffer, error) {
 	oneTime, err := store.OneTimeKey(ref.RolloutID, ref.RunID, ref.DestinationID, now)
 	if err != nil {
 		return crypto.KeyCopyOffer{}, err
@@ -182,13 +186,21 @@ func makeKeyCopyOffer(store *HostRollbackStore, identity *mtls.AgentIdentity, re
 	}
 	defer receiver.Destroy()
 	place := crypto.KeyCopyPlace{TenantID: identity.TenantID(), RolloutID: ref.RolloutID, RunID: ref.RunID,
-		DestinationID: ref.DestinationID, Agent: identity.CommonName()}
+		DestinationID: ref.DestinationID, Agent: identity.CommonName(), Device: device}
 	return crypto.NewKeyCopyOffer(place, oneTime.Public(), now, identity, identity.CertificateDER(), receiver)
 }
 
 // openSealedCopy opens the copy of a step with the one-time key of its run and
-// destination. The caller wipes the key.
-func openSealedCopy(store *HostRollbackStore, identity *mtls.AgentIdentity, ref orderedrollout.JobRef, cert *orderedrollout.Certificate, raw json.RawMessage) ([]byte, error) {
+// destination. It opens only for the device that the step's own settings name,
+// which is the one that this agent signed into its offer. The caller wipes the
+// key.
+func openSealedCopy(store *HostRollbackStore, identity *mtls.AgentIdentity, ref orderedrollout.JobRef, target orderedrollout.JobTarget,
+	cert *orderedrollout.Certificate, raw json.RawMessage,
+) ([]byte, error) {
+	device, err := orderedrollout.CopyDevice(target.Connector, target.Config, target.VerifyAddress)
+	if err != nil {
+		return nil, err
+	}
 	var sealed sealedKeyCopyV1
 	if err := json.Unmarshal(raw, &sealed); err != nil || sealed.Version != 1 {
 		return nil, errors.New("the sealed private key has a form that this agent does not know; upgrade this agent")
@@ -213,8 +225,12 @@ func openSealedCopy(store *HostRollbackStore, identity *mtls.AgentIdentity, ref 
 		return nil, errors.New("this agent holds no one-time key for this run and destination; start the run again")
 	}
 	defer oneTime.Destroy()
-	return oneTime.OpenKeyCopy(crypto.KeyCopyPlace{TenantID: identity.TenantID(), RolloutID: ref.RolloutID, RunID: ref.RunID,
-		DestinationID: ref.DestinationID, Agent: identity.CommonName()}, spki, sealed.Sealed)
+	key, err := oneTime.OpenKeyCopy(crypto.KeyCopyPlace{TenantID: identity.TenantID(), RolloutID: ref.RolloutID, RunID: ref.RunID,
+		DestinationID: ref.DestinationID, Agent: identity.CommonName(), Device: device}, spki, sealed.Sealed)
+	if errors.Is(err, crypto.ErrKeyCopyOpen) {
+		return nil, fmt.Errorf("%w; the settings in this step name %s", err, device)
+	}
+	return key, err
 }
 
 const rolloutStepLimit = 10 * time.Minute
@@ -229,6 +245,9 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 	}
 	ref, request := payload.Ref, payload.Request
 	request.Key = nil
+	// A destination works with the settings that the agent checks, not with a
+	// second set beside them.
+	request.Config = payload.Target.Config
 	if maintainer, ok := ch.(JobLeaseMaintainer); ok {
 		claim, err := maintainClaim(ctx, maintainer, job, rolloutStepLimit)
 		if err != nil {
@@ -254,7 +273,7 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 		if hostRollback == nil || identity == nil {
 			return refuseRollout(ctx, ch, job, ref, "this agent keeps no local state, so it cannot open a copy of a private key")
 		}
-		key, err := openSealedCopy(hostRollback, identity, ref, request.New, payload.SealedKey)
+		key, err := openSealedCopy(hostRollback, identity, ref, payload.Target, request.New, payload.SealedKey)
 		if err != nil {
 			return refuseRollout(ctx, ch, job, ref, err.Error())
 		}
@@ -287,9 +306,7 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 		}
 		server := &serverDestination{profile: profile, ledger: hostRollback, client: client, target: payload.Target,
 			credentials: credentials, job: job, softwareKeyAllowed: payload.SoftwareKeyAllowed}
-		for _, copyTo := range payload.Recipients {
-			server.copiesTo = append(server.copiesTo, copyTo)
-		}
+		server.copiesTo = append(server.copiesTo, payload.Recipients...)
 		if identity != nil {
 			server.tenantID = identity.TenantID()
 		}

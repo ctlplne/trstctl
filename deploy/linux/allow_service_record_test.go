@@ -140,6 +140,9 @@ func TestAllowServiceWritesAndRemovesAPermissionToCopyAKey(t *testing.T) {
 		{"key-copy", "fw-relay", "shop.example.com", "sha256:zz"},
 		{"key-copy", "fw-relay", "shop.example.com"},
 		{"key-copy", "fw-relay"},
+		{"key-copy", "fw-relay", "shop.example.com", pin},
+		{"key-copy", "fw-relay", "shop.example.com", pin, "--device", `fw:443", "x": "`},
+		{"key-copy", "fw-relay", "shop.example.com", pin, "--device", "fw:443\n{"},
 	} {
 		if out, err := run(bad...); err == nil {
 			t.Fatalf("allow-service %q was taken:\n%s", bad, out)
@@ -167,9 +170,9 @@ func TestAllowServiceWritesAndRemovesAPermissionToCopyAKey(t *testing.T) {
 		}
 	}
 	// A relay that writes no service has a profile with the permission alone.
-	must("key-copy", "fw-relay", "shop.example.com,www.shop.example.com", pin)
+	must("key-copy", "fw-relay", "shop.example.com,www.shop.example.com", pin, "--device", "firewall.example.com:443")
 	got, _ := json.Marshal(read()["key_copies"])
-	want := `[{"certificate_names":["shop.example.com","www.shop.example.com"],"receivers":[{"agent":"fw-relay","pin":"` + pin + `"}]}]`
+	want := `[{"certificate_names":["shop.example.com","www.shop.example.com"],"device":"firewall.example.com:443","receivers":[{"agent":"fw-relay","pin":"` + pin + `"}]}]`
 	if string(got) != want {
 		t.Fatalf("key_copies = %s", got)
 	}

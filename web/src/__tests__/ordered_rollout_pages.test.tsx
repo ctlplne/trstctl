@@ -102,7 +102,11 @@ beforeEach(() => {
 describe("keep an inspected site renewed", () => {
   it("goes from the firewall to the request with the keyboard alone, and sends the order that was chosen", async () => {
     mockInventory();
-    vi.spyOn(orderedRolloutsApi, "preview").mockResolvedValue({ order: {}, statement: ["A copy of the private key goes to edge firewall."] });
+    vi.spyOn(orderedRolloutsApi, "preview").mockResolvedValue({
+      order: {},
+      statement: ["A copy of the private key goes to edge firewall."],
+      host_permissions: [{ destination_id: "fw", agent: "edge-relay", device: "fw.example.test:443" }],
+    });
     const create = vi
       .spyOn(orderedRolloutsApi, "create")
       .mockRejectedValueOnce(new ApiError(403, JSON.stringify({ approval_request_id: "11111111-1111-4111-8111-111111111111", approval_status: "pending" })))
@@ -133,7 +137,11 @@ describe("keep an inspected site renewed", () => {
     expect(screen.getByText("sudo trstctl-agent key-copy pin")).toBeInTheDocument();
     await tabTo(screen.getByRole("textbox", { name: /Paste the receiver key of agent edge-relay/ }));
     await user.keyboard(`sha256:${"b".repeat(64)}`);
-    expect(screen.getByText(`sudo /usr/lib/trstctl-agent/allow-service key-copy edge-relay shop.example.test sha256:${"b".repeat(64)}`)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        `sudo /usr/lib/trstctl-agent/allow-service key-copy edge-relay shop.example.test sha256:${"b".repeat(64)} --device fw.example.test:443`,
+      ),
+    ).toBeInTheDocument();
     await press(/Next: Check and timing/);
     await press(/Next: Review and request/);
     expect(await screen.findByText("A copy of the private key goes to edge firewall.")).toBeInTheDocument();

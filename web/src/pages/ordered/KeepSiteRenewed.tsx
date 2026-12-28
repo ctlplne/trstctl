@@ -15,7 +15,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { hasPermission } from "@/lib/access";
 import { api } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
-import type { OrderedRollout } from "@/lib/api-types.gen";
+import type { DeploymentTarget, OrderedRollout } from "@/lib/api-types.gen";
 import { approvalRequestHref, waitingRequestID } from "@/lib/approvalWaiting";
 import { orderedRolloutsApi } from "@/lib/orderedRolloutsApi";
 import {
@@ -168,6 +168,7 @@ function Guided({ existing }: { existing?: OrderedRollout }) {
   };
   const ordered = [...sites].sort((a, b) => Number(inRule(b.id)) - Number(inRule(a.id)) || a.name.localeCompare(b.name));
 
+  const suggestedName = t("rollout.review.suggestedName", { site: identity?.name ?? "", firewall: chosenFirewalls.map((f) => f.name).join(", ") });
   const step = steps[at];
   return (
     <div className="grid min-w-0 gap-4">
@@ -286,35 +287,17 @@ function Guided({ existing }: { existing?: OrderedRollout }) {
           <div className="grid gap-4">
             <p className="max-w-3xl text-sm text-muted-foreground">{t("rollout.copies.help")}</p>
             {!home ? <p className="text-sm">{t("rollout.servers.siteFirst")}</p> : null}
-            {home && homeAgent
-              ? [...chosenFirewalls, ...chosenServers].map((destination) => {
-                  const receiver = agentNamed(agentOf(destination))?.name ?? "";
-                  const pin = draft.pins[receiver] ?? "";
-                  const values = { destination: destination.name, agent: receiver, host: homeAgent.name };
-                  return (
-                    <fieldset key={destination.id} className="grid min-w-0 gap-3 rounded-panel border border-border p-3">
-                      <legend className="px-1 font-semibold wrap-anywhere">{t("rollout.copies.copy", values)}</legend>
-                      <Command label={{ key: "rollout.copies.readPin", values }} line="sudo trstctl-agent key-copy pin" />
-                      <Field
-                        label={t("rollout.copies.pin", values)}
-                        description={t("rollout.copies.pinHelp")}
-                        error={pin && !validPin(pin) ? t("rollout.copies.pinShape") : undefined}
-                      >
-                        {(c) => (
-                          <Input
-                            {...c}
-                            value={pin}
-                            spellCheck={false}
-                            onChange={(event) => update({ pins: { ...draft.pins, [receiver]: event.target.value.trim() } })}
-                          />
-                        )}
-                      </Field>
-                      <Command label={{ key: "rollout.copies.allow", values }} line={allowCommand(receiver, names, pin)} />
-                      <Command label={{ key: "rollout.copies.check", values }} line={checkCommand(receiver, names, pin)} />
-                    </fieldset>
-                  );
-                })
-              : null}
+            {identity && home && homeAgent ? (
+              <CopyCommands
+                request={requestOf({ ...draft, name: draft.name || suggestedName }, home, agentList, names)}
+                destinations={[...chosenFirewalls, ...chosenServers]}
+                agentNamed={agentNamed}
+                host={homeAgent.name}
+                names={names}
+                pins={draft.pins}
+                onPins={(pins) => update({ pins })}
+              />
+            ) : null}
             <p className="max-w-3xl text-sm">{t("rollout.copies.cannotSee")}</p>
             <p className="max-w-3xl text-sm text-muted-foreground">{t("rollout.copies.elsewhere")}</p>
           </div>
@@ -391,16 +374,8 @@ function Guided({ existing }: { existing?: OrderedRollout }) {
             existing={existing}
             draft={draft}
             update={update}
-            suggestedName={t("rollout.review.suggestedName", { site: identity?.name ?? "", firewall: chosenFirewalls.map((f) => f.name).join(", ") })}
-            request={requestOf(
-              {
-                ...draft,
-                name: draft.name || t("rollout.review.suggestedName", { site: identity?.name ?? "", firewall: chosenFirewalls.map((f) => f.name).join(", ") }),
-              },
-              home,
-              agentList,
-              names,
-            )}
+            suggestedName={suggestedName}
+            request={requestOf({ ...draft, name: draft.name || suggestedName }, home, agentList, names)}
             problems={problems}
             blocked={blocked}
             noFirewall={chosenFirewalls.length === 0}
@@ -424,6 +399,69 @@ function Guided({ existing }: { existing?: OrderedRollout }) {
         </div>
       </section>
     </div>
+  );
+}
+
+/** The commands that allow each copy of the key. The device in them is the
+ * control plane's reading of the destination, made as the receiving agent makes
+ * it; the administrator of the host reads it before they allow it. */
+function CopyCommands({
+  request,
+  destinations,
+  agentNamed,
+  host,
+  names,
+  pins,
+  onPins,
+}: {
+  request: ReturnType<typeof requestOf>;
+  destinations: DeploymentTarget[];
+  agentNamed: (id: string) => { name: string } | undefined;
+  host: string;
+  names: string[];
+  pins: Draft["pins"];
+  onPins: (pins: Draft["pins"]) => void;
+}) {
+  const { t } = useTranslation();
+  const asked = { ...request, reason: undefined };
+  const preview = useApiQuery(["rollout-preview", JSON.stringify(asked)], () => orderedRolloutsApi.preview(asked), { retry: false });
+  return (
+    <>
+      {preview.error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {apiProblemMessage(preview.errorValue, t("rollout.review.failed"))}
+        </p>
+      ) : null}
+      {destinations.map((destination) => {
+        const receiver = agentNamed(agentOf(destination))?.name ?? "";
+        const pin = pins[receiver] ?? "";
+        const permission = preview.data?.host_permissions?.find((p) => p.destination_id === destination.id);
+        const values = { destination: destination.name, agent: receiver, host };
+        return (
+          <fieldset key={destination.id} className="grid min-w-0 gap-3 rounded-panel border border-border p-3">
+            <legend className="px-1 font-semibold wrap-anywhere">{t("rollout.copies.copy", values)}</legend>
+            <Command label={{ key: "rollout.copies.readPin", values }} line="sudo trstctl-agent key-copy pin" />
+            <Field
+              label={t("rollout.copies.pin", values)}
+              description={t("rollout.copies.pinHelp")}
+              error={pin && !validPin(pin) ? t("rollout.copies.pinShape") : undefined}
+            >
+              {(c) => <Input {...c} value={pin} spellCheck={false} onChange={(event) => onPins({ ...pins, [receiver]: event.target.value.trim() })} />}
+            </Field>
+            {permission?.device ? (
+              <>
+                <Command label={{ key: "rollout.copies.allow", values }} line={allowCommand(receiver, names, pin, permission.device)} />
+                <Command label={{ key: "rollout.copies.check", values }} line={checkCommand(receiver, names, pin, permission.device)} />
+              </>
+            ) : permission?.why ? (
+              <p className="text-sm text-destructive">{permission.why}</p>
+            ) : preview.error ? null : (
+              <p className="text-sm text-muted-foreground">{t("rollout.loading")}</p>
+            )}
+          </fieldset>
+        );
+      })}
+    </>
   );
 }
 

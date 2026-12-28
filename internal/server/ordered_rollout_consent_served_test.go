@@ -153,7 +153,7 @@ func TestServedOrderedRolloutAsksNothingOfAUnitThatWasLeftOut(t *testing.T) {
 	receiver.Destroy()
 	profilePath := filepath.Join(t.TempDir(), "host-profile.json")
 	raw, err := json.Marshal(agentrelay.HostProfile{AllowedRoots: []string{lab.root},
-		Actions:   []agentrelay.HostAction{{LogicalName: "nginx", Command: "/usr/bin/true", PassArgs: true}},
+		Actions:   []agentrelay.HostAction{{LogicalName: "nginx", Command: regularHostCommand(t, "/usr/bin/true"), PassArgs: true}},
 		KeyCopies: []agentrelay.KeyCopyGrant{{CertificateNames: []string{name}, Receivers: []agentrelay.KeyCopyReceiver{{Agent: "edge-relay", Pin: pin}}}}})
 	if err != nil {
 		t.Fatal(err)

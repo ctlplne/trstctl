@@ -1,4 +1,5 @@
 import type { MessageKey } from "@/i18n/messages";
+import { shellArg } from "./agentInstall";
 import type { Agent, DeploymentTarget, DiscoveryFinding, OrderedRollout, OrderedRolloutRun } from "./api-types.gen";
 
 /** What the pages of ordered rollouts decide from what they read. No sentence is
@@ -242,12 +243,12 @@ export const validPin = (pin: string) => pinPattern.test(pin);
 
 /** The sending host's command; the pin is the one that a person carried over
  * from the receiving host, never one that the control plane says. */
-export function allowCommand(receiver: string, names: string[], pin: string): string {
-  return `sudo /usr/lib/trstctl-agent/allow-service key-copy ${receiver} ${names.join(",")} ${validPin(pin) ? pin : "sha256:<pin>"}`;
+export function allowCommand(receiver: string, names: string[], pin: string, device: string): string {
+  return `sudo /usr/lib/trstctl-agent/allow-service key-copy ${shellArg(receiver)} ${shellArg(names.join(","))} ${shellArg(validPin(pin) ? pin : "sha256:<pin>")} --device ${shellArg(device)}`;
 }
 
-export const checkCommand = (receiver: string, names: string[], pin: string) =>
-  `sudo trstctl-agent key-copy check --names ${names.join(",")} --agent ${receiver}${validPin(pin) ? ` --pin ${pin}` : ""}`;
+export const checkCommand = (receiver: string, names: string[], pin: string, device: string) =>
+  `sudo trstctl-agent key-copy check --names ${shellArg(names.join(","))} --agent ${shellArg(receiver)} --device ${shellArg(device)}${validPin(pin) ? ` --pin ${shellArg(pin)}` : ""}`;
 
 /** The DNS names and addresses of a certificate: every one has to be listed. */
 export const certificateNames = (sans: string[] | undefined) => [...new Set((sans ?? []).map((s) => s.replace(/^(DNS|IP Address|IP):/i, "")))];

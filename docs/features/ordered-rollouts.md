@@ -75,8 +75,9 @@ a network relay that reaches the firewall, both started with `--relay-claim`, an
 }
 ```
 
-3. On the server's host, allow the copy of the key to the relay. Nothing is copied without this, and the
-   control plane cannot add it. Follow
+3. On the server's host, allow the copy of the key to the relay, for the one device where the relay puts
+   it. Nothing is copied without this, and the control plane cannot add it. The preview in step 5 shows the
+   entry (`host_permissions`). Follow
    [a key that two named places share](../custody.md#a-key-that-two-named-places-share).
 4. Write the order, for example `rollout.json`:
 
@@ -97,7 +98,8 @@ a network relay that reaches the firewall, both started with `--relay-claim`, an
 key home's agent checks the server's own listener.
 
 5. Read what an approver reads: `trstctl-cli ordered-rollouts preview -f rollout.json`. It names every
-   destination, every copy of the private key and what happens to the old certificate. `not_ready` names
+   destination, every copy of the private key and what happens to the old certificate. `host_permissions`
+   gives for each copy the device and the entry for the server's host profile. `not_ready` names
    an agent that needs another version or setting.
 6. Save it: `trstctl-cli ordered-rollouts create -f rollout.json`. Where a second person decides, the
    first call answers that an approval is needed; send the same command again after it.
@@ -225,8 +227,9 @@ offline with keys that you saved earlier:
 
 ## Where the private key is
 
-The key home makes the key. It seals each copy for a one-time key of the receiving agent. The control
-plane carries the sealed bytes and cannot open them. It keeps them as working data, not in its history,
+The key home makes the key. It seals each copy for a one-time key of the receiving agent and for the one
+device that the host allowed. The control plane carries the sealed bytes, cannot open them, and cannot
+have the receiving agent put the key on another device. It keeps them as working data, not in its history,
 backups of history or exports, and deletes them when the destination has used them and when the run
 ends. No queued job holds a copy: it is added as the agent of the destination takes the job. After a restore in the middle of a run, a run that has not yet changed a server ends and you start
 again with a new key.

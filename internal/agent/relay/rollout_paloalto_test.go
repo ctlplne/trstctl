@@ -7,6 +7,7 @@ package relay_test
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +27,6 @@ func TestAnOrderedRolloutToAPaloAltoFirewall(t *testing.T) {
 	ca := newRolloutCA(t)
 	web := newSite(t, ca, "web1", "target-web1", nil)
 	fwAgent := newSite(t, ca, "fw-relay", "target-fw", nil)
-	web.allow(allowCopy("fw-relay", receiverPin(t, fwAgent)))
 
 	apiKey := []byte("panos-rollout-key")
 	firewall := paloaltotest.New(apiKey)
@@ -36,6 +36,7 @@ func TestAnOrderedRolloutToAPaloAltoFirewall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	web.allow(allowCopy("fw-relay", strings.TrimPrefix(firewall.URL(), "http://"), receiverPin(t, fwAgent)))
 	byHand := paloalto.New(firewall.URL(), apiKey)
 	t.Cleanup(byHand.Close)
 	if _, err := connector.Run(t.Context(), byHand, connector.NewHTTPOps(firewall.Client()), connector.NewDeployment("by-hand", web.old.ChainPEM, oldKey)); err != nil {
@@ -61,7 +62,7 @@ func TestAnOrderedRolloutToAPaloAltoFirewall(t *testing.T) {
 	fwAgent.channel.material = map[string][]byte{"secret://connectors/fw": apiKey}
 	run := rolloutRun{ref: orderedrollout.JobRef{RolloutID: "ro1", RunID: "run1", Generation: 1}, home: web}
 	run.block = orderedrollout.RenewBlock{Ref: run.refAt(web.targetID, ""),
-		Recipients: []orderedrollout.Recipient{offerFrom(t, run, fwAgent, "target-fw")}}
+		Recipients: []orderedrollout.Recipient{offerFrom(t, run, fwAgent, target)}}
 	web.channel.held = true
 	web.run(run.renewJob(1, ""))
 	issued := *web.channel.issued

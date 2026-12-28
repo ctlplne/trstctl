@@ -91,8 +91,11 @@ type Recipient struct {
 	AgentID       string `json:"agent_id"`
 	// AgentName is what the host's administrator writes into the profile. It
 	// only names the receiver in a sentence: the permission is matched by AgentID.
-	AgentName string          `json:"agent_name,omitempty"`
-	Offer     json.RawMessage `json:"offer,omitempty"`
+	AgentName string `json:"agent_name,omitempty"`
+	// Device comes with the check at the key home, for the sentence that says
+	// what to add. The device that counts is the one that the offer signs.
+	Device string          `json:"device,omitempty"`
+	Offer  json.RawMessage `json:"offer,omitempty"`
 }
 
 // RenewBlock is the "rollout" member of an endpoint.renew payload. The agent

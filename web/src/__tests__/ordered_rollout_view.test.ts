@@ -56,9 +56,9 @@ describe("what a rule's reading says before a run", () => {
   });
 
   it("puts only a pin that a person pasted into the host's command", () => {
-    expect(allowCommand("relay", ["shop.example.com"], "nonsense")).toContain("sha256:<pin>");
-    expect(allowCommand("relay", ["shop.example.com"], `sha256:${"0".repeat(64)}`)).toBe(
-      `sudo /usr/lib/trstctl-agent/allow-service key-copy relay shop.example.com sha256:${"0".repeat(64)}`,
+    expect(allowCommand("relay", ["shop.example.com"], "nonsense", "fw.example.com:443")).toContain("sha256:<pin>");
+    expect(allowCommand("relay", ["shop.example.com"], `sha256:${"0".repeat(64)}`, "[2001:db8::1]:443")).toBe(
+      `sudo /usr/lib/trstctl-agent/allow-service key-copy relay shop.example.com sha256:${"0".repeat(64)} --device '[2001:db8::1]:443'`,
     );
   });
 });

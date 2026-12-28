@@ -207,9 +207,19 @@ var trueProgram = func() string {
 	return program
 }()
 
-func allowCopy(agent, pin string) relay.KeyCopyGrant {
-	return relay.KeyCopyGrant{CertificateNames: []string{"localhost"}, Receivers: []relay.KeyCopyReceiver{{Agent: agent, Pin: pin}}}
+func allowCopy(agent, device, pin string) relay.KeyCopyGrant {
+	return relay.KeyCopyGrant{CertificateNames: []string{"localhost"}, Device: device, Receivers: []relay.KeyCopyReceiver{{Agent: agent, Pin: pin}}}
 }
+
+// fakeFirewallDevice is how a permission names the firewall of fakeFirewallTarget.
+const fakeFirewallDevice = "firewall.example.com:443"
+
+func fakeFirewallTarget(destination string) orderedrollout.JobTarget {
+	return orderedrollout.JobTarget{TargetID: destination, Connector: "fortigate", Config: json.RawMessage(`{"endpoint":"https://firewall.example.com"}`)}
+}
+
+// device is how a permission names a server that installs on itself.
+func (s *site) device() string { return "local/" + s.address }
 
 func (s *site) served() string {
 	s.t.Helper()
@@ -384,10 +394,10 @@ func (r rolloutRun) renewJob(attempt int, custodyWanted string) relay.Job {
 
 func agentIDOf(s *site) string { return sshtrustrollout.EnrolledAgentID(rolloutTenant, s.name) }
 
-func offerFrom(t *testing.T, run rolloutRun, receiver *site, destination string) orderedrollout.Recipient {
+func offerFrom(t *testing.T, run rolloutRun, receiver *site, target orderedrollout.JobTarget) orderedrollout.Recipient {
 	t.Helper()
-	got := receiver.answer(orderedrollout.JobOffer, orderedrollout.OfferPayload{Ref: run.refAt(destination, ""),
-		Target: orderedrollout.JobTarget{TargetID: destination}})
+	destination := target.TargetID
+	got := receiver.answer(orderedrollout.JobOffer, orderedrollout.OfferPayload{Ref: run.refAt(destination, ""), Target: target})
 	if got.Error != "" || len(got.Offer) == 0 {
 		t.Fatalf("offer = %+v", got)
 	}
@@ -435,11 +445,12 @@ func TestAnOrderedRolloutFromConsentToUndo(t *testing.T) {
 	web2 := newSite(t, ca, "web2", "target-web2", web1)
 	fw := newSite(t, ca, "fw-relay", "target-fw", nil)
 	var fwKeys, fwCerts [][]byte
-	relay.RegisterRolloutDestination("fake-firewall", func(json.RawMessage, relay.Material, *http.Client) (relay.RolloutDestination, error) {
+	relay.RegisterRolloutDestination("fortigate", func(json.RawMessage, relay.Material, *http.Client) (relay.RolloutDestination, error) {
 		return relay.RolloutDestination{Destination: fakeFirewall{keys: &fwKeys, certs: &fwCerts}}, nil
 	})
 	run := rolloutRun{ref: orderedrollout.JobRef{RolloutID: "ro1", RunID: "run1", Generation: 1}, home: web1}
-	copiesTo := []orderedrollout.Recipient{{DestinationID: "target-fw", AgentID: agentIDOf(fw), AgentName: "fw-relay"}, {DestinationID: web2.targetID, AgentID: agentIDOf(web2)}}
+	copiesTo := []orderedrollout.Recipient{{DestinationID: "target-fw", AgentID: agentIDOf(fw), AgentName: "fw-relay", Device: fakeFirewallDevice},
+		{DestinationID: web2.targetID, AgentID: agentIDOf(web2), Device: web2.device()}}
 	check := orderedrollout.StepPayload{Ref: run.refAt(web1.targetID, orderedrollout.PhaseCheck), Target: web1.target(),
 		Request: orderedrollout.Request{Phase: orderedrollout.PhaseCheck, Old: &web1.old}, Recipients: copiesTo}
 
@@ -448,16 +459,17 @@ func TestAnOrderedRolloutFromConsentToUndo(t *testing.T) {
 	got := web1.answer(orderedrollout.JobStep, check)
 	if got.Answer == nil || got.Answer.Units[0].State != orderedrollout.UnitRefused ||
 		!strings.Contains(got.Answer.Units[0].Why, `"certificate_names":["localhost"]`) ||
-		!strings.Contains(got.Answer.Units[0].Why, `"agent":"fw-relay"`) {
+		!strings.Contains(got.Answer.Units[0].Why, `"agent":"fw-relay"`) ||
+		!strings.Contains(got.Answer.Units[0].Why, `"device":"`+fakeFirewallDevice+`"`) {
 		t.Fatalf("check without permission = %+v", got.Answer)
 	}
-	web1.allow(allowCopy("fw-relay", receiverPin(t, fw)), allowCopy("web2", receiverPin(t, web2)))
+	web1.allow(allowCopy("fw-relay", fakeFirewallDevice, receiverPin(t, fw)), allowCopy("web2", web2.device(), receiverPin(t, web2)))
 	if got = web1.answer(orderedrollout.JobStep, check); got.Answer == nil || got.Answer.Units[0].State != orderedrollout.UnitDone {
 		t.Fatalf("check with permission = %+v", got.Answer)
 	}
 
-	fwOffer := offerFrom(t, run, fw, "target-fw")
-	web2Offer := offerFrom(t, run, web2, web2.targetID)
+	fwOffer := offerFrom(t, run, fw, fakeFirewallTarget("target-fw"))
+	web2Offer := offerFrom(t, run, web2, web2.target())
 	web2.restart()
 	run.block = orderedrollout.RenewBlock{Ref: run.refAt(web1.targetID, ""), Recipients: []orderedrollout.Recipient{fwOffer, web2Offer}}
 
@@ -494,7 +506,7 @@ func TestAnOrderedRolloutFromConsentToUndo(t *testing.T) {
 
 	// The firewall gets the key that belongs to the certificate.
 	add := orderedrollout.StepPayload{Ref: run.refAt("target-fw", orderedrollout.PhaseAdd),
-		Target:  orderedrollout.JobTarget{TargetID: "target-fw", Connector: "fake-firewall"},
+		Target:  fakeFirewallTarget("target-fw"),
 		Request: orderedrollout.Request{Phase: orderedrollout.PhaseAdd, New: &issued, Old: &web1.old}, SealedKey: sealedFor(t, web1, "target-fw")}
 	if got = fw.answer(orderedrollout.JobStep, add); got.Answer == nil || got.Answer.Units[0].State != orderedrollout.UnitDone {
 		t.Fatalf("add = %+v", got)
@@ -572,7 +584,7 @@ func TestNoKeyIsMadeForACopyThatTheHostDoesNotAllow(t *testing.T) {
 		t.Helper()
 		number++
 		run := rolloutRun{ref: orderedrollout.JobRef{RolloutID: "ro1", RunID: "run" + strconv.Itoa(number), Generation: 1}, home: web1}
-		run.block = orderedrollout.RenewBlock{Ref: run.refAt(web1.targetID, ""), Recipients: []orderedrollout.Recipient{offerFrom(t, run, fw, "target-fw")}}
+		run.block = orderedrollout.RenewBlock{Ref: run.refAt(web1.targetID, ""), Recipients: []orderedrollout.Recipient{offerFrom(t, run, fw, fakeFirewallTarget("target-fw"))}}
 		if prepare != nil {
 			prepare(&run)
 		}
@@ -600,13 +612,21 @@ func TestNoKeyIsMadeForACopyThatTheHostDoesNotAllow(t *testing.T) {
 
 	_, reports := try("", nil)
 	refused("has not allowed", reports)
-	web1.allow(relay.KeyCopyGrant{CertificateNames: []string{"other.example"}, Receivers: []relay.KeyCopyReceiver{{Agent: "fw-relay", Pin: receiverPin(t, fw)}}})
+	web1.allow(relay.KeyCopyGrant{CertificateNames: []string{"other.example"}, Device: fakeFirewallDevice, Receivers: []relay.KeyCopyReceiver{{Agent: "fw-relay", Pin: receiverPin(t, fw)}}})
 	_, reports = try("", nil)
 	refused("has not allowed", reports)
 
 	// Without the receiver's pin the control plane's word would decide who gets
 	// the key, so such an entry is no permission and the agent does not start.
-	web1.allow(allowCopy("fw-relay", ""))
+	web1.allow(allowCopy("fw-relay", "", receiverPin(t, fw)))
+	if _, err := relay.LoadHostProfile(web1.profilePath); err == nil || !strings.Contains(err.Error(), `needs "device"`) {
+		t.Fatalf("a permission without a device: %v", err)
+	}
+	// Another device than the one that the receiver offers is not allowed.
+	web1.allow(allowCopy("fw-relay", "other.example.com:443", receiverPin(t, fw)))
+	_, reports = try("", nil)
+	refused("has not allowed", reports)
+	web1.allow(allowCopy("fw-relay", fakeFirewallDevice, ""))
 	if _, err := relay.LoadHostProfile(web1.profilePath); err == nil || !strings.Contains(err.Error(), "key-copy pin") {
 		t.Fatalf("a permission without a pin: %v", err)
 	}
@@ -614,7 +634,7 @@ func TestNoKeyIsMadeForACopyThatTheHostDoesNotAllow(t *testing.T) {
 		t.Fatalf("a permission without a pin counts: %v %v", grants, err)
 	}
 
-	web1.allow(allowCopy("fw-relay", receiverPin(t, fw)))
+	web1.allow(allowCopy("fw-relay", fakeFirewallDevice, receiverPin(t, fw)))
 	_, reports = try(relay.HostKeyCustodyTPM, nil)
 	refused("cannot leave", reports)
 	_, reports = try("", func(run *rolloutRun) { run.block.Recipients[0].AgentID = agentIDOf(web1) })
@@ -648,12 +668,12 @@ func TestNoKeyIsMadeForACopyThatTheHostDoesNotAllow(t *testing.T) {
 
 	// An agent set up anew under the same name is another receiver, until this
 	// host's administrator pins its new key.
-	web1.allow(allowCopy("fw-relay", receiverPin(t, fw)))
+	web1.allow(allowCopy("fw-relay", fakeFirewallDevice, receiverPin(t, fw)))
 	fw.storeDir = filepath.Join(t.TempDir(), "rebuilt")
 	fw.restart()
 	_, reports = try("", nil)
 	refused("receiver key other than the one this host pins", reports)
-	web1.allow(allowCopy("fw-relay", receiverPin(t, fw)))
+	web1.allow(allowCopy("fw-relay", fakeFirewallDevice, receiverPin(t, fw)))
 	if _, reports = try("", nil); len(reports) != 0 {
 		t.Fatalf("a pinned new receiver = %+v", reports)
 	}

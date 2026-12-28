@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 )
 
@@ -22,24 +24,12 @@ import (
 // this: it is a file on the host, and it does not count when another account
 // than an administrator may change it.
 
-// KeyCopyGrant allows copies of the keys of certificates with these names.
-type KeyCopyGrant struct {
-	// CertificateNames are the names (DNS names, IP addresses, mail addresses,
-	// URIs) that the certificate may carry. A certificate with a name that is
-	// not listed is not covered.
-	CertificateNames []string          `json:"certificate_names"`
-	Receivers        []KeyCopyReceiver `json:"receivers"`
-}
+// KeyCopyGrant allows copies of the keys of certificates with these names to one
+// device.
+type KeyCopyGrant = orderedrollout.KeyCopyGrant
 
 // KeyCopyReceiver is one agent that may receive a copy.
-type KeyCopyReceiver struct {
-	Agent string `json:"agent"`
-	// Pin is the receiver key of that agent, as "trstctl-agent key-copy pin"
-	// prints it on its host. Only that key gets a copy. It is required: the
-	// control plane runs the CA behind an agent's name, so without a pin its
-	// word would decide who receives the key.
-	Pin string `json:"pin"`
-}
+type KeyCopyReceiver = orderedrollout.KeyCopyReceiver
 
 const (
 	maxKeyCopyGrants = 128
@@ -53,6 +43,9 @@ func validateKeyCopyGrants(grants []KeyCopyGrant) error {
 	for _, grant := range grants {
 		if len(grant.CertificateNames) == 0 || len(grant.Receivers) == 0 {
 			return errors.New("relay: every key_copies entry needs certificate_names and receivers")
+		}
+		if grant.Device == "" || strings.ContainsFunc(grant.Device, unicode.IsSpace) {
+			return errors.New("relay: every key_copies entry needs \"device\", the one place that the receiver may put the key, such as \"firewall.example.com:443\": add it as the preview of the order or its check step shows it")
 		}
 		for _, name := range grant.CertificateNames {
 			if strings.TrimSpace(name) == "" || name != strings.TrimSpace(name) {
@@ -131,6 +124,8 @@ type KeyCopyWanted struct {
 	// Pin is the receiver key that offered to receive; empty when no offer
 	// exists yet.
 	Pin string
+	// Device is where the receiver will put the key.
+	Device string
 }
 
 // CheckKeyCopy reports whether grants allow one copy. The error says what to
@@ -139,9 +134,12 @@ func CheckKeyCopy(grants []KeyCopyGrant, want KeyCopyWanted) (string, error) {
 	if len(want.Names) == 0 {
 		return "", errors.New("the certificate names nothing that a permission could cover")
 	}
+	if want.Device == "" {
+		return "", errors.New("it is not known which device the copy of the key is for, so no permission can cover it")
+	}
 	agent, pins := want.Agent, []string(nil)
 	for _, grant := range grants {
-		if !coversNames(grant.CertificateNames, want.Names) {
+		if !strings.EqualFold(grant.Device, want.Device) || !coversNames(grant.CertificateNames, want.Names) {
 			continue
 		}
 		for _, receiver := range grant.Receivers {
@@ -154,9 +152,11 @@ func CheckKeyCopy(grants []KeyCopyGrant, want KeyCopyWanted) (string, error) {
 	}
 	if len(pins) == 0 {
 		// The offered key is not written into the entry: the control plane
-		// carried it, and a pin is worth what it was compared with.
-		return "", fmt.Errorf("this host's administrator has not allowed a copy of this private key to %s. Add to the host profile, under \"key_copies\": %s. "+
-			"The pin is what \"trstctl-agent key-copy pin\" prints on that agent's host", nameOrPlaceholder(want), KeyCopyEntry(want.Names, nameOrPlaceholder(want), ""))
+		// carried it, and a pin is worth what it was compared with. The entry
+		// comes early: what reads this sentence keeps only its beginning.
+		return "", fmt.Errorf("this host's administrator has not allowed that copy. Add to the host profile, under \"key_copies\": %s . "+
+			"Check the device, and use the pin that \"trstctl-agent key-copy pin\" prints on that agent's host",
+			orderedrollout.KeyCopyEntry(want.Names, want.Device, nameOrPlaceholder(want), ""))
 	}
 	if want.Pin != "" && !slices.Contains(pins, want.Pin) {
 		return "", fmt.Errorf("the agent %s offers a receiver key other than the one this host pins (offered %s). If the agent was set up again on purpose, run \"trstctl-agent key-copy pin\" on its host and change the pin here", agent, want.Pin)
@@ -181,17 +181,4 @@ func coversNames(allowed, names []string) bool {
 		}
 	}
 	return true
-}
-
-// KeyCopyEntry is the profile entry that allows one receiver. Without a pin it
-// shows where the pin goes.
-func KeyCopyEntry(names []string, agent, pin string) string {
-	if pin == "" {
-		pin = "sha256:PIN-FROM-THAT-HOST"
-	}
-	raw, err := json.Marshal(KeyCopyGrant{CertificateNames: names, Receivers: []KeyCopyReceiver{{Agent: agent, Pin: pin}}})
-	if err != nil {
-		return ""
-	}
-	return string(raw)
 }
