@@ -1081,6 +1081,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("A scoped secret sync could not deliver a key")
 	case KindSecretChangedOutside:
 		b.WriteString("A secret was changed outside trstctl")
+	case KindPolicyDrift:
+		b.WriteString("Local settings differ from a central release")
 	case KindCMDBConflict:
 		b.WriteString("A ServiceNow record needs a decision")
 	case KindTargetRefuses:

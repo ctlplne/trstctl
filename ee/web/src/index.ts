@@ -26,6 +26,7 @@ export const paidConsole: PaidConsole = {
       plane: "shell",
       load: () => import("./pages/AccessCampaigns").then((page) => ({ default: page.AccessCampaigns })),
     },
+    { path: "/central-policy", plane: "shell", load: () => import("./pages/PolicyFleet").then((page) => ({ default: page.PolicyFleet })) },
     { path: "/estate", plane: "shell", load: () => import("./pages/Estate").then((page) => ({ default: page.Estate })) },
   ],
   navigation: [
@@ -50,6 +51,11 @@ export const paidConsole: PaidConsole = {
       space: "platform",
       group: "nav.group.governAdminister",
       item: { to: "/access/campaigns", under: "/policy", labelKey: "nav.item.accessCampaigns", icon: "approval", mode: "real", featureIds: ["F62"] },
+    },
+    {
+      space: "platform",
+      group: "nav.group.governAdminister",
+      item: { to: "/central-policy", under: "/policy", labelKey: "nav.item.centralPolicy", icon: "policy", mode: "real", featureIds: ["F29"] },
     },
     {
       space: "platform",

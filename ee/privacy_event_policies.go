@@ -627,6 +627,7 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		// The PCAS succession vocabulary registers its own policies next to its
 		// event definitions (internal/succession/orchestrator/privacy_event_policies.go).
 	}
+	catalog = append(catalog, policyFleetPrivacyEvents(entry)...)
 	sort.Slice(catalog, func(i, j int) bool {
 		if catalog[i].EventType == catalog[j].EventType {
 			return catalog[i].SchemaVersion < catalog[j].SchemaVersion

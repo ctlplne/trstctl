@@ -16,6 +16,7 @@ import (
 	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
 	"trstctl.com/trstctl/ee/pamcases"
+	"trstctl.com/trstctl/ee/policyfleet"
 	"trstctl.com/trstctl/ee/provider"
 	"trstctl.com/trstctl/ee/silo"
 	"trstctl.com/trstctl/internal/config"
@@ -160,6 +161,33 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: cmdbsync.EventInstanceRemoved, SchemaVersion: 1},
 		{EventType: cmdbsync.EventInstanceState, SchemaVersion: 1},
 		{EventType: cmdbsync.EventItemRecorded, SchemaVersion: 1},
+		{EventType: policyfleet.EventReleaseDrafted, SchemaVersion: 1},
+		{EventType: policyfleet.EventReleasePublished, SchemaVersion: 1},
+		{EventType: policyfleet.EventSiteEnrolled, SchemaVersion: 1},
+		{EventType: policyfleet.EventSiteRemoved, SchemaVersion: 1},
+		{EventType: policyfleet.EventSiteAsked, SchemaVersion: 1},
+		{EventType: policyfleet.EventSiteReported, SchemaVersion: 1},
+		{EventType: policyfleet.EventRolloutStarted, SchemaVersion: 1},
+		{EventType: policyfleet.EventRolloutAdvanced, SchemaVersion: 1},
+		{EventType: policyfleet.EventRolloutPaused, SchemaVersion: 1},
+		{EventType: policyfleet.EventRolloutHalted, SchemaVersion: 1},
+		{EventType: policyfleet.EventRolloutResumed, SchemaVersion: 1},
+		{EventType: policyfleet.EventRolloutLeftOut, SchemaVersion: 1},
+		{EventType: policyfleet.EventRolloutCompleted, SchemaVersion: 1},
+		{EventType: policyfleet.EventRolloutTakenBack, SchemaVersion: 1},
+		{EventType: policyfleet.EventCenterAccepted, SchemaVersion: 1},
+		{EventType: policyfleet.EventCenterChanged, SchemaVersion: 1},
+		{EventType: policyfleet.EventCenterEnded, SchemaVersion: 1},
+		{EventType: policyfleet.EventOfferReceived, SchemaVersion: 1},
+		{EventType: policyfleet.EventOfferRefused, SchemaVersion: 1},
+		{EventType: policyfleet.EventCheckFailed, SchemaVersion: 1},
+		{EventType: policyfleet.EventApplyStarted, SchemaVersion: 1},
+		{EventType: policyfleet.EventApplyFinished, SchemaVersion: 1},
+		{EventType: policyfleet.EventReleaseRefused, SchemaVersion: 1},
+		{EventType: policyfleet.EventDriftChecked, SchemaVersion: 1},
+		{EventType: policyfleet.EventExemptionMade, SchemaVersion: 1},
+		{EventType: policyfleet.EventExemptionExpired, SchemaVersion: 1},
+		{EventType: policyfleet.EventExemptionClosed, SchemaVersion: 1},
 		{EventType: estate.EventShareAllowed, SchemaVersion: 1},
 		{EventType: estate.EventShareEnded, SchemaVersion: 1},
 		{EventType: estate.EventShareFetched, SchemaVersion: 1},

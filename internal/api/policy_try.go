@@ -80,27 +80,34 @@ func (a *API) tryPolicyOnPastRequests(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}
+	out, err := a.tryPolicy(r, tenantID, req)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, out)
+}
+
+// tryPolicy lets a candidate rule decide again on the requests of the period.
+func (a *API) tryPolicy(r *http.Request, tenantID string, req policyTryRequest) (policyTryResponse, error) {
+	var none policyTryResponse
 	if req.Days == 0 {
 		req.Days = policyTryDefaultDays
 	}
 	if req.Days < 1 || req.Days > policyTryMaxDays {
-		a.writeError(w, errStatus(http.StatusBadRequest, "days must be between 1 and 366"))
-		return
+		return none, errStatus(http.StatusBadRequest, "days must be between 1 and 366")
 	}
 	module := strings.TrimSpace(req.Module)
 	if module == "" || len(module) > policyVersionMaxModuleBytes {
-		a.writeError(w, errStatus(http.StatusBadRequest, "module is required and must be within the size limit"))
-		return
+		return none, errStatus(http.StatusBadRequest, "module is required and must be within the size limit")
 	}
 	live, ok := a.liveLifecyclePolicy()
 	if !ok || a.log == nil || a.store == nil {
-		a.writeError(w, errStatus(http.StatusServiceUnavailable, "live lifecycle policy activation is not configured"))
-		return
+		return none, errStatus(http.StatusServiceUnavailable, "live lifecycle policy activation is not configured")
 	}
 	engine, info, _, err := live.PrepareModuleContext(r.Context(), module)
 	if err != nil {
-		a.writeError(w, policyVersionCompileError(err))
-		return
+		return none, policyVersionCompileError(err)
 	}
 	now := time.Now().UTC()
 	out := policyTryResponse{ModuleSHA256: info.ModuleSHA256, From: now.AddDate(0, 0, -req.Days), Through: now, Changed: []policyTryItem{}}
@@ -111,16 +118,14 @@ func (a *API) tryPolicyOnPastRequests(w http.ResponseWriter, r *http.Request) {
 	out.DetailsWithheld = !principal.Can(authz.AuditRead, scope) || a.checkABAC(r.Context(), r, principal, authz.AuditRead, scope) != nil
 	past, err := a.pastPolicyRequests(r.Context(), live, tenantID, &out)
 	if err != nil {
-		a.writeError(w, err)
-		return
+		return none, err
 	}
 	for _, request := range past {
 		record := request.record
 		decision, err := engine.Preview(r.Context(), policy.Input{Action: record.Action, TenantID: tenantID, Profile: record.Profile,
 			Subject: record.Subject, Actor: record.Actor, Request: record.Request})
 		if err != nil {
-			a.writeError(w, errStatus(http.StatusServiceUnavailable, "the rule could not be evaluated on a past request; try again"))
-			return
+			return none, errStatus(http.StatusServiceUnavailable, "the rule could not be evaluated on a past request; try again")
 		}
 		out.Evaluated++
 		if len(request.missing) > 0 {
@@ -152,7 +157,7 @@ func (a *API) tryPolicyOnPastRequests(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Changed = append(out.Changed, item)
 	}
-	a.writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // pastPolicyRequests collects the requests of the period, newest first. A decision recorded

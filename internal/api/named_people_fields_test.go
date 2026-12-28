@@ -26,7 +26,11 @@ var namesAPerson = regexp.MustCompile(`^(owner|owners|agent|primary_owner|backup
 var withheldWithoutTheRight = map[string]string{
 	"acceptExpiryNotice owner_email":                   "notification_visibility.go and nameNotificationOwners",
 	"acceptExpiryNotice owner_name":                    "notification_visibility.go and nameNotificationOwners",
+	"createPolicyRelease change_set.owners":            "ee/policyfleet: left out without owners:read",
+	"getPolicyRelease change_set.owners":               "ee/policyfleet: left out without owners:read",
 	"listEstateItems items.owner":                      "ee/estate: left out without owners:read",
+	"listPolicyReleases items.change_set.owners":       "ee/policyfleet: left out without owners:read",
+	"publishPolicyRelease change_set.owners":           "ee/policyfleet: left out without owners:read",
 	"endMigrationRun waiting.agent_name":               "migrationWaits (withholdAgent)",
 	"getCertificateReport items.owner":                 "the route also requires owners:read",
 	"getHomeAttention agents_to_replace.agent_name":    "getHomeAttention leaves the whole part out without agents:read",

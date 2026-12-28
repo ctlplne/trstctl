@@ -9140,6 +9140,363 @@
    }
   ]
  },
+ "POST /api/v1/policy-fleet/centers": {
+  "schema": "PolicyAcceptRequest",
+  "fields": [
+   {
+    "name": "ca_pem",
+    "type": "string"
+   },
+   {
+    "name": "card",
+    "type": "PolicyCenterCard",
+    "required": true,
+    "fields": [
+     {
+      "name": "center",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "enrollment_id",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "fingerprint",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "format",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "public_jwks",
+      "type": "object",
+      "required": true
+     },
+     {
+      "name": "site_fingerprint",
+      "type": "string",
+      "required": true
+     }
+    ]
+   },
+   {
+    "name": "fingerprint",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "kinds",
+    "type": "array of string",
+    "required": true
+   },
+   {
+    "name": "private_egress_cidrs",
+    "type": "array of string"
+   },
+   {
+    "name": "token",
+    "type": "string (password)"
+   },
+   {
+    "name": "url",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/centers/{id}/apply": {
+  "schema": "PolicyApplyRequest",
+  "fields": [
+   {
+    "name": "keep",
+    "type": "array of PolicyKeep"
+   },
+   {
+    "name": "plan_digest",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "put_back",
+    "type": "array of PolicyRef"
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/centers/{id}/kinds": {
+  "schema": "PolicyKinds",
+  "fields": [
+   {
+    "name": "kinds",
+    "type": "array of string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/centers/{id}/offer": {
+  "schema": "PolicySigned",
+  "fields": [
+   {
+    "name": "format",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "signed",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/centers/{id}/refuse": {
+  "schema": "PolicyReason",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/centers/{id}/release-preview": {
+  "schema": "PolicyPreviewRequest",
+  "fields": [
+   {
+    "name": "keep",
+    "type": "array of PolicyRef"
+   },
+   {
+    "name": "put_back",
+    "type": "array of PolicyRef"
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/exemptions": {
+  "schema": "PolicyExemptionRequest",
+  "fields": [
+   {
+    "name": "accountable_owner",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "center_id",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "compensating_control",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "ends_at",
+    "type": "string (date-time)",
+    "required": true
+   },
+   {
+    "name": "key",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "kind",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/exemptions/{id}/close": {
+  "schema": "PolicyClose",
+  "fields": [
+   {
+    "name": "evidence",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/offers/{id}/report": {
+  "schema": "PolicySigned",
+  "fields": [
+   {
+    "name": "format",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "signed",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/releases": {
+  "schema": "PolicyReleaseDraft",
+  "fields": [
+   {
+    "name": "change_set",
+    "type": "ChangeSet",
+    "required": true,
+    "fields": [
+     {
+      "name": "agent_roles",
+      "type": "array of object"
+     },
+     {
+      "name": "deployment_targets",
+      "type": "array of object"
+     },
+     {
+      "name": "description",
+      "type": "string"
+     },
+     {
+      "name": "issuers",
+      "type": "array of object"
+     },
+     {
+      "name": "members",
+      "type": "array of object"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "required": true
+     },
+     {
+      "name": "notification_channels",
+      "type": "array of object"
+     },
+     {
+      "name": "owners",
+      "type": "array of object"
+     },
+     {
+      "name": "policy",
+      "type": "object"
+     },
+     {
+      "name": "profiles",
+      "type": "array of object"
+     },
+     {
+      "name": "report_schedules",
+      "type": "array of object"
+     },
+     {
+      "name": "secret_projects",
+      "type": "array of object"
+     }
+    ]
+   },
+   {
+    "name": "description",
+    "type": "string"
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/releases/{id}/publish": {
+  "schema": "PolicyReason",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/rollouts": {
+  "schema": "PolicyRolloutRequest",
+  "fields": [
+   {
+    "name": "release_id",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "stages",
+    "type": "array of array",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/rollouts/{id}/advance": {
+  "schema": "PolicyReason",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/rollouts/{id}/resume": {
+  "schema": "PolicyReason",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/rollouts/{id}/sites/{site}/leave-out": {
+  "schema": "PolicyReason",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/rollouts/{id}/take-back": {
+  "schema": "PolicyTakeBack",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "sites",
+    "type": "array of string"
+   }
+  ]
+ },
+ "POST /api/v1/policy-fleet/sites": {
+  "schema": "PolicyEnrollRequest",
+  "fields": [
+   {
+    "name": "center",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "installation_id",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "reader",
+    "type": "string"
+   }
+  ]
+ },
  "POST /api/v1/policy/dry-run": {
   "schema": "PolicyDryRunRequest",
   "fields": [

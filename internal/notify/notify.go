@@ -243,6 +243,9 @@ const (
 	// KindCMDBConflict says that a ServiceNow record needs a person: somebody
 	// changed a field that trstctl writes, or the record is doubled or gone.
 	KindCMDBConflict = "cmdb.sync_conflict"
+	// KindPolicyDrift says that a setting differs from the release of a center,
+	// or that the exemption of one has ended.
+	KindPolicyDrift = "policy_fleet.drift"
 	// KindChannelFailing says that a notification channel has failed several times in a
 	// row. It goes out through the other channels of the installation, since the failing
 	// one cannot carry it.

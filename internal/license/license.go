@@ -61,6 +61,9 @@ const (
 	// reviewers by rule, exceptions and proof of withdrawal. A review that
 	// somebody starts by hand is free.
 	FeatureAccessCampaigns Feature = "access_campaigns"
+	// FeaturePolicyFleet brings one set of rules to several installations.
+	// Change sets, their preview and approval inside one installation are free.
+	FeaturePolicyFleet     Feature = "policy_fleet"
 	FeatureProviderPlane   Feature = "provider_plane"
 	FeatureMetering        Feature = "metering"
 	FeatureWhiteLabel      Feature = "white_label"
@@ -71,7 +74,7 @@ const (
 // families (PCAS, AGID, XREC, VDEC) and PQC are not features: they ship in the
 // BSL core and attach in every build (cmd/trstctl/attach_families.go).
 var tierFeatures = map[Tier][]Feature{
-	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync, FeaturePAMCases, FeatureAccessCampaigns},
+	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync, FeaturePAMCases, FeatureAccessCampaigns, FeaturePolicyFleet},
 	TierProvider:   {FeatureProviderPlane, FeatureMetering, FeatureWhiteLabel, FeatureSiloedIsolation},
 }
 

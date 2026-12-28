@@ -720,7 +720,7 @@ func (a *API) changeSecretProjectStep(tenantID string, x ChangeSecretProject) ch
 // project's administrators, within their own grant. A project that the change
 // set creates has no members yet, so its author names them.
 func requireChangeSetMemberAuthority(ctx context.Context, tenantID string, want ChangeSecretProject, held changeSecretProjectCurrent) error {
-	if len(held.members) == 0 && held.project.Slug == "" {
+	if comparingOnly(ctx) || len(held.members) == 0 && held.project.Slug == "" {
 		return nil
 	}
 	var changed [][]string

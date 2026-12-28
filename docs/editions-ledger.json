@@ -33,7 +33,8 @@
         "one CBOM across several installations",
         "continuous ServiceNow configuration database sync",
         "cases for privileged access",
-        "recurring access reviews"
+        "recurring access reviews",
+        "central policy for several installations"
       ],
       "rights": [
         "self-host"
@@ -55,6 +56,7 @@
         "continuous ServiceNow configuration database sync",
         "cases for privileged access",
         "recurring access reviews",
+        "central policy for several installations",
         "Provider plane",
         "metering",
         "white label",
@@ -162,6 +164,15 @@
     {
       "feature": "access_campaigns",
       "name": "recurring access reviews",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "policy_fleet",
+      "name": "central policy for several installations",
       "tier": "enterprise",
       "editions": [
         "Enterprise",

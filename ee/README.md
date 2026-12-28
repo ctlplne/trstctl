@@ -82,6 +82,10 @@ What a customer needs to see, approve and end its provider's access stays in `we
   TPM stays in `internal/kms/tpm`.
 - `ee/agenthsm`: an offline site's CA key in an HSM, linked only by the
   `trstctl-agent-pkcs11` image (build tag `trstctl_agent_hsm`).
+- `ee/policyfleet`: one set of rules for several installations (`policy_fleet`):
+  releases, staged rollout, the consent of each site, drift and exemptions. Core
+  keeps the routes and their refusal, and the change sets that a site applies
+  them with.
 - `ee/pamsearch`: search across session recordings. Core keeps the route, its
   refusal, and listing, opening, verifying, exporting and holding a recording.
 - `ee/support`: the catalog of support tiers, response targets and services. Core

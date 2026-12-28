@@ -145,6 +145,7 @@ type API struct {
 	cmdbSync           CMDBSyncService
 	pamCases           PAMCaseService
 	accessCampaigns    AccessCampaignService
+	policyFleet        PolicyFleetService
 	supportCatalog     EnterpriseSupportCatalogSource
 	scim               *SCIMConfig
 
@@ -546,6 +547,7 @@ type config struct {
 	cmdbSync                    CMDBSyncService
 	pamCases                    PAMCaseService
 	accessCampaigns             AccessCampaignService
+	policyFleet                 PolicyFleetService
 	supportCatalog              EnterpriseSupportCatalogSource
 	tsaCertificates             TSACertificateManager
 	featureObserver             func(feature, action, outcome string, seconds float64)
@@ -942,6 +944,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		cmdbSync:                    cfg.cmdbSync,
 		pamCases:                    cfg.pamCases,
 		accessCampaigns:             cfg.accessCampaigns,
+		policyFleet:                 cfg.policyFleet,
 		supportCatalog:              cfg.supportCatalog,
 		tsaCertificates:             cfg.tsaCertificates,
 	}
@@ -1130,6 +1133,9 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	// A licensed worker acts through this API's rules (see access_campaigns.go).
 	if svc, ok := a.accessCampaigns.(interface{ Attach(*API) }); ok {
 		svc.Attach(a)
+	}
+	if a.policyFleet != nil {
+		a.policyFleet.Attach(a)
 	}
 	return a
 }
@@ -2213,6 +2219,7 @@ func (a *API) routes() []route {
 	routes = append(routes, a.cmdbSyncRoutes()...)            // see cmdbsync.go
 	routes = append(routes, a.pamCaseRoutes()...)             // see pamcases.go
 	routes = append(routes, a.accessCampaignRoutes()...)      // see access_campaigns.go
+	routes = append(routes, a.policyFleetRoutes()...)         // see policyfleet.go
 	routes = append(routes, a.pamAccountFlagRoutes()...)      // see pam_account_flags.go
 	routes = append(routes, a.nhiReviewResultRoutes()...)     // see nhi_access_review_generate.go
 	routes = append(routes, a.pamDiscoveryRoutes()...)        // see pam_discovery.go

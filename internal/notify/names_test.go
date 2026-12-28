@@ -141,6 +141,8 @@ var alertsByKind = []struct {
 	{Alert{Kind: KindPSATicketFailed, Subject: "PSA target halo", Detail: "The PSA ticket operation open for certificate:" + certID + " failed: refused"}, []string{"api.example.com"}},
 	{Alert{Kind: KindCMDBConflict, CertificateID: certID, Subject: "shop.example.com"}, []string{"shop.example.com"}},
 	{Alert{Kind: KindChannelFailing, Subject: "A notification channel does not deliver"}, []string{"channel"}},
+	{Alert{Kind: KindAccessReviewWaiting, Subject: "Yearly review", Detail: "Yearly review: 4 rows wait for you until 2027-01-31. " + anaSubject + " started it."}, []string{"4 rows wait for you", "Ana Lopez"}},
+	{Alert{Kind: KindPolicyDrift, Subject: "web servers", Detail: "The certificate rule web servers was changed by " + anaSubject + "."}, []string{"web servers", "Ana Lopez"}},
 }
 
 var anyUUID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)

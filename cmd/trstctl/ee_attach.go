@@ -30,6 +30,7 @@ import (
 	eemanagedkeys "trstctl.com/trstctl/ee/managedkeys"
 	eepamcases "trstctl.com/trstctl/ee/pamcases"
 	eepamsearch "trstctl.com/trstctl/ee/pamsearch"
+	eepolicyfleet "trstctl.com/trstctl/ee/policyfleet"
 	eeprovider "trstctl.com/trstctl/ee/provider"
 	"trstctl.com/trstctl/ee/providerservices"
 	"trstctl.com/trstctl/ee/providersettings"
@@ -102,7 +103,7 @@ func eeLocalCommand(ctx context.Context, args []string, getenv func(string) stri
 // eeMigrationSources are the paid planes' own tables.
 func eeMigrationSources() []fs.FS {
 	return []fs.FS{eeprovider.MigrationsFS(), eeestate.MigrationsFS(), eecmdbsync.MigrationsFS(), eepamcases.MigrationsFS(),
-		eeaccessreviews.MigrationsFS()}
+		eeaccessreviews.MigrationsFS(), eepolicyfleet.MigrationsFS()}
 }
 
 // attachEEProjectionOptions is the one-shot recovery twin of attachEE's
@@ -130,6 +131,9 @@ func attachEEProjectionOptions(
 	}
 	if lic != nil && lic.Has(license.FeatureAccessCampaigns) && st != nil {
 		coreOptions = append(coreOptions, projections.WithEventProjection(eeaccessreviews.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeaturePolicyFleet) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eepolicyfleet.NewProjection(st)))
 	}
 	if lic == nil || !lic.Has(license.FeatureProviderPlane) {
 		return coreOptions, nil
@@ -176,6 +180,7 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 	attachEECMDBSync(log, lic, deps)
 	attachEEPAMCases(log, lic, deps)
 	attachEEAccessReviews(log, lic, deps)
+	attachEEPolicyFleet(log, lic, deps)
 	if err := requireTenantAuthAttachment(cfg, deps); err != nil {
 		return err
 	}
@@ -996,5 +1001,30 @@ func attachEEPAMCases(log *slog.Logger, lic *license.Manager, deps *server.Deps)
 		})
 	if log != nil {
 		log.Info("Enterprise privileged-access cases attached", slog.String("feature", string(license.FeaturePAMCases)))
+	}
+}
+
+// attachEEPolicyFleet wires one set of rules for several installations. After the
+// license expires it stays attached, so that what was started is read, finished,
+// taken back and ended; nothing new starts.
+func attachEEPolicyFleet(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeaturePolicyFleet) {
+		return
+	}
+	runner := &eepolicyfleet.Runner{}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eepolicyfleet.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, runner)
+	deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory,
+		func(editionseam.LicensedOutboxDeps) (editionseam.LicensedOutboxHandler, error) { return runner, nil })
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eepolicyfleet.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Crypto: d.TenantCrypto, Signer: d.ArtifactSigner,
+				Ceiling: d.PrivateEgressCeiling, Logger: log,
+				Mode: func() license.Mode { return lic.Mode(license.FeaturePolicyFleet) }}
+			runner.Use(service)
+			return []api.Option{api.WithPolicyFleet(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise central policy attached", slog.String("feature", string(license.FeaturePolicyFleet)))
 	}
 }

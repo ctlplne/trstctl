@@ -28,6 +28,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   inside the rollout's maintenance window. On Windows, `upgrade-setup` refuses a publisher key
   that the service would refuse later, and recovery after a power cut also works where `/var`
   allows no programs to run.
+- **Enterprise: one set of rules for several installations.** A security office publishes a
+  release of certificate profiles, the lifecycle rule and other settings, approved by a second
+  person, and brings it to the installations of its register stage by stage. Each installation
+  says which kinds of settings it accepts, previews the change, applies it itself, keeps a local
+  setting only with a dated exemption, and can put back what it had (see
+  [Central policy](docs/features/central-policy.md)). Change sets inside one installation stay free.
 
 - Taking a move to another CA back leaves the site renewed from its old CA. Earlier, a
   replacement that was rolled back could leave the site with no renewal at all; such sites are

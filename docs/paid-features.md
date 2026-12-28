@@ -239,6 +239,22 @@ Outside `ee/`:
 | `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
 | `internal/cli/access_campaign_verify.go` | stays | Checking a saved review result is free, for whoever receives one. |
 
+## central policy for several installations
+
+Feature `policy_fleet`, in Enterprise and Provider / MSP.
+
+Code under `ee/`:
+
+- `ee/policyfleet`
+
+Outside `ee/`:
+
+| Path | State | Why |
+| --- | --- | --- |
+| `internal/api/policyfleet.go` | stays | Routes and the refusal; the work is ee/policyfleet. |
+| `internal/api/openapi_policyfleet.go` | stays | The wire shapes of the routes, so that the contract and the clients are the same in every build. |
+| `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
+
 ## Provider plane
 
 Feature `provider_plane`, in Provider / MSP.

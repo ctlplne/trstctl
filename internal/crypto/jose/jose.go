@@ -328,6 +328,10 @@ const (
 	// ArtifactAccessCampaignResult signs what one round of a recurring access
 	// review came to.
 	ArtifactAccessCampaignResult = "trstctl.audit-evidence/access-campaign-result/v1"
+	// ArtifactPolicyOffer signs what a center asks of one installation, and
+	// ArtifactPolicyReport what the installation says of itself.
+	ArtifactPolicyOffer  = "trstctl.audit-evidence/policy-offer/v1"
+	ArtifactPolicyReport = "trstctl.audit-evidence/policy-report/v1"
 )
 
 // GenerateRSASigningKey generates a 2048-bit RSA signing key tagged with kid.

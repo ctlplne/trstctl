@@ -9,7 +9,7 @@ func TestAWorkSessionHoldsNoRightOverPeople(t *testing.T) {
 	admin := Principal{TenantID: "t", Grants: []Grant{{Role: BuiltinRoles()["admin"], Scope: Scope{TenantID: "t"}}}}
 	work := admin
 	work.ProviderWork = true
-	for _, perm := range []Permission{Wildcard, AccessWrite, AccessApprove, AccessRoleAssign, ProviderPermissionsWrite, EstateManage, EstateExport} {
+	for _, perm := range []Permission{Wildcard, AccessWrite, AccessApprove, AccessRoleAssign, ProviderPermissionsWrite, EstateManage, EstateExport, PolicyFleetManage, PolicyFleetSync} {
 		if !admin.Can(perm, Scope{TenantID: "t"}) || work.Can(perm, Scope{TenantID: "t"}) {
 			t.Errorf("%s: own administrator %v, work session %v", perm, admin.Can(perm, Scope{TenantID: "t"}), work.Can(perm, Scope{TenantID: "t"}))
 		}

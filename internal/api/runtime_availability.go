@@ -161,6 +161,13 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		"getPAMCaseTimeline", "addPAMCaseLine", "listPAMCaseNotes", "addPAMCaseNote", "holdPAMCaseRecordings", "releasePAMCaseHolds",
 		"submitPAMCase", "reviewPAMCase", "reopenPAMCase", "exportPAMCase":
 		return runtimeDependency(a.pamCases != nil, PAMCasesUnlicensed)
+	case "listPolicyReleases", "createPolicyRelease", "getPolicyRelease", "publishPolicyRelease", "listPolicySites", "enrollPolicySite",
+		"getPolicySiteCard", "removePolicySite", "getPolicyOffer", "submitPolicyReport", "listPolicyRollouts", "startPolicyRollout",
+		"advancePolicyRollout", "pausePolicyRollout", "resumePolicyRollout", "leaveOutPolicySite", "takeBackPolicyRollout",
+		"listPolicyCenters", "acceptPolicyCenter", "setPolicyCenterKinds", "endPolicyCenter", "importPolicyOffer", "checkPolicyCenter",
+		"exportPolicyReport", "previewPolicyRelease", "applyPolicyRelease", "refusePolicyRelease", "listPolicyExemptions",
+		"createPolicyExemption", "closePolicyExemption":
+		return runtimeDependency(a.policyFleet != nil, PolicyFleetUnlicensed)
 	case "searchPAMRecordings":
 		if a.pamRecordingSearch == nil {
 			return false, PAMRecordingSearchUnlicensed

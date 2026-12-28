@@ -1963,7 +1963,7 @@ export interface ApplicationTicketStatus {
 }
 
 export interface Approval {
-  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -1976,7 +1976,7 @@ export interface Approval {
 }
 
 export interface ApprovalDecision {
-  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -13025,7 +13025,7 @@ export interface PQCPilotWaveRequest {
 }
 
 export interface PendingApprovalRequest {
-  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   asked?: { argument: string; text: string }[];
   certificate_review?: CertificateSigningReview;
@@ -13042,7 +13042,7 @@ export interface PendingApprovalRequest {
   requester_person?: string;
   required_approvals: number;
   resource_id: string;
-  resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "cmdb_sync_instance" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
+  resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "cmdb_sync_instance" | "policy_release" | "policy_rollout" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
   resource_name: string;
   status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
   target_version: string;
@@ -13106,6 +13106,74 @@ export interface PlatformRunMode {
   tenant_isolation: string;
 }
 
+export interface PolicyAcceptRequest {
+  ca_pem?: string;
+  card: PolicyCenterCard;
+  fingerprint: string;
+  kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+  private_egress_cidrs?: string[];
+  token?: string;
+  url?: string;
+}
+
+export interface PolicyApplyRequest {
+  keep?: PolicyKeep[];
+  plan_digest: string;
+  put_back?: PolicyRef[];
+}
+
+export interface PolicyCenter {
+  accepted_at: string;
+  agreed_by: string;
+  agreed_by_person?: string;
+  approved_by?: string;
+  approved_by_person?: string;
+  created_by?: string;
+  created_by_person?: string;
+  drift: PolicyRef[];
+  drift_checked_at?: string;
+  ended_at?: string;
+  follows: number;
+  follows_name?: string;
+  id: string;
+  items: PolicyItem[];
+  key_fingerprint: string;
+  kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+  last_error?: string;
+  name: string;
+  not_restored: PolicyNotRestored[];
+  offer_action: "none" | "follow" | "take_back" | "hold";
+  offer_kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+  offer_name?: string;
+  offer_release?: number;
+  state: string;
+  url?: string;
+  why?: string;
+}
+
+export interface PolicyCenterCard {
+  center: string;
+  enrollment_id: string;
+  fingerprint: string;
+  format: string;
+  public_jwks: Record<string, unknown>;
+  site_fingerprint: string;
+}
+
+export interface PolicyCenterList {
+  items: PolicyCenter[];
+}
+
+export interface PolicyClose {
+  evidence: string;
+}
+
+export interface PolicyConflict {
+  key: string;
+  kind: string;
+  why: string;
+}
+
 export interface PolicyDryRun {
   allow: boolean;
   audit_event: string;
@@ -13147,6 +13215,205 @@ export interface PolicyDryRunTrace {
   op: string;
   parent_id?: number;
   query_id: number;
+}
+
+export interface PolicyEnrollRequest {
+  center: string;
+  installation_id: string;
+  reader?: string;
+}
+
+export interface PolicyExemption {
+  accountable_owner: string;
+  accountable_owner_person?: string;
+  center_id: string;
+  closed_at?: string;
+  closed_by?: string;
+  closed_by_person?: string;
+  closure_evidence?: string;
+  compensating_control: string;
+  ends_at: string;
+  expiry_told?: boolean;
+  granted_at: string;
+  granted_by: string;
+  granted_by_person?: string;
+  id: string;
+  object: PolicyRef;
+  reason: string;
+}
+
+export interface PolicyExemptionList {
+  items: PolicyExemption[];
+}
+
+export interface PolicyExemptionRequest {
+  accountable_owner: string;
+  center_id: string;
+  compensating_control: string;
+  ends_at: string;
+  key: string;
+  kind: string;
+  reason: string;
+}
+
+export interface PolicyItem {
+  error?: string;
+  key: string;
+  kind: string;
+  outcome: string;
+}
+
+export interface PolicyKeep {
+  accountable_owner?: string;
+  compensating_control?: string;
+  ends_at?: string;
+  key: string;
+  kind: string;
+  reason?: string;
+}
+
+export interface PolicyKinds {
+  kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+}
+
+export interface PolicyLeftOut {
+  at: string;
+  decided_by: string;
+  decided_by_person?: string;
+  reason: string;
+  site_id: string;
+}
+
+export interface PolicyNotRestored {
+  key: string;
+  kind: string;
+  object_id?: string;
+  reason: string;
+}
+
+export interface PolicyPreview {
+  action: "none" | "follow" | "take_back" | "hold";
+  conflicts: PolicyConflict[];
+  exempted: PolicyRef[];
+  not_restored: PolicyNotRestored[];
+  plan: ChangePlan;
+  policy_module?: string;
+  release_id: string;
+  release_name: string;
+  release_number: number;
+  try?: PolicyTry;
+  try_note?: string;
+}
+
+export interface PolicyPreviewRequest {
+  keep?: PolicyRef[];
+  put_back?: PolicyRef[];
+}
+
+export interface PolicyReason {
+  reason: string;
+}
+
+export interface PolicyReceived {
+  received: boolean;
+}
+
+export interface PolicyRef {
+  key: string;
+  kind: string;
+}
+
+export interface PolicyRelease {
+  approved_at?: string;
+  approved_by?: string;
+  approved_by_person?: string;
+  change_set: ChangeSet;
+  created_at: string;
+  created_by: string;
+  created_by_person?: string;
+  description?: string;
+  digest: string;
+  id: string;
+  kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+  name: string;
+  number: number;
+  state: "draft" | "published";
+}
+
+export interface PolicyReleaseDraft {
+  change_set: ChangeSet;
+  description?: string;
+  name: string;
+}
+
+export interface PolicyReleaseList {
+  items: PolicyRelease[];
+}
+
+export interface PolicyReportedExemption {
+  accountable_owner: string;
+  accountable_owner_person?: string;
+  closed: boolean;
+  compensating_control: string;
+  ends_at: string;
+  expired: boolean;
+  id: string;
+  object: PolicyRef;
+  reason: string;
+}
+
+export interface PolicyRollout {
+  id: string;
+  left_out?: PolicyLeftOut[];
+  open_stages: number;
+  release_id: string;
+  stages: string[][];
+  started_at: string;
+  started_by: string;
+  started_by_person?: string;
+  state: "running" | "paused" | "halted" | "completed" | "taken_back";
+  taken_back?: string[];
+  why?: string;
+}
+
+export interface PolicyRolloutList {
+  items: PolicyRollout[];
+}
+
+export interface PolicyRolloutRequest {
+  release_id: string;
+  stages: string[][];
+}
+
+export interface PolicySigned {
+  format: string;
+  signed: string;
+}
+
+export interface PolicySite {
+  asked_action: "none" | "follow" | "take_back" | "hold";
+  asked_release?: number;
+  drift: PolicyRef[];
+  enrolled_at: string;
+  exemptions: PolicyReportedExemption[];
+  failed_objects: PolicyItem[];
+  follows: number;
+  heard_at?: string;
+  id: string;
+  kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+  name: string;
+  reader?: string;
+  state: string;
+  why?: string;
+}
+
+export interface PolicySiteList {
+  items: PolicySite[];
+}
+
+export interface PolicyTakeBack {
+  reason: string;
+  sites?: string[];
 }
 
 export interface PolicyTry {

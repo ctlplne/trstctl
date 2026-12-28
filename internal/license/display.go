@@ -34,6 +34,7 @@ var featureDisplay = map[Feature]string{
 	FeatureCMDBSync:           "continuous ServiceNow configuration database sync",
 	FeaturePAMCases:           "cases for privileged access",
 	FeatureAccessCampaigns:    "recurring access reviews",
+	FeaturePolicyFleet:        "central policy for several installations",
 	FeatureProviderPlane:      "Provider plane",
 	FeatureMetering:           "metering",
 	FeatureWhiteLabel:         "white label",

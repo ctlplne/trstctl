@@ -18140,6 +18140,102 @@ PlatformRunMode = TypedDict(
     total=False,
 )
 
+PolicyAcceptRequest = TypedDict(
+    'PolicyAcceptRequest',
+    {
+        'ca_pem': str,
+        'card': dict[str, Any],
+        'fingerprint': str,
+        'kinds': list[str],
+        'private_egress_cidrs': list[str],
+        'token': str,
+        'url': str,
+    },
+    total=False,
+)
+
+PolicyApplyRequest = TypedDict(
+    'PolicyApplyRequest',
+    {
+        'keep': list[dict[str, Any]],
+        'plan_digest': str,
+        'put_back': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyCenter = TypedDict(
+    'PolicyCenter',
+    {
+        'accepted_at': str,
+        'agreed_by': str,
+        'agreed_by_person': str,
+        'approved_by': str,
+        'approved_by_person': str,
+        'created_by': str,
+        'created_by_person': str,
+        'drift': list[dict[str, Any]],
+        'drift_checked_at': str,
+        'ended_at': str,
+        'follows': int,
+        'follows_name': str,
+        'id': str,
+        'items': list[dict[str, Any]],
+        'key_fingerprint': str,
+        'kinds': list[str],
+        'last_error': str,
+        'name': str,
+        'not_restored': list[dict[str, Any]],
+        'offer_action': str,
+        'offer_kinds': list[str],
+        'offer_name': str,
+        'offer_release': int,
+        'state': str,
+        'url': str,
+        'why': str,
+    },
+    total=False,
+)
+
+PolicyCenterCard = TypedDict(
+    'PolicyCenterCard',
+    {
+        'center': str,
+        'enrollment_id': str,
+        'fingerprint': str,
+        'format': str,
+        'public_jwks': dict[str, Any],
+        'site_fingerprint': str,
+    },
+    total=False,
+)
+
+PolicyCenterList = TypedDict(
+    'PolicyCenterList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyClose = TypedDict(
+    'PolicyClose',
+    {
+        'evidence': str,
+    },
+    total=False,
+)
+
+PolicyConflict = TypedDict(
+    'PolicyConflict',
+    {
+        'key': str,
+        'kind': str,
+        'why': str,
+    },
+    total=False,
+)
+
 PolicyDryRun = TypedDict(
     'PolicyDryRun',
     {
@@ -18195,6 +18291,305 @@ PolicyDryRunTrace = TypedDict(
         'op': str,
         'parent_id': int,
         'query_id': int,
+    },
+    total=False,
+)
+
+PolicyEnrollRequest = TypedDict(
+    'PolicyEnrollRequest',
+    {
+        'center': str,
+        'installation_id': str,
+        'reader': str,
+    },
+    total=False,
+)
+
+PolicyExemption = TypedDict(
+    'PolicyExemption',
+    {
+        'accountable_owner': str,
+        'accountable_owner_person': str,
+        'center_id': str,
+        'closed_at': str,
+        'closed_by': str,
+        'closed_by_person': str,
+        'closure_evidence': str,
+        'compensating_control': str,
+        'ends_at': str,
+        'expiry_told': bool,
+        'granted_at': str,
+        'granted_by': str,
+        'granted_by_person': str,
+        'id': str,
+        'object': dict[str, Any],
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyExemptionList = TypedDict(
+    'PolicyExemptionList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyExemptionRequest = TypedDict(
+    'PolicyExemptionRequest',
+    {
+        'accountable_owner': str,
+        'center_id': str,
+        'compensating_control': str,
+        'ends_at': str,
+        'key': str,
+        'kind': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyItem = TypedDict(
+    'PolicyItem',
+    {
+        'error': str,
+        'key': str,
+        'kind': str,
+        'outcome': str,
+    },
+    total=False,
+)
+
+PolicyKeep = TypedDict(
+    'PolicyKeep',
+    {
+        'accountable_owner': str,
+        'compensating_control': str,
+        'ends_at': str,
+        'key': str,
+        'kind': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyKinds = TypedDict(
+    'PolicyKinds',
+    {
+        'kinds': list[str],
+    },
+    total=False,
+)
+
+PolicyLeftOut = TypedDict(
+    'PolicyLeftOut',
+    {
+        'at': str,
+        'decided_by': str,
+        'decided_by_person': str,
+        'reason': str,
+        'site_id': str,
+    },
+    total=False,
+)
+
+PolicyNotRestored = TypedDict(
+    'PolicyNotRestored',
+    {
+        'key': str,
+        'kind': str,
+        'object_id': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyPreview = TypedDict(
+    'PolicyPreview',
+    {
+        'action': str,
+        'conflicts': list[dict[str, Any]],
+        'exempted': list[dict[str, Any]],
+        'not_restored': list[dict[str, Any]],
+        'plan': dict[str, Any],
+        'policy_module': str,
+        'release_id': str,
+        'release_name': str,
+        'release_number': int,
+        'try': dict[str, Any],
+        'try_note': str,
+    },
+    total=False,
+)
+
+PolicyPreviewRequest = TypedDict(
+    'PolicyPreviewRequest',
+    {
+        'keep': list[dict[str, Any]],
+        'put_back': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyReason = TypedDict(
+    'PolicyReason',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyReceived = TypedDict(
+    'PolicyReceived',
+    {
+        'received': bool,
+    },
+    total=False,
+)
+
+PolicyRef = TypedDict(
+    'PolicyRef',
+    {
+        'key': str,
+        'kind': str,
+    },
+    total=False,
+)
+
+PolicyRelease = TypedDict(
+    'PolicyRelease',
+    {
+        'approved_at': str,
+        'approved_by': str,
+        'approved_by_person': str,
+        'change_set': dict[str, Any],
+        'created_at': str,
+        'created_by': str,
+        'created_by_person': str,
+        'description': str,
+        'digest': str,
+        'id': str,
+        'kinds': list[str],
+        'name': str,
+        'number': int,
+        'state': str,
+    },
+    total=False,
+)
+
+PolicyReleaseDraft = TypedDict(
+    'PolicyReleaseDraft',
+    {
+        'change_set': dict[str, Any],
+        'description': str,
+        'name': str,
+    },
+    total=False,
+)
+
+PolicyReleaseList = TypedDict(
+    'PolicyReleaseList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyReportedExemption = TypedDict(
+    'PolicyReportedExemption',
+    {
+        'accountable_owner': str,
+        'accountable_owner_person': str,
+        'closed': bool,
+        'compensating_control': str,
+        'ends_at': str,
+        'expired': bool,
+        'id': str,
+        'object': dict[str, Any],
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyRollout = TypedDict(
+    'PolicyRollout',
+    {
+        'id': str,
+        'left_out': list[dict[str, Any]],
+        'open_stages': int,
+        'release_id': str,
+        'stages': list[list[str]],
+        'started_at': str,
+        'started_by': str,
+        'started_by_person': str,
+        'state': str,
+        'taken_back': list[str],
+        'why': str,
+    },
+    total=False,
+)
+
+PolicyRolloutList = TypedDict(
+    'PolicyRolloutList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyRolloutRequest = TypedDict(
+    'PolicyRolloutRequest',
+    {
+        'release_id': str,
+        'stages': list[list[str]],
+    },
+    total=False,
+)
+
+PolicySigned = TypedDict(
+    'PolicySigned',
+    {
+        'format': str,
+        'signed': str,
+    },
+    total=False,
+)
+
+PolicySite = TypedDict(
+    'PolicySite',
+    {
+        'asked_action': str,
+        'asked_release': int,
+        'drift': list[dict[str, Any]],
+        'enrolled_at': str,
+        'exemptions': list[dict[str, Any]],
+        'failed_objects': list[dict[str, Any]],
+        'follows': int,
+        'heard_at': str,
+        'id': str,
+        'kinds': list[str],
+        'name': str,
+        'reader': str,
+        'state': str,
+        'why': str,
+    },
+    total=False,
+)
+
+PolicySiteList = TypedDict(
+    'PolicySiteList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyTakeBack = TypedDict(
+    'PolicyTakeBack',
+    {
+        'reason': str,
+        'sites': list[str],
     },
     total=False,
 )

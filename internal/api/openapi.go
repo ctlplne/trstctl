@@ -230,6 +230,9 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range cmdbSyncSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range policyFleetSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range secretScopedSyncSchemas() {
 		schemas[name] = schema
 	}

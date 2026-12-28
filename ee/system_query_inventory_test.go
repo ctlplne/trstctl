@@ -27,6 +27,7 @@ func TestEESystemPoolProductionUseInventory(t *testing.T) {
 		"governance/misuse/misuse.go":       {1, "a rebuild clears the whole findings read model before it replays"},
 		"accessreviews/events.go":           {1, "a rebuild clears the whole read model of the recurring access reviews before it replays"},
 		"cmdbsync/events.go":                {1, "a rebuild clears the whole read model of the ServiceNow sync before it replays"},
+		"policyfleet/events.go":             {1, "a rebuild clears the whole read model of central policy before it replays"},
 		"estate/events.go":                  {1, "a rebuild clears the whole read model of the estate before it replays"},
 		"pamcases/events.go":                {1, "a rebuild clears the whole read model of the cases before it replays"},
 		"provider/pgstore.go":               {6, "the provider's own customer register and emergency-access grants, read by customer ID after authorization"},

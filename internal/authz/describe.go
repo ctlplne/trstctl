@@ -77,6 +77,9 @@ var descriptions = map[Permission]string{
 	EstateRead:               "see the picture of several installations, for the business units given to you",
 	EstateManage:             "register installations, agree what this one shares, decide disagreements and give readers business units",
 	EstateExport:             "fetch what this installation agreed to share with one center, and nothing else",
+	PolicyFleetRead:          "see releases of rules for several installations and where each one stands",
+	PolicyFleetManage:        "make, publish and offer releases of rules, and accept or end a center here",
+	PolicyFleetSync:          "fetch the offer for one installation and report how it stands, and nothing else",
 	ProviderTenantsProvision: "create and end the tenants of customers; for a provider's operator",
 }
 

@@ -511,6 +511,22 @@ features:
       - path: internal/cli/access_campaign_verify.go
         state: stays
         reason: Checking a saved review result is free, for whoever receives one.
+  policy_fleet:
+    ee: [ee/policyfleet]
+    signals:
+      routes: [/api/v1/policy-fleet]
+    outside:
+      - path: internal/api/policyfleet.go
+        state: stays
+        reason: Routes and the refusal; the work is ee/policyfleet.
+        covers: ["/api/v1/policy-fleet*"]
+      - path: internal/api/openapi_policyfleet.go
+        state: stays
+        reason: The wire shapes of the routes, so that the contract and the clients are the same in every build.
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/policy-fleet*"]
   estate_cbom:
     ee: [ee/estate]
     signals:

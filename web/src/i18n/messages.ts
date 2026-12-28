@@ -11950,6 +11950,18 @@ export const messages = {
     defaultMessage: "Register installations, share this one and decide disagreements",
     description: "What an access key scope lets the holder do.",
   },
+  "admin.access.scope.policy_fleet:read": {
+    defaultMessage: "See central policy and where each installation stands",
+    description: "What an access key scope lets the holder do.",
+  },
+  "admin.access.scope.policy_fleet:manage": {
+    defaultMessage: "Publish rules for several installations, and accept or leave a center",
+    description: "What an access key scope lets the holder do.",
+  },
+  "admin.access.scope.policy_fleet:sync": {
+    defaultMessage: "Fetch the rules for one installation and send back its report",
+    description: "What an access key scope lets the holder do.",
+  },
   "admin.access.scope.estate:export": {
     defaultMessage: "Fetch what this installation agreed to share with one center",
     description: "What an access key scope lets the holder do.",
@@ -27225,6 +27237,21 @@ export const messages = {
       "Approval allows one attempt. The original caller must repeat the exact request with the same key. Check the target and the audit history to confirm the result.",
     description: "Explain when a reviewed MCP operation runs and how to verify its outcome.",
   },
+  "approvals.design.action.publishPolicyRelease": { defaultMessage: "Publish the release of rules {resource}", description: "Approval queue action." },
+  "approvals.design.consequence.publishPolicyRelease": {
+    defaultMessage: "Other installations can then be asked to apply it.",
+    description: "Approval queue consequence.",
+  },
+  "approvals.design.action.advancePolicyRollout": { defaultMessage: "Open the next stage of release {resource}", description: "Approval queue action." },
+  "approvals.design.consequence.advancePolicyRollout": {
+    defaultMessage: "More installations are asked to apply the release.",
+    description: "Approval queue consequence.",
+  },
+  "approvals.design.action.resumePolicyRollout": { defaultMessage: "Resume the rollout of release {resource}", description: "Approval queue action." },
+  "approvals.design.consequence.resumePolicyRollout": {
+    defaultMessage: "Installations of the open stages can apply the release again.",
+    description: "Approval queue consequence.",
+  },
   "approvals.design.action.enableCmdbSync": {
     defaultMessage: "Let trstctl keep writing to ServiceNow instance {resource}",
     description: "Approval inbox title for switching on continuous ServiceNow sync.",
@@ -28935,6 +28962,7 @@ export const messages = {
   },
   "nav.item.accessCases": { defaultMessage: "Access cases", description: "Menu entry of the paid page for cases of privileged access." },
   "nav.item.cmdbSync": { defaultMessage: "ServiceNow sync", description: "Menu entry of the paid page that keeps ServiceNow records right." },
+  "nav.item.centralPolicy": { defaultMessage: "Central policy", description: "Menu entry of the paid page that brings rules to several installations." },
   "nav.item.estate": { defaultMessage: "Several installations", description: "Menu entry of the paid page for several installations." },
   "nav.item.operations": {
     defaultMessage: "Jobs and queues",

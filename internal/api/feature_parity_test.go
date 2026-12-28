@@ -476,9 +476,10 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// confirmation and the preview of a card make 1006. Reading, saving, switching on and
 	// switching off a tenant's recorded sign-in make 1010. The ServiceNow sync makes 1022,
 	// the cases for privileged access 1039, listing and revoking what is left of a
-	// move to another CA 1041, and the recurring access reviews 1057.
-	if len(out) != 1057 {
-		t.Fatalf("OpenAPI operationIds = %d, want 1057", len(out))
+	// move to another CA 1041, the recurring access reviews 1057, and central policy
+	// for several installations 1087.
+	if len(out) != 1087 {
+		t.Fatalf("OpenAPI operationIds = %d, want 1087", len(out))
 	}
 	return out
 }

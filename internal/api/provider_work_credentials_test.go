@@ -38,7 +38,7 @@ var credentialDecisions = func() map[string]string {
 			"createComplianceReportSchedule applyChangeSet setPAMTargetFolder " +
 			"revokeAccessBundleStandingApproval putTenantSignIn approveCACeremony",
 		endsWithSession: "createEnrollmentToken openPAMSession openPAMEmergencySession",
-		"answers without a new secret: it previews, ends or narrows": "previewAuditFeed planChangeSet " +
+		"answers without a new secret: it previews, ends or narrows": "previewAuditFeed planChangeSet createPolicyRelease " +
 			"previewComplianceReportSchedule previewMDMSCEPPolicy previewMDMSCEPPolicyUpdate previewSSHCertificate " +
 			"previewAttestedSSHUserCert revokePAMSession terminatePAMSession disablePAMTarget checkPAMTargetHealth " +
 			"registerPAMTarget updatePAMTarget " +
