@@ -44,6 +44,10 @@ func TestSharedBIGIPRelay(t *testing.T) {
 			deletes++
 		case http.MethodGet:
 			if strings.HasPrefix(r.URL.Path, "/mgmt/tm/sys/crypto/") {
+				// These certificates were delivered without issuers.
+				if strings.HasSuffix(r.URL.Path, ".chain.crt") {
+					w.WriteHeader(404)
+				}
 				return
 			}
 			if r.URL.Path != "/mgmt/tm/ltm/profile/client-ssl/payments" {
@@ -84,7 +88,7 @@ func TestSharedBIGIPRelay(t *testing.T) {
 		t.Helper()
 		mu.Lock()
 		defer mu.Unlock()
-		if patches != want || deletes != 0 || reads == 0 || (want == 0 && posts != 0) || (want > 0 && posts != 4) {
+		if patches != want || deletes != 0 || reads == 0 || (want == 0 && posts != 0) || (want > 0 && posts != 6) {
 			t.Fatalf("reads=%d posts=%d patches=%d deletes=%d", reads, posts, patches, deletes)
 		}
 		for i, item := range slots {

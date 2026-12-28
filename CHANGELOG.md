@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- A delivery is checked before it is sent: certificate first, issuers in order, the matching key, and RSA or ECDSA for
+  appliances and cloud stores. F5 and NetScaler now install the intermediates, F5 removes what it uploads, A10 can
+  write memory (`configuration_save=exclusive_device`), and a NetScaler that makes its own key needs `csr_country`,
+  `csr_state` and `csr_organization`.
+
 - Appliance connectors now send what the vendors document. Kemp uses the LoadMaster JSON API with an API key in
   `token_ref` (firmware 7.2.50 or later) and names the virtual service by index, `address:port` or nickname.
   FortiGate creates certificates with the import call. NetScaler changes a certkey with the change operation. F5

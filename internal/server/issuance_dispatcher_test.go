@@ -560,7 +560,7 @@ func (p *connectorPluginProbe) Deploy(context.Context, string, connector.DeployP
 func connectorDeployTestMessage(t *testing.T, connectorName, key string) orchestrator.Message {
 	t.Helper()
 	payload, err := connector.EncodeDeploy(connectorName, connector.NewDeployment(
-		"edge/test", []byte("test certificate"), []byte("test private key"),
+		"edge/test", nativeReplayCert, nativeReplayKey,
 	))
 	if err != nil {
 		t.Fatalf("EncodeDeploy: %v", err)
@@ -748,8 +748,7 @@ func TestConnectorFailureReceiptRedactsCredentialEchoFromReceiverError(t *testin
 	registry := connector.NewRegistry(func(string) connector.Ops { return connector.NewMemoryOps() })
 	registry.Register(probe)
 	h.handler.connectorRegistry = registry
-	privateKey := []byte("-----BEGIN PRIVATE KEY-----\n" + sentinel + "\n-----END PRIVATE KEY-----")
-	payload, err := connector.EncodeDeploy(probe.name, connector.NewDeployment("hostile-target", []byte("hostile-cert"), privateKey))
+	payload, err := connector.EncodeDeploy(probe.name, connector.NewDeployment("hostile-target", nativeReplayCert, nativeReplayKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -781,7 +780,7 @@ func TestConnectorFailureReceiptRedactsCredentialEchoFromReceiverError(t *testin
 			return nil
 		}
 		found = true
-		if bytes.Contains(event.Data, []byte(sentinel)) || bytes.Contains(event.Data, privateKey) {
+		if bytes.Contains(event.Data, []byte(sentinel)) || bytes.Contains(event.Data, nativeReplayKey) {
 			t.Fatalf("credential echo leaked into connector delivery event: %s", event.Data)
 		}
 		return nil

@@ -599,12 +599,16 @@ func ExecuteOnHost(
 			ops = iis.RestrictHostOps(local, profile.IISBindings[0], intent.Fingerprint)
 		}
 	}
-	return connector.Run(ctx, built, ops, connector.Deployment{
+	dep := connector.Deployment{
 		Target:      intent.Target,
 		CertPEM:     servingCertPEM,
 		KeyPEM:      keyPEM,
 		Fingerprint: intent.Fingerprint,
-	})
+	}
+	if err := connector.CheckDeployment(intent.Connector, dep, time.Now()); err != nil {
+		return connector.Stats{}, err
+	}
+	return connector.Run(ctx, built, ops, dep)
 }
 
 // keepsOwners reports whether every file that the destination replaces can stay

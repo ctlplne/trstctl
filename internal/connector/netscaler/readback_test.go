@@ -15,7 +15,7 @@ import (
 // resolves to and whether any SSL virtual server uses the certkey: a certkey
 // no vserver is bound to is installed and serves nothing.
 func TestNetScalerReadbackReportsTheCertkeyAndItsVserverBinding(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
 	c := netscaler.New(srv.URL(), user, []byte(pass))
 	ops := connector.NewHTTPOps(srv.Client())

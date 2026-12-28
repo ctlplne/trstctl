@@ -126,3 +126,25 @@ func TestA10PassesConformance(t *testing.T) {
 		t.Fatal("conformance deploy did not bind the client-ssl template")
 	}
 }
+
+// A restart loses what was not written to memory: a destination that owns the
+// appliance for the change has it written.
+func TestA10WritesMemoryOnlyWhenTheDestinationSaysSo(t *testing.T) {
+	for _, save := range []bool{false, true} {
+		srv := a10test.New("admin", "s3cret", "shop")
+		defer srv.Close()
+		var options []a10.Option
+		if save {
+			options = append(options, a10.WithExclusiveDeviceSave())
+		}
+		c := a10.New(srv.URL(), "admin", []byte("s3cret"), options...)
+		dep := connector.NewDeployment("shop", a10Cert, a10Key)
+		if _, err := connector.Run(context.Background(), c, connector.NewHTTPOps(srv.Client()), dep); err != nil {
+			t.Fatal(err)
+		}
+		srv.Restart()
+		if got := len(srv.Certificates("shop")) == 1; got != save {
+			t.Fatalf("after a restart the certificate is there = %v, with saving = %v", got, save)
+		}
+	}
+}

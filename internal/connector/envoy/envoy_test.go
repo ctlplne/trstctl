@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"trstctl.com/trstctl/internal/crypto/certtest"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/envoy"
@@ -20,12 +21,21 @@ import (
 	"trstctl.com/trstctl/internal/pluginhost"
 )
 
-var (
-	envoyCert = []byte("-----BEGIN CERTIFICATE-----\nenvoy-leaf\n-----END CERTIFICATE-----\n")
-	envoyKey  = []byte("-----BEGIN PRIVATE KEY-----\nenvoy-key\n-----END PRIVATE KEY-----\n")
-	oldCert   = []byte("-----BEGIN CERTIFICATE-----\nold-envoy-leaf\n-----END CERTIFICATE-----\n")
-	oldKey    = []byte("-----BEGIN PRIVATE KEY-----\nold-envoy-key\n-----END PRIVATE KEY-----\n")
-)
+var envoyCert, envoyKey = func() (certPEM, keyPEM []byte) {
+	_, certPEM, keyPEM, err := certtest.PrivateCAServer("envoy.test")
+	if err != nil {
+		panic(err)
+	}
+	return certPEM, keyPEM
+}()
+
+var oldCert, oldKey = func() (certPEM, keyPEM []byte) {
+	_, certPEM, keyPEM, err := certtest.PrivateCAServer("old.envoy.test")
+	if err != nil {
+		panic(err)
+	}
+	return certPEM, keyPEM
+}()
 
 func TestDeployPushesSDSSecretIdempotentlyThroughRegistry(t *testing.T) {
 	stub := envoytest.New()

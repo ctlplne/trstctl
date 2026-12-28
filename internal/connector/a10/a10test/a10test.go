@@ -40,6 +40,7 @@ type Server struct {
 	tokens    map[string]bool
 	files     map[string]map[string][]byte // kind -> name -> content
 	templates map[string]*template
+	saved     map[string][]any // template -> certificate list written to memory
 }
 
 // New starts a fake A10 that takes the credentials and has the named client-SSL
@@ -71,6 +72,18 @@ func (s *Server) OpenSessions() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.tokens)
+}
+
+// Restart brings back what was last written to memory, as a reboot does.
+func (s *Server) Restart() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for name, t := range s.templates {
+		t.certificates = nil
+		for _, cert := range s.saved[name] {
+			t.certificates = append(t.certificates, map[string]any{"cert": cert})
+		}
+	}
 }
 
 // HasFile reports whether an ssl-cert or ssl-key file of that name exists.
@@ -146,6 +159,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	path := r.URL.Path
 	switch {
+	case r.Method == http.MethodPost && path == "/axapi/v3/write/memory":
+		s.saved = map[string][]any{}
+		for name, t := range s.templates {
+			for _, c := range t.certificates {
+				s.saved[name] = append(s.saved[name], c["cert"])
+			}
+		}
+		ok(w, map[string]any{"response": map[string]string{"status": "OK"}})
 	case r.Method == http.MethodPost && path == "/axapi/v3/logoff":
 		delete(s.tokens, token)
 		ok(w, map[string]any{"response": map[string]string{"status": "OK"}})

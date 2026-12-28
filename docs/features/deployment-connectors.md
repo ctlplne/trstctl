@@ -239,6 +239,11 @@ file-and-reload pattern — Citrix NetScaler/ADC, Cisco ASA/ISE, Fortinet
 FortiGate, and Palo Alto PAN-OS — each declaring only `net.dial` to its
 appliance host.
 
+**What the file connectors are tried against.** A test delivers to Caddy, HAProxy and Traefik in
+their official images and reads the chain each one then serves; another does the same for Postfix,
+Dovecot and OpenLDAP. The appliance and cloud connectors have no such proof: see the
+[support matrix](connector-support-matrix.md) for what each one is tried against.
+
 ## Use it
 
 ### Console journey: Where credentials are installed
@@ -1704,8 +1709,8 @@ the same computer. Leave it out for `"executor": "agent"`: the agent uses the
 | `java-keystore` | `profile`, `keystore_path`, `keystore_password_ref`, `alias`; optional `format` (`jks` or `pkcs12`) and `reload_action` |
 | `envoy` | `endpoint`, `secret_name`; `token_ref` (required unless the endpoint is loopback) is sent as `Authorization: Bearer` on every SDS and TLS-posture call; optional `vantage` (`network`) makes a remote SDS endpoint relay work instead of co-resident host-agent work |
 | `f5` | `endpoint`, `client_ssl_profile`, `username`, `password_ref`, optional `object_name`, `cert_key_chain_name` and `configuration_save` |
-| `netscaler` | `endpoint`, `username`, `password_ref`, optional `file_location` and `configuration_save` |
-| `a10` | `endpoint`, `username`, `password_ref`; the destination's name of the client-SSL template must exist. The change is not written to memory |
+| `netscaler` | `endpoint`, `username`, `password_ref`, optional `file_location` and `configuration_save`; with `key_generation=appliance` also `csr_country`, `csr_state`, `csr_organization`. Intermediates are added as certkeys and linked |
+| `a10` | `endpoint`, `username`, `password_ref`; the destination's name of the client-SSL template must exist. Optional `configuration_save`: `exclusive_device` writes memory after the change, which saves every unsaved change on the appliance; otherwise a restart brings the earlier certificate back |
 | `cisco` | `endpoint`, `username`, `password_ref`; optional `node_hostname` with `certificate_roles` (ISE roles: `admin`, `eap`, `radius`, `pxgrid`, `portal`, `saml`, `ims`) makes deploys ISE system certificates named for their fingerprint and bound to those roles on that node, and the target rollback- and readback-capable |
 | `kemp` | `endpoint`, `token_ref` (a LoadMaster API key; firmware 7.2.50 or later with the API interface and session management on). The destination names the virtual service by index, `address:port` or nickname |
 | `fortigate` | `endpoint`, `token_ref`; optional `bind_to` (`admin` or `ssl-vpn`) makes deploys fingerprint-named and the target rollback-capable (target name 22 characters or fewer) |
@@ -2374,6 +2379,9 @@ exportable, because these are software keys an appliance administrator can expor
   "username": "trstctl",
   "password_ref": "secret://connectors/netscaler-password",
   "key_generation": "appliance",
+  "csr_country": "US",
+  "csr_state": "Ohio",
+  "csr_organization": "Example",
   "required_agent_id": "<the network relay's UUID>"
 }
 ```
@@ -2387,10 +2395,9 @@ exportable, because these are software keys an appliance administrator can expor
   partial commit, and readback exports the certificate the profile names (never its
   key) to fingerprint it.
 - **NetScaler:** the key file and the CSR file sit side by side on the appliance,
-  and the certkey binds the certificate to that key file. The request omits country,
-  state and organization, which the NetScaler command line marks mandatory; no
-  NetScaler has confirmed that the API takes it. Its names are limited to 127
-  characters.
+  and the certkey binds the certificate to that key file. The destination needs
+  `csr_country`, `csr_state` and `csr_organization`, which the appliance requires in
+  every request. Its names are limited to 127 characters.
 - **Cisco ISE:** the destination needs `node_hostname` and `certificate_roles`. ISE
   names each request itself, so the relay keeps ISE's request ID for the renewal on
   the control plane before it asks for a signature, and an attempt picked up again

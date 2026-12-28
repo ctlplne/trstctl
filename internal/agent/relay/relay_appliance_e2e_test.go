@@ -93,7 +93,7 @@ func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
 		{
 			connector: "netscaler", target: "certkey-app",
 			start: func(t *testing.T) (string, *http.Client, relay.Material, relay.TargetConfig, func(*testing.T, string, string)) {
-				srv := netscalertest.New(user, pass)
+				srv := netscalertest.New(user, pass, "certkey-app")
 				t.Cleanup(srv.Close)
 				return srv.URL(), srv.Client(),
 					relay.Material{"credential.ns_password": []byte(pass)},

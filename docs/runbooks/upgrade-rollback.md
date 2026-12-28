@@ -45,15 +45,9 @@ pipelines on a test installation first.
   person alone uses single-operator mode. An access key so old that it records no maker counts for nobody:
   make new ones for people who approve from a script. See
   [who counts as a person](../features/policy-and-governance.md#who-counts-as-a-person).
-- **Deliveries to appliances use the requests that their vendors document.** 0.7.5 and earlier sent
-  requests that the vendors do not document to Kemp LoadMaster, FortiGate, NetScaler, A10 Thunder,
-  Cisco ISE, PAN-OS, F5 BIG-IP and Azure Key Vault. A real device may have refused them, or taken
-  them without changing its certificate. Look at each of these devices now: does it serve the
-  certificate that trstctl names? Kemp needs an API key in `token_ref` (firmware 7.2.50 or later,
-  with the API interface and session management on). An A10 no longer makes its own key: take
-  `key_generation` out of such a destination. The new requests are proven against stand-ins built
-  from the vendors' documentation, not on devices; see the
-  [support matrix](../features/connector-support-matrix.md).
+- **Deliveries to appliances use the requests that their vendors document.** Check every
+  appliance and Key Vault destination before and after the upgrade:
+  [the table by connector](#appliance-and-cloud-connectors-across-this-upgrade).
 - **A privileged session through a gateway needs a place for its recording.** 0.7.5 and earlier
   opened it without a recording when none was set up, and said nothing. Now it is refused, and the
   refusal names the setting. Set `object_store` and `audit.archive_object_store`, or set
@@ -234,6 +228,38 @@ pipelines on a test installation first.
 - **Provider edition:** a customer is claimed by its first administrative sign-in.
 
 The [changelog](https://github.com/ctlplne/trstctl/blob/main/CHANGELOG.md) has the reason for each.
+
+### Appliance and cloud connectors across this upgrade
+
+0.7.5 and earlier sent these devices requests that their vendors do not document. A device may
+have refused them, or answered success without changing its certificate. The new requests are
+proven against stand-ins written from the vendors' documents, not on devices; see the
+[support matrix](../features/connector-support-matrix.md).
+
+Before you upgrade, open a TLS connection to every address that these destinations serve and
+compare the certificate with the one that trstctl shows:
+
+```sh
+openssl s_client -connect app.example.com:443 -servername app.example.com -showcerts </dev/null
+```
+
+trstctl does not read these devices back on its own after an upgrade. After the upgrade, run the
+connection test of each destination, and the command above again after the first renewal.
+
+| Connector | What 0.7.5 did | Check on the device now | Set before the upgrade | At the first renewal afterwards |
+| --- | --- | --- | --- | --- |
+| `kemp` | Called addresses that the LoadMaster does not have; no delivery could arrive | Which certificate each virtual service holds | An API key in `token_ref`; firmware 7.2.50 or later with the API interface and session management on; `target` is the service's index, `address:port` or nickname | The certificate and intermediates are uploaded and put on the service; other certificates of the service stay. A service with several certificates, none from trstctl, is refused |
+| `fortigate` | Wrote new names with a change request, which does not create an object | The local certificate that the listener uses | Nothing | The certificate is imported as new; an existing object is changed in place. Prefer `bind_to` |
+| `netscaler` | Sent the expiry-monitor request with file names; the certkey kept its files | The files and serial of each certkey | With `key_generation=appliance`: `csr_country`, `csr_state`, `csr_organization` | The certkey is changed, and linked to the intermediates. A link from this certkey to another issuer is replaced |
+| `a10` | Sent uploads and a template change that aXAPI does not define; the change could reset other template settings | The client-SSL template: certificate and every other setting | Remove `key_generation`; A10 no longer makes its own key | Only the template's certificate list changes. A template with several certificates, none from trstctl, is refused. Memory is written only with `configuration_save=exclusive_device` |
+| `cisco` with `node_hostname` | Sent the key unprotected and no password; ISE refuses that | The system certificate that holds each role | Nothing | The key is sent under a one-time password and the roles move to the new certificate |
+| `cisco` without `node_hostname` | Used a call that no Cisco document describes | Whether the certificate ever arrived | Set `node_hostname` and `certificate_roles` | Without them, expect the delivery to fail |
+| `f5` | Uploaded without the byte range and left the key in the download folder; installed no chain | `ls /var/config/rest/downloads/` and the profile's chain | Remove old `.key` files from that folder | The chain is installed and set on the profile; the upload is removed afterwards |
+| `paloalto` | Sent certificate and key in two calls as raw bodies, without a passphrase | The certificate objects and what the decryption rule or profile names | See [the PAN-OS page](../features/deployment-connectors.md) | The key is sent protected, as one file with the chain |
+| `azure-keyvault` | Used the wrong method for the import | The newest version of the certificate in the vault | Nothing | A new version is imported |
+
+Every delivery is now checked before it is sent: the certificate first, each issuer in order, and
+the key of that certificate. Appliances and cloud stores take only RSA and ECDSA keys.
 
 ### PKI engine roles
 

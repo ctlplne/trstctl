@@ -154,6 +154,9 @@ func (d *restartDevice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && p == "/nitro/v1/config/sslcertkey_sslvserver_binding/shop":
 		_, _ = io.WriteString(w, `{"errorcode":0,"sslcertkey_sslvserver_binding":[{"servername":"shop"}]}`)
 		return
+	case r.Method == "POST" && p == "/mgmt/tm/util/unix-rm":
+		_, _ = io.WriteString(w, `{}`)
+		return
 	case r.Method == "GET" && (strings.HasPrefix(p, "/mgmt/tm/sys/crypto/") || p == "/nitro/v1/config/systemfile"):
 	case r.Method == "POST" && (strings.HasPrefix(p, "/mgmt/shared/file-transfer/uploads/") || p == "/nitro/v1/config/systemfile"):
 		d.uploads++

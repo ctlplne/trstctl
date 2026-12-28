@@ -646,7 +646,7 @@ func hostInstallFailurePhrase(err error) string {
 	message := err.Error()
 	var material *hostMaterialError
 	switch {
-	case errors.As(err, &material):
+	case errors.As(err, &material), errors.Is(err, connector.ErrDeploymentMaterial):
 		return transport.RenewInstallRefusedMaterial
 	case errors.Is(err, connector.ErrSignInRefused):
 		return transport.RenewInstallSignInRefused

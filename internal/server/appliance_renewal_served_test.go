@@ -98,7 +98,8 @@ func queueApplianceFirstIssuance(t *testing.T) (*roleHarness, store.DeploymentTa
 	relayID := agentRowID(h.tenant, h.agent)
 	tok := seedScopedToken(t, h.store, h.tenant, "connectors:write", "connectors:read", "secrets:read")
 	cfg := map[string]any{"endpoint": "https://ns.example.test", "username": "nsroot",
-		"password_ref": "secret://connectors/ns", "key_generation": "appliance"}
+		"password_ref": "secret://connectors/ns", "key_generation": "appliance",
+		"csr_country": "US", "csr_state": "Ohio", "csr_organization": "Example"}
 	create := func() (int, []byte) {
 		return secretsReq(t, h.servedHarness, http.MethodPost, "/api/v1/connectors/targets", tok, map[string]any{
 			"name": "web-prod", "connector": "netscaler", "config": cfg, "enabled": true,

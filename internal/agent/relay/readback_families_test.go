@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"trstctl.com/trstctl/internal/crypto/certtest"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/a10/a10test"
@@ -22,8 +23,10 @@ import (
 // sentence about an appliance nothing had asked. Each now answers with what
 // the device reports.
 func TestApplianceReadbackAsksKempNetScalerAndA10(t *testing.T) {
-	cert := []byte("-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----")
-	key := []byte("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----")
+	_, cert, key, err := certtest.PrivateCAServer("readback.test")
+	if err != nil {
+		t.Fatal(err)
+	}
 	const user, pass, token = "svc-trstctl", "appliance-secret", "appliance-token"
 	cases := []struct {
 		family, target string
@@ -39,7 +42,7 @@ func TestApplianceReadbackAsksKempNetScalerAndA10(t *testing.T) {
 		// No SSL vserver uses the certkey in the double, so the certificate is
 		// installed and serves nothing: that is what the device says.
 		{"netscaler", "certkey-app", func(t *testing.T) (string, *http.Client, Material, TargetConfig) {
-			srv := netscalertest.New(user, pass)
+			srv := netscalertest.New(user, pass, "certkey-app")
 			t.Cleanup(srv.Close)
 			return srv.URL(), srv.Client(), Material{"credential.ns_password": []byte(pass)},
 				TargetConfig{Username: user, PasswordRef: "credential.ns_password"} // #nosec G101 -- a credential reference name, not a credential (CWE-798)

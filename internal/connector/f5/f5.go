@@ -13,9 +13,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -84,7 +86,7 @@ func (c *Connector) Capabilities() pluginhost.Grant {
 
 // Deploy uploads the certificate and key, installs them, and binds them to the
 // Client SSL profile.
-func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connector.Deployment) error {
+func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connector.Deployment) (err error) {
 	// The object name carries the certificate's fingerprint (epic D4), so a
 	// second deployment installs a SECOND crypto object rather than overwriting
 	// the first. That is what leaves a predecessor on the appliance for
@@ -96,6 +98,11 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	base := connector.DeployedObjectName(c.name, dep.Fingerprint)
 	certName := base + ".crt"
 	keyName := base + ".key"
+	leaf, issuers := connector.SplitChain(dep.CertPEM)
+	chainName := ""
+	if issuers != nil {
+		chainName = base + chainSuffix
+	}
 	before, err := c.readProfile(ctx, sb, c.profile)
 	if err != nil {
 		return fmt.Errorf("f5: inspect profile before upload: %w", err)
@@ -104,24 +111,101 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 		return err
 	}
 
-	if err := c.upload(ctx, sb, certName, dep.CertPEM); err != nil {
-		return fmt.Errorf("f5: upload certificate: %w", err)
+	// What is uploaded stays in the BIG-IP's download folder, the key in the
+	// clear, until it is removed. It is removed however the deployment ends.
+	var uploaded []string
+	defer func() { err = errors.Join(err, c.removeUploads(ctx, sb, uploaded)) }()
+	files := []struct {
+		kind, name string
+		data       []byte
+	}{{"cert", certName, leaf}, {"key", keyName, dep.KeyPEM}, {"cert", chainName, issuers}}
+	for _, file := range files {
+		if file.name == "" {
+			continue
+		}
+		uploaded = append(uploaded, file.name)
+		if err := c.upload(ctx, sb, file.name, file.data); err != nil {
+			return fmt.Errorf("f5: upload %q: %w", file.name, err)
+		}
 	}
-	if err := c.upload(ctx, sb, keyName, dep.KeyPEM); err != nil {
-		return fmt.Errorf("f5: upload key: %w", err)
+	for _, file := range files {
+		if file.name == "" {
+			continue
+		}
+		if err := c.install(ctx, sb, file.kind, file.name); err != nil {
+			return fmt.Errorf("f5: install %q: %w", file.name, err)
+		}
 	}
-	if err := c.callJSON(ctx, sb, http.MethodPost, "/mgmt/tm/sys/crypto/cert", map[string]string{
-		"command": "install", "name": certName, "from-local-file": "/var/config/rest/downloads/" + certName,
-	}); err != nil {
-		return fmt.Errorf("f5: install certificate: %w", err)
-	}
-	if err := c.callJSON(ctx, sb, http.MethodPost, "/mgmt/tm/sys/crypto/key", map[string]string{
-		"command": "install", "name": keyName, "from-local-file": "/var/config/rest/downloads/" + keyName,
-	}); err != nil {
-		return fmt.Errorf("f5: install key: %w", err)
-	}
-	if err := c.bindProfile(ctx, sb, &before, base, certName, keyName); err != nil {
+	if err := c.bindProfile(ctx, sb, &before, base, certName, keyName, chainName); err != nil {
 		return fmt.Errorf("f5: bind to profile %q: %w", c.profile, err)
+	}
+	return nil
+}
+
+// chainSuffix ends the name of the object that holds a certificate's issuers.
+const chainSuffix = ".chain.crt"
+
+// install makes a crypto object out of an uploaded file.
+func (c *Connector) install(ctx context.Context, sb connector.Sandbox, kind, name string) error {
+	return c.callJSON(ctx, sb, http.MethodPost, "/mgmt/tm/sys/crypto/"+kind, map[string]string{
+		"command": "install", "name": name, "from-local-file": downloadDir + name,
+	})
+}
+
+// downloadDir is where the upload worker leaves a file.
+const downloadDir = "/var/config/rest/downloads/"
+
+var plainFileName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// removeUploads deletes what was uploaded. Deleting runs a command on the
+// BIG-IP, which not every account may do; such an account overwrites the file,
+// so that no key is left in it either way.
+func (c *Connector) removeUploads(ctx context.Context, sb connector.Sandbox, names []string) error {
+	ctx = context.WithoutCancel(ctx)
+	var left []string
+	for _, name := range names {
+		if plainFileName.MatchString(name) && c.unixRemove(ctx, sb, downloadDir+name) == nil {
+			continue
+		}
+		if c.upload(ctx, sb, name, []byte("\n")) != nil {
+			left = append(left, downloadDir+name)
+		}
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	return fmt.Errorf("f5: uploaded files could not be removed, among them perhaps a private key; "+
+		"run this on the BIG-IP: rm -f %s", strings.Join(left, " "))
+}
+
+// unixRemove runs rm on one file. The answer is 200 also when rm failed, with
+// what rm said in commandResult.
+func (c *Connector) unixRemove(ctx context.Context, sb connector.Sandbox, file string) error {
+	body, err := json.Marshal(map[string]string{"command": "run", "utilCmdArgs": file})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/mgmt/tm/util/unix-rm", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", c.basicAuth())
+	resp, err := sb.Request(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := secret.ReadBounded(resp.Body, 64<<10)
+	if err != nil {
+		return err
+	}
+	defer secret.Wipe(data)
+	var answer struct {
+		Result string `json:"commandResult"`
+	}
+	if resp.StatusCode != http.StatusOK || (len(data) > 0 && json.Unmarshal(data, &answer) != nil) || answer.Result != "" {
+		return errors.New("f5: rm was refused")
 	}
 	return nil
 }
@@ -158,7 +242,14 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 	if err := c.mustExist(ctx, sb, "/mgmt/tm/sys/crypto/key/"+url.PathEscape(keyName)); err != nil {
 		return fmt.Errorf("f5: predecessor key %q: %w", keyName, err)
 	}
-	if err := c.bindProfile(ctx, sb, nil, base, certName, keyName); err != nil {
+	chainName := base + chainSuffix
+	switch err := c.mustExist(ctx, sb, "/mgmt/tm/sys/crypto/cert/"+url.PathEscape(chainName)); {
+	case errors.Is(err, connector.ErrNoPredecessorInstalled):
+		chainName = ""
+	case err != nil:
+		return fmt.Errorf("f5: predecessor chain %q: %w", chainName, err)
+	}
+	if err := c.bindProfile(ctx, sb, nil, base, certName, keyName, chainName); err != nil {
 		return fmt.Errorf("f5: re-bind profile %q to predecessor: %w", c.profile, err)
 	}
 	return nil
@@ -317,7 +408,7 @@ func (c *Connector) Takedown(ctx context.Context, sb connector.Sandbox, td conne
 		return fmt.Errorf("f5: read back profile before takedown: %w", err)
 	}
 	for _, b := range p.Chains {
-		if unqualified(b.Cert) == certName || unqualified(b.Chain) == certName || unqualified(b.Key) == keyName || (job != "" && unqualified(b.Key) == job+".key") {
+		if unqualified(b.Cert) == certName || unqualified(b.Chain) == certName || unqualified(b.Chain) == base+chainSuffix || unqualified(b.Key) == keyName || (job != "" && unqualified(b.Key) == job+".key") {
 			return connector.ErrTakedownObjectBound
 		}
 	}
@@ -328,6 +419,9 @@ func (c *Connector) Takedown(ctx context.Context, sb connector.Sandbox, td conne
 	keyFound, err := c.deleteObject(ctx, sb, "/mgmt/tm/sys/crypto/key/"+url.PathEscape(keyName))
 	if err != nil {
 		return fmt.Errorf("f5: remove key object %q: %w", keyName, err)
+	}
+	if _, err := c.deleteObject(ctx, sb, "/mgmt/tm/sys/crypto/cert/"+url.PathEscape(base+chainSuffix)); err != nil {
+		return fmt.Errorf("f5: remove chain object %q: %w", base+chainSuffix, err)
 	}
 	// ISE-O1: a key the BIG-IP generated lives in the job's own key object,
 	// with the CSR it made; both go with the certificate.
@@ -387,7 +481,7 @@ func (c *Connector) RollbackLegacy(ctx context.Context, sb connector.Sandbox, rb
 	if err := c.mustExist(ctx, sb, "/mgmt/tm/sys/crypto/key/"+url.PathEscape(keyName)); err != nil {
 		return fmt.Errorf("f5: legacy key %q: %w", keyName, err)
 	}
-	if err := c.bindProfile(ctx, sb, nil, base, certName, keyName); err != nil {
+	if err := c.bindProfile(ctx, sb, nil, base, certName, keyName, ""); err != nil {
 		return fmt.Errorf("f5: re-bind profile %q to legacy object: %w", c.profile, err)
 	}
 	_ = rb

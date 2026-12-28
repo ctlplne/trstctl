@@ -34,7 +34,8 @@ func TestServedApplianceKeyGenerationIsCheckedWhenTheDestinationIsSaved(t *testi
 		t.Fatal(err)
 	}
 	netscaler := map[string]any{"endpoint": "https://ns.example.test", "username": "nsroot",
-		"password_ref": "secret://connectors/ns", "key_generation": "appliance", "required_agent_id": relayAgent.ID}
+		"password_ref": "secret://connectors/ns", "key_generation": "appliance", "required_agent_id": relayAgent.ID,
+		"csr_country": "US", "csr_state": "Ohio", "csr_organization": "Example"}
 	if status, body := create("netscaler", netscaler); status != http.StatusCreated {
 		t.Fatalf("NetScaler destination generating its key on the appliance = %d %s", status, body)
 	}

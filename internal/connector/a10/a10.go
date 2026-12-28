@@ -6,15 +6,15 @@
 // template, log off. The connector has only net.dial capability for the
 // management host; no filesystem or process execution.
 //
-// The change is made in the running configuration. The connector does not write
-// memory, because that would also save other administrators' unsaved changes.
+// The change is made in the running configuration, which a restart loses. With
+// configuration_save set to exclusive_device the connector writes memory after
+// the change; that saves whatever else is unsaved too, so it is not the default.
 package a10
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"mime/multipart"
@@ -44,16 +44,27 @@ type Connector struct {
 	host    string
 	user    string
 	pass    []byte
+	save    bool
 }
+
+// Option configures a Connector.
+type Option func(*Connector)
+
+// WithExclusiveDeviceSave writes memory after a change. Use it only when other
+// administrators are kept from changing the appliance meanwhile.
+func WithExclusiveDeviceSave() Option { return func(c *Connector) { c.save = true } }
 
 var _ connector.Connector = (*Connector)(nil)
 
 // New returns an A10 connector for baseURL using the given aXAPI credentials.
 // pass is copied as []byte so callers may wipe their buffer.
-func New(baseURL, user string, pass []byte) *Connector {
+func New(baseURL, user string, pass []byte, opts ...Option) *Connector {
 	c := &Connector{baseURL: strings.TrimRight(baseURL, "/"), user: user, pass: append([]byte(nil), pass...)}
 	if u, err := url.Parse(baseURL); err == nil {
 		c.host = u.Host
+	}
+	for _, o := range opts {
+		o(c)
 	}
 	return c
 }
@@ -280,25 +291,28 @@ func (s *session) bind(template, certFile, keyFile, chainFile string) error {
 	}
 	for _, e := range after {
 		if e.text("cert") == certFile && e.text("key") == keyFile {
-			return nil
+			return s.writeMemory()
 		}
 	}
 	return errors.New("the template does not hold the requested certificate")
 }
 
+// writeMemory saves the running configuration, if this destination does that.
+func (s *session) writeMemory() error {
+	if !s.c.save {
+		return nil
+	}
+	data, err := s.json(http.MethodPost, "/axapi/v3/write/memory", map[string]any{"memory": map[string]string{}})
+	secret.Wipe(data)
+	if err != nil {
+		return fmt.Errorf("%w: a10: the template was changed and memory was not written: %w", connector.ErrSaveUnconfirmed, err)
+	}
+	return nil
+}
+
 func quoted(v string) json.RawMessage {
 	out, _ := json.Marshal(v)
 	return out
-}
-
-// splitChain separates the certificate from the intermediates after it, which a
-// template names as a file of their own.
-func splitChain(certPEM []byte) (leaf, chain []byte) {
-	block, rest := pem.Decode(certPEM)
-	if block == nil || len(bytes.TrimSpace(rest)) == 0 {
-		return certPEM, nil
-	}
-	return pem.EncodeToMemory(block), rest
 }
 
 // Deploy imports the renewed certificate, chain and key and puts them in the
@@ -314,7 +328,7 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 		return err
 	}
 	defer done()
-	leaf, chain := splitChain(dep.CertPEM)
+	leaf, chain := connector.SplitChain(dep.CertPEM)
 	chainFile := ""
 	if chain != nil {
 		chainFile = base + ".chain"

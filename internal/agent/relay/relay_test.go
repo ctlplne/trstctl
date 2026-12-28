@@ -24,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/crypto/certtest"
 )
 
 // The relay executor's contract (epic A3). What matters here is not that a
@@ -35,9 +36,17 @@ const (
 	// A password that no redactor and no entropy floor recognizes. It is the
 	// shape that actually leaks in practice.
 	appliancePassword = "hunter2-lab"
-	testKeyPEM        = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----"
-	testCertPEM       = "-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----"
 )
+
+// A real certificate and its key: what is delivered is checked before it goes
+// to a target.
+var testCertPEM, testKeyPEM = func() (string, string) {
+	_, cert, key, err := certtest.PrivateCAServer("relay.test")
+	if err != nil {
+		panic(err)
+	}
+	return string(cert), string(key)
+}()
 
 // fakeChannel records what the relay asked for and what it reported.
 type fakeChannel struct {
@@ -810,8 +819,17 @@ func TestHostExecutorRefusesWorkItCannotDo(t *testing.T) {
 // standards-compliant client still rejects the listener as an incomplete chain.
 func TestHostExecutorInstallsIssuerChainWithLeaf(t *testing.T) {
 	dir := t.TempDir()
-	leaf, key, fingerprint := hostTestCredential(t)
-	issuer, _, _ := hostTestCredential(t)
+	ca, err := certtest.NewIssuer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, key, err := ca.Server("web01.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer := ca.IntermediatePEM
+	leaf := chain[:len(chain)-len(issuer)]
+	fingerprint := connector.CertificateFingerprint(leaf)
 	certPath, keyPath := filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key")
 	targetConfig, err := json.Marshal(map[string]string{"cert_path": certPath, "key_path": keyPath})
 	if err != nil {

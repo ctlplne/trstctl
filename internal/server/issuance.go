@@ -1767,7 +1767,11 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 		}
 		var reason, why string
 		effect := func(ctx context.Context) ([]byte, error) {
-			if derr := d.connectorRegistry.Deploy(ctx, p); derr != nil {
+			derr := connector.CheckDelivery(p, time.Now())
+			if derr == nil {
+				derr = d.connectorRegistry.Deploy(ctx, p)
+			}
+			if derr != nil {
 				var err error
 				reason, why, err = d.failNativeDelivery(ctx, m.TenantID, receipt, derr, tracked)
 				return nil, err

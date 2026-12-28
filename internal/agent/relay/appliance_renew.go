@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
@@ -174,9 +175,12 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 	}
 	installIntent := intent
 	installIntent.Fingerprint = fingerprint
-	stats, err = connector.RunApplianceInstall(ctx, built, ops, connector.Deployment{
-		Target: intent.Target, CertPEM: servingPEM, Fingerprint: fingerprint,
-	}, key)
+	install := connector.Deployment{Target: intent.Target, CertPEM: servingPEM, Fingerprint: fingerprint}
+	if err := connector.CheckDeployment(intent.Connector, install, time.Now()); err != nil {
+		failDeploy(ctx, ch, job, intent, DeployStepConnector, "the issued certificate could not be assembled for installation", err, nil)
+		return false
+	}
+	stats, err = connector.RunApplianceInstall(ctx, built, ops, install, key)
 	if stats.Denied > 0 {
 		report(ctx, ch, job, OutcomeFailed, "connector attempted an operation outside its declared capabilities")
 		return false

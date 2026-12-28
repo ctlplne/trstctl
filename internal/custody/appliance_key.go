@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/connector/netscaler"
 )
 
 // KeyGenerationConfigKey is the deployment-target config key that chooses
@@ -28,14 +29,30 @@ const KeyGenerationAppliance = "appliance"
 // TargetExecutorIsAgent fails in.
 func TargetGeneratesKeyOnAppliance(family string, cfg []byte) bool {
 	value, err := targetKeyGeneration(cfg)
-	return err == nil && value == KeyGenerationAppliance && ValidateKeyGeneration(family, cfg) == nil
+	return err == nil && value == KeyGenerationAppliance && keyGenerationFor(family, cfg) == nil
 }
 
 // ValidateKeyGeneration refuses a key_generation declaration the target cannot
 // honor, before the target is saved: a non-string value, a value other than
-// "appliance", or a family whose connector cannot ask its appliance for a key.
-// A target that declares nothing is not affected.
+// "appliance", a family whose connector cannot ask its appliance for a key, or
+// a setting the appliance's request needs that is missing. A target that
+// declares nothing is not affected.
 func ValidateKeyGeneration(family string, cfg []byte) error {
+	if err := keyGenerationFor(family, cfg); err != nil {
+		return err
+	}
+	// A NetScaler requires these in every request. A destination saved without
+	// them still counts as making its key on the appliance, and its renewal
+	// says what is missing: the control plane never makes the key instead.
+	if value, _ := targetKeyGeneration(cfg); value == KeyGenerationAppliance && family == "netscaler" {
+		return netscaler.ValidateRequestSubject(configString(cfg, "csr_country"), configString(cfg, "csr_state"),
+			configString(cfg, "csr_organization"))
+	}
+	return nil
+}
+
+// keyGenerationFor checks the declaration against the family.
+func keyGenerationFor(family string, cfg []byte) error {
 	value, err := targetKeyGeneration(cfg)
 	if err != nil {
 		return err

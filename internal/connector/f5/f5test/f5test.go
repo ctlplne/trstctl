@@ -24,9 +24,10 @@ import (
 
 // Chain is the cert/key pair a Client SSL profile references.
 type Chain struct {
-	Name string
-	Cert string
-	Key  string
+	Name  string
+	Cert  string
+	Key   string
+	Chain string
 }
 
 // Server is a fake BIG-IP iControl REST endpoint.
@@ -36,10 +37,12 @@ type Server struct {
 	pass string
 
 	mu       sync.Mutex
-	uploads  map[string][]byte // filename -> bytes
-	certs    map[string]bool   // installed crypto cert names
-	keys     map[string]bool   // installed crypto key names
-	profiles map[string]Chain  // client-ssl profile -> bound chain
+	uploads  map[string][]byte // filename -> the bytes last sent for an install
+	download map[string][]byte // what the download folder holds now
+	denyRm   bool
+	certs    map[string]bool  // installed crypto cert names
+	keys     map[string]bool  // installed crypto key names
+	profiles map[string]Chain // client-ssl profile -> bound chain
 	calls    int
 	// A122: keys the BIG-IP generated itself (key object -> key) and the CSRs
 	// it made with them (CSR object -> PEM). Only the CSR is ever readable.
@@ -53,6 +56,7 @@ func New(user, pass string, profiles ...string) *Server {
 	s := &Server{
 		user: user, pass: pass,
 		uploads:  map[string][]byte{},
+		download: map[string][]byte{},
 		certs:    map[string]bool{},
 		keys:     map[string]bool{},
 		profiles: map[string]Chain{},
@@ -107,6 +111,24 @@ func (s *Server) Uploaded(filename string) ([]byte, bool) {
 	defer s.mu.Unlock()
 	v, ok := s.uploads[filename]
 	return v, ok
+}
+
+// Left returns the files still in the download folder and what they hold.
+func (s *Server) Left() map[string][]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string][]byte{}
+	for name, data := range s.download {
+		out[name] = append([]byte(nil), data...)
+	}
+	return out
+}
+
+// DenyRemove makes the account one that may not run commands.
+func (s *Server) DenyRemove() {
+	s.mu.Lock()
+	s.denyRm = true
+	s.mu.Unlock()
 }
 
 // Profile returns the chain bound to a Client SSL profile.
@@ -183,7 +205,11 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.mu.Lock()
-		s.uploads[name] = body
+		// A one-byte overwrite is a removal, not a file to install.
+		if len(body) > 1 {
+			s.uploads[name] = body
+		}
+		s.download[name] = body
 		s.mu.Unlock()
 		s.ok(w, map[string]any{"remainingByteCount": 0})
 
@@ -191,6 +217,11 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		var cmd struct{ Name string }
 		_ = json.Unmarshal(body, &cmd)
 		s.mu.Lock()
+		if _, ok := s.download[cmd.Name]; !ok {
+			s.mu.Unlock()
+			http.Error(w, `{"message":"no such local file"}`, http.StatusBadRequest)
+			return
+		}
 		s.certs[cmd.Name] = true
 		s.mu.Unlock()
 		s.ok(w, map[string]any{"name": cmd.Name})
@@ -216,9 +247,33 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.mu.Lock()
+		if _, ok := s.download[cmd.Name]; !ok {
+			s.mu.Unlock()
+			http.Error(w, `{"message":"no such local file"}`, http.StatusBadRequest)
+			return
+		}
 		s.keys[cmd.Name] = true
 		s.mu.Unlock()
 		s.ok(w, map[string]any{"name": cmd.Name})
+
+	case r.Method == http.MethodPost && r.URL.Path == "/mgmt/tm/util/unix-rm":
+		var cmd struct {
+			Command string `json:"command"`
+			Args    string `json:"utilCmdArgs"`
+		}
+		_ = json.Unmarshal(body, &cmd)
+		name, inFolder := strings.CutPrefix(cmd.Args, "/var/config/rest/downloads/")
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		switch {
+		case s.denyRm:
+			http.Error(w, `{"message":"user is not authorized"}`, http.StatusUnauthorized)
+		case cmd.Command != "run" || !inFolder || s.download[name] == nil:
+			s.ok(w, map[string]any{"commandResult": "rm: cannot remove: No such file or directory"})
+		default:
+			delete(s.download, name)
+			s.ok(w, map[string]any{})
+		}
 
 	// A122: the CSR the BIG-IP generated with a key.
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/mgmt/tm/sys/crypto/csr/"):
@@ -277,7 +332,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.ok(w, map[string]any{
 			"name": profile,
 			"certKeyChain": []map[string]string{
-				{"name": chain.Name, "cert": chain.Cert, "key": chain.Key},
+				{"name": chain.Name, "cert": chain.Cert, "key": chain.Key, "chain": chain.Chain},
 			},
 		})
 
@@ -303,7 +358,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for _, chain := range s.profiles {
-			if (!isKey && chain.Cert == name) || (isKey && chain.Key == name) {
+			if (!isKey && (chain.Cert == name || chain.Chain == name)) || (isKey && chain.Key == name) {
 				http.Error(w, `{"message":"object is in use by a profile"}`, http.StatusConflict)
 				return
 			}
@@ -328,20 +383,25 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		profile := strings.TrimPrefix(r.URL.Path, "/mgmt/tm/ltm/profile/client-ssl/")
 		var patch struct {
 			CertKeyChain []struct {
-				Name string `json:"name"`
-				Cert string `json:"cert"`
-				Key  string `json:"key"`
+				Name  string `json:"name"`
+				Cert  string `json:"cert"`
+				Key   string `json:"key"`
+				Chain string `json:"chain"`
 			} `json:"certKeyChain"`
 		}
 		if err := json.Unmarshal(body, &patch); err != nil || len(patch.CertKeyChain) == 0 {
 			http.Error(w, `{"message":"malformed certKeyChain"}`, http.StatusBadRequest)
 			return
 		}
-		chain := Chain{Name: patch.CertKeyChain[0].Name, Cert: patch.CertKeyChain[0].Cert, Key: patch.CertKeyChain[0].Key}
+		chain := Chain{Name: patch.CertKeyChain[0].Name, Cert: patch.CertKeyChain[0].Cert, Key: patch.CertKeyChain[0].Key, Chain: patch.CertKeyChain[0].Chain}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if _, exists := s.profiles[profile]; !exists {
 			http.Error(w, "missing Client SSL profile", http.StatusNotFound)
+			return
+		}
+		if chain.Chain != "" && chain.Chain != "none" && !s.certs[chain.Chain] {
+			http.Error(w, `{"message":"the chain certificate object does not exist"}`, http.StatusBadRequest)
 			return
 		}
 		if key, device := s.deviceKeys[chain.Key]; device {

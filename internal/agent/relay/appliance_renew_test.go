@@ -92,6 +92,7 @@ func applianceRenewJob(t *testing.T, srv *netscalertest.Server, jobID int64, att
 	cfg := map[string]string{"endpoint": srv.URL(), "username": "nsroot", "password_ref": "secret://connectors/ns"}
 	if declare {
 		cfg["key_generation"] = "appliance"
+		cfg["csr_country"], cfg["csr_state"], cfg["csr_organization"] = "US", "Ohio", "Example"
 	}
 	targetConfig, err := json.Marshal(cfg)
 	if err != nil {
@@ -113,7 +114,7 @@ func applianceRenewJob(t *testing.T, srv *netscalertest.Server, jobID int64, att
 // nothing else, installs the certificate against the appliance's key, and
 // reports appliance custody.
 func TestARelayRenewsAnApplianceWhoseKeyStaysOnTheAppliance(t *testing.T) {
-	srv := netscalertest.New("nsroot", "s3cret")
+	srv := netscalertest.New("nsroot", "s3cret", "web-prod")
 	defer srv.Close()
 	ch := newApplianceChannel(t)
 	ch.material = map[string][]byte{"secret://connectors/ns": []byte("s3cret")}
@@ -152,7 +153,7 @@ func TestARelayRenewsAnApplianceWhoseKeyStaysOnTheAppliance(t *testing.T) {
 // A reclaimed job asks the appliance again and gets the same CSR, so a crash
 // between generating and signing never leaves two keys for one renewal.
 func TestAReclaimedApplianceRenewalSendsTheSameCSR(t *testing.T) {
-	srv := netscalertest.New("nsroot", "s3cret")
+	srv := netscalertest.New("nsroot", "s3cret", "web-prod")
 	defer srv.Close()
 	ch := newApplianceChannel(t)
 	ch.material = map[string][]byte{"secret://connectors/ns": []byte("s3cret")}
@@ -178,7 +179,7 @@ func TestAReclaimedApplianceRenewalSendsTheSameCSR(t *testing.T) {
 // renewed this way: without the declaration the relay generates nothing and
 // asks the appliance for nothing.
 func TestAnUndeclaredApplianceRenewalIsRefused(t *testing.T) {
-	srv := netscalertest.New("nsroot", "s3cret")
+	srv := netscalertest.New("nsroot", "s3cret", "web-prod")
 	defer srv.Close()
 	ch := newApplianceChannel(t)
 	ch.material = map[string][]byte{"secret://connectors/ns": []byte("s3cret")}
@@ -198,7 +199,7 @@ func TestAnUndeclaredApplianceRenewalIsRefused(t *testing.T) {
 // certkey to that certificate and to the appliance key named for its job,
 // without reading the key; a predecessor key object that is gone is refused.
 func TestARelayRollsAnApplianceBackToItsGeneratedKey(t *testing.T) {
-	srv := netscalertest.New("nsroot", "s3cret")
+	srv := netscalertest.New("nsroot", "s3cret", "web-prod")
 	defer srv.Close()
 	ch := newApplianceChannel(t)
 	ch.material = map[string][]byte{"secret://connectors/ns": []byte("s3cret")}
@@ -214,7 +215,8 @@ func TestARelayRollsAnApplianceBackToItsGeneratedKey(t *testing.T) {
 	}
 	intent := func(object string) relay.RollbackIntent {
 		cfg, err := json.Marshal(map[string]string{"endpoint": srv.URL(), "username": "nsroot",
-			"password_ref": "secret://connectors/ns", "key_generation": "appliance"})
+			"password_ref": "secret://connectors/ns", "key_generation": "appliance",
+			"csr_country": "US", "csr_state": "Ohio", "csr_organization": "Example"})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -47,7 +47,7 @@ func testCloudRenewal(t *testing.T) {
 				t.Fatal(err)
 			}
 			intent := relay.DeployIntent{Connector: tc.family, Target: "edge", TargetConfig: raw}
-			material := relay.Material{ref: []byte(tc.credential), "credential.cert_pem": []byte("certificate"), "credential.key_pem": []byte("private-fixture")}
+			material := relay.Material{ref: []byte(tc.credential), "credential.cert_pem": []byte(testCertPEM), "credential.key_pem": []byte(testKeyPEM)}
 			var tokens, writes, polls int
 			client := &http.Client{Transport: oauthTransport(func(r *http.Request) (*http.Response, error) {
 				reply := func(code int, b string) (*http.Response, error) {

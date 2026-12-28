@@ -90,6 +90,9 @@ type Target struct {
 	CertKeyChainName  string `json:"cert_key_chain_name,omitempty"`
 	ConfigurationSave string `json:"configuration_save,omitempty"`
 	FileLocation      string `json:"file_location,omitempty"`
+	CSRCountry        string `json:"csr_country,omitempty"`
+	CSRState          string `json:"csr_state,omitempty"`
+	CSROrganization   string `json:"csr_organization,omitempty"`
 	BindTo            string `json:"bind_to,omitempty"`
 	SSLTLSProfile     string `json:"ssl_tls_profile,omitempty"`
 	CommitAdmin       string `json:"commit_admin,omitempty"`
@@ -139,24 +142,25 @@ func fields(names ...string) map[string]bool {
 
 // targetFields is each family's closed schema.
 var targetFields = map[string]map[string]bool{
-	"nginx":                   fields("profile", "cert_path", "key_path"),
-	"apache":                  fields("profile", "cert_path", "key_path"),
-	"caddy":                   fields("profile", "cert_path", "key_path"),
-	"iis":                     fields("profile", "binding", "store", "app_id", "import_dir"),
-	"haproxy":                 fields("profile", "crt_path", "config_path"),
-	"postfix":                 fields("profile", "postfix_cert_path", "postfix_key_path", "dovecot_cert_path", "dovecot_key_path"),
-	"traefik":                 fields("profile", "cert_path", "key_path"),
-	"java-keystore":           fields("profile", "keystore_path", "keystore_password_ref", "alias", "format", "reload_action"),
-	"postgresql":              fields("profile", "cert_path", "key_path"),
-	"mysql":                   fields("profile", "cert_path", "key_path"),
-	"rabbitmq":                fields("profile", "cert_path", "key_path"),
-	"elasticsearch":           fields("profile", "cert_path", "key_path"),
-	"tomcat":                  fields("profile", "cert_path", "key_path"),
-	"files":                   fields("profile", "cert_path", "key_path", "chain_path", "bundle_path", "test_action", "reload_action"),
-	"envoy":                   fields("endpoint", "secret_name", "vantage", "token_ref"),
-	"a10":                     fields("endpoint", "username", "password_ref"),
-	"f5":                      fields("endpoint", "client_ssl_profile", "cert_key_chain_name", "configuration_save", "object_name", "username", "password_ref"),
-	"netscaler":               fields("endpoint", "username", "password_ref", "file_location", "configuration_save"),
+	"nginx":         fields("profile", "cert_path", "key_path"),
+	"apache":        fields("profile", "cert_path", "key_path"),
+	"caddy":         fields("profile", "cert_path", "key_path"),
+	"iis":           fields("profile", "binding", "store", "app_id", "import_dir"),
+	"haproxy":       fields("profile", "crt_path", "config_path"),
+	"postfix":       fields("profile", "postfix_cert_path", "postfix_key_path", "dovecot_cert_path", "dovecot_key_path"),
+	"traefik":       fields("profile", "cert_path", "key_path"),
+	"java-keystore": fields("profile", "keystore_path", "keystore_password_ref", "alias", "format", "reload_action"),
+	"postgresql":    fields("profile", "cert_path", "key_path"),
+	"mysql":         fields("profile", "cert_path", "key_path"),
+	"rabbitmq":      fields("profile", "cert_path", "key_path"),
+	"elasticsearch": fields("profile", "cert_path", "key_path"),
+	"tomcat":        fields("profile", "cert_path", "key_path"),
+	"files":         fields("profile", "cert_path", "key_path", "chain_path", "bundle_path", "test_action", "reload_action"),
+	"envoy":         fields("endpoint", "secret_name", "vantage", "token_ref"),
+	"a10":           fields("endpoint", "username", "password_ref", "configuration_save"),
+	"f5":            fields("endpoint", "client_ssl_profile", "cert_key_chain_name", "configuration_save", "object_name", "username", "password_ref"),
+	"netscaler": fields("endpoint", "username", "password_ref", "file_location", "configuration_save",
+		"csr_country", "csr_state", "csr_organization"),
 	"kemp":                    fields("endpoint", "token_ref"),
 	"cisco":                   fields("endpoint", "username", "password_ref", "node_hostname", "certificate_roles"),
 	"fortigate":               fields("endpoint", "token_ref"),
@@ -309,8 +313,8 @@ func validateSavePolicy(name, policy string) error {
 	if policy == "" {
 		return nil
 	}
-	if (name != "f5" && name != "netscaler") || (policy != "manual" && policy != "exclusive_device") {
-		return fmt.Errorf("connector: configuration_save must be manual or exclusive_device on f5 or netscaler")
+	if (name != "f5" && name != "netscaler" && name != "a10") || (policy != "manual" && policy != "exclusive_device") {
+		return fmt.Errorf("connector: configuration_save must be manual or exclusive_device on f5, netscaler or a10")
 	}
 	return nil
 }
@@ -573,7 +577,11 @@ func buildAppliance(family string, target Target, require Require) (connector.Co
 		if err != nil {
 			return nil, err
 		}
-		return a10.New(target.Endpoint, target.Username, password), nil
+		options := []a10.Option{}
+		if target.ConfigurationSave == "exclusive_device" {
+			options = append(options, a10.WithExclusiveDeviceSave())
+		}
+		return a10.New(target.Endpoint, target.Username, password, options...), nil
 	case "f5":
 		if err := f5.ValidateCertKeyChainName(target.CertKeyChainName); err != nil {
 			return nil, err
@@ -619,6 +627,9 @@ func buildAppliance(family string, target Target, require Require) (connector.Co
 		if target.FileLocation != "" {
 			options = append(options, netscaler.WithFileLocation(target.FileLocation))
 		}
+		options = append(options, netscaler.WithRequestSubject(netscaler.Subject{
+			Country: target.CSRCountry, State: target.CSRState, Organization: target.CSROrganization,
+		}))
 		return netscaler.New(target.Endpoint, target.Username, password, options...), nil
 	case "kemp":
 		token, err := credential(require, target.TokenRef, "kemp token")

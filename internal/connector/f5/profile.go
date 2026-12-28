@@ -168,6 +168,9 @@ func (b binding) normalized() binding {
 	b.Cert = unqualified(b.Cert)
 	b.Key = unqualified(b.Key)
 	b.Chain = unqualified(b.Chain)
+	if b.Chain == "none" {
+		b.Chain = ""
+	}
 	b.OCSP = unqualified(b.OCSP)
 	if b.Usage == "" || strings.EqualFold(b.Usage, "server") {
 		b.Usage = "SERVER"
@@ -204,7 +207,18 @@ func (p profileState) checkSiblingObjects(cert, key string) error {
 	return nil
 }
 
-func (c *Connector) bindProfile(ctx context.Context, sb connector.Sandbox, before *profileState, chainName, certName, keyName string) error {
+// ownChain reports whether a chain setting names an object a deploy made.
+func (c *Connector) ownChain(value string) bool {
+	rest, ok := strings.CutPrefix(unqualified(value), c.name+"-")
+	return ok && ownChainName.MatchString(rest)
+}
+
+var ownChainName = regexp.MustCompile(`^[0-9a-f]{12}\.chain\.crt$`)
+
+// bindProfile points one certificate slot at the objects. chainFile is the
+// object with the certificate's issuers; empty leaves an operator's chain
+// setting as it is and takes a deploy's own away.
+func (c *Connector) bindProfile(ctx context.Context, sb connector.Sandbox, before *profileState, slot, certName, keyName, chainFile string) error {
 	p, err := c.readProfile(ctx, sb, c.profile)
 	if err != nil {
 		return err
@@ -217,13 +231,19 @@ func (c *Connector) bindProfile(ctx context.Context, sb connector.Sandbox, befor
 	}
 	if p.index < 0 {
 		p.index = 0
-		p.Chains = []binding{{Name: chainName}}
+		p.Chains = []binding{{Name: slot}}
 	}
 	b := &p.Chains[p.index]
 	if b.Name == "" {
-		b.Name = chainName
+		b.Name = slot
 	}
 	b.Cert, b.Key = certName, keyName
+	switch {
+	case chainFile != "":
+		b.Chain = chainFile
+	case c.ownChain(b.Chain):
+		b.Chain = "none"
+	}
 	body, err := json.Marshal(p)
 	if err != nil {
 		return err

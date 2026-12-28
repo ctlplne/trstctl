@@ -465,7 +465,8 @@ class State:
                 return False
             if entry == "connector.f5":
                 uploads = [path for method, path in paths if method == "POST" and path.startswith("/mgmt/shared/file-transfer/uploads/")]
-                return len(uploads) == 2
+                # certificate and key, and the issuers when there are any
+                return len(uploads) in (2, 3)
             if entry == "connector.netscaler":
                 return paths.count(("POST", "/nitro/v1/config/systemfile")) == 2
             if entry == "connector.paloalto":

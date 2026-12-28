@@ -150,7 +150,7 @@ func TestServerDeliveryFailuresSayWhetherTheTargetChanged(t *testing.T) {
 			return kemp.New(s.URL(), []byte("token")), s.Client(), "walk"
 		},
 		"netscaler": func(t *testing.T) (connector.Connector, *http.Client, string) {
-			s := netscalertest.New("admin", "s3cret")
+			s := netscalertest.New("admin", "s3cret", "walk")
 			t.Cleanup(s.Close)
 			return netscaler.New(s.URL(), "admin", []byte("s3cret")), s.Client(), "walk"
 		},

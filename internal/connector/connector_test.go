@@ -6,16 +6,21 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"trstctl.com/trstctl/internal/crypto/certtest"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/pluginhost"
 )
 
-// sampleCert/sampleKey are opaque PEM bytes; connectors never parse them.
-var (
-	sampleCert = []byte("-----BEGIN CERTIFICATE-----\nMIIB-test-leaf\n-----END CERTIFICATE-----\n")
-	sampleKey  = []byte("-----BEGIN PRIVATE KEY-----\nMIIB-test-key\n-----END PRIVATE KEY-----\n")
-)
+// sampleCert and sampleKey are a real pair: the registry checks what it is
+// about to deliver.
+var sampleCert, sampleKey = func() (certPEM, keyPEM []byte) {
+	_, certPEM, keyPEM, err := certtest.PrivateCAServer("edge.test")
+	if err != nil {
+		panic(err)
+	}
+	return certPEM, keyPEM
+}()
 
 // dialConnector deploys by sending the bundle to a network target; it needs only
 // net.dial. It is a minimal in-line connector for SDK-mechanics tests.

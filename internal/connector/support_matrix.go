@@ -49,7 +49,20 @@ type SupportRow struct {
 	// the surface cannot quietly imply otherwise. When a family gains a real
 	// device in CI this flips and the docs page regenerates.
 	HardwareTested bool
+	// ProvenAgainst says what the family's tests run against.
+	ProvenAgainst string
 }
+
+// What a family is proven against.
+const (
+	// ProvenOnStock is the vendor's own program, run by the tests.
+	ProvenOnStock = "stock software"
+	// ProvenOnStandIn is a stand-in written from the vendor's documentation.
+	ProvenOnStandIn = "stand-in from vendor documents"
+	// ProvenOnOwnContract is a stand-in of a contract that no vendor document
+	// describes.
+	ProvenOnOwnContract = "stand-in without vendor documents"
+)
 
 // supportMatrix is the attested surface, one row per accepted E1 family. The
 // exact-denominator guard in support_matrix_test.go cross-checks this table
@@ -57,23 +70,26 @@ type SupportRow struct {
 // because its relay migration has not been implemented.
 var supportMatrix = []SupportRow{
 	{
-		Family:      "a10",
-		APIContract: "A10 Thunder aXAPI v3",
+		Family:        "a10",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "A10 Thunder aXAPI v3",
 		ProvenOperations: []string{
 			"deploy: upload certificate and key, then bind to the client-SSL template",
 			"rollback: re-bind the template to a previously installed certificate",
 		},
 		KnownLimits: []string{
+			"memory is written only with configuration_save=exclusive_device; without it, save the configuration before the appliance restarts",
+			"both members of a high availability pair are not reached: one management address is changed, and configuration synchronization between members is the operator's",
 			"proven against a stand-in written from the ACOS 6.0.2 aXAPI reference; no Thunder has confirmed it",
-			"the change is made in the running configuration and is not written to memory; save it before the appliance restarts",
 			"a client-ssl template with several certificates must already hold one installed by the destination, or only the one to renew",
 			"a10 cannot generate the key on the appliance: the reference gives no way to put subject alternative names in a request",
 			"partition-aware deploys are not modeled",
 		},
 	},
 	{
-		Family:      "aws-acm",
-		APIContract: "AWS Certificate Manager (AWS JSON 1.1) and Elastic Load Balancing v2 listeners (Query API), SigV4",
+		Family:        "aws-acm",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "AWS Certificate Manager (AWS JSON 1.1) and Elastic Load Balancing v2 listeners (Query API), SigV4",
 		ProvenOperations: []string{
 			"deploy: import an externally issued certificate and key into a new or existing ACM ARN",
 			"listener target (listener_arn): import each deploy as a new certificate tagged with its fingerprint and point the listener's default certificate at it (A166-L2)",
@@ -90,8 +106,9 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "azure-keyvault",
-		APIContract: "Azure Key Vault Certificates and Secrets REST API v7.4 (import, versions, version secret)",
+		Family:        "azure-keyvault",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "Azure Key Vault Certificates and Secrets REST API v7.4 (import, versions, version secret)",
 		ProvenOperations: []string{
 			"deploy: import a PEM certificate and an exportable key as a new version of a named vault certificate",
 			"rollback: find the predecessor's version by fingerprint, read that version's retained secret and import it as the newest version (A166-L1)",
@@ -108,7 +125,8 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family: "cisco",
+		Family:        "cisco",
+		ProvenAgainst: ProvenOnStandIn,
 		APIContract: "Cisco ISE OpenAPI system certificates (import, per-node list, role update) for targets " +
 			"with node_hostname and certificate_roles; the legacy certificate-import call (HTTP Basic, JSON) otherwise",
 		ProvenOperations: []string{
@@ -137,8 +155,9 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "envoy",
-		APIContract: "a trstctl HTTP contract for a secret-serving endpoint (v3 Secret payload); it is not an Envoy API",
+		Family:        "envoy",
+		ProvenAgainst: ProvenOnOwnContract,
+		APIContract:   "a trstctl HTTP contract for a secret-serving endpoint (v3 Secret payload); it is not an Envoy API",
 		ProvenOperations: []string{
 			"deploy: read the current SDS secret and push the desired v3 Secret only when it differs",
 			"compensation: re-push the previous SDS secret when an update fails after current-state read",
@@ -155,8 +174,9 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "f5",
-		APIContract: "F5 BIG-IP iControl REST",
+		Family:        "f5",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "F5 BIG-IP iControl REST",
 		ProvenOperations: []string{
 			"deploy: upload, crypto-install, and bind to a Client SSL profile",
 			"rollback: re-bind the profile to a previously installed crypto object",
@@ -170,8 +190,9 @@ var supportMatrix = []SupportRow{
 				"profile bound to it with that key, and a rollback re-binds a predecessor with its own key",
 		},
 		KnownLimits: []string{
+			"the intermediates of each certificate are installed as their own object and set as the profile's chain; an operator's chain object is not deleted",
+			"uploaded files are removed from /var/config/rest/downloads after the install, also after a failure; an account that may not run rm overwrites them with one byte instead, and if both fail the deployment fails and names the rm command",
 			"proven against a stand-in; no BIG-IP has confirmed it",
-			"the profile's chain setting is left as it is; set it to the new intermediates when the issuing CA changes",
 			"an HA pair keeps control-plane keys: each BIG-IP keeps its own crypto objects, so each peer " +
 				"would generate a different key for one certificate",
 			"the HA peer shares the pair's synced admin credential; a pair with per-peer " +
@@ -182,8 +203,9 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "fortigate",
-		APIContract: "FortiOS REST (monitor vpn-certificate/local/import; CMDB vpn.certificate/local, system/global, vpn.ssl/settings)",
+		Family:        "fortigate",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "FortiOS REST (monitor vpn-certificate/local/import; CMDB vpn.certificate/local, system/global, vpn.ssl/settings)",
 		ProvenOperations: []string{
 			"deploy: import the certificate and key as a new local certificate, or change an existing one " +
 				"in place; with bind_to (admin or ssl-vpn) the object is fingerprint-named and the " +
@@ -194,6 +216,7 @@ var supportMatrix = []SupportRow{
 				"bind_to only)",
 		},
 		KnownLimits: []string{
+			"FortiOS saves a change made through the API unless cfg-save is set to manual or revert; on such a device, save it yourself",
 			"proven against a stand-in written from the FortiOS administration guide; no FortiGate has confirmed it, and the full API reference was not read",
 			"changing an existing certificate in place (a target without bind_to) is described by no page that was read; prefer bind_to",
 			"FortiWeb has another API and is not supported",
@@ -205,8 +228,9 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "gcp-certificate-manager",
-		APIContract: "Google Cloud Certificate Manager certificates and certificateMapEntries REST API",
+		Family:        "gcp-certificate-manager",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "Google Cloud Certificate Manager certificates and certificateMapEntries REST API",
 		ProvenOperations: []string{
 			"deploy: patch a self-managed certificate and private key with updateMask=self_managed; with " +
 				"certificate_map_entry the deploy instead creates a fingerprint-named certificate and points " +
@@ -229,8 +253,9 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "kemp",
-		APIContract: "Kemp LoadMaster API in JSON form (POST /accessv2 with an API key)",
+		Family:        "kemp",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "Kemp LoadMaster API in JSON form (POST /accessv2 with an API key)",
 		ProvenOperations: []string{
 			"deploy: upload the certificate and key, add missing intermediates, and put the certificate on " +
 				"the virtual service while keeping the other certificates of its list",
@@ -238,14 +263,16 @@ var supportMatrix = []SupportRow{
 			"readback: report the certificate the virtual service holds",
 		},
 		KnownLimits: []string{
+			"a change made through the API is assumed to be kept over a restart and synchronized to the second unit of a pair; no page read says so",
 			"needs firmware 7.2.50 or later with the API interface and session management enabled; token_ref holds a LoadMaster API key",
 			"the target names the virtual service by index, address:port or nickname",
 			"proven against a stand-in written from the vendor's API reference; no LoadMaster has confirmed it",
 		},
 	},
 	{
-		Family:      "mysql",
-		APIContract: "host-local MySQL TLS files plus a fixed mysql-tls-reload action for ALTER INSTANCE RELOAD TLS",
+		Family:        "mysql",
+		ProvenAgainst: ProvenOnStock,
+		APIContract:   "host-local MySQL TLS files plus a fixed mysql-tls-reload action for ALTER INSTANCE RELOAD TLS",
 		ProvenOperations: []string{
 			"deploy: replace the configured certificate and key files and run the exact allowlisted reload",
 			"rollback: restore the encrypted predecessor bundle on the exact host agent, reload, and reverify",
@@ -257,8 +284,9 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "netscaler",
-		APIContract: "Citrix NetScaler NITRO REST",
+		Family:        "netscaler",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "Citrix NetScaler NITRO REST",
 		ProvenOperations: []string{
 			"deploy: upload the certificate and key files, then update an existing SSL certkey to use them",
 			"rollback: point that certkey back to its predecessor files",
@@ -268,17 +296,19 @@ var supportMatrix = []SupportRow{
 				"rollback re-binds a predecessor with its own key file, which is never read",
 		},
 		KnownLimits: []string{
+			"each intermediate is added as a certkey named trstctl-ic-<fingerprint> and linked; a link an administrator made between two certkeys of their own stays",
+			"key_generation=appliance needs csr_country, csr_state and csr_organization, which the NetScaler requires in a request",
+			"the private key files stay in the appliance's SSL directory: the certkey uses the current one and rollback the earlier ones; take down a certificate to remove its files",
 			"proven against a stand-in written from the vendor's NITRO client library and documentation; no NetScaler has confirmed it",
-			"intermediate certificates are not linked: link the certkey to the intermediate on the appliance, and again after the issuing CA changes",
-			"key_generation=appliance sends the request without the country, state and organization that the command line documentation marks mandatory, and may be refused for that",
 			"create the SSL certkey and bind it to the intended virtual server before deployment. A binding to any virtual server does not prove which listener serves the certificate",
 			"configuration_save defaults to manual. exclusive_device checks for pending changes, verifies the certkey files and saves only the current partition. A busy or unreadable configuration blocks the change",
 			"cluster and HA-pair propagation is not performed; one NSIP is addressed",
 		},
 	},
 	{
-		Family:      "paloalto",
-		APIContract: "PAN-OS XML API (certificate import, config set, partial commit)",
+		Family:        "paloalto",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "PAN-OS XML API (certificate import, config set, partial commit)",
 		ProvenOperations: []string{
 			"deploy: import the certificate and the private key as separate calls, in order; with " +
 				"ssl_tls_profile the objects are fingerprint-named, the shared SSL/TLS service " +
@@ -305,8 +335,9 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "postgresql",
-		APIContract: "host-local PostgreSQL TLS files plus allowlisted pg_ctl reload",
+		Family:        "postgresql",
+		ProvenAgainst: ProvenOnStock,
+		APIContract:   "host-local PostgreSQL TLS files plus allowlisted pg_ctl reload",
 		ProvenOperations: []string{
 			"deploy: replace the configured certificate and key files and run the exact allowlisted reload",
 			"live reload: a bundled PostgreSQL server started with ssl=on serves the renewed certificate " +

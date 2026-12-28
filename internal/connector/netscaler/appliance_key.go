@@ -35,6 +35,9 @@ func (c *Connector) GenerateApplianceKey(ctx context.Context, sb connector.Sandb
 	if strings.TrimSpace(req.CommonName) == "" && len(req.DNSNames) == 0 && len(req.IPAddresses) == 0 {
 		return connector.ApplianceKey{}, errors.New("netscaler: an appliance key request names nothing to certify")
 	}
+	if err := c.subject.check(); err != nil {
+		return connector.ApplianceKey{}, err
+	}
 	if n := len(subjectAltName(req)); n > maxSubjectAltName {
 		return connector.ApplianceKey{}, fmt.Errorf("netscaler: the subject alternative names take %d characters and a NetScaler request holds %d; "+
 			"name fewer or let the control plane make the key", n, maxSubjectAltName)
@@ -66,6 +69,7 @@ func (c *Connector) GenerateApplianceKey(ctx context.Context, sb connector.Sandb
 	data, err = c.call(ctx, sb, http.MethodPost, "/nitro/v1/config/sslcertreq?action=create", token, sslcertreqReq{
 		Sslcertreq: sslcertreq{
 			Reqfile: c.fileRef(csrFile), Keyfile: c.fileRef(keyFile), Keyform: "PEM",
+			Countryname: c.subject.Country, Statename: c.subject.State, Organizationname: c.subject.Organization,
 			Commonname: strings.TrimSpace(req.CommonName), Subjectaltname: subjectAltName(req),
 		},
 	})
@@ -109,10 +113,16 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 		return err
 	}
 	certFile := connector.DeployedObjectName(dep.Target, dep.Fingerprint) + ".crt"
-	if err := c.upload(ctx, sb, token, certFile, dep.CertPEM); err != nil {
+	leaf, issuers := connector.SplitChain(dep.CertPEM)
+	if issuers != nil {
+		if err := c.upload(ctx, sb, token, connector.DeployedObjectName(dep.Target, dep.Fingerprint)+chainSuffix, issuers); err != nil {
+			return fmt.Errorf("netscaler: upload chain: %w", err)
+		}
+	}
+	if err := c.upload(ctx, sb, token, certFile, leaf); err != nil {
 		return fmt.Errorf("netscaler: upload certificate: %w", err)
 	}
-	if err := c.rebind(ctx, sb, token, dep.Target, certFile, object+".key"); err != nil {
+	if err := c.rebind(ctx, sb, token, dep.Target, certFile, object+".key", issuers); err != nil {
 		return fmt.Errorf("netscaler: rebind certkey %q to the appliance key: %w", dep.Target, err)
 	}
 	return nil
@@ -139,8 +149,12 @@ func (c *Connector) readPublicFile(ctx context.Context, sb connector.Sandbox, to
 			Filecontent string `json:"filecontent"`
 		} `json:"systemfile"`
 	}
-	if err := json.Unmarshal(data, &out); err != nil || len(out.Systemfile) == 0 {
+	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, false, errors.New("decode system file response failed")
+	}
+	// A successful answer that lists no file is a file that is not there.
+	if len(out.Systemfile) == 0 {
+		return nil, false, nil
 	}
 	content, err := base64.StdEncoding.DecodeString(out.Systemfile[0].Filecontent)
 	if err != nil {
@@ -180,9 +194,12 @@ type sslcertreqReq struct {
 }
 
 type sslcertreq struct {
-	Reqfile        string `json:"reqfile"`
-	Keyfile        string `json:"keyfile"`
-	Keyform        string `json:"keyform"`
-	Commonname     string `json:"commonname,omitempty"`
-	Subjectaltname string `json:"subjectaltname,omitempty"`
+	Reqfile          string `json:"reqfile"`
+	Keyfile          string `json:"keyfile"`
+	Keyform          string `json:"keyform"`
+	Countryname      string `json:"countryname"`
+	Statename        string `json:"statename"`
+	Organizationname string `json:"organizationname"`
+	Commonname       string `json:"commonname,omitempty"`
+	Subjectaltname   string `json:"subjectaltname,omitempty"`
 }

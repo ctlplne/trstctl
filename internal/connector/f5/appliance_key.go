@@ -67,7 +67,7 @@ func (c *Connector) GenerateApplianceKey(ctx context.Context, sb connector.Sandb
 // InstallWithApplianceKey uploads and installs the signed certificate under
 // its fingerprint-derived object name, as Deploy does, and binds the Client SSL
 // profile to it and to the key the BIG-IP generated. No key is uploaded.
-func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sandbox, dep connector.Deployment, key connector.ApplianceKey) error {
+func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sandbox, dep connector.Deployment, key connector.ApplianceKey) (err error) {
 	object := strings.TrimSpace(key.ObjectName)
 	if object == "" {
 		return errors.New("f5: an appliance-key install needs the key's object name")
@@ -80,6 +80,11 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 	}
 	base := connector.DeployedObjectName(c.name, dep.Fingerprint)
 	certName := base + ".crt"
+	leaf, issuers := connector.SplitChain(dep.CertPEM)
+	chainName := ""
+	if issuers != nil {
+		chainName = base + chainSuffix
+	}
 	before, err := c.readProfile(ctx, sb, c.profile)
 	if err != nil {
 		return err
@@ -87,15 +92,24 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 	if err := before.checkSiblingObjects(certName, object+".key"); err != nil {
 		return err
 	}
-	if err := c.upload(ctx, sb, certName, dep.CertPEM); err != nil {
-		return fmt.Errorf("f5: upload certificate: %w", err)
+	var uploaded []string
+	defer func() { err = errors.Join(err, c.removeUploads(ctx, sb, uploaded)) }()
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{{certName, leaf}, {chainName, issuers}} {
+		if file.name == "" {
+			continue
+		}
+		uploaded = append(uploaded, file.name)
+		if err := c.upload(ctx, sb, file.name, file.data); err != nil {
+			return fmt.Errorf("f5: upload %q: %w", file.name, err)
+		}
+		if err := c.install(ctx, sb, "cert", file.name); err != nil {
+			return fmt.Errorf("f5: install %q: %w", file.name, err)
+		}
 	}
-	if err := c.callJSON(ctx, sb, http.MethodPost, "/mgmt/tm/sys/crypto/cert", map[string]string{
-		"command": "install", "name": certName, "from-local-file": "/var/config/rest/downloads/" + certName,
-	}); err != nil {
-		return fmt.Errorf("f5: install certificate: %w", err)
-	}
-	if err := c.bindProfile(ctx, sb, &before, base, certName, object+".key"); err != nil {
+	if err := c.bindProfile(ctx, sb, &before, base, certName, object+".key", chainName); err != nil {
 		return fmt.Errorf("f5: bind to profile %q with the appliance key: %w", c.profile, err)
 	}
 	return nil

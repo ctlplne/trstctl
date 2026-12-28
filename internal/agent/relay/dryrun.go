@@ -330,7 +330,7 @@ func wouldMutate(connectorName string, target TargetConfig) []string {
 	case "a10":
 		return []string{
 			"upload the certificate and key to the device's certificate store",
-			"rebind " + object + " to the new certificate",
+			"rebind " + object + " to the new certificate", configurationSavePlan(target),
 		}
 	case "cisco":
 		if node := strings.TrimSpace(target.NodeHostname); node != "" {

@@ -82,8 +82,8 @@ func render() []byte {
 	b.WriteString("that we implement the named contract and exercise the listed calls. Run a dry-run\n")
 	b.WriteString("(`connector.test`) against one of your own targets before trusting it with a rotation.\n\n")
 
-	b.WriteString("| Family | API/local contract | E1 disposition | Rollback | External target tested |\n")
-	b.WriteString("| --- | --- | --- | --- | --- |\n")
+	b.WriteString("| Family | API/local contract | E1 disposition | Rollback | Proven against | Real device |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- |\n")
 	for _, row := range connector.SupportMatrix() {
 		rollback := "no"
 		if connector.CanRollback(row.Family) {
@@ -95,8 +95,8 @@ func render() []byte {
 		if row.HardwareTested {
 			hardware = "yes"
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | `%s` | %s | %s |\n", row.Family, row.APIContract,
-			connector.ParityStatusFor(row.Family).Disposition, rollback, hardware)
+		fmt.Fprintf(&b, "| `%s` | %s | `%s` | %s | %s | %s |\n", row.Family, row.APIContract,
+			connector.ParityStatusFor(row.Family).Disposition, rollback, row.ProvenAgainst, hardware)
 	}
 	b.WriteString("\n")
 
@@ -105,7 +105,7 @@ func render() []byte {
 		fmt.Fprintf(&b, "**API/local contract:** %s\n\n", row.APIContract)
 		fmt.Fprintf(&b, "**E1 disposition:** `%s`\n\n", connector.ParityStatusFor(row.Family).Disposition)
 		if connector.DeviceProven(row.Family) {
-			b.WriteString("**Exercised against a stand-in built from the vendor's published documents, not against a device:**\n\n")
+			fmt.Fprintf(&b, "**Exercised against a %s, not against a device:**\n\n", row.ProvenAgainst)
 		} else {
 			b.WriteString("**Exercised by connector tests (not a device-API proof):**\n\n")
 		}

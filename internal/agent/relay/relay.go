@@ -35,6 +35,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
@@ -159,6 +160,9 @@ type TargetConfig struct {
 	CertKeyChainName  string `json:"cert_key_chain_name,omitempty"`
 	ConfigurationSave string `json:"configuration_save,omitempty"`
 	FileLocation      string `json:"file_location,omitempty"`
+	CSRCountry        string `json:"csr_country,omitempty"`
+	CSRState          string `json:"csr_state,omitempty"`
+	CSROrganization   string `json:"csr_organization,omitempty"`
 	SecretName        string `json:"secret_name,omitempty"`
 	// BindTo (fortigate: admin or ssl-vpn) and SSLTLSProfile (paloalto) name
 	// the binding a deploy points at a fingerprint-named object, which is what
@@ -286,18 +290,22 @@ func Execute(ctx context.Context, client *http.Client, intent DeployIntent, mate
 		return connector.Stats{}, errors.New("relay: this destination keeps a decryption rule's certificate current, which an ordered rollout does; a plain deployment is refused")
 	}
 
-	built, err := buildRelayConnector(intent.Connector, target, material)
-	if err != nil {
-		return connector.Stats{}, err
-	}
-	defer closeBuilt(built, nil)
-	return connector.Run(ctx, built, connector.NewHTTPOps(client), connector.Deployment{
+	dep := connector.Deployment{
 		Target:      intent.Target,
 		CertPEM:     certPEM,
 		KeyPEM:      keyPEM,
 		Fingerprint: intent.Fingerprint,
 		Redelivery:  intent.Redelivery,
-	})
+	}
+	if err := connector.CheckDeployment(intent.Connector, dep, time.Now()); err != nil {
+		return connector.Stats{}, err
+	}
+	built, err := buildRelayConnector(intent.Connector, target, material)
+	if err != nil {
+		return connector.Stats{}, err
+	}
+	defer closeBuilt(built, nil)
+	return connector.Run(ctx, built, connector.NewHTTPOps(client), dep)
 }
 
 // RollbackIntent is an appliance re-bind or host-local restore an agent executes.

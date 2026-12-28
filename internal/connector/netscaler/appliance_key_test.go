@@ -49,9 +49,9 @@ func signApplianceCSR(t *testing.T, csrPEM []byte) []byte {
 // appliance, a second request for the same object returns the same CSR, and
 // the certkey reads back as serving the certificate.
 func TestNetScalerGeneratesTheKeyOnTheApplianceAndInstallsAgainstIt(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
-	c := netscaler.New(srv.URL(), user, []byte(pass))
+	c := netscaler.New(srv.URL(), user, []byte(pass), netscaler.WithRequestSubject(netscaler.Subject{Country: "US", State: "Ohio", Organization: "Example"}))
 	ops := connector.NewHTTPOps(srv.Client())
 	ctx := context.Background()
 
@@ -107,9 +107,9 @@ func TestNetScalerGeneratesTheKeyOnTheApplianceAndInstallsAgainstIt(t *testing.T
 // keeps what it had; a deployment carrying a private key is refused before the
 // appliance is asked anything.
 func TestNetScalerApplianceKeyInstallRefusesAMismatchedCertificate(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
-	c := netscaler.New(srv.URL(), user, []byte(pass))
+	c := netscaler.New(srv.URL(), user, []byte(pass), netscaler.WithRequestSubject(netscaler.Subject{Country: "US", State: "Ohio", Organization: "Example"}))
 	ops := connector.NewHTTPOps(srv.Client())
 	ctx := context.Background()
 	key, _, err := connector.RunApplianceKey(ctx, c, ops, connector.ApplianceKeyRequest{
@@ -143,9 +143,9 @@ func TestNetScalerApplianceKeyInstallRefusesAMismatchedCertificate(t *testing.T)
 // the certkey's current files are refused and stay; a key object that is not
 // a job's is refused before any deletion.
 func TestNetScalerTakedownRemovesTheJobsKeyAndCSRISEO1(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
-	c := netscaler.New(srv.URL(), user, []byte(pass))
+	c := netscaler.New(srv.URL(), user, []byte(pass), netscaler.WithRequestSubject(netscaler.Subject{Country: "US", State: "Ohio", Organization: "Example"}))
 	ops := connector.NewHTTPOps(srv.Client())
 	ctx := context.Background()
 	install := func(jobID int64) (string, string) {

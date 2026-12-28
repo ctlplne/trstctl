@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"testing"
+	"trstctl.com/trstctl/internal/crypto/certtest"
 
 	"github.com/jackc/pgx/v5"
 
@@ -15,10 +16,13 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
-var (
-	nsCert = []byte("-----BEGIN CERTIFICATE-----\nrenewed-leaf\n-----END CERTIFICATE-----\n")
-	nsKey  = []byte("-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n")
-)
+var nsCert, nsKey = func() (certPEM, keyPEM []byte) {
+	_, certPEM, keyPEM, err := certtest.PrivateCAServer("netscaler.test")
+	if err != nil {
+		panic(err)
+	}
+	return certPEM, keyPEM
+}()
 
 // TestNetScalerDeploysRenewedCertViaOutbox is the S5.13.1 AN-6 acceptance: a
 // renewed certificate is uploaded and rebound on a Citrix ADC (NetScaler)
@@ -33,7 +37,7 @@ func TestNetScalerDeploysRenewedCertViaOutbox(t *testing.T) {
 		pass    = "s3cret"
 		certkey = "web-prod"
 	)
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
 
 	reg := connector.NewRegistry(func(string) connector.Ops {

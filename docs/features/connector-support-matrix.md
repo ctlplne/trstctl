@@ -18,21 +18,21 @@ If you are asking "will this work against our devices", the honest answer is
 that we implement the named contract and exercise the listed calls. Run a dry-run
 (`connector.test`) against one of your own targets before trusting it with a rotation.
 
-| Family | API/local contract | E1 disposition | Rollback | External target tested |
-| --- | --- | --- | --- | --- |
-| `a10` | A10 Thunder aXAPI v3 | `migrated` | yes (re-bind) | no |
-| `aws-acm` | AWS Certificate Manager (AWS JSON 1.1) and Elastic Load Balancing v2 listeners (Query API), SigV4 | `migrated` | yes (re-bind) | no |
-| `azure-keyvault` | Azure Key Vault Certificates and Secrets REST API v7.4 (import, versions, version secret) | `migrated` | yes (re-bind) | no |
-| `cisco` | Cisco ISE OpenAPI system certificates (import, per-node list, role update) for targets with node_hostname and certificate_roles; the legacy certificate-import call (HTTP Basic, JSON) otherwise | `migrated` | yes (re-bind) | no |
-| `envoy` | a trstctl HTTP contract for a secret-serving endpoint (v3 Secret payload); it is not an Envoy API | `unimplemented` | yes (host restore) | no |
-| `f5` | F5 BIG-IP iControl REST | `migrated` | yes (re-bind) | no |
-| `fortigate` | FortiOS REST (monitor vpn-certificate/local/import; CMDB vpn.certificate/local, system/global, vpn.ssl/settings) | `migrated` | yes (re-bind) | no |
-| `gcp-certificate-manager` | Google Cloud Certificate Manager certificates and certificateMapEntries REST API | `migrated` | yes (re-bind) | no |
-| `kemp` | Kemp LoadMaster API in JSON form (POST /accessv2 with an API key) | `migrated` | yes (re-bind) | no |
-| `mysql` | host-local MySQL TLS files plus a fixed mysql-tls-reload action for ALTER INSTANCE RELOAD TLS | `unimplemented` | yes (host restore) | no |
-| `netscaler` | Citrix NetScaler NITRO REST | `migrated` | yes (re-bind) | no |
-| `paloalto` | PAN-OS XML API (certificate import, config set, partial commit) | `migrated` | yes (re-bind) | no |
-| `postgresql` | host-local PostgreSQL TLS files plus allowlisted pg_ctl reload | `unimplemented` | yes (host restore) | no |
+| Family | API/local contract | E1 disposition | Rollback | Proven against | Real device |
+| --- | --- | --- | --- | --- | --- |
+| `a10` | A10 Thunder aXAPI v3 | `migrated` | yes (re-bind) | stand-in from vendor documents | no |
+| `aws-acm` | AWS Certificate Manager (AWS JSON 1.1) and Elastic Load Balancing v2 listeners (Query API), SigV4 | `migrated` | yes (re-bind) | stand-in from vendor documents | no |
+| `azure-keyvault` | Azure Key Vault Certificates and Secrets REST API v7.4 (import, versions, version secret) | `migrated` | yes (re-bind) | stand-in from vendor documents | no |
+| `cisco` | Cisco ISE OpenAPI system certificates (import, per-node list, role update) for targets with node_hostname and certificate_roles; the legacy certificate-import call (HTTP Basic, JSON) otherwise | `migrated` | yes (re-bind) | stand-in from vendor documents | no |
+| `envoy` | a trstctl HTTP contract for a secret-serving endpoint (v3 Secret payload); it is not an Envoy API | `unimplemented` | yes (host restore) | stand-in without vendor documents | no |
+| `f5` | F5 BIG-IP iControl REST | `migrated` | yes (re-bind) | stand-in from vendor documents | no |
+| `fortigate` | FortiOS REST (monitor vpn-certificate/local/import; CMDB vpn.certificate/local, system/global, vpn.ssl/settings) | `migrated` | yes (re-bind) | stand-in from vendor documents | no |
+| `gcp-certificate-manager` | Google Cloud Certificate Manager certificates and certificateMapEntries REST API | `migrated` | yes (re-bind) | stand-in from vendor documents | no |
+| `kemp` | Kemp LoadMaster API in JSON form (POST /accessv2 with an API key) | `migrated` | yes (re-bind) | stand-in from vendor documents | no |
+| `mysql` | host-local MySQL TLS files plus a fixed mysql-tls-reload action for ALTER INSTANCE RELOAD TLS | `unimplemented` | yes (host restore) | stock software | no |
+| `netscaler` | Citrix NetScaler NITRO REST | `migrated` | yes (re-bind) | stand-in from vendor documents | no |
+| `paloalto` | PAN-OS XML API (certificate import, config set, partial commit) | `migrated` | yes (re-bind) | stand-in from vendor documents | no |
+| `postgresql` | host-local PostgreSQL TLS files plus allowlisted pg_ctl reload | `unimplemented` | yes (host restore) | stock software | no |
 
 ## a10
 
@@ -40,15 +40,16 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a stand-in built from the vendor's published documents, not against a device:**
+**Exercised against a stand-in from vendor documents, not against a device:**
 
 - deploy: upload certificate and key, then bind to the client-SSL template
 - rollback: re-bind the template to a previously installed certificate
 
 **Known limits:**
 
+- memory is written only with configuration_save=exclusive_device; without it, save the configuration before the appliance restarts
+- both members of a high availability pair are not reached: one management address is changed, and configuration synchronization between members is the operator's
 - proven against a stand-in written from the ACOS 6.0.2 aXAPI reference; no Thunder has confirmed it
-- the change is made in the running configuration and is not written to memory; save it before the appliance restarts
 - a client-ssl template with several certificates must already hold one installed by the destination, or only the one to renew
 - a10 cannot generate the key on the appliance: the reference gives no way to put subject alternative names in a request
 - partition-aware deploys are not modeled
@@ -59,7 +60,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a stand-in built from the vendor's published documents, not against a device:**
+**Exercised against a stand-in from vendor documents, not against a device:**
 
 - deploy: import an externally issued certificate and key into a new or existing ACM ARN
 - listener target (listener_arn): import each deploy as a new certificate tagged with its fingerprint and point the listener's default certificate at it (A166-L2)
@@ -79,7 +80,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a stand-in built from the vendor's published documents, not against a device:**
+**Exercised against a stand-in from vendor documents, not against a device:**
 
 - deploy: import a PEM certificate and an exportable key as a new version of a named vault certificate
 - rollback: find the predecessor's version by fingerprint, read that version's retained secret and import it as the newest version (A166-L1)
@@ -99,7 +100,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a stand-in built from the vendor's published documents, not against a device:**
+**Exercised against a stand-in from vendor documents, not against a device:**
 
 - deploy (node_hostname and certificate_roles): import the certificate and the password-protected key as a system certificate on the node under a fingerprint-derived friendly name, bound to the named roles; the predecessor stays in the node's system store
 - rollback: move the roles back to a previously imported fingerprint-named system certificate, uploading nothing (targets with node_hostname only)
@@ -122,7 +123,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `unimplemented`
 
-**Exercised against a stand-in built from the vendor's published documents, not against a device:**
+**Exercised against a stand-in without vendor documents, not against a device:**
 
 - deploy: read the current SDS secret and push the desired v3 Secret only when it differs
 - compensation: re-push the previous SDS secret when an update fails after current-state read
@@ -141,7 +142,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a stand-in built from the vendor's published documents, not against a device:**
+**Exercised against a stand-in from vendor documents, not against a device:**
 
 - deploy: upload, crypto-install, and bind to a Client SSL profile
 - rollback: re-bind the profile to a previously installed crypto object
@@ -151,8 +152,9 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- the intermediates of each certificate are installed as their own object and set as the profile's chain; an operator's chain object is not deleted
+- uploaded files are removed from /var/config/rest/downloads after the install, also after a failure; an account that may not run rm overwrites them with one byte instead, and if both fail the deployment fails and names the rm command
 - proven against a stand-in; no BIG-IP has confirmed it
-- the profile's chain setting is left as it is; set it to the new intermediates when the issuing CA changes
 - an HA pair keeps control-plane keys: each BIG-IP keeps its own crypto objects, so each peer would generate a different key for one certificate
 - the HA peer shares the pair's synced admin credential; a pair with per-peer credentials is not modeled
 - a shared profile requires cert_key_chain_name. Use existing, uniquely named slots without protected keys or unsupported settings. Serialize profile edits when the device lacks conditional writes
@@ -165,7 +167,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a stand-in built from the vendor's published documents, not against a device:**
+**Exercised against a stand-in from vendor documents, not against a device:**
 
 - deploy: import the certificate and key as a new local certificate, or change an existing one in place; with bind_to (admin or ssl-vpn) the object is fingerprint-named and the admin-server-cert or SSL-VPN servercert setting is pointed at it
 - rollback: re-point the bound setting at a previously installed fingerprint-named local certificate (targets with bind_to only)
@@ -173,6 +175,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- FortiOS saves a change made through the API unless cfg-save is set to manual or revert; on such a device, save it yourself
 - proven against a stand-in written from the FortiOS administration guide; no FortiGate has confirmed it, and the full API reference was not read
 - changing an existing certificate in place (a target without bind_to) is described by no page that was read; prefer bind_to
 - FortiWeb has another API and is not supported
@@ -186,7 +189,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a stand-in built from the vendor's published documents, not against a device:**
+**Exercised against a stand-in from vendor documents, not against a device:**
 
 - deploy: patch a self-managed certificate and private key with updateMask=self_managed; with certificate_map_entry the deploy instead creates a fingerprint-named certificate and points the map entry at it, leaving the predecessor in the project
 - rollback: re-point the certificate map entry at a previously created fingerprint-named certificate, uploading nothing (targets with certificate_map_entry only); a predecessor the project no longer holds fails rather than reporting success
@@ -207,7 +210,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a stand-in built from the vendor's published documents, not against a device:**
+**Exercised against a stand-in from vendor documents, not against a device:**
 
 - deploy: upload the certificate and key, add missing intermediates, and put the certificate on the virtual service while keeping the other certificates of its list
 - rollback: put a previously installed certificate back on the virtual service
@@ -215,6 +218,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- a change made through the API is assumed to be kept over a restart and synchronized to the second unit of a pair; no page read says so
 - needs firmware 7.2.50 or later with the API interface and session management enabled; token_ref holds a LoadMaster API key
 - the target names the virtual service by index, address:port or nickname
 - proven against a stand-in written from the vendor's API reference; no LoadMaster has confirmed it
@@ -241,7 +245,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a stand-in built from the vendor's published documents, not against a device:**
+**Exercised against a stand-in from vendor documents, not against a device:**
 
 - deploy: upload the certificate and key files, then update an existing SSL certkey to use them
 - rollback: point that certkey back to its predecessor files
@@ -250,9 +254,10 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- each intermediate is added as a certkey named trstctl-ic-<fingerprint> and linked; a link an administrator made between two certkeys of their own stays
+- key_generation=appliance needs csr_country, csr_state and csr_organization, which the NetScaler requires in a request
+- the private key files stay in the appliance's SSL directory: the certkey uses the current one and rollback the earlier ones; take down a certificate to remove its files
 - proven against a stand-in written from the vendor's NITRO client library and documentation; no NetScaler has confirmed it
-- intermediate certificates are not linked: link the certkey to the intermediate on the appliance, and again after the issuing CA changes
-- key_generation=appliance sends the request without the country, state and organization that the command line documentation marks mandatory, and may be refused for that
 - create the SSL certkey and bind it to the intended virtual server before deployment. A binding to any virtual server does not prove which listener serves the certificate
 - configuration_save defaults to manual. exclusive_device checks for pending changes, verifies the certkey files and saves only the current partition. A busy or unreadable configuration blocks the change
 - cluster and HA-pair propagation is not performed; one NSIP is addressed
@@ -263,7 +268,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a stand-in built from the vendor's published documents, not against a device:**
+**Exercised against a stand-in from vendor documents, not against a device:**
 
 - deploy: import the certificate and the private key as separate calls, in order; with ssl_tls_profile the objects are fingerprint-named, the shared SSL/TLS service profile is set to the new certificate and a partial commit scoped to commit_admin pushes only that administrator's changes
 - rollback: set the SSL/TLS service profile back to a previously imported fingerprint-named certificate and partial-commit it (targets with ssl_tls_profile only)
