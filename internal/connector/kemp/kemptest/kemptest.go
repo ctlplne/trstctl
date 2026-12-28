@@ -32,7 +32,7 @@ type virtualService struct {
 // Server is a fake LoadMaster.
 type Server struct {
 	srv    *httptest.Server
-	apiKey string
+	apiKey []byte
 
 	mu            sync.Mutex
 	certs         map[string]Binding
@@ -42,7 +42,7 @@ type Server struct {
 
 // New starts a fake LoadMaster that takes apiKey and has one TCP virtual
 // service on port 443 for each nickname.
-func New(apiKey string, nicknames ...string) *Server {
+func New(apiKey []byte, nicknames ...string) *Server {
 	s := &Server{apiKey: apiKey, certs: map[string]Binding{}, intermediates: map[string][]byte{}}
 	for _, name := range nicknames {
 		s.services = append(s.services, &virtualService{nickname: name})
@@ -144,12 +144,12 @@ func (s *Server) BoundCertName(nickname string) (string, bool) {
 }
 
 type request struct {
-	Cmd      string `json:"cmd"`
-	APIKey   string `json:"apikey"`
-	Cert     string `json:"cert"`
-	Data     string `json:"data"`
-	VS       string `json:"vs"`
-	CertFile string `json:"CertFile"`
+	Cmd      string          `json:"cmd"`
+	APIKey   json.RawMessage `json:"apikey"`
+	Cert     string          `json:"cert"`
+	Data     string          `json:"data"`
+	VS       string          `json:"vs"`
+	CertFile string          `json:"CertFile"`
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +164,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		answer(w, 422, "bad request", nil)
 		return
 	}
-	if in.APIKey != s.apiKey {
+	if !bytes.Equal(bytes.Trim(in.APIKey, `"`), s.apiKey) {
 		answer(w, http.StatusUnauthorized, "unauthorized", nil)
 		return
 	}

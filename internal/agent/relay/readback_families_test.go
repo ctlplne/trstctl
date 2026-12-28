@@ -31,7 +31,7 @@ func TestApplianceReadbackAsksKempNetScalerAndA10(t *testing.T) {
 		want           connector.ReadbackVerdict
 	}{
 		{"kemp", "vs-payments-443", func(t *testing.T) (string, *http.Client, Material, TargetConfig) {
-			srv := kemptest.New(token, "vs-payments-443")
+			srv := kemptest.New([]byte(token), "vs-payments-443")
 			t.Cleanup(srv.Close)
 			return srv.URL(), srv.Client(), Material{"credential.kemp_token": []byte(token)},
 				TargetConfig{TokenRef: "credential.kemp_token"} // #nosec G101 -- a credential reference name, not a credential (CWE-798)

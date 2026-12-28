@@ -223,6 +223,8 @@ class State:
         self.commands: list[tuple[str, str]] = []
         self.active = "prior"
         self.upload = ""
+        self.files: dict[str, bytes] = {}
+        self.pairs: set[str] = set()
         self.pending = ""
         self.commit_started = False
         self.active_checked = False
@@ -277,12 +279,15 @@ class State:
                 return None
             return json.dumps(result).encode()
 
-    def pan_response(self, raw_path: str) -> bytes | None:
+    def pan_response(self, raw_path: str, content_type: str, body: bytes) -> bytes | None:
         """The candidate becomes active only when the submitted job succeeds."""
         parsed = urlparse(raw_path)
         if parsed.path != "/api/":
             return None
         q = parse_qs(parsed.query, keep_blank_values=True)
+        form = form_fields(content_type, body)
+        if "type" in q and form:
+            return None
         with self.lock:
             if q == {"type": ["config"], "action": ["show"], "xpath": [PAN_PROFILE]}:
                 if not self.cert:
@@ -290,14 +295,18 @@ class State:
                 if self.active != "prior":
                     self.active_checked = True
                 result = f'<entry name="dod-profile"><certificate>{self.active}</certificate></entry>'
-            elif q.get("type") == ["import"]:
-                name = q.get("certificate-name", [""])[0]
+            elif form.get("type") == b"import":
+                # The vendor's documented import: the pair in one file, the key protected.
+                name = form.get("certificate-name", b"").decode()
                 if name != "dod-target" and not bound_name(name):
                     return None
-                if q.get("category") == ["certificate"]:
-                    self.upload = name
-                elif q.get("category") != ["private-key"] or name != self.upload:
+                if (form.get("category") != b"keypair" or form.get("format") != b"pem" or len(form.get("passphrase", b"")) < 16
+                        or not re.match(rb"\s*-----BEGIN CERTIFICATE-----", form.get("file", b""))
+                        or b"-----BEGIN ENCRYPTED PRIVATE KEY-----" not in form["file"]
+                        or b"-----BEGIN PRIVATE KEY-----" in form["file"]):
                     return None
+                self.upload = name
+                self.pairs.add(name)
                 result = "ok"
             elif bound_name(self.upload) and q == {"type": ["config"], "action": ["set"],
                     "xpath": [PAN_PROFILE], "element": [f"<certificate>{self.upload}</certificate>"]}:
@@ -339,7 +348,11 @@ class State:
                     self.active = self.upload
                 elif self.entry_id in {"connector.registry", "connector.a10"} and method == "PUT" and path == A10_PROFILE + "/certificate":
                     self.certificate_list = json.loads(body)["certificate-list"]
-                    self.active = self.certificate_list[0]["cert"].removesuffix(".crt")
+                    named = self.certificate_list[0]["cert"]
+                    if named not in self.files:
+                        return False
+                    self.cert = self.files[named]
+                    self.active = named.removesuffix(".crt")
                 elif self.entry_id == "connector.netscaler" and method == "POST" and path == "/nitro/v1/config/sslcertkey?action=update":
                     item = json.loads(body)["sslcertkey"]
                     if item["certkey"] != "dod-target":
@@ -364,7 +377,13 @@ class State:
         with self.lock:
             self.requests.append((method, path, {k.lower(): v for k, v in headers.items()}, body))
             cert = extract_certificate(body)
-            if cert and (not self.cert or self.entry_id in DUAL_TARGETS):
+            if cert and self.entry_id in {"connector.registry", "connector.a10"}:
+                # The A10 gets the issuers as a file of their own; the certificate that a
+                # client receives is the one that the template names.
+                names = re.findall(rb'filename="([^"]+)"', body)  # the settings, then the file
+                if names:
+                    self.files[names[-1].decode()] = cert
+            elif cert and (not self.cert or self.entry_id in DUAL_TARGETS):
                 self.cert = cert
 
     def paths(self) -> list[tuple[str, str]]:
@@ -451,11 +470,7 @@ class State:
                 return paths.count(("POST", "/nitro/v1/config/systemfile")) == 2
             if entry == "connector.paloalto":
                 with self.lock:
-                    raw_paths = [path for method, path, _, _ in self.requests if method == "POST"]
-                imports = [parse_qs(urlparse(path).query) for path in raw_paths]
-                return all({"certificate", "private-key"}.issubset(
-                    q.get("category", [""])[0] for q in imports if q.get("certificate-name") == [name]
-                ) for name in ("dod-target", self.active))
+                    return {"dod-target", self.active} <= self.pairs
             return True
         # Local/shared-volume connectors must cross the filesystem boundary and
         # be read back by this process. Connectors with activation also produce
@@ -622,6 +637,20 @@ def auth_ok(state: State, method: str, headers, path: str, body: bytes) -> bool:
     return True
 
 
+def form_fields(content_type: str, body: bytes) -> dict[str, bytes]:
+    """The fields of a multipart form, a file by its field name."""
+    boundary = re.fullmatch(r"multipart/form-data; boundary=([^\s;]+)", content_type)
+    if not boundary:
+        return {}
+    fields: dict[str, bytes] = {}
+    for part in body.split(b"--" + boundary.group(1).encode())[1:-1]:
+        head, _, value = part.partition(b"\r\n\r\n")
+        name = re.search(rb'form-data; name="([^"]+)"', head)
+        if name:
+            fields[name.group(1).decode()] = value.removesuffix(b"\r\n")
+    return fields
+
+
 def cloud_list_reply(entry: str, path: str) -> bytes | None:
     """A successful authenticated list must look like that provider's response."""
     resource = urlparse(path)
@@ -782,7 +811,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, b'{"name":"projects/dod-project/locations/global/operations/dod-op","done":false}')
             return
         if self.state.entry_id == "connector.paloalto":
-            reply = self.state.pan_response(self.path) if method == "POST" else None
+            reply = self.state.pan_response(self.path, self.headers.get("Content-Type", ""), body) if method == "POST" else None
             self._send(200 if reply else 400, reply or b'<response status="error"/>', "application/xml")
             return
         if self.state.entry_id == "connector.fortigate":

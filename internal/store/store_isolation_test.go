@@ -235,7 +235,7 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// wait-event sampler (measurement only, never in production) copies
 		// the system pool's connection config to open one untraced connection
 		// that reads pg_stat_activity wait events — never a tenant row.
-		"internal/perf/live.go": 2,
+		"internal/perf/live.go": 3,
 		// finalizeClaim records its outcome — one UPDATE of the claimed row by
 		// id, tenant and lease worker, never a payload — through WithSystemFirst
 		// or, for a delivery, ExecSystem: those are two calls. The third

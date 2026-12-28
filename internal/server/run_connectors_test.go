@@ -278,7 +278,7 @@ func proveNativeEnvoyReplay(t *testing.T) {
 }
 
 func proveNativeKempReplay(t *testing.T) {
-	srv := kemptest.New("token", "replay-target")
+	srv := kemptest.New([]byte("token"), "replay-target")
 	t.Cleanup(srv.Close)
 	conn := kemp.New(srv.URL(), []byte("token"))
 	t.Cleanup(conn.Close)

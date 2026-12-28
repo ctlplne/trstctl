@@ -145,7 +145,7 @@ func TestServerDeliveryFailuresSayWhetherTheTargetChanged(t *testing.T) {
 				gcpcm.WithPollInterval(time.Millisecond)), s.Client(), "walk"
 		},
 		"kemp": func(t *testing.T) (connector.Connector, *http.Client, string) {
-			s := kemptest.New("token", "walk")
+			s := kemptest.New([]byte("token"), "walk")
 			t.Cleanup(s.Close)
 			return kemp.New(s.URL(), []byte("token")), s.Client(), "walk"
 		},

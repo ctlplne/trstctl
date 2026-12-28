@@ -13,7 +13,7 @@ import (
 )
 
 func TestKempTakedownRemovesUnboundCertificatesAndRefusesTheBoundOne(t *testing.T) {
-	srv := kemptest.New(kempToken, kempTarget)
+	srv := kemptest.New([]byte(kempToken), kempTarget)
 	defer srv.Close()
 	c := kemp.New(srv.URL(), []byte(kempToken))
 	t.Cleanup(c.Close)

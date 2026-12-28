@@ -66,7 +66,12 @@ with tempfile.TemporaryDirectory() as folder:
 
     state = State("connector.paloalto", pathlib.Path(folder))
     def call(**params):
-        return state.pan_response("/api/?" + urlencode(params))
+        return state.pan_response("/api/?" + urlencode(params), "", b"")
+    def pair(name, **changed):
+        fields = {"type": "import", "category": "keypair", "certificate-name": name, "format": "pem", "passphrase": "p" * 30,
+                  "file": "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n-----BEGIN ENCRYPTED PRIVATE KEY-----\n"} | changed
+        body = "".join(f'--b\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields.items()) + "--b--\r\n"
+        return state.pan_response("/api/", "multipart/form-data; boundary=b", body.encode())
     def show():
         return call(type="config", action="show", xpath=ns["PAN_PROFILE"])
     before = state.effect_digest()
@@ -74,7 +79,11 @@ with tempfile.TemporaryDirectory() as folder:
     assert state.effect_digest() == before
     assert call(type="config", action="get", xpath=ns["PAN_PROFILE"]) is None
     name = "dod-bound-012345abcdef"
-    assert call(type="import", category="certificate", **{"certificate-name": name})
+    assert call(type="import", category="certificate", **{"certificate-name": name}) is None, "an import in the address"
+    assert pair(name, category="private-key") is None
+    assert pair(name, passphrase="") is None
+    assert pair(name, file="-----BEGIN CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\n") is None, "an unprotected key"
+    assert pair(name)
     assert call(type="config", action="set", xpath=ns["PAN_PROFILE"], element=f"<certificate>{name}</certificate>")
     assert call(type="commit", action="full", cmd=ns["PAN_PARTIAL"]) is None
     assert call(type="commit", action="partial", cmd=ns["PAN_PARTIAL"])
