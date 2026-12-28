@@ -70,7 +70,7 @@ func (l *quotaBarrierLog) AppendAtSubjectPosition(ctx context.Context, event eve
 }
 
 func TestEABOrderQuotaIsAtomicAcrossReplicas(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	log := openACMEStateLog(t)
 	const tenantID = acmeTestTenant

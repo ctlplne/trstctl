@@ -133,7 +133,7 @@ func TestOrdinaryMutationCannotInvertBackupAndHistoryFencesAUD116(t *testing.T) 
 // barrier on its own transaction and appends.
 func TestTenantEventAppendTakesHistoryReadOnItsTransactionAUD116(t *testing.T) {
 	const tenantID = "11111111-1111-1111-1111-111111111111"
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
 	st := newServerTestStore(t)

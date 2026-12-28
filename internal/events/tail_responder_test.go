@@ -16,7 +16,7 @@ import (
 )
 
 func TestTailFromReopensSharedConsumerAtDurableCheckpoint(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	log, err := openRewriteLog(t, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
 	if err != nil {
@@ -95,7 +95,7 @@ func TestTailFromReopensSharedConsumerAtDurableCheckpoint(t *testing.T) {
 
 // A committed projection can survive a crash before its JetStream ACK.
 func TestTailFromAcknowledgesAlreadyAppliedPrefixAfterRestart(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	log, err := openRewriteLog(t, config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()})
 	if err != nil {

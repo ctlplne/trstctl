@@ -13,8 +13,8 @@ import (
 // The reasons a feed could not be delivered. They are fixed words, so that they can be stored
 // and shown: the error they come from can name an address or a reference.
 const (
-	FailureSource            = "collector_source_unavailable" // #nosec G101 -- codes that are shown to people, no credentials (CWE-798)
-	FailureCredential        = "credential_unavailable"
+	FailureSource            = "collector_source_unavailable"
+	FailureCredential        = "credential_unavailable" // #nosec G101 -- a code that is shown to people, no credential (CWE-798)
 	FailureReceiverCA        = "receiver_ca_unreadable"
 	FailureClientCertificate = "client_certificate_unreadable"
 	FailureNameNotFound      = "receiver_name_not_found"

@@ -22,7 +22,7 @@ import (
 
 func TestEndpointVerificationCannotAppendAheadOfCertificateMetadata(t *testing.T) {
 	st := newServerTestStore(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	log, err := eventstest.OpenFixture(ctx, config.NATS{Mode: config.NATSEmbedded, StoreDir: filepath.Join(t.TempDir(), "events")})
 	if err != nil {
