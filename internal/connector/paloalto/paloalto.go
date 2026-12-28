@@ -7,33 +7,25 @@
 // capability-gated Sandbox (sb.Request) and is conformance-tested and
 // outbox-delivered.
 //
-// Renewal is the PAN-OS certificate *import*: the renewed material is POSTed to
-// the import endpoint. Only a configured shared service profile triggers a
-// partial commit. PAN-OS imports the certificate and private key as two separate
-// objects under the same certificate-name (category=certificate, then
-// category=private-key), so the connector makes one import call per part. Each is
-// the same shape: the import parameters travel in the query string
-// (type=import&category=…&certificate-name=…&format=pem) and the PEM travels as
-// the request body; format=pem means PAN-OS reads the body verbatim. A PAN-OS
-// import is idempotent — re-importing the same name overwrites the object with
-// identical material — so a redeploy converges to the same firewall state.
+// Renewal is the PAN-OS certificate import (import.go): one multipart form with
+// the field "file". A certificate that comes with its private key is imported as
+// one key pair, category=keypair, with the key protected in the file by a
+// passphrase that is made for that one import; a certificate alone (the key is
+// already on the firewall) is category=certificate. The parameters travel as form
+// fields, so nothing secret stands in the address. Only a configured shared
+// SSL/TLS service profile is re-pointed and committed, as a partial commit of one
+// administrator's changes. Importing under the same name replaces the object, so a
+// redeploy converges to the same firewall state.
 //
-// Authentication is the PAN-OS API key, presented in the X-PAN-KEY header. It
-// crosses the wire on every call and is never logged, never placed in an error,
-// and is carried in a field, not in the deployment payload. So this connector
-// imports no crypto/* (AN-3): the key is opaque and there is no signing. The
-// PAN-OS XML API also signals failure *inside* a 200 response — an HTTP 200 with
-// <response status="error"> is a failed import — so a 2xx is necessary but not
-// sufficient: the import is accepted only when the status is 2xx and the parsed
-// XML envelope reports status="success" (equivalently, does not report a non-
-// success status). The parse is a tiny status read, not a certificate parse.
-// Least privilege is net.dial to the appliance host alone; no filesystem, no
-// exec. Key material is carried as []byte (AN-8) and the PEM is opaque (no
-// certificate parse).
+// Authentication is the PAN-OS API key in the X-PAN-KEY header. It crosses the
+// wire on every call and is never logged and never placed in an error. The XML
+// API also reports failure inside a 200 response (<response status="error">), so
+// a 2xx is necessary and not sufficient. Least privilege is net.dial to the
+// appliance host alone; no filesystem, no exec. Key material is carried as
+// []byte (AN-8), and every cryptographic step goes through internal/crypto (AN-3).
 package paloalto
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -51,13 +43,6 @@ import (
 // defaultName is the certificate object name used when the deployment target does
 // not name one.
 const defaultName = "trstctl"
-
-// PAN-OS import categories: the certificate and the private key are imported as
-// two distinct objects sharing one certificate-name.
-const (
-	categoryCertificate = "certificate"
-	categoryPrivateKey  = "private-key"
-)
 
 // Connector deploys certificates directly to a PAN-OS firewall over its XML API.
 type Connector struct {
@@ -145,11 +130,10 @@ func (c *Connector) Capabilities() pluginhost.Grant {
 		WithPathPrefix(pluginhost.CapNetDial, c.host)
 }
 
-// Deploy imports the renewed certificate (and, when present, the private key)
-// into the PAN-OS certificate object named by dep.Target (default "trstctl").
-// The certificate and key are imported as two objects under the same name; the
-// key import is skipped when no key is supplied (e.g. when the key already lives
-// on the appliance in an HSM).
+// Deploy imports the renewed certificate, with its private key when the
+// deployment carries one, into the PAN-OS certificate object named by dep.Target
+// (default "trstctl"). Without a key (it already lives on the appliance, such as
+// in an HSM) only the certificate is imported.
 func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connector.Deployment) error {
 	name := certName(dep.Target)
 	if err := c.bindingConfigured(); err != nil {
@@ -163,13 +147,8 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 		}
 	}
 
-	if err := c.importPart(ctx, sb, categoryCertificate, name, dep.CertPEM); err != nil {
+	if err := c.importCertificate(ctx, sb, importTarget{Name: name}, dep.CertPEM, dep.KeyPEM); err != nil {
 		return fmt.Errorf("paloalto: import certificate %q: %w", name, err)
-	}
-	if len(dep.KeyPEM) > 0 {
-		if err := c.importPart(ctx, sb, categoryPrivateKey, name, dep.KeyPEM); err != nil {
-			return fmt.Errorf("paloalto: import private key for %q: %w", name, err)
-		}
 	}
 	if c.sslTLSProfile == "" {
 		return nil
@@ -325,11 +304,20 @@ func (c *Connector) bindAndCommit(ctx context.Context, sb connector.Sandbox, nam
 // api performs one PAN-OS XML API call and returns its bounded body; a
 // transport failure, non-2xx status or status="error" envelope is an error.
 func (c *Connector) api(ctx context.Context, sb connector.Sandbox, q url.Values) ([]byte, error) {
+	return c.apiLimit(ctx, sb, q, 1<<20)
+}
+
+func (c *Connector) apiLimit(ctx context.Context, sb connector.Sandbox, q url.Values, limit int) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("X-PAN-KEY", secrettext.String(c.apiKey))
+	return c.send(sb, req, limit)
+}
+
+// send performs one request and returns the bounded body of a success.
+func (c *Connector) send(sb connector.Sandbox, req *http.Request, limit int) ([]byte, error) {
 	resp, err := sb.Request(req)
 	if err != nil {
 		return nil, err
@@ -339,7 +327,7 @@ func (c *Connector) api(ctx context.Context, sb connector.Sandbox, q url.Values)
 		_ = secret.DrainBounded(resp.Body, 4<<10)
 		return nil, fmt.Errorf("status %d (response body redacted)", resp.StatusCode)
 	}
-	body, err := secret.ReadBounded(resp.Body, 1<<20)
+	body, err := secret.ReadBounded(resp.Body, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read response (details redacted)")
 	}
@@ -348,46 +336,6 @@ func (c *Connector) api(ctx context.Context, sb connector.Sandbox, q url.Values)
 		return nil, fmt.Errorf("PAN-OS reported failure (response body redacted)")
 	}
 	return body, nil
-}
-
-func (c *Connector) importPart(ctx context.Context, sb connector.Sandbox, category, name string, pem []byte) error {
-	q := url.Values{}
-	q.Set("type", "import")
-	q.Set("category", category)
-	q.Set("certificate-name", name)
-	q.Set("format", "pem")
-	endpoint := c.baseURL + "/api/?" + q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(pem))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/x-pem-file")
-	// PAN-OS API key. Never logged, never placed in an error.
-	req.Header.Set("X-PAN-KEY", secrettext.String(c.apiKey))
-
-	resp, err := sb.Request(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
-		_ = secret.DrainBounded(resp.Body, 4<<10)
-		return fmt.Errorf("status %d (response body redacted)", resp.StatusCode)
-	}
-
-	// Bound the read so a hostile/large body cannot blow up memory. PAN-OS error
-	// bodies are small XML; the success body is too.
-	body, err := secret.ReadBounded(resp.Body, 1<<20)
-	if err != nil {
-		return fmt.Errorf("read response (details redacted)")
-	}
-	defer secret.Wipe(body)
-	// PAN-OS reports failure inside a 200, so the XML status is authoritative.
-	if panFailed(body) {
-		return fmt.Errorf("PAN-OS reported failure (response body redacted)")
-	}
-	return nil
 }
 
 // panFailed identifies PAN-OS's failure-in-200 envelope without decoding attacker-
@@ -431,3 +379,9 @@ func certName(target string) string {
 	}
 	return target
 }
+
+var (
+	ruleName             = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$`)
+	vsysName             = regexp.MustCompile(`^vsys[1-9][0-9]{0,2}$`)
+	inspectionObjectBase = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$`)
+)

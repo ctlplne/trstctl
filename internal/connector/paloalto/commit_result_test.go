@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,6 +33,9 @@ func TestProfileDeploymentChecksCommitAndActiveBinding(t *testing.T) {
 			var polls, reads, commits atomic.Int32
 			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				q := r.URL.Query()
+				if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+					q = url.Values{"type": {r.FormValue("type")}}
+				}
 				body := ""
 				switch q.Get("type") {
 				case "import":

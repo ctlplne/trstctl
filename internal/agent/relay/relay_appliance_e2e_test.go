@@ -50,8 +50,9 @@ import (
 // compares bytes.
 
 func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
-	certPEM := []byte(testCertPEM)
-	keyPEM := []byte(testKeyPEM)
+	// A real certificate and its key: the Palo Alto connector reads the chain and
+	// matches the key before it sends either.
+	certPEM, keyPEM, _ := hostTestCredential(t)
 
 	const (
 		user  = "svc-trstctl"
@@ -199,7 +200,7 @@ func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
 						if !ok {
 							t.Fatalf("palo alto holds no object %q after a relay deploy", target)
 						}
-						if !bytes.Equal(obj.CertPEM, certPEM) {
+						if !bytes.Equal(bytes.TrimSpace(obj.CertPEM), bytes.TrimSpace(certPEM)) {
 							t.Fatal("palo alto stored different certificate bytes than the relay deployed")
 						}
 					}
@@ -406,8 +407,9 @@ func TestARelayF5DeployReachesBothHAPeers(t *testing.T) {
 // uses co-resident; without the declaration the relay refuses it before any
 // I/O, because that target belongs to a host agent.
 func TestARelayDeployReachesARemoteEnvoyOnlyWhenTheTargetDeclaresIt(t *testing.T) {
-	certPEM := []byte(testCertPEM)
-	keyPEM := []byte(testKeyPEM)
+	// A real certificate and its key: the Palo Alto connector reads the chain and
+	// matches the key before it sends either.
+	certPEM, keyPEM, _ := hostTestCredential(t)
 	sds := envoytest.New()
 	t.Cleanup(sds.Close)
 	fingerprint := connector.CertificateFingerprint(certPEM)

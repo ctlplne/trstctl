@@ -3,6 +3,11 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- PAN-OS destinations now import a certificate and key as one key pair with a passphrase, in a multipart file, as
+  the vendor documents. Before, the connector sent two raw uploads that no vendor page describes. Destinations keep
+  their settings; a certificate chain must be in issuing order.
+- A PAN-OS destination can keep the certificate of an SSL Inbound Inspection decryption rule current
+  (`inspection_rule`), as the firewall's part of an ordered rollout.
 - Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
   [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
   license it needs and what stays when a license ends. The support status now says what is offered,

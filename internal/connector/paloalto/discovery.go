@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package paloalto
+
+import (
+	"context"
+	"net/netip"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
+)
+
+// Which decryption rules inspect which server: read from the firewall's active
+// configuration, and matched with the certificates that the inventory saw at
+// servers. Nothing is changed.
+
+// InspectionRule is one enabled SSL Inbound Inspection rule.
+type InspectionRule struct {
+	Vsys string `json:"vsys"`
+	Name string `json:"rule"`
+	// Destinations are the addresses that the rule matches, with address objects
+	// resolved where they name one address or network.
+	Destinations []string `json:"destinations"`
+	Services     []string `json:"services"`
+	LogsSuccess  bool     `json:"logs_successful_handshakes"`
+	// Certificates are the certificates that the rule holds.
+	Certificates []InspectionCertificate `json:"certificates"`
+}
+
+// InspectionCertificate is a certificate of a rule.
+type InspectionCertificate struct {
+	Object      string    `json:"object"`
+	Fingerprint string    `json:"fingerprint,omitempty"`
+	Names       []string  `json:"names,omitempty"`
+	NotAfter    time.Time `json:"not_after"`
+	KeyInHSM    bool      `json:"key_in_hsm,omitempty"`
+}
+
+// DiscoverInspection lists the inbound inspection rules of every virtual system
+// of the firewall's active configuration.
+func (c *Connector) DiscoverInspection(ctx context.Context, sb connector.Sandbox) ([]InspectionRule, error) {
+	systems, err := c.configEntry(ctx, sb, "show", deviceEntryPath+"/vsys")
+	if err != nil || systems == nil {
+		return nil, err
+	}
+	var out []InspectionRule
+	for i := range systems.Nodes {
+		vsys := systems.Nodes[i].name()
+		if !vsysName.MatchString(vsys) {
+			continue
+		}
+		rules := systems.Nodes[i].at("rulebase", "decryption", "rules")
+		if rules == nil {
+			continue
+		}
+		objects, err := c.certificateObjects(ctx, sb, "show", vsys)
+		if err != nil {
+			return nil, err
+		}
+		addresses, err := c.addressObjects(ctx, sb, vsys)
+		if err != nil {
+			return nil, err
+		}
+		for j := range rules.Nodes {
+			rule := &rules.Nodes[j]
+			if rule.at("type", "ssl-inbound-inspection") == nil {
+				continue
+			}
+			view, err := viewRule(rule)
+			if err != nil {
+				continue // disabled, or not decrypting
+			}
+			found := InspectionRule{Vsys: vsys, Name: rule.name(), Services: rule.child("service").members(), LogsSuccess: view.logSuccess}
+			for _, d := range rule.child("destination").members() {
+				if value, ok := addresses[d]; ok {
+					d = value
+				}
+				found.Destinations = append(found.Destinations, d)
+			}
+			for _, name := range view.certificates {
+				object := objects[name]
+				certificate := InspectionCertificate{Object: name, Fingerprint: object.fingerprint, KeyInHSM: object.onHSM}
+				if info, err := certinfo.Inspect(object.certPEM); err == nil {
+					certificate.Names, certificate.NotAfter = info.Names(), info.NotAfter
+				}
+				found.Certificates = append(found.Certificates, certificate)
+			}
+			out = append(out, found)
+		}
+	}
+	return out, nil
+}
+
+// addressObjects maps the names of address objects to their address or network.
+func (c *Connector) addressObjects(ctx context.Context, sb connector.Sandbox, vsys string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, holder := range []string{"/config/shared", deviceEntryPath + "/vsys/entry[@name='" + vsys + "']"} {
+		list, err := c.configEntry(ctx, sb, "show", holder+"/address")
+		if err != nil {
+			return nil, err
+		}
+		if list == nil {
+			continue
+		}
+		for i := range list.Nodes {
+			if value := list.Nodes[i].value("ip-netmask"); value != "" {
+				out[list.Nodes[i].name()] = value
+			}
+		}
+	}
+	return out, nil
+}
+
+// ServerCertificate is a certificate that the inventory saw at a server.
+type ServerCertificate struct {
+	Address     string // an IP address, with or without a port
+	Name        string
+	Fingerprint string
+}
+
+// What does not fit between a rule and the servers.
+const (
+	FindingCertificateUnused = "certificate_without_server"
+	FindingServerNotInRule   = "server_certificate_not_in_rule"
+	FindingEndsSoon          = "certificate_ends_soon"
+	FindingNotLogged         = "successful_handshakes_not_logged"
+)
+
+// InspectedServer is one certificate of a rule with the servers it belongs to.
+type InspectedServer struct {
+	Vsys        string   `json:"vsys"`
+	Rule        string   `json:"rule"`
+	Object      string   `json:"object,omitempty"`
+	Fingerprint string   `json:"fingerprint"`
+	Servers     []string `json:"servers"`
+	// MatchedBy says how the servers were found: "certificate" or "address".
+	MatchedBy string   `json:"matched_by,omitempty"`
+	Findings  []string `json:"findings,omitempty"`
+}
+
+// AssociateServers says which server each certificate of each rule belongs to:
+// by the certificate that was seen at a server, else by the address in the rule.
+func AssociateServers(rules []InspectionRule, seen []ServerCertificate, now time.Time, soon time.Duration) []InspectedServer {
+	var out []InspectedServer
+	for _, rule := range rules {
+		var atRule []ServerCertificate // servers that the rule's addresses cover
+		for _, s := range seen {
+			if covers(rule.Destinations, s.Address) {
+				atRule = append(atRule, s)
+			}
+		}
+		for _, certificate := range rule.Certificates {
+			entry := InspectedServer{Vsys: rule.Vsys, Rule: rule.Name, Object: certificate.Object, Fingerprint: certificate.Fingerprint}
+			for _, s := range seen {
+				if sameFingerprint(s.Fingerprint, certificate.Fingerprint) {
+					entry.Servers, entry.MatchedBy = append(entry.Servers, s.Name), "certificate"
+				}
+			}
+			if len(entry.Servers) == 0 {
+				entry.Findings = append(entry.Findings, FindingCertificateUnused)
+				for _, s := range atRule {
+					if slices.ContainsFunc(certificate.Names, func(n string) bool { return strings.EqualFold(n, s.Name) }) {
+						entry.Servers, entry.MatchedBy = append(entry.Servers, s.Name), "address"
+					}
+				}
+			}
+			if !certificate.NotAfter.IsZero() && certificate.NotAfter.Before(now.Add(soon)) {
+				entry.Findings = append(entry.Findings, FindingEndsSoon)
+			}
+			if !rule.LogsSuccess {
+				entry.Findings = append(entry.Findings, FindingNotLogged)
+			}
+			sort.Strings(entry.Servers)
+			entry.Servers = slices.Compact(entry.Servers)
+			out = append(out, entry)
+		}
+		for _, s := range atRule {
+			if !slices.ContainsFunc(rule.Certificates, func(c InspectionCertificate) bool { return sameFingerprint(c.Fingerprint, s.Fingerprint) }) {
+				out = append(out, InspectedServer{Vsys: rule.Vsys, Rule: rule.Name, Fingerprint: s.Fingerprint,
+					Servers: []string{s.Name}, MatchedBy: "address", Findings: []string{FindingServerNotInRule}})
+			}
+		}
+	}
+	return out
+}
+
+// covers reports whether one of the destinations of a rule is, or holds, the
+// address. "any" covers nothing here: it would assign every server to the rule.
+func covers(destinations []string, address string) bool {
+	ip, err := netip.ParseAddr(address)
+	if err != nil {
+		withPort, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return false
+		}
+		ip = withPort.Addr()
+	}
+	for _, d := range destinations {
+		if one, err := netip.ParseAddr(d); err == nil && one == ip {
+			return true
+		}
+		if network, err := netip.ParsePrefix(d); err == nil && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}

@@ -1443,7 +1443,47 @@ A successful management response alone cannot prove behavior after a reboot.
 
 For a PAN-OS shared profile use a dedicated commit administrator. The connector
 checks the partial commit job and the active binding. Import-only configurations
-leave the change staged. For cloud credentials, see
+leave the change staged. A certificate that comes with its key is imported as
+one key pair (`category=keypair`), in a multipart file that holds the
+certificate, its issuers in order and the key, protected by a passphrase made
+for that one import. The import parameters are form fields, so no secret stands
+in a request address. A chain out of order or a key of another certificate is
+refused before anything is sent.
+
+### PAN-OS: keep an inspected site's certificate current
+
+A firewall that does SSL Inbound Inspection holds the server's certificate and
+key, so it has to get the new pair before the server does. A `paloalto`
+destination with `inspection_rule` is the firewall's part of an ordered rollout:
+
+| Setting | Meaning |
+|---|---|
+| `endpoint`, `api_key_ref` | the management address and the API key |
+| `commit_admin` | the administrator that the key belongs to; give trstctl an account of its own |
+| `inspection_rule` | the decryption rule that inspects the server |
+| `vsys` | the rule's virtual system, `vsys1` unless set |
+| `certificate_location` | `shared` (unless set) or `vsys` |
+| `certificate_name` | how the certificate objects' names start, `trstctl` unless set |
+
+Before it changes anything, trstctl checks that the rule is an enabled inbound
+inspection rule that logs successful handshakes, that the rule has no
+uncommitted change, that no other administrator holds a lock, and that its own
+account has no other uncommitted changes. It then adds the new certificate beside
+the old one, commits only its own account's changes, and reads the active
+configuration. After the server has the new certificate, the firewall's
+decryption log has to show an inspected session with it. Only then, after the
+overlap, the old certificate leaves the rule, and its object is deleted if
+trstctl made it and nothing else uses it. A plain deployment to such a
+destination is refused.
+
+A rule takes 12 certificates from PAN-OS 10.2; an older version takes one, so a
+renewal there needs a maintenance window. Keys in a hardware security module of
+the firewall are not imported. This stage covers a firewall that is managed
+directly; Panorama and high availability are not covered yet. No real firewall
+has confirmed this behavior: it is proven against a stand-in that is built from
+the vendor's documentation
+([what it assumes](../../internal/connector/paloalto/paloaltotest/ASSUMPTIONS.md)),
+which you can run with `go run ./tools/panos-standin -dir DIR`. For cloud credentials, see
 [automatic token renewal](#renew-azure-and-google-access-automatically).
 
 A ready

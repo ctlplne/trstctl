@@ -162,6 +162,9 @@ type TargetConfig struct {
 	BindTo        string `json:"bind_to,omitempty"`
 	SSLTLSProfile string `json:"ssl_tls_profile,omitempty"`
 	CommitAdmin   string `json:"commit_admin,omitempty"`
+	// InspectionRule (paloalto) makes the target keep a decryption rule's
+	// certificate current, which only an ordered rollout does.
+	InspectionRule string `json:"inspection_rule,omitempty"`
 	// NodeHostname and CertificateRoles (cisco) name the ISE node a deploy
 	// binds on and the certificate roles it binds, which makes the target
 	// rollback- and readback-capable (A122). Empty keeps the legacy import.
@@ -272,6 +275,10 @@ func Execute(ctx context.Context, client *http.Client, intent DeployIntent, mate
 	}
 	if strings.TrimSpace(target.Endpoint) == "" {
 		return connector.Stats{}, errors.New("relay: target config carries no endpoint")
+	}
+
+	if intent.Connector == "paloalto" && target.InspectionRule != "" {
+		return connector.Stats{}, errors.New("relay: this destination keeps a decryption rule's certificate current, which an ordered rollout does; a plain deployment is refused")
 	}
 
 	built, err := buildRelayConnector(intent.Connector, target, material)

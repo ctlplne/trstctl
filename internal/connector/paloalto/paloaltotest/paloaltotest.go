@@ -1,172 +1,242 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package paloaltotest is a faithful in-process double of the PAN-OS XML API
-// certificate-import surface, for testing the paloalto connector without a real
-// firewall or Panorama. It is an httptest.Server that authenticates the API key,
-// serves the two imports the connector makes (category=certificate, then
-// category=private-key, under one certificate-name), and records the resulting
-// certificate objects so a test can assert what landed and under what name.
+// Package paloaltotest stands in for a Palo Alto Networks firewall: the PAN-OS
+// XML API with a candidate and an active configuration, administrators, locks,
+// commit jobs, certificate imports and decryption logs, and a traffic path that
+// inspects TLS with what was imported (traffic.go).
 //
-// It is deliberately strict. A double that answered success to anything would
-// let the connector pass while sending parameters no firewall accepts, which is
-// the exact failure this emulator exists to rule out: paloalto was advertised as
-// relay-executable with nothing driving it. So every parameter the real API
-// validates is validated here, and the two PAN-OS failure shapes are both
-// modeled — a transport-level rejection (403/400/404/405) and PAN-OS's
-// signature failure-inside-a-200, where the HTTP layer accepts the request and
-// the XML envelope carries status="error". The second shape is why the connector
-// cannot trust a 2xx alone, so a double that never produced one would leave that
-// logic unproven.
-//
-// No crypto/* (AN-3): imported PEM is matched as opaque bytes by its armor.
-// Keys the firewall generates itself (A122) are made through the crypto
-// boundary (internal/crypto), which is also how a certificate imported for one
-// is checked against it. Imported material is held as []byte (AN-8), never as
-// a string.
-//
-// Three known fidelity gaps bound what a passing test here proves. Both are
-// recorded rather than guessed at, because a double that invents a requirement
-// fails a working connector just as surely as a permissive one passes a broken
-// one.
-//
-// Body encoding. PAN-OS's published import recipe posts the PEM as a
-// multipart/form-data "file" part; the shipped connector posts the PEM as the
-// raw request body. This double accepts the raw body, so it does NOT prove the
-// connector's body encoding is one a firewall accepts. What it does prove is
-// everything around the body: the endpoint, the method, the query parameters,
-// the two-call ordering, authentication, and that a failure in either shape is
-// surfaced rather than swallowed. Settling the encoding needs hardware; until
-// then, treat the encoding as unverified and the rest as covered. Content-Type
-// is likewise not checked, for the same reason — the raw-body shape has no
-// documented Content-Type to check against.
-//
-// Passphrase. Real PAN-OS takes a passphrase parameter on a
-// category=private-key import, used to encrypt the key at rest. The shipped
-// connector sends none, so requiring one here would fail every deploy on an
-// assumption this package cannot verify against a real device. The parameter is
-// therefore recorded when present (see Import.Passphrase) and not required.
-//
-// Generating on the firewall (A122). The connector asks for a key and CSR with
-// the op command request certificate generate (signed-by external, ECDSA
-// P-256) and exports the pending CSR with type=export&category=certificate.
-// This double accepts exactly those shapes, pairs a certificate imported under
-// the object's name with the key it generated, and refuses one for any other
-// key. That proves the sequence, the naming, the pairing check and that no key
-// is ever exported, not that a firewall accepts those exact element names;
-// that needs hardware.
+// It is built from the vendor's published documentation and is strict: what the
+// documentation does not show is refused. Where the documentation is silent, the
+// choice made here is a numbered line in ASSUMPTIONS.md. No firewall has
+// confirmed those lines; a passing test proves the behavior against this
+// stand-in only.
 package paloaltotest
 
 import (
 	"bytes"
 	"encoding/pem"
 	"encoding/xml"
+	"errors"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
-// PAN-OS import categories. The certificate and the private key are two objects
-// sharing one certificate-name, so category is what distinguishes the two calls
-// the connector makes.
 const (
-	categoryCertificate = "certificate"
-	categoryPrivateKey  = "private-key"
+	// Administrator is the administrator whose API key New takes.
+	Administrator = "trstctl"
+
+	deviceEntry = "/config/devices/entry[@name='localhost.localdomain']"
+	sharedPath  = "/config/shared"
+
+	maxImportBody = 1 << 20
+	maxRule       = 12
 )
 
-// maxImportBody bounds a single import read, so a runaway test cannot exhaust
-// memory inside the double.
-const maxImportBody = 1 << 20
+// objectName is what the certificate import page of the administrator guide
+// allows: letters, numbers, hyphens and underscores, at most 63.
+var objectName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,63}$`)
 
-// Object is a PAN-OS certificate object: a name, the certificate imported under
-// it, and the private key attached to it.
+// Object is a certificate object: a name, the certificates imported under it,
+// and the private key attached to it.
 type Object struct {
 	Name    string
 	CertPEM []byte
 	KeyPEM  []byte
 }
 
-// Import is one accepted import call, in the order it was served. The order
-// matters on PAN-OS — a key attaches to a certificate object, so the
-// certificate import must come first — and a test asserts on it.
+// Import is one accepted import.
 type Import struct {
 	Name     string
 	Category string
-	// Passphrase is the passphrase parameter if the caller sent one. Recorded,
-	// not required; see the package comment.
-	Passphrase string
+	Vsys     string
+	// Passphrase is what protected the key on its way, so that a test can show
+	// that it appears nowhere else.
+	Passphrase []byte
+	// File is the uploaded file as it arrived.
+	File []byte
 }
 
-// Server is a fake PAN-OS XML API endpoint.
-type Server struct {
-	srv    *httptest.Server
-	apiKey []byte
+// change is one configuration change that is not committed yet.
+type change struct {
+	admin    string
+	action   string
+	xpath    string
+	path     []step
+	elements []*node
+}
 
-	mu           sync.Mutex
-	objects      map[string]Object
-	profiles     map[string]string // active bindings
-	staged       map[string]string
+type job struct {
+	id          int
+	kind        string
+	admin       string
+	description string
+	changes     []change
+	readyAt     time.Time
+	done        bool
+	failed      string
+	fail        bool
+}
+
+// Server is a stand-in firewall.
+type Server struct {
+	srv *httptest.Server
+
+	mu      sync.Mutex
+	admins  map[string][]byte
+	serial  string
+	host    string
+	version string
+	vsys    []string
+	active  *node
+	pending []change
+	// keys holds the private key of a certificate object, by the object's xpath.
+	// A device keeps it out of every configuration it shows.
+	keys    map[string][]byte
+	imports []Import
+	queries [][]byte
+	calls   int
+	clock   func() time.Time
+
 	commits      int
 	commitAdmins []string
-	imports      []Import
-	queries      [][]byte
-	calls        int
+	jobs         []*job
+	jobDelay     time.Duration
+	failJobs     int
+	commitLocks  map[string]bool
+	configLocks  map[string]bool
 
-	failStatus int
-	failBody   []byte
+	logs    []LogEntry
+	logJobs map[int][]LogEntry
 
+	failStatus       int
+	failBody         []byte
 	partFailCategory string
 	partFailStatus   int
 	partFailBody     []byte
-
-	// commitFailures is how many of the next commits fail (PANOS-O1).
+	// commitFailures is how many of the next commit requests are refused.
 	commitFailures int
+	offline        bool
 
-	// A122: keys the firewall generated itself (object -> key), the pending
-	// CSR each such object holds until a certificate is imported for it, and
-	// how often a client asked to export one of those keys.
+	// Keys that the firewall generated itself, the pending request each such
+	// object holds until a certificate is imported for it, and how often a
+	// client asked to export one of those keys.
 	deviceKeys map[string]*crypto.LockedSigner
 	csrs       map[string][]byte
 	keyExports int
 }
 
-// New starts a fake PAN-OS requiring apiKey in the X-PAN-KEY header. The key is
-// []byte because that is how the connector holds it (AN-8); nothing here turns
-// it into a string.
-func New(apiKey []byte) *Server {
+// Options shape a stand-in firewall. The zero value is a PAN-OS 11.1 firewall
+// with one virtual system.
+type Options struct {
+	Serial   string
+	Hostname string
+	Version  string
+	Vsys     []string
+}
+
+// NewDevice returns a stand-in firewall without a listener; Handler serves it.
+// apiKey is the key of the administrator named Administrator.
+func NewDevice(apiKey []byte, options Options) *Server {
 	s := &Server{
-		apiKey:     append([]byte(nil), apiKey...),
-		objects:    map[string]Object{},
-		profiles:   map[string]string{},
-		staged:     map[string]string{},
-		deviceKeys: map[string]*crypto.LockedSigner{},
-		csrs:       map[string][]byte{},
+		admins: map[string][]byte{Administrator: append([]byte(nil), apiKey...)},
+		serial: options.Serial, host: options.Hostname, version: options.Version,
+		vsys: slices.Clone(options.Vsys), keys: map[string][]byte{}, clock: time.Now,
+		commitLocks: map[string]bool{}, configLocks: map[string]bool{},
+		logJobs: map[int][]LogEntry{}, deviceKeys: map[string]*crypto.LockedSigner{}, csrs: map[string][]byte{},
 	}
-	s.srv = httptest.NewServer(http.HandlerFunc(s.handle))
+	if s.serial == "" {
+		s.serial = "007000000000001"
+	}
+	if s.host == "" {
+		s.host = "fw-standin"
+	}
+	if s.version == "" {
+		s.version = "11.1.4"
+	}
+	if len(s.vsys) == 0 {
+		s.vsys = []string{"vsys1"}
+	}
+	s.active = &node{tag: "config"}
+	root := []step{{tag: "config"}}
+	s.active.ensure(append(root, step{tag: "shared"}))
+	device := []step{{tag: "config"}, {tag: "devices"}, {tag: "entry", name: "localhost.localdomain"}, {tag: "vsys"}}
+	for _, v := range s.vsys {
+		s.active.ensure(append(slices.Clone(device), step{tag: "entry", name: v}))
+	}
 	return s
 }
 
-// URL is the management base URL of the fake appliance.
+// New starts a stand-in firewall requiring apiKey in the X-PAN-KEY header. The
+// key is []byte because that is how the connector holds it (AN-8).
+func New(apiKey []byte) *Server { return NewWith(apiKey, Options{}) }
+
+// NewWith is New for a firewall of another shape.
+func NewWith(apiKey []byte, options Options) *Server {
+	s := NewDevice(apiKey, options)
+	s.srv = httptest.NewServer(s.Handler())
+	return s
+}
+
+// Handler serves the XML API.
+func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.handle) }
+
+// URL is the management base URL of the stand-in.
 func (s *Server) URL() string { return s.srv.URL }
 
-// Client returns an HTTP client for the fake appliance.
+// Client returns an HTTP client for the stand-in.
 func (s *Server) Client() *http.Client { return s.srv.Client() }
 
-// Close shuts the server down and destroys the keys the firewall generated.
+// Close shuts the server down and destroys the keys it holds.
 func (s *Server) Close() {
-	s.srv.Close()
+	if s.srv != nil {
+		s.srv.Close()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for name, key := range s.deviceKeys {
 		key.Destroy()
 		delete(s.deviceKeys, name)
+	}
+	for name, key := range s.keys {
+		secret.Wipe(key)
+		delete(s.keys, name)
+	}
+}
+
+// candidate is the active configuration with every uncommitted change.
+func (s *Server) candidate() *node {
+	out := s.active.clone()
+	for _, c := range s.pending {
+		applyChange(out, c)
+	}
+	return out
+}
+
+func applyChange(config *node, c change) {
+	switch c.action {
+	case "set":
+		config.ensure(c.path).merge(c.elements)
+	case "edit":
+		at := config.ensure(c.path)
+		if len(c.elements) == 1 {
+			*at = *c.elements[0].clone()
+		}
+	case "delete":
+		config.remove(c.path)
 	}
 }
 
@@ -194,11 +264,44 @@ func (s *Server) KeyExports() int {
 	return s.keyExports
 }
 
+// certificateEntries lists the certificate objects of a configuration with
+// their xpaths.
+func (s *Server) certificateEntries(config *node) map[string]*node {
+	out := map[string]*node{}
+	add := func(prefix string, holder *node) {
+		if holder == nil {
+			return
+		}
+		for _, e := range holder.children {
+			out[prefix+"/certificate/entry[@name='"+e.name+"']"] = e
+		}
+	}
+	add(sharedPath, config.at("shared", "certificate"))
+	for _, v := range s.vsys {
+		path, err := parseXPath(deviceEntry + "/vsys/entry[@name='" + v + "']")
+		if err != nil {
+			continue
+		}
+		if at := config.find(path); at != nil {
+			add(deviceEntry+"/vsys/entry[@name='"+v+"']", at.child("certificate"))
+		}
+	}
+	return out
+}
+
 // Remove deletes a certificate object so a test can model one that is gone.
 func (s *Server) Remove(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.objects, name)
+	for xpath := range s.certificateEntries(s.candidate()) {
+		if strings.HasSuffix(xpath, "/entry[@name='"+name+"']") {
+			path, _ := parseXPath(xpath)
+			s.active.remove(path)
+			s.pending = append(s.pending, change{admin: Administrator, action: "delete", xpath: xpath, path: path})
+			secret.Wipe(s.keys[xpath])
+			delete(s.keys, xpath)
+		}
+	}
 	delete(s.csrs, name)
 	if key, ok := s.deviceKeys[name]; ok {
 		key.Destroy()
@@ -206,54 +309,79 @@ func (s *Server) Remove(name string) {
 	}
 }
 
-// Object returns the certificate object stored under name.
+// Object returns the certificate object stored under name, in shared or in any
+// virtual system, as the candidate configuration holds it.
 func (s *Server) Object(name string) (Object, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	o, ok := s.objects[name]
-	return o, ok
+	for xpath, entry := range s.certificateEntries(s.candidate()) {
+		if entry.name == name {
+			return Object{Name: name, CertPEM: []byte(entry.value("public-key")), KeyPEM: append([]byte(nil), s.keys[xpath]...)}, true
+		}
+	}
+	return Object{}, false
 }
 
-// Imports returns the accepted imports in the order they were served, so a test
-// can assert the certificate was imported before the key it anchors.
+// ObjectCount is the number of certificate objects. A redeploy of the same
+// credential must leave it unchanged.
+func (s *Server) ObjectCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.certificateEntries(s.candidate()))
+}
+
 // ProfileCertificate reports the certificate a shared SSL/TLS service profile
 // is set to, as committed.
 func (s *Server) ProfileCertificate(profile string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.profiles[profile]
+	s.settle()
+	for _, e := range childrenOf(s.active.at("shared", "ssl-tls-service-profile")) {
+		if e.name == profile {
+			return e.value("certificate")
+		}
+	}
+	return ""
 }
 
-// Commits counts the commit operations the firewall accepted.
+func childrenOf(n *node) []*node {
+	if n == nil {
+		return nil
+	}
+	return n.children
+}
+
+// Commits counts the commit jobs the firewall started.
 func (s *Server) Commits() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.commits
 }
 
-// CommitAdmins lists the administrator each accepted partial commit was scoped to.
+// CommitAdmins lists whose changes each commit was limited to; "*" is a commit
+// of everybody's changes.
 func (s *Server) CommitAdmins() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.commitAdmins...)
 }
 
+// Imports returns the accepted imports in the order they were served.
 func (s *Server) Imports() []Import {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]Import(nil), s.imports...)
 }
 
-// Queries returns the raw query string of every request the server saw, in
-// order, including ones it rejected.
-//
-// It exists for one assertion the device cannot make on the caller's behalf:
-// PAN-OS accepts its API key as a key= query parameter, so a connector that put
-// the key in the URL would work against real hardware while writing the key in
-// clear into the firewall's own log, into every proxy between, and into request
-// tracing. That is a leak this double must not paper over, but it is a policy
-// the device does not enforce, so recording the query and letting a test assert
-// on it is honest where answering 400 would not be.
+// Calls is the number of accepted imports.
+func (s *Server) Calls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
+}
+
+// Queries returns the raw query string of every request, rejected ones too. A
+// device logs the address of a request, so nothing secret may stand in one.
 func (s *Server) Queries() [][]byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -264,92 +392,158 @@ func (s *Server) Queries() [][]byte {
 	return out
 }
 
-// ObjectCount is the number of distinct certificate objects. A redeploy of the
-// same credential must leave it unchanged: PAN-OS import overwrites in place
-// rather than accumulating.
-func (s *Server) ObjectCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.objects)
-}
-
-// Calls is the number of authenticated import requests accepted.
-func (s *Server) Calls() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.calls
-}
-
-// InjectFailure makes every subsequent authenticated request answer with status
-// and body until ClearFailure.
-//
-// It exists because the connector's redaction guarantee is only testable if the
-// device can be made to return a hostile body: a test injects a failure whose
-// body carries the API key and the private key, then asserts neither survives
-// into the error. It never loosens the success path — an injected failure only
-// ever turns an accepted request into a rejected one.
+// InjectFailure makes every later authenticated request answer with status and
+// body until ClearFailure.
 func (s *Server) InjectFailure(status int, body []byte) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.failStatus = status
 	s.failBody = append([]byte(nil), body...)
-	s.mu.Unlock()
 }
 
-// ClearFailure removes every injected failure, scoped or not. It clears both
-// kinds because a caller that cleared one and silently kept the other would get
-// a test passing or failing for a reason it never set up.
-func (s *Server) ClearFailure() {
-	s.mu.Lock()
-	s.failStatus = 0
-	s.failBody = nil
-	s.partFailCategory = ""
-	s.partFailStatus = 0
-	s.partFailBody = nil
-	s.mu.Unlock()
-}
-
-// InjectFailureFor fails only imports of the named category, letting the others
-// through.
-//
-// Without it, every failure a test can provoke lands on the FIRST import — the
-// certificate — so the connector returns before the private-key import is ever
-// attempted, and the error wrap on that second call is dead code under test.
-// That wrap is the one holding the private key in scope, so its redaction
-// guarantee was the one thing the suite could not see. A mutant that formatted
-// dep.KeyPEM into it survived the entire suite. Scoping the failure to
-// category=private-key is what makes that path reachable.
-//
-// The certificate import still really happens first, so a test can also assert
-// the honest partial state a half-finished deploy leaves on the firewall.
+// InjectFailureFor fails only imports of the named category.
 func (s *Server) InjectFailureFor(category string, status int, body []byte) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.partFailCategory = category
 	s.partFailStatus = status
 	s.partFailBody = append([]byte(nil), body...)
-	s.mu.Unlock()
 }
 
-// FailCommits makes the next n commits answer with a PAN-OS commit error
-// inside a 200, as a firewall does when a commit is refused, while every
-// import and configuration change before them still takes effect. It is how a
-// test leaves an imported but uncommitted renewal behind (PANOS-O1).
+// ClearFailure removes every injected failure.
+func (s *Server) ClearFailure() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failStatus, s.failBody = 0, nil
+	s.partFailCategory, s.partFailStatus, s.partFailBody = "", 0, nil
+}
+
+// FailCommits makes the next n commit requests answer with an error inside a
+// 200, as a firewall does when it refuses a commit.
 func (s *Server) FailCommits(n int) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.commitFailures = n
-	s.mu.Unlock()
+}
+
+// FailCommitJobs makes the next n commit jobs end in failure.
+func (s *Server) FailCommitJobs(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failJobs = n
+}
+
+// SetCommitTime sets how long a commit job runs.
+func (s *Server) SetCommitTime(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.jobDelay = d
+}
+
+// SetOffline makes the firewall unreachable: every connection is dropped.
+func (s *Server) SetOffline(offline bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.offline = offline
+}
+
+// AddAdministrator gives another administrator an API key.
+func (s *Server) AddAdministrator(name string, apiKey []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.admins[name] = append([]byte(nil), apiKey...)
+}
+
+// LockCommit and LockConfig take and release the locks of an administrator.
+func (s *Server) LockCommit(admin string, locked bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	setLock(s.commitLocks, admin, locked)
+}
+
+func (s *Server) LockConfig(admin string, locked bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	setLock(s.configLocks, admin, locked)
+}
+
+func setLock(locks map[string]bool, admin string, locked bool) {
+	if locked {
+		locks[admin] = true
+	} else {
+		delete(locks, admin)
+	}
+}
+
+// Change applies one configuration change as admin, as that administrator would
+// in the web interface: action is set, edit or delete.
+func (s *Server) Change(admin, action, xpath, element string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.change(admin, action, xpath, element)
+}
+
+// Commit commits the changes of admin, or of everybody for "".
+func (s *Server) Commit(admin string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settle()
+	j := s.startJob("Commit", admin, "")
+	if j == nil {
+		return nil
+	}
+	j.readyAt = s.clock()
+	s.settle()
+	if j.failed != "" {
+		return errors.New(j.failed)
+	}
+	return nil
+}
+
+// Active returns the XML of the active or the candidate configuration at xpath.
+func (s *Server) Active(xpath string) string    { return s.read(xpath, false) }
+func (s *Server) Candidate(xpath string) string { return s.read(xpath, true) }
+
+func (s *Server) read(xpath string, candidate bool) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settle()
+	config := s.active
+	if candidate {
+		config = s.candidate()
+	}
+	path, err := parseXPath(xpath)
+	if err != nil {
+		return ""
+	}
+	found := config.find(path)
+	if found == nil {
+		return ""
+	}
+	var b strings.Builder
+	found.write(&b)
+	return b.String()
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
-	// Recorded before the auth check, so a request that leaked the key in its URL
-	// is caught even when the device went on to reject it.
 	s.mu.Lock()
+	// Recorded before the check of the key, so that a request with a secret in
+	// its address is seen even when it is refused.
 	s.queries = append(s.queries, []byte(r.URL.RawQuery))
+	offline := s.offline
 	s.mu.Unlock()
-
-	// PAN-OS answers an unauthenticated call at the transport level, before it
-	// looks at anything else, and it does not echo the key back. Checked first so
-	// a bad-credential test cannot pass for some other reason.
-	if !s.authorized(r) {
+	if offline {
+		if hijacker, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hijacker.Hijack(); err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	admin, ok := s.authorized(r)
+	if !ok {
 		writeEnvelope(w, http.StatusForbidden,
 			`<response status="error" code="403"><result><msg>Invalid Credential</msg></result></response>`)
 		return
@@ -360,223 +554,405 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(body)
 		return
 	}
-
-	// The XML API is served at exactly one path, by POST for an import. Anything
-	// else is a call the connector should never make, and answering it would hide
-	// a connector that drifted onto a wrong endpoint.
-	if r.URL.Path != "/api/" {
-		writeEnvelope(w, http.StatusNotFound,
-			`<response status="error" code="404"><result><msg>Not Found</msg></result></response>`)
+	if r.URL.Path != "/api/" && r.URL.Path != "/api" {
+		writeError(w, http.StatusNotFound, 404, "Not Found")
 		return
 	}
 	if r.Method != http.MethodPost {
-		writeEnvelope(w, http.StatusMethodNotAllowed,
-			`<response status="error" code="405"><result><msg>Method Not Allowed</msg></result></response>`)
+		writeError(w, http.StatusMethodNotAllowed, 405, "Method Not Allowed")
 		return
 	}
-
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	q := r.URL.Query()
+	form := url.Values{}
+	var file []byte
+	if mediaType == "multipart/form-data" {
+		r.Body = http.MaxBytesReader(w, r.Body, maxImportBody)
+		if err := r.ParseMultipartForm(maxImportBody); err != nil {
+			writeError(w, http.StatusBadRequest, 400, "invalid multipart form")
+			return
+		}
+		form = url.Values(r.MultipartForm.Value)
+		if parts := r.MultipartForm.File["file"]; len(parts) == 1 && len(r.MultipartForm.File) == 1 {
+			opened, err := parts[0].Open()
+			if err == nil {
+				file, _ = io.ReadAll(opened)
+				_ = opened.Close()
+			}
+		}
+	}
+	for key, values := range form {
+		q[key] = append(q[key], values...)
+	}
 	switch q.Get("type") {
 	case "config":
-		s.handleConfig(w, q)
-		return
+		s.handleConfig(w, admin, q)
 	case "commit":
-		admin := between(q.Get("cmd"), "<partial><admin><member>", "</member></admin></partial>")
-		if admin == "" || q.Get("action") != "partial" {
-			// A full commit would push every admin's staged changes; the
-			// connector promises a partial commit, so the double refuses the
-			// unscoped form.
-			writeEnvelope(w, http.StatusBadRequest, `<response status="error" code="400"><result><msg>partial commit scoped to an admin is required</msg></result></response>`)
-			return
-		}
-		s.mu.Lock()
-		if s.commitFailures > 0 {
-			s.commitFailures--
-			s.mu.Unlock()
-			writeEnvelope(w, http.StatusOK, `<response status="error" code="13"><result><msg><line>Commit failed</line></msg></result></response>`)
-			return
-		}
-		s.commits++
-		id := strconv.Itoa(s.commits)
-		for profile, cert := range s.staged {
-			s.profiles[profile] = cert
-		}
-		clear(s.staged)
-		s.commitAdmins = append(s.commitAdmins, admin)
-		s.mu.Unlock()
-		writeEnvelope(w, http.StatusOK, `<response status="success" code="19"><result><job>`+id+`</job></result></response>`)
-		return
+		s.handleCommit(w, admin, q)
 	case "op":
-		if id := between(q.Get("cmd"), "<show><jobs><id>", "</id></jobs></show>"); id != "" {
-			s.mu.Lock()
-			jobID := strconv.Itoa(s.commits)
-			valid := id == jobID && s.commits > 0
-			s.mu.Unlock()
-			if !valid {
-				writeEnvelope(w, http.StatusBadRequest, `<response status="error"/>`)
-				return
-			}
-			writeEnvelope(w, http.StatusOK, `<response status="success"><result><job><id>`+jobID+`</id><status>FIN</status><result>OK</result></job></result></response>`)
-			return
-		}
-		s.generate(w, q.Get("cmd"))
-		return
+		s.handleOp(w, admin, q.Get("cmd"))
 	case "export":
 		s.export(w, q)
-		return
+	case "log":
+		s.handleLog(w, q)
+	case "import":
+		if mediaType != "multipart/form-data" {
+			writeError(w, http.StatusBadRequest, 400, "an import is a multipart form with the field file")
+			return
+		}
+		s.handleImport(w, admin, q, file)
+	default:
+		writeError(w, http.StatusBadRequest, 400, "Missing or invalid type")
 	}
-	category := q.Get("category")
-	name := q.Get("certificate-name")
+}
+
+func (s *Server) handleImport(w http.ResponseWriter, admin string, q url.Values, file []byte) {
+	for key := range q {
+		switch key {
+		case "type", "category", "certificate-name", "format", "passphrase", "vsys":
+		default:
+			writeError(w, http.StatusBadRequest, 400, "unknown parameter "+key)
+			return
+		}
+	}
+	category, name, vsys := q.Get("category"), q.Get("certificate-name"), q.Get("vsys")
 	switch {
-	case q.Get("type") != "import":
-		writeEnvelope(w, http.StatusBadRequest,
-			`<response status="error" code="400"><result><msg>Missing or invalid type</msg></result></response>`)
+	case category != "certificate" && category != "keypair":
+		writeError(w, http.StatusBadRequest, 400, "Invalid category")
 		return
 	case q.Get("format") != "pem":
-		// format is what tells PAN-OS how to read the body. Getting it wrong means
-		// the body is interpreted as something else entirely, so it is not a
-		// detail the double may wave through.
-		writeEnvelope(w, http.StatusBadRequest,
-			`<response status="error" code="400"><result><msg>Unsupported format</msg></result></response>`)
+		writeError(w, http.StatusBadRequest, 400, "Unsupported format")
 		return
-	case category != categoryCertificate && category != categoryPrivateKey:
-		writeEnvelope(w, http.StatusBadRequest,
-			`<response status="error" code="400"><result><msg>Invalid category</msg></result></response>`)
+	case !objectName.MatchString(name):
+		writeError(w, http.StatusOK, 12, "certificate-name may hold letters, numbers, hyphens and underscores, at most 63")
 		return
-	case name == "":
-		writeEnvelope(w, http.StatusBadRequest,
-			`<response status="error" code="400"><result><msg>certificate-name is required</msg></result></response>`)
+	case len(file) == 0:
+		writeError(w, http.StatusBadRequest, 400, "the field file is required")
 		return
 	}
-
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxImportBody))
-	if err != nil || len(body) == 0 {
-		writeEnvelope(w, http.StatusBadRequest,
-			`<response status="error" code="400"><result><msg>Empty import body</msg></result></response>`)
-		return
-	}
-
-	// From here the request was well-formed enough for PAN-OS to accept it and
-	// then fail in the config engine — the 200-with-status="error" shape. These
-	// must not become 4xx: a connector that only checked the status code would
-	// pass, and that is precisely the bug this models.
-	if !bytes.HasPrefix(body, []byte("-----BEGIN ")) {
-		writeEnvelope(w, http.StatusOK,
-			`<response status="error" code="400"><result><msg>Failed to parse PEM</msg></result></response>`)
-		return
-	}
-	if !materialMatchesCategory(body, category) {
-		writeEnvelope(w, http.StatusOK,
-			`<response status="error" code="400"><result><msg>PEM does not match category</msg></result></response>`)
-		return
-	}
-
-	// Checked here, on a request the device would otherwise have accepted, so the
-	// failure models a config-engine rejection of that one part rather than a
-	// malformed call.
 	if status, body, ok := s.injectedFor(category); ok {
 		w.Header().Set("Content-Type", "application/xml")
 		w.WriteHeader(status)
 		_, _ = w.Write(body)
 		return
 	}
+	certPEM, keyPEM, err := readKeyFile(category, file, []byte(q.Get("passphrase")))
+	if err != nil {
+		writeError(w, http.StatusOK, 12, err.Error())
+		return
+	}
 
 	s.mu.Lock()
-	obj, exists := s.objects[name]
+	defer s.mu.Unlock()
+	if len(s.configLocks) > 0 && !s.configLocks[admin] {
+		writeError(w, http.StatusOK, 13, "Configuration is locked by "+firstKey(s.configLocks))
+		return
+	}
+	holder := sharedPath
+	if vsys != "" {
+		if !slices.Contains(s.vsys, vsys) {
+			writeError(w, http.StatusOK, 12, "unknown vsys")
+			return
+		}
+		holder = deviceEntry + "/vsys/entry[@name='" + vsys + "']"
+	}
+	xpath := holder + "/certificate/entry[@name='" + name + "']"
 	if deviceKey, device := s.deviceKeys[name]; device {
-		// A122: the firewall pairs a certificate imported under the name of an
-		// object it generated with that object's key and refuses one for any
-		// other key; that object's key is its own, so none is imported onto it.
-		info, err := certinfo.Inspect(body)
-		if category == categoryPrivateKey || err != nil || info.SPKISHA256 != crypto.SHA256Hex(deviceKey.Public().DER) {
-			s.mu.Unlock()
-			writeEnvelope(w, http.StatusOK,
-				`<response status="error" code="400"><result><msg>certificate does not match the private key</msg></result></response>`)
+		info, err := certinfo.Inspect(certPEM)
+		if category == "keypair" || err != nil || info.SPKISHA256 != crypto.SHA256Hex(deviceKey.Public().DER) {
+			writeError(w, http.StatusOK, 12, "certificate does not match the private key")
 			return
 		}
 		delete(s.csrs, name)
 	}
-	// A private key attaches to a certificate object, so there has to be one to
-	// attach it to. Modeled because it pins the connector's call ORDER: import
-	// the certificate, then the key. A double indifferent to order would let a
-	// connector that reversed them ship, and it would fail on first contact with
-	// real hardware.
-	if category == categoryPrivateKey && !exists {
-		s.mu.Unlock()
-		writeEnvelope(w, http.StatusOK,
-			`<response status="error" code="400"><result><msg>certificate-name does not exist</msg></result></response>`)
+	path, err := parseXPath(xpath)
+	if err != nil {
+		writeError(w, http.StatusOK, 12, "invalid name")
 		return
 	}
-	obj.Name = name
-	if category == categoryCertificate {
-		obj.CertPEM = append([]byte(nil), body...)
-	} else {
-		obj.KeyPEM = append([]byte(nil), body...)
+	entry := &node{tag: "entry", name: name, children: []*node{{tag: "public-key", text: strings.TrimSpace(string(certPEM))}}}
+	if keyPEM != nil {
+		secret.Wipe(s.keys[xpath])
+		s.keys[xpath] = keyPEM
 	}
-	s.objects[name] = obj
-	s.imports = append(s.imports, Import{Name: name, Category: category, Passphrase: q.Get("passphrase")})
+	if len(s.keys[xpath]) > 0 {
+		entry.children = append(entry.children, &node{tag: "private-key", text: "(protected)"})
+	}
+	s.pending = append(s.pending, change{admin: admin, action: "edit", xpath: xpath, path: path, elements: []*node{entry}})
+	s.imports = append(s.imports, Import{Name: name, Category: category, Vsys: vsys,
+		Passphrase: []byte(q.Get("passphrase")), File: append([]byte(nil), file...)})
 	s.calls++
-	s.mu.Unlock()
-
-	writeEnvelope(w, http.StatusOK,
-		`<response status="success"><result>Successfully imported</result></response>`)
+	writeEnvelope(w, http.StatusOK, `<response status="success"><result>Successfully imported</result></response>`)
 }
 
-// authorized compares the presented key without turning it into a string.
-// handleConfig models the two config operations the connector uses: get on a
-// certificate entry (presence check) and set of a shared SSL/TLS service
-// profile's certificate, which must name an imported object.
-func (s *Server) handleConfig(w http.ResponseWriter, q map[string][]string) {
-	get := func(key string) string {
-		if v := q[key]; len(v) > 0 {
-			return v[0]
+// readKeyFile reads an uploaded PEM file the way the import dialog describes:
+// the certificate first and its issuers in order, and for a key pair one private
+// key that the passphrase opens.
+func readKeyFile(category string, file, passphrase []byte) (certPEM, keyPEM []byte, err error) {
+	var ders [][]byte
+	var protected []byte
+	for rest := file; len(bytes.TrimSpace(rest)) > 0; {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		switch {
+		case block == nil:
+			return nil, nil, errors.New("Failed to parse PEM")
+		case block.Type == "CERTIFICATE" && protected == nil:
+			ders = append(ders, block.Bytes)
+			certPEM = append(certPEM, pem.EncodeToMemory(block)...)
+		case block.Type == "ENCRYPTED PRIVATE KEY" && category == "keypair" && protected == nil:
+			protected = pem.EncodeToMemory(block)
+		default:
+			return nil, nil, errors.New("PEM does not match category")
 		}
-		return ""
 	}
-	xpath := get("xpath")
-	switch get("action") {
+	if err := crypto.VerifyCertificateChainLinks(ders, time.Now()); err != nil {
+		return nil, nil, errors.New("the certificate file is not a chain in issuing order")
+	}
+	if category != "keypair" {
+		return certPEM, nil, nil
+	}
+	if protected == nil || len(passphrase) == 0 {
+		return nil, nil, errors.New("a key pair import needs the private key and its passphrase")
+	}
+	keyPEM, err = crypto.DecryptPrivateKeyPEM(protected, passphrase)
+	if err != nil {
+		return nil, nil, errors.New("the passphrase does not open the private key")
+	}
+	if err := crypto.PrivateKeyMatchesCertificate(keyPEM, certPEM); err != nil {
+		return nil, nil, errors.New("certificate does not match the private key")
+	}
+	return certPEM, keyPEM, nil
+}
+
+func firstKey(m map[string]bool) string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return strings.Join(out, ", ")
+}
+
+func (s *Server) handleConfig(w http.ResponseWriter, admin string, q url.Values) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settle()
+	action, xpath := q.Get("action"), q.Get("xpath")
+	switch action {
 	case "get", "show":
-		if profile := between(xpath, "/config/shared/ssl-tls-service-profile/entry[@name='", "']"); profile != "" {
-			s.mu.Lock()
-			cert, set := s.profiles[profile]
-			if staged, ok := s.staged[profile]; ok && get("action") == "get" {
-				cert, set = staged, true
-			}
-			s.mu.Unlock()
-			if !set {
-				writeEnvelope(w, http.StatusOK, `<response status="success" code="7"><result/></response>`)
-				return
-			}
-			writeEnvelope(w, http.StatusOK, `<response status="success" code="19"><result total-count="1" count="1"><entry name="`+profile+`"><certificate>`+cert+`</certificate></entry></result></response>`)
+		path, err := parseXPath(xpath)
+		if err != nil {
+			writeError(w, http.StatusOK, 12, err.Error())
 			return
 		}
-		name := between(xpath, "/config/shared/certificate/entry[@name='", "']")
-		s.mu.Lock()
-		_, exists := s.objects[name]
-		s.mu.Unlock()
-		if name == "" || !exists {
+		config := s.active
+		if action == "get" {
+			config = s.candidate()
+		}
+		found := config.find(path)
+		if found == nil {
 			writeEnvelope(w, http.StatusOK, `<response status="success" code="7"><result/></response>`)
 			return
 		}
-		writeEnvelope(w, http.StatusOK, `<response status="success" code="19"><result total-count="1" count="1"><entry name="`+name+`"/></result></response>`)
-	case "set":
-		profile := between(xpath, "/config/shared/ssl-tls-service-profile/entry[@name='", "']")
-		cert := between(get("element"), "<certificate>", "</certificate>")
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if profile == "" || cert == "" {
-			writeEnvelope(w, http.StatusBadRequest, `<response status="error" code="400"><result><msg>Invalid xpath or element</msg></result></response>`)
+		var b strings.Builder
+		found.write(&b)
+		writeEnvelope(w, http.StatusOK, `<response status="success" code="19"><result total-count="1" count="1">`+b.String()+`</result></response>`)
+	case "set", "edit", "delete":
+		if err := s.change(admin, action, xpath, q.Get("element")); err != nil {
+			writeError(w, http.StatusOK, 12, err.Error())
 			return
 		}
-		if obj, exists := s.objects[cert]; !exists || len(obj.CertPEM) == 0 {
-			// A pending object (a CSR without its certificate) cannot be used.
-			writeEnvelope(w, http.StatusOK, `<response status="error" code="12"><result><msg>certificate is invalid</msg></result></response>`)
-			return
-		}
-		s.staged[profile] = cert
 		writeEnvelope(w, http.StatusOK, `<response status="success" code="20"><msg>command succeeded</msg></response>`)
 	default:
-		writeEnvelope(w, http.StatusBadRequest, `<response status="error" code="400"><result><msg>Unsupported action</msg></result></response>`)
+		writeError(w, http.StatusBadRequest, 400, "Unsupported action")
+	}
+}
+
+// change adds one uncommitted change after checking it as the device would.
+func (s *Server) change(admin, action, xpath, element string) error {
+	if len(s.configLocks) > 0 && !s.configLocks[admin] {
+		return errors.New("Configuration is locked by " + firstKey(s.configLocks))
+	}
+	path, err := parseXPath(xpath)
+	if err != nil {
+		return err
+	}
+	c := change{admin: admin, action: action, xpath: xpath, path: path}
+	if action != "delete" {
+		if c.elements, err = parseElements(element); err != nil {
+			return err
+		}
+	}
+	next := s.candidate()
+	if action == "delete" && next.find(path) == nil {
+		return errors.New("No such node")
+	}
+	applyChange(next, c)
+	if err := s.validate(next); err != nil {
+		return err
+	}
+	s.pending = append(s.pending, c)
+	return nil
+}
+
+// validate holds the references of a configuration: a rule or a profile names
+// certificates that exist, in the form this version of PAN-OS takes.
+func (s *Server) validate(config *node) error {
+	exists := map[string]bool{}
+	for _, entry := range s.certificateEntries(config) {
+		if entry.value("public-key") != "" {
+			exists[entry.name] = true
+		}
+	}
+	var refs []string
+	var invalid error
+	config.walk(func(n *node) {
+		switch n.tag {
+		case "ssl-inbound-inspection":
+			list := n.members("certificates")
+			switch {
+			case s.holdsSeveral() && n.text != "":
+				invalid = errors.New("ssl-inbound-inspection takes certificates as members")
+			case !s.holdsSeveral() && len(n.children) > 0:
+				invalid = errors.New("ssl-inbound-inspection takes one certificate name")
+			case len(list) > maxRule:
+				invalid = errors.New("a rule holds at most 12 certificates")
+			}
+			if n.text != "" {
+				refs = append(refs, n.text)
+			}
+			refs = append(refs, list...)
+		case "ssl-tls-service-profile":
+			for _, e := range n.children {
+				if cert := e.value("certificate"); cert != "" {
+					refs = append(refs, cert)
+				}
+			}
+		}
+	})
+	if invalid != nil {
+		return invalid
+	}
+	for _, ref := range refs {
+		if !exists[ref] {
+			return errors.New("certificate is invalid: " + ref + " is not a certificate, or is still referenced")
+		}
+	}
+	return nil
+}
+
+// holdsSeveral reports whether this version takes several certificates in one
+// rule, which began with PAN-OS 10.2.
+func (s *Server) holdsSeveral() bool {
+	parts := strings.SplitN(s.version, ".", 3)
+	if len(parts) < 2 {
+		return false
+	}
+	major, _ := strconv.Atoi(parts[0])
+	minor, _ := strconv.Atoi(parts[1])
+	return major > 10 || major == 10 && minor >= 2
+}
+
+type commitCommand struct {
+	XMLName     xml.Name `xml:"commit"`
+	Description string   `xml:"description"`
+	Partial     *struct {
+		Admins []string `xml:"admin>member"`
+	} `xml:"partial"`
+}
+
+func (s *Server) handleCommit(w http.ResponseWriter, admin string, q url.Values) {
+	var cmd commitCommand
+	if xml.Unmarshal([]byte(q.Get("cmd")), &cmd) != nil || q.Get("action") != "" && q.Get("action") != "partial" ||
+		(q.Get("action") == "partial") != (cmd.Partial != nil && len(cmd.Partial.Admins) > 0) {
+		writeError(w, http.StatusBadRequest, 17, "invalid commit command")
+		return
+	}
+	only := ""
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settle()
+	if q.Get("action") == "partial" {
+		if len(cmd.Partial.Admins) != 1 || s.admins[cmd.Partial.Admins[0]] == nil {
+			writeError(w, http.StatusOK, 17, "unknown administrator")
+			return
+		}
+		only = cmd.Partial.Admins[0]
+	}
+	if s.commitFailures > 0 {
+		s.commitFailures--
+		writeEnvelope(w, http.StatusOK, `<response status="error" code="13"><result><msg><line>Commit failed</line></msg></result></response>`)
+		return
+	}
+	for holder := range s.commitLocks {
+		if holder != admin {
+			writeError(w, http.StatusOK, 13, "A commit lock is held by "+holder)
+			return
+		}
+	}
+	j := s.startJob("Commit", only, cmd.Description)
+	if j == nil {
+		writeEnvelope(w, http.StatusOK, `<response status="success" code="19"><msg>There are no changes to commit.</msg></response>`)
+		return
+	}
+	j.admin = admin
+	id := strconv.Itoa(j.id)
+	writeEnvelope(w, http.StatusOK, `<response status="success" code="19"><result><msg><line>Commit job enqueued with jobid `+id+`</line></msg><job>`+id+`</job></result></response>`)
+}
+
+// startJob takes the changes of only (or of everybody) into a new commit job, or
+// returns nil when there is nothing to commit.
+func (s *Server) startJob(kind, only, description string) *job {
+	var taken []change
+	for _, c := range s.pending {
+		if only == "" || c.admin == only {
+			taken = append(taken, c)
+		}
+	}
+	if len(taken) == 0 {
+		return nil
+	}
+	s.commits++
+	whose := only
+	if whose == "" {
+		whose = "*"
+	}
+	s.commitAdmins = append(s.commitAdmins, whose)
+	j := &job{id: len(s.jobs) + 1, kind: kind, admin: only, description: description, changes: taken, readyAt: s.clock().Add(s.jobDelay)}
+	if s.failJobs > 0 {
+		s.failJobs--
+		j.fail = true
+	}
+	s.jobs = append(s.jobs, j)
+	return j
+}
+
+// settle finishes the jobs whose time has come: a commit puts its changes into
+// the active configuration, or fails and leaves them uncommitted.
+func (s *Server) settle() {
+	for _, j := range s.jobs {
+		if j.done || s.clock().Before(j.readyAt) {
+			continue
+		}
+		j.done = true
+		next := s.active.clone()
+		for _, c := range j.changes {
+			applyChange(next, c)
+		}
+		if err := s.validate(next); err != nil {
+			j.failed = err.Error()
+		}
+		if j.fail {
+			j.failed = "Commit failed: simulated failure"
+		}
+		if j.failed != "" {
+			continue
+		}
+		s.active = next
+		s.pending = slices.DeleteFunc(s.pending, func(c change) bool {
+			return slices.ContainsFunc(j.changes, func(taken change) bool { return &taken.path[0] == &c.path[0] })
+		})
 	}
 }
 
@@ -595,76 +971,162 @@ type generateCommand struct {
 	} `xml:"certificate>generate"`
 }
 
+func (s *Server) handleOp(w http.ResponseWriter, admin, cmd string) {
+	parsed, err := parseElements(cmd)
+	if err != nil || len(parsed) != 1 {
+		writeError(w, http.StatusBadRequest, 17, "invalid op command")
+		return
+	}
+	command := &node{tag: "root", children: parsed}
+	switch {
+	case command.at("request", "certificate", "generate") != nil:
+		s.generate(w, admin, cmd)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settle()
+	switch {
+	case command.at("show", "system", "info") != nil:
+		multi := "off"
+		if len(s.vsys) > 1 {
+			multi = "on"
+		}
+		writeResult(w, "<system><hostname>"+escape(s.host)+"</hostname><serial>"+escape(s.serial)+"</serial><sw-version>"+
+			escape(s.version)+"</sw-version><multi-vsys>"+multi+"</multi-vsys></system>")
+	case command.at("show", "commit-locks") != nil:
+		writeResult(w, locksXML("commit-locks", s.commitLocks))
+	case command.at("show", "config-locks") != nil:
+		writeResult(w, locksXML("config-locks", s.configLocks))
+	case command.at("show", "config", "list", "changes") != nil:
+		var b strings.Builder
+		b.WriteString("<journal>")
+		for _, c := range s.pending {
+			b.WriteString("<entry><xpath>" + escape(c.xpath) + "</xpath><owner>" + escape(c.admin) + "</owner><action>" +
+				strings.ToUpper(c.action) + "</action></entry>")
+		}
+		b.WriteString("</journal>")
+		writeResult(w, b.String())
+	case command.at("show", "jobs", "all") != nil:
+		var b strings.Builder
+		for _, j := range s.jobs {
+			b.WriteString(s.jobXML(j))
+		}
+		writeResult(w, b.String())
+	case command.at("show", "jobs", "id") != nil:
+		id, _ := strconv.Atoi(command.value("show", "jobs", "id"))
+		if id < 1 || id > len(s.jobs) {
+			writeError(w, http.StatusOK, 7, "job not found")
+			return
+		}
+		writeResult(w, s.jobXML(s.jobs[id-1]))
+	default:
+		writeError(w, http.StatusBadRequest, 17, "unknown op command")
+	}
+}
+
+func (s *Server) jobXML(j *job) string {
+	status, result := "ACT", "PEND"
+	if j.done {
+		status, result = "FIN", "OK"
+		if j.failed != "" {
+			result = "FAIL"
+		}
+	}
+	return "<job><id>" + strconv.Itoa(j.id) + "</id><type>" + j.kind + "</type><user>" + escape(j.admin) + "</user><status>" + status +
+		"</status><result>" + result + "</result><description>" + escape(j.description) + "</description><details><line>" +
+		escape(j.failed) + "</line></details></job>"
+}
+
+func locksXML(tag string, locks map[string]bool) string {
+	var names []string
+	for name := range locks {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var b strings.Builder
+	b.WriteString("<" + tag + ">")
+	for _, name := range names {
+		b.WriteString(`<entry name="` + escape(name) + `"/>`)
+	}
+	b.WriteString("</" + tag + ">")
+	return b.String()
+}
+
 // generate models request certificate generate for an external authority: the
 // firewall makes an ECDSA P-256 key and a CSR under a new object name (A122).
-func (s *Server) generate(w http.ResponseWriter, cmd string) {
+func (s *Server) generate(w http.ResponseWriter, admin, cmd string) {
 	var in generateCommand
 	if err := xml.Unmarshal([]byte(cmd), &in); err != nil || in.Generate == nil { // #nosec G709 -- test double: the op command decodes into a fixed struct, and encoding/xml resolves no external entities (CWE-502)
-		writeEnvelope(w, http.StatusBadRequest, `<response status="error" code="17"><msg>invalid op command</msg></response>`)
+		writeError(w, http.StatusBadRequest, 17, "invalid op command")
 		return
 	}
 	gen := in.Generate
-	if gen.CertificateName == "" || gen.Name == "" || gen.ECDSABits != "256" || gen.SignedBy != "external" ||
+	if !objectName.MatchString(gen.CertificateName) || gen.Name == "" || gen.ECDSABits != "256" || gen.SignedBy != "external" ||
 		(gen.Digest != "" && gen.Digest != "sha256") {
-		writeEnvelope(w, http.StatusOK, `<response status="error" code="17"><msg>certificate-name, name, ECDSA 256 and signed-by external are required</msg></response>`)
+		writeError(w, http.StatusOK, 17, "certificate-name, name, ECDSA 256 and signed-by external are required")
 		return
 	}
 	tmpl := crypto.CertificateRequestTemplate{CommonName: gen.Name, DNSNames: gen.Hostnames}
 	for _, raw := range gen.IPs {
 		ip := net.ParseIP(raw)
 		if ip == nil {
-			writeEnvelope(w, http.StatusOK, `<response status="error" code="17"><msg>invalid ip</msg></response>`)
+			writeError(w, http.StatusOK, 17, "invalid ip")
 			return
 		}
 		tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, exists := s.objects[gen.CertificateName]; exists {
-		writeEnvelope(w, http.StatusOK, `<response status="error" code="12"><msg>certificate already exists</msg></response>`)
-		return
+	for _, entry := range s.certificateEntries(s.candidate()) {
+		if entry.name == gen.CertificateName {
+			writeError(w, http.StatusOK, 12, "certificate already exists")
+			return
+		}
 	}
 	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 	if err != nil {
-		writeEnvelope(w, http.StatusOK, `<response status="error" code="12"><msg>key generation failed</msg></response>`)
+		writeError(w, http.StatusOK, 12, "key generation failed")
 		return
 	}
 	csrDER, err := crypto.CreateCertificateRequest(tmpl, key)
 	if err != nil {
 		key.Destroy()
-		writeEnvelope(w, http.StatusOK, `<response status="error" code="12"><msg>CSR could not be created</msg></response>`)
+		writeError(w, http.StatusOK, 12, "CSR could not be created")
 		return
 	}
-	s.objects[gen.CertificateName] = Object{Name: gen.CertificateName}
+	xpath := sharedPath + "/certificate/entry[@name='" + gen.CertificateName + "']"
+	path, _ := parseXPath(xpath)
+	s.pending = append(s.pending, change{admin: admin, action: "edit", xpath: xpath, path: path,
+		elements: []*node{{tag: "entry", name: gen.CertificateName}}})
 	s.deviceKeys[gen.CertificateName] = key
 	s.csrs[gen.CertificateName] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
 	writeEnvelope(w, http.StatusOK, `<response status="success"><result>Successfully generated</result></response>`)
 }
 
 // export returns a certificate object's public half as PEM: the pending CSR,
-// or the certificate once one is imported. A request for a key the firewall
-// generated is counted and refused; a client that keeps keys there never asks.
+// or the certificate once one is imported.
 func (s *Server) export(w http.ResponseWriter, q url.Values) {
 	name := q.Get("certificate-name")
-	if q.Get("category") != categoryCertificate || q.Get("format") != "pem" || name == "" {
-		writeEnvelope(w, http.StatusBadRequest, `<response status="error" code="400"><result><msg>Invalid export</msg></result></response>`)
+	if q.Get("category") != "certificate" || q.Get("format") != "pem" || name == "" || !strings.EqualFold(q.Get("include-key"), "no") {
+		s.mu.Lock()
+		if _, device := s.deviceKeys[name]; device && strings.EqualFold(q.Get("include-key"), "yes") {
+			s.keyExports++
+		}
+		s.mu.Unlock()
+		writeError(w, http.StatusOK, 12, "Invalid export")
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if strings.EqualFold(q.Get("include-key"), "yes") {
-		if _, device := s.deviceKeys[name]; device {
-			s.keyExports++
-		}
-		writeEnvelope(w, http.StatusOK, `<response status="error" code="400"><result><msg>key export is not modeled</msg></result></response>`)
-		return
-	}
 	body := s.csrs[name]
-	if obj, exists := s.objects[name]; exists && len(obj.CertPEM) > 0 {
-		body = obj.CertPEM
+	for _, entry := range s.certificateEntries(s.candidate()) {
+		if entry.name == name && entry.value("public-key") != "" {
+			body = []byte(entry.value("public-key") + "\n")
+		}
 	}
 	if len(body) == 0 {
-		writeEnvelope(w, http.StatusOK, `<response status="error" code="400"><result><msg>certificate not found</msg></result></response>`)
+		writeError(w, http.StatusOK, 7, "certificate not found")
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -672,22 +1134,16 @@ func (s *Server) export(w http.ResponseWriter, q url.Values) {
 	_, _ = w.Write(body)
 }
 
-func between(s, start, end string) string {
-	i := bytes.Index([]byte(s), []byte(start))
-	if i < 0 {
-		return ""
-	}
-	rest := s[i+len(start):]
-	j := bytes.Index([]byte(rest), []byte(end))
-	if j < 0 {
-		return ""
-	}
-	return rest[:j]
-}
-
-func (s *Server) authorized(r *http.Request) bool {
+func (s *Server) authorized(r *http.Request) (string, bool) {
 	presented := []byte(r.Header.Get("X-PAN-KEY"))
-	return len(presented) > 0 && bytes.Equal(presented, s.apiKey)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for admin, key := range s.admins {
+		if len(presented) > 0 && bytes.Equal(presented, key) {
+			return admin, true
+		}
+	}
+	return "", false
 }
 
 func (s *Server) injected() (int, []byte, bool) {
@@ -708,14 +1164,18 @@ func (s *Server) injectedFor(category string) (int, []byte, bool) {
 	return s.partFailStatus, append([]byte(nil), s.partFailBody...), true
 }
 
-// materialMatchesCategory rejects a key imported as a certificate and vice
-// versa, which PAN-OS also rejects. Matching the armor keeps this free of any
-// certificate parse (AN-3).
-func materialMatchesCategory(body []byte, category string) bool {
-	if category == categoryCertificate {
-		return bytes.Contains(body, []byte("CERTIFICATE"))
-	}
-	return bytes.Contains(body, []byte("PRIVATE KEY"))
+func escape(v string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(v))
+	return b.String()
+}
+
+func writeResult(w http.ResponseWriter, result string) {
+	writeEnvelope(w, http.StatusOK, `<response status="success"><result>`+result+`</result></response>`)
+}
+
+func writeError(w http.ResponseWriter, status, code int, message string) {
+	writeEnvelope(w, status, `<response status="error" code="`+strconv.Itoa(code)+`"><msg><line>`+escape(message)+`</line></msg></response>`)
 }
 
 func writeEnvelope(w http.ResponseWriter, status int, doc string) {

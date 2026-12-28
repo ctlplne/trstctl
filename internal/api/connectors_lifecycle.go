@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/native"
+	"trstctl.com/trstctl/internal/connector/paloalto"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/inputtext"
@@ -2087,6 +2088,11 @@ func validateDeploymentTargetRequest(req deploymentTargetRequest) (deploymentTar
 	}
 	if err := unknownTargetFieldError(req.Connector, cfgObject); err != nil {
 		return deploymentTargetRequest{}, err
+	}
+	if req.Connector == "paloalto" && paloalto.IsInspectionDestination(req.Config) {
+		if _, err := paloalto.ParseInspectionSettings(req.Config); err != nil {
+			return deploymentTargetRequest{}, errStatus(http.StatusUnprocessableEntity, strings.TrimPrefix(err.Error(), "paloalto: "))
+		}
 	}
 	if value, set := cfgObject[relay.VerifyProtocolKey]; set {
 		if protocol, ok := value.(string); !ok || !relay.KnownVerifyProtocol(protocol) {

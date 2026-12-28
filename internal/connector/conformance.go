@@ -3,9 +3,11 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"sort"
 	"strings"
@@ -180,8 +182,39 @@ func stateSignature(m *MemoryOps) string {
 		parts = append(parts, "S:"+k+"="+string(v))
 	}
 	for k, v := range m.requests {
-		parts = append(parts, "R:"+k+"="+string(v))
+		parts = append(parts, "R:"+k+"="+string(StableRequestBody(v)))
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "\n")
+}
+
+// StableRequestBody is a request body without what a secure upload draws afresh each
+// time and the target does not keep: the boundary of a multipart form, the
+// passphrase made for one transfer and the key block that it protects.
+func StableRequestBody(body []byte) []byte {
+	first, _, ok := bytes.Cut(body, []byte("\r\n"))
+	if !ok || !bytes.HasPrefix(first, []byte("--")) {
+		return body
+	}
+	form := multipart.NewReader(bytes.NewReader(body), string(first[2:]))
+	var out []byte
+	for {
+		part, err := form.NextPart()
+		if errors.Is(err, io.EOF) {
+			return out
+		}
+		if err != nil {
+			return body
+		}
+		value, err := io.ReadAll(part)
+		if err != nil {
+			return body
+		}
+		if part.FormName() == "passphrase" {
+			continue
+		}
+		value, _, _ = bytes.Cut(value, []byte("-----BEGIN ENCRYPTED PRIVATE KEY-----"))
+		out = append(append(append(out, part.FormName()...), '='), value...)
+		out = append(out, '\n')
+	}
 }

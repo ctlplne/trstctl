@@ -94,7 +94,7 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 	if len(dep.CertPEM) == 0 {
 		return errors.New("paloalto: an appliance-key install needs a certificate")
 	}
-	if err := c.importPart(ctx, sb, categoryCertificate, object, dep.CertPEM); err != nil {
+	if err := c.importCertificate(ctx, sb, importTarget{Name: object}, dep.CertPEM, nil); err != nil {
 		return fmt.Errorf("paloalto: import certificate into %q: %w", object, err)
 	}
 	if err := c.bindAndCommit(ctx, sb, object); err != nil {

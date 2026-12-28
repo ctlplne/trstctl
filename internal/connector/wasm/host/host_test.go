@@ -135,7 +135,12 @@ type effects struct {
 func effectsOf(ops *connector.MemoryOps) effects {
 	targets := ops.Targets()
 	sort.Strings(targets)
-	return effects{Files: ops.Files(), Execs: ops.Execs(), Targets: targets, Requests: ops.Requests()}
+	requests := ops.Requests()
+	// A key file is protected afresh for each transfer.
+	for name, body := range requests {
+		requests[name] = connector.StableRequestBody(body)
+	}
+	return effects{Files: ops.Files(), Execs: ops.Execs(), Targets: targets, Requests: requests}
 }
 
 // A153: every shipped family deployed inside the sandbox has exactly the
