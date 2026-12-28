@@ -181,13 +181,23 @@ func TestServedOrderedRolloutPipelineWithAFirewall(t *testing.T) {
 	}
 	// The preview says what the server's administrator has to allow, with the
 	// device that the relay will name.
-	var preview struct {
-		HostPermissions []struct{ Device, Entry string } `json:"host_permissions"`
+	var preview, withheld struct {
+		HostPermissions []struct{ Agent, Device, Entry, Why string } `json:"host_permissions"`
 	}
 	entry := orderedrollout.KeyCopyEntry([]string{name}, strings.TrimPrefix(firewall.URL(), "http://"), "edge-relay", "")
-	if err := json.Unmarshal(post("/api/v1/ordered-rollouts/preview", "pipeline-preview", order, http.StatusOK), &preview); err != nil ||
+	reader := seedScopedToken(t, lab.store, lab.tenant, "connectors:read", "certs:read", "agents:read")
+	code, out = secretsReqKey(t, lab.servedHarness, http.MethodPost, "/api/v1/ordered-rollouts/preview", reader, "", order)
+	if err := json.Unmarshal(out, &preview); code != http.StatusOK || err != nil ||
 		len(preview.HostPermissions) != 1 || preview.HostPermissions[0].Entry != entry {
-		t.Fatalf("preview = %+v, %v; want %s", preview, err, entry)
+		t.Fatalf("preview = %d %s, %v; want %s", code, out, err, entry)
+	}
+	// The entry names the agent, so whoever may not read agents gets the device and the reason.
+	reader = seedScopedToken(t, lab.store, lab.tenant, "connectors:read", "certs:read")
+	code, out = secretsReqKey(t, lab.servedHarness, http.MethodPost, "/api/v1/ordered-rollouts/preview", reader, "", order)
+	if err := json.Unmarshal(out, &withheld); code != http.StatusOK || err != nil || len(withheld.HostPermissions) != 1 ||
+		withheld.HostPermissions[0].Device == "" || withheld.HostPermissions[0].Agent+withheld.HostPermissions[0].Entry != "" ||
+		!strings.Contains(withheld.HostPermissions[0].Why, "agents:read") {
+		t.Fatalf("the preview without agents:read = %d %+v, %v", code, withheld, err)
 	}
 	var created struct {
 		ID string `json:"id"`

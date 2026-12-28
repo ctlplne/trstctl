@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/orderedrollout"
 )
@@ -15,9 +16,10 @@ import (
 // from host to host, never through here.
 type orderedRolloutPermission struct {
 	DestinationID string `json:"destination_id"`
-	Agent         string `json:"agent"`
+	Agent         string `json:"agent,omitempty"`
 	// Device and Entry are empty when the destination's settings name no device;
-	// Why then says what to correct.
+	// Why then says what to correct. Agent and Entry are also empty for a caller
+	// who may not read agents.
 	Device string `json:"device,omitempty"`
 	Entry  string `json:"entry,omitempty"`
 	Why    string `json:"why,omitempty"`
@@ -44,6 +46,7 @@ func (a *API) orderedRolloutPermissions(ctx context.Context, tenantID string, pl
 			names = current.SANs
 		}
 	}
+	mayReadAgents := applicationSectionAllowed(ctx, tenantID, authz.AgentsRead)
 	out := make([]orderedRolloutPermission, 0, len(copies))
 	for _, d := range copies {
 		agent, err := a.store.GetAgent(ctx, tenantID, d.AgentID)
@@ -57,6 +60,12 @@ func (a *API) orderedRolloutPermissions(ctx context.Context, tenantID string, pl
 			one.Device = device
 			if len(names) > 0 {
 				one.Entry = orderedrollout.KeyCopyEntry(names, device, agent.Name, "")
+			}
+		}
+		if !mayReadAgents {
+			one.Agent, one.Entry = "", ""
+			if one.Why == "" {
+				one.Why = "the entry names the receiving agent and is shown to people with agents:read"
 			}
 		}
 		out = append(out, one)

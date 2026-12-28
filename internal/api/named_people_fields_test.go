@@ -34,6 +34,7 @@ var withheldWithoutTheRight = map[string]string{
 	"endMigrationRun waiting.agent_name":               "migrationWaits (withholdAgent)",
 	"getOrderedRolloutRun waiting.agent":               "orderedRolloutRunView (withholdRolloutAgent)",
 	"leaveOutOrderedRolloutUnit waiting.agent":         "orderedRolloutRunView (withholdRolloutAgent)",
+	"previewOrderedRollout host_permissions.agent":     "orderedRolloutPermissions: left out without agents:read, with the entry",
 	"pauseOrderedRolloutRun waiting.agent":             "orderedRolloutRunView (withholdRolloutAgent)",
 	"resumeOrderedRolloutRun waiting.agent":            "orderedRolloutRunView (withholdRolloutAgent)",
 	"retryOrderedRolloutRun waiting.agent":             "orderedRolloutRunView (withholdRolloutAgent)",
