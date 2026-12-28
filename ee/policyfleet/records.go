@@ -255,9 +255,11 @@ type Rollout struct {
 	ReleaseID string     `json:"release_id"`
 	Stages    [][]string `json:"stages"`
 	// Open is the number of the stages whose sites are offered the release.
-	Open      int       `json:"open_stages"`
-	State     string    `json:"state"`
-	Why       string    `json:"why,omitempty"`
+	Open  int    `json:"open_stages"`
+	State string `json:"state"`
+	Why   string `json:"why,omitempty"`
+	// Stops counts the pauses and halts, so that each one is resumed by its own decision.
+	Stops     int       `json:"stops,omitempty"`
 	StartedBy string    `json:"started_by"`
 	StartedAt time.Time `json:"started_at"`
 	LeftOut   []LeftOut `json:"left_out,omitempty"`

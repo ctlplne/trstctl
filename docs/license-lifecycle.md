@@ -80,7 +80,7 @@ After grace, renewal turns everything on again: no data was removed.
 | Feature | After the 30 days of grace |
 | --- | --- |
 | Keys in an HSM or a KMS | Held keys keep signing, renewing and revoking. No new one is made. Moving a key store back to a local key file never needs a license. |
-| SAML, LDAP and SCIM | SAML and LDAP sign-in keep working. SCIM changes are refused. |
+| SAML, LDAP and SCIM | SAML and LDAP sign-in keep working. SCIM can still delete and deactivate people and take them out of groups; it cannot add or reactivate a person or add to a group. |
 | Audit anchoring, retention, compliance packaging | What is scheduled goes on. No new schedule. |
 | Search across session recordings | Keeps working. |
 | Several installations, ServiceNow sync, cases, recurring reviews | You read, export and finish what exists. Nothing new starts, and nothing is written to ServiceNow. |

@@ -436,6 +436,11 @@ export function AdminSystem() {
                     {t("admin.system.unboundedLogin", { method: login.method, issuer: login.issuer })}
                   </p>
                 ))}
+                {(systemReadout.approver_gaps ?? []).map((gap) => (
+                  <p key={gap} className="text-sm text-status-warning">
+                    {gap}
+                  </p>
+                ))}
                 <p className="text-caption text-muted-foreground">{t("admin.system.deliveryScope")}</p>
               </>
             ) : null}

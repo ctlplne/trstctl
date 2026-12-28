@@ -86,6 +86,9 @@ type SecretScopedSyncAppliedItem struct {
 	Action        string `json:"action"`
 	JobID         string `json:"job_id,omitempty"`
 	DeleteID      string `json:"delete_id,omitempty"`
+	// Seen is what the plan read under a key that is to be deleted (see
+	// store.RemovalSawPrefix), so that a delete that waits can look first.
+	Seen string `json:"seen,omitempty"`
 }
 
 // SecretScopedSyncApplied is the payload of secret.scoped_sync.applied.
@@ -212,7 +215,7 @@ func (p *Projector) applySecretScopedSyncTx(ctx context.Context, tx pgx.Tx, e ev
 		for _, item := range pl.Items {
 			items = append(items, store.SecretScopedSyncApplyItem{
 				RemoteKey: item.RemoteKey, SourceName: item.SourceName, SourceVersion: item.SourceVersion,
-				Action: item.Action, JobID: item.JobID, DeleteID: item.DeleteID,
+				Action: item.Action, JobID: item.JobID, DeleteID: item.DeleteID, Seen: item.Seen,
 			})
 		}
 		if err := p.store.ApplySecretScopedSyncAppliedTx(ctx, tx, e.TenantID, pl.TenantEpoch, pl.ID, pl.Target,
@@ -295,6 +298,7 @@ func addSecretScopedSyncPrivacyPolicies(policies map[privacyEventPolicyKey]event
 		privacyRule("/items/*/remote_key", token), privacyRule("/items/*/source_name", token),
 		privacyRule("/items/*/source_version", opaque), privacyRule("/items/*/action", opaque),
 		privacyRule("/items/*/job_id", opaque), privacyRule("/items/*/delete_id", opaque),
+		privacyRule("/items/*/seen", opaque),
 		privacyRule("/approval/request_id", opaque), privacyRule("/approval/intent_digest", opaque),
 		privacyRule("/approval/requester", exact), privacyRule("/approval/resource_kind", opaque),
 		privacyRule("/approval/resource_id", opaque), privacyRule("/approval/action", opaque),

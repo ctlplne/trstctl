@@ -94,6 +94,8 @@ type SystemReadout struct {
 	// UnboundedLogins are the tenant's login methods without subject or claim
 	// bounds.
 	UnboundedLogins []UnboundedLoginMethod `json:"unbounded_logins,omitempty"`
+	// ApproverGaps says for which requests the organization has too few people.
+	ApproverGaps []string `json:"approver_gaps,omitempty"`
 }
 
 // The connections of the control plane and how each is protected.
@@ -230,6 +232,11 @@ func (a *API) getPlatformSystem(w http.ResponseWriter, r *http.Request) {
 				readout.Deployment.VerifiedPercent = tri.Verified * 100 / tri.Delivered
 			}
 		}
+	}
+	if gaps, err := a.approverGaps(r.Context(), tenantID); err != nil {
+		a.logInternalError(w, err)
+	} else {
+		readout.ApproverGaps = gaps
 	}
 	a.writeJSON(w, http.StatusOK, readout)
 }

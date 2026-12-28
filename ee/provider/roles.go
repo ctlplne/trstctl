@@ -245,6 +245,11 @@ func (s *Service) mutationPermissions(ctx context.Context, actor Operator, perm 
 	if err := s.requireMutationLicence(); err != nil {
 		return nil, err
 	}
+	return s.heldPermissions(ctx, actor, perm)
+}
+
+// heldPermissions is the privilege half of mutationPermissions.
+func (s *Service) heldPermissions(ctx context.Context, actor Operator, perm Permission) (map[Permission]bool, error) {
 	if err := s.requireOperator(actor); err != nil {
 		return nil, err
 	}

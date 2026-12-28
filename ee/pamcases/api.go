@@ -186,7 +186,7 @@ func (s *Service) ServePAMCases(a *api.API, op string, w http.ResponseWriter, r 
 				out, err = s.Hold(ctx, who, id, command, only)
 			} else {
 				out, err = s.Release(ctx, who, id, only, func(sessionID string) error {
-					return a.DecideHoldRelease(ctx, tenantID, r, sessionID, "the recording of session "+sessionID)
+					return a.DecideRecordingRelease(ctx, tenantID, r, sessionID)
 				})
 			}
 			return http.StatusOK, out, apiError(err)

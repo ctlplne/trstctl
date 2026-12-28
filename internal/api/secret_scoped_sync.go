@@ -158,6 +158,9 @@ type secretScopedSyncPlan struct {
 	outside []scopedSyncOutsideChange
 	// held counts the items an automatic pass leaves for a person.
 	held int
+	// found is what was read under each key to delete: the digest the target
+	// returned, or "" for a key that is not there.
+	found map[string]string
 }
 
 type secretScopedSyncWork struct {
@@ -898,6 +901,24 @@ func (a *API) planScopedSyncAt(ctx context.Context, tenantID string, d store.Sec
 			item.Action, item.Reason = "orphaned", "its source is gone; the target can't delete keys, so it stays"
 		case d.DeleteScope == "managed" || d.DeleteScope == "prefix":
 			item.Action, item.Reason = "delete", "its source is gone and the delete scope includes it"
+			look, err := a.scopedSyncDeleteLook(ctx, tenantID, scoped, d, k.RemoteKey, &plan, digests)
+			if err != nil {
+				return plan, err
+			}
+			doubt := ""
+			switch {
+			case look.outside:
+				plan.outside = append(plan.outside, scopedSyncOutsideChange{key: k.RemoteKey, seen: look.binding, since: k.UpdatedAt, deleting: true})
+				doubt = "drift: the destination holds a value that this sync did not deliver"
+				item.Reason = doubt + "; its source is gone and the delete scope includes it"
+			case look.unknown:
+				doubt = "the deleted source's value is no longer kept, so trstctl can't tell whether the destination still holds what it delivered"
+				item.Reason = doubt + "; the delete scope includes it"
+			}
+			if _, person := requestPrincipalSubject(ctx); doubt != "" && d.HoldOutsideChange && person != nil {
+				item.Action, item.Reason = scopedSyncHeld, doubt+"; it is not deleted until a person applies the plan"
+				plan.held++
+			}
 		default:
 			item.Action, item.Reason = "orphaned", "its source is gone; the delete scope none keeps it"
 		}
@@ -908,6 +929,9 @@ func (a *API) planScopedSyncAt(ctx context.Context, tenantID string, d store.Sec
 			continue
 		}
 		if d.DeleteScope == "prefix" {
+			if _, err := a.scopedSyncDeleteLook(ctx, tenantID, scoped, d, key, &plan, digests); err != nil {
+				return plan, err
+			}
 			plan.Items = append(plan.Items, secretScopedSyncItem{Key: key, Action: "delete",
 				Reason: "not written by this sync, but the reviewed delete scope is every key under the destination prefix"})
 			continue
@@ -953,6 +977,60 @@ func (a *API) planScopedSyncAt(ctx context.Context, tenantID string, d store.Sec
 	}
 	plan.PlanDigest = crypto.SHA256Hex(material)
 	return plan, nil
+}
+
+// scopedSyncDeleteFinding is what a plan read under a key that it deletes: the plan's
+// binding of the value, whether the value is another one than this sync delivered last, and
+// whether that cannot be told.
+type scopedSyncDeleteFinding struct {
+	binding          string
+	outside, unknown bool
+}
+
+// scopedSyncDeleteLook reads what the destination holds under a key that the plan deletes.
+// The delete looks again before it removes anything, and the plan goes stale when the value
+// changes.
+func (a *API) scopedSyncDeleteLook(ctx context.Context, tenantID string, scoped secretsync.ScopedTarget,
+	d store.SecretScopedSync, key string, plan *secretScopedSyncPlan, digests map[string]string) (scopedSyncDeleteFinding, error) {
+	var out scopedSyncDeleteFinding
+	if !secretsync.ScopedReadsBack(scoped) {
+		return out, nil
+	}
+	exists, current, err := scoped.ReadDigest(ctx, key)
+	if err != nil {
+		return out, scopedSyncTargetError("the target's key "+key+" could not be read back", err)
+	}
+	if plan.found == nil {
+		plan.found = map[string]string{}
+	}
+	if !exists {
+		plan.found[key] = ""
+		return out, nil
+	}
+	plan.found[key] = current
+	if out.binding, err = a.scopedSyncDestinationBinding(tenantID, d.ID, key, current); err != nil {
+		return out, err
+	}
+	digests[key] = out.binding
+	outside, known, err := a.writtenByAnother(ctx, tenantID, scoped, d.Target, key, current)
+	out.outside, out.unknown = outside, !known
+	return out, err
+}
+
+// scopedSyncSawAt records for one delete what the plan found under its key.
+func (a *API) scopedSyncSawAt(tenantID, deleteID, key string, found map[string]string) (string, error) {
+	current, looked := found[key]
+	switch {
+	case !looked:
+		return "", nil
+	case current == "":
+		return store.RemovalSawNothing, nil
+	}
+	evidence, err := secretsync.ValueDigest(a.secrets.be.CommandMAC, tenantID, deleteID, []byte(current))
+	if err != nil {
+		return "", err
+	}
+	return store.RemovalSawPrefix + evidence, nil
 }
 
 // scopedSyncSourceScope is whether the source may be read and which
@@ -1102,7 +1180,7 @@ func (a *API) scopedSyncWriteAction(ctx context.Context, tenantID string, scoped
 	if current != "" && crypto.ConstantTimeEqual([]byte(current), []byte(secretsync.ScopedDigestOf(scoped, plain))) {
 		return scopedSyncUnchanged, false, nil
 	}
-	outside, err := a.writtenByAnother(ctx, tenantID, scoped, target, key, current)
+	outside, _, err := a.writtenByAnother(ctx, tenantID, scoped, target, key, current)
 	if err != nil || !outside {
 		return "update", false, err
 	}
@@ -1205,9 +1283,13 @@ func (a *API) executeSecretScopedSync(ctx context.Context, tenantID string, d st
 					JobID: store.DurableSecretSyncJobIDForEpoch(tenantID, epoch, scopedSyncJobKey(d.ID, item, planDigest)),
 				})
 			case "delete":
+				deleteID := googleuuid.NewSHA1(scopedSyncNamespace, []byte(tenantID+"\x00"+epoch+"\x00"+d.ID+"\x00"+item.Key+"\x00"+planDigest)).String()
+				seen, err := a.scopedSyncSawAt(tenantID, deleteID, item.Key, plan.found)
+				if err != nil {
+					return receipt, err
+				}
 				applied.Items = append(applied.Items, projections.SecretScopedSyncAppliedItem{
-					RemoteKey: item.Key, Action: "delete",
-					DeleteID: googleuuid.NewSHA1(scopedSyncNamespace, []byte(tenantID+"\x00"+epoch+"\x00"+d.ID+"\x00"+item.Key+"\x00"+planDigest)).String(),
+					RemoteKey: item.Key, Action: "delete", DeleteID: deleteID, Seen: seen,
 				})
 			}
 		}

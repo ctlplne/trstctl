@@ -159,6 +159,7 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 			"so until a member has signed in, another method that can issue the same subject could claim the record (C0065)",
 			"methods", strings.Join(methods, ","))
 	}
+	options = append(options, api.WithRuleRoles(ruleRoles(d)))
 	base := withSignInWays(oidcCfg, extra.Ways)
 	// Local sign-in rides on the same session issuer the identity providers use,
 	// so a cookie it issues verifies whatever is configured. With no identity

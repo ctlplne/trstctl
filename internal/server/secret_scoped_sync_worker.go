@@ -34,8 +34,8 @@ func scopedSyncEventID(tenantID, tenantEpoch, purpose, deleteID string) string {
 type scopedSyncDeleteCommand struct {
 	TenantEpoch string `json:"tenant_epoch"`
 	ID          string `json:"id"`
-	// Seen is what the preview of a removal read at the target (see store.RemovalSawPrefix).
-	// A scoped sync's own delete has none.
+	// Seen is what the preview of a removal, or the plan of a scoped sync, read at the
+	// target (see store.RemovalSawPrefix). A target that can't be read back has none.
 	Seen string `json:"seen,omitempty"`
 }
 

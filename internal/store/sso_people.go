@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -101,6 +102,28 @@ func (s *Store) SSOPersonKnown(ctx context.Context, tenantID, subject string) (b
 			tenantID, subject).Scan(&known)
 	})
 	return known, err
+}
+
+// SSOSignInRoles returns the roles of the person's last sign-in through an identity
+// provider, and none for a person who never signed in that way.
+func (s *Store) SSOSignInRoles(ctx context.Context, tenantID, subject string) ([]string, error) {
+	var roles []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		roles, err = s.SSOSignInRolesTx(ctx, tx, tenantID, subject)
+		return err
+	})
+	return roles, err
+}
+
+// SSOSignInRolesTx is SSOSignInRoles inside a tenant transaction.
+func (s *Store) SSOSignInRolesTx(ctx context.Context, tx pgx.Tx, tenantID, subject string) ([]string, error) {
+	var roles []string
+	err := tx.QueryRow(ctx, `SELECT roles FROM sso_people WHERE tenant_id = $1 AND subject = $2`, tenantID, subject).Scan(&roles)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return roles, err
 }
 
 // administratorRoles names the built-in roles that manage who gets into a tenant.

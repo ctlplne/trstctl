@@ -3139,7 +3139,16 @@ touched: it's listed as `unmanaged`, and if a source maps onto it the item is bl
 until the definition sets `adopt_existing`. Deletes follow the reviewed delete scope:
 `none` keeps a managed key whose source is gone (`orphaned`), `managed` deletes it,
 and `prefix` deletes every key under the destination prefix, including keys the sync
-didn't write. Two secrets on one key (`key_transform: env` maps `db-password` and
+didn't write. A delete removes the key at the target with its value. Where the target can
+be read, the plan reads each key that it deletes: a value that this sync did not deliver is named
+as drift, an automatic sync raises `secret.changed_outside`, and with `outside_change: hold` the
+key stays until a person applies the plan. The delete reads the key once more when it runs, also
+days later, for example after a missing right was given. It ends without deleting, and warns you,
+when the value is not the one that the plan read, when trstctl delivered the key again, or when
+the account does not let it read the value. What was delivered from a deleted secret is read from
+its kept history. With `secrets.deleted_retention: 0s`, or after that time, the plan says that it
+can't tell, and `outside_change: hold` then keeps the key until a person applies the plan. The account therefore needs the right to read as well
+as to delete. Two secrets on one key (`key_transform: env` maps `db-password` and
 `db_password` both to `DB_PASSWORD`), and a key that would also be a folder (`db` beside
 `db/password`), are blocked. The plan digest folds in a managed key's destination state
 only as a keyed MAC bound to the tenant, the sync and the key, so it changes when the

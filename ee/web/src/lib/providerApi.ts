@@ -324,6 +324,7 @@ export interface ProviderConsoleAuthority {
   available: boolean;
   access_read: boolean;
   access_write: boolean;
+  access_remove?: boolean;
   provision: boolean;
   isolation_drill: boolean;
   /** A90: may define or delete custom Provider roles. */

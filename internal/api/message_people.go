@@ -7,15 +7,15 @@ import (
 	"slices"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/notify"
 )
 
-// MayReadPeople reports whether the person with this sign-in subject may see the
-// organization's people (access:read), for a message that goes to them alone. A sign-in
-// that is too old for their keys still says who they are.
-func (a *API) MayReadPeople(ctx context.Context, tenantID, subject string) (bool, error) {
+// ReaderSight reports what the person with this sign-in subject may see, for a message
+// that is written to that person.
+func (a *API) ReaderSight(ctx context.Context, tenantID, subject string) (notify.Sight, error) {
 	member, err := a.personAuthority(ctx, tenantID, subject)
 	if err != nil {
-		return false, err
+		return notify.Sight{}, err
 	}
 	var roles []string
 	switch {
@@ -26,7 +26,11 @@ func (a *API) MayReadPeople(ctx context.Context, tenantID, subject string) (bool
 	}
 	resolved, err := a.resolveRoles(ctx, tenantID, roles)
 	if err != nil {
-		return false, err
+		return notify.Sight{}, err
 	}
-	return slices.ContainsFunc(roles, func(name string) bool { return resolved[name].Allows(authz.AccessRead) }), nil
+	may := func(right authz.Permission) bool {
+		return slices.ContainsFunc(roles, func(name string) bool { return resolved[name].Allows(right) })
+	}
+	return notify.Sight{People: may(authz.AccessRead), Certificates: may(authz.CertsRead),
+		Places: may(authz.ConnectorsRead), Owners: may(authz.OwnersRead)}, nil
 }

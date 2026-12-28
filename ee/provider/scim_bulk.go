@@ -59,7 +59,8 @@ func (h *providerSCIMHandler) bulk(w http.ResponseWriter, r *http.Request, token
 	for i, op := range req.Operations {
 		result := h.bulkOperation(r.Context(), token, base, op, resolved, key+":op:"+strconv.Itoa(i), binding)
 		out.Operations = append(out.Operations, result)
-		if result.Failed() {
+		// After the license ran out, a refused addition must not stop the removals behind it.
+		if result.Failed() && !h.lapsed() {
 			failures++
 			if req.FailOnErrors > 0 && failures >= req.FailOnErrors {
 				break
@@ -138,7 +139,7 @@ func (h *providerSCIMHandler) bulkUserChange(ctx context.Context, token SCIMToke
 			return OperatorIdentity{}, 0, scim.BulkRefusal{Status: http.StatusBadRequest, ScimType: "invalidSyntax", Detail: "malformed SCIM user"}
 		}
 		if !activePresent {
-			in.Active = current.Active
+			in.Active = scim.Flag(current.Active)
 		}
 		identity, err := h.upsertUser(ctx, token, current.ID, in, key, binding)
 		return identity, http.StatusOK, err

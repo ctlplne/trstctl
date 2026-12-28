@@ -29216,6 +29216,8 @@ export interface components {
                 not_after?: string;
                 serial: string;
                 site: string;
+                /** @description A renewal replaced this certificate. Revoking what is left takes it too. */
+                superseded: boolean;
             }[];
             digest: string;
             refused: {
@@ -29334,6 +29336,8 @@ export interface components {
                 site: string;
                 /** @enum {string} */
                 status: "revoked" | "skipped" | "failed";
+                /** @description A renewal replaced this certificate. Revoking what is left takes it too. */
+                superseded: boolean;
             }[];
         };
         IssuerRequest: {
@@ -35636,6 +35640,10 @@ export interface components {
             };
             /** Format: date-time */
             created_at: string;
+            /** @description Who they are, for a caller with access:read. */
+            deciders?: string[];
+            /** @description How many can decide this waiting request: those who hold the right, other than the requester and whoever gains by it. At most 25 are counted. */
+            deciders_count?: number;
             /**
              * @description Set on a superseded request that its requester withdrew.
              * @enum {string}
@@ -40224,6 +40232,8 @@ export interface components {
             ready: boolean;
         };
         SystemReadout: {
+            /** @description Where a second person decides: the requests for which the organization has too few people, one sentence each. */
+            approver_gaps?: string[];
             build_date: string;
             commit: string;
             /** @description The control plane's own connections (web and API, agents, signer), how each is protected and when its certificates end. */

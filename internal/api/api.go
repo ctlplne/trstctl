@@ -70,6 +70,7 @@ type API struct {
 	platformNames       tenantnames.Book
 	recordedNames       tenantnames.Source
 	signInSource        tenantsignin.Source
+	ruleRoles           map[string]map[string]bool
 	signInBuild         OrganizationSignInBuilder
 	store               *store.Store
 	// driftRoots are operator-approved local trees for served drift discovery.
@@ -562,6 +563,7 @@ type config struct {
 	platformNames tenantnames.Book
 	recordedNames tenantnames.Source
 	signInSource  tenantsignin.Source
+	ruleRoles     map[string]map[string]bool
 	signInBuild   OrganizationSignInBuilder
 }
 
@@ -764,6 +766,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		platformNames:             cfg.platformNames,
 		recordedNames:             cfg.recordedNames,
 		signInSource:              cfg.signInSource,
+		ruleRoles:                 cfg.ruleRoles,
 		signInBuild:               cfg.signInBuild,
 		store:                     st,
 		driftRoots:                append([]string(nil), cfg.driftRoots...),
@@ -1134,7 +1137,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	mux.HandleFunc("/", a.notFound)
 	a.mux = mux
 	if a.orch != nil {
-		a.orch.GovernAuthority(orchestrator.AuthorityRules{TwoPeople: a.governsChanges(), Roles: a.roles})
+		a.orch.GovernAuthority(orchestrator.AuthorityRules{TwoPeople: a.governsChanges(), Roles: a.roles, ByRule: a.roleGivenByRule})
 	}
 	// A licensed worker acts through this API's rules (see access_campaigns.go).
 	if svc, ok := a.accessCampaigns.(interface{ Attach(*API) }); ok {

@@ -5,22 +5,26 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
-// issuerMoveLeftover is one certificate of a move that nothing renews and its CA still
-// calls valid.
+// issuerMoveLeftover is one certificate that revoking what a move left takes: one that
+// nothing renews and its CA still calls valid, or an earlier one of the same identity.
 type issuerMoveLeftover struct {
 	Site       string     `json:"site"`
 	IdentityID string     `json:"identity_id"`
 	Serial     string     `json:"serial"`
 	Issuer     string     `json:"issuer"`
 	NotAfter   *time.Time `json:"not_after,omitempty"`
+	// Superseded: a renewal replaced it.
+	Superseded bool `json:"superseded"`
 }
 
 // issuerMoveRefusal is a certificate that the CA would not revoke, and what it said.
@@ -71,9 +75,15 @@ func (a *API) issuerMoveLeftovers(ctx context.Context, tenantID, id string) (iss
 	var reviewed []string
 	for _, site := range view.Sites {
 		if unused := site.Unused; unused != nil {
-			out.Certificates = append(out.Certificates, issuerMoveLeftover{Site: site.Name, IdentityID: unused.IdentityID,
-				Serial: unused.Serial, Issuer: unused.Issuer, NotAfter: unused.NotAfter})
-			reviewed = append(reviewed, unused.IdentityID+" "+unused.Serial)
+			taken, err := a.certificatesRevocationTakes(ctx, tenantID, unused.IdentityID)
+			if err != nil {
+				return out, err
+			}
+			for _, c := range taken {
+				out.Certificates = append(out.Certificates, issuerMoveLeftover{Site: site.Name, IdentityID: unused.IdentityID,
+					Serial: c.Serial, Issuer: c.Issuer, NotAfter: c.NotAfter, Superseded: c.Status == "superseded"})
+				reviewed = append(reviewed, unused.IdentityID+" "+c.Serial+" "+c.Fingerprint)
+			}
 		}
 		left, found, err := a.issuerSiteLeftBehind(ctx, tenantID, site.IdentityID, site.State)
 		if err != nil {
@@ -94,6 +104,26 @@ func (a *API) issuerMoveLeftovers(ctx context.Context, tenantID, id string) (iss
 	out.Digest = "sha256:" + crypto.SHA256Hex([]byte(id+"\n"+strings.Join(reviewed, "\n")))
 	return out, nil
 }
+
+// certificatesRevocationTakes returns every certificate that revoking the identity
+// revokes, the newest first.
+func (a *API) certificatesRevocationTakes(ctx context.Context, tenantID, identityID string) ([]store.Certificate, error) {
+	var out []store.Certificate
+	var after *store.Certificate
+	for {
+		page, err := a.store.IdentityRevocationCertificatesPage(ctx, tenantID, identityID, after, revocationPage)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page...)
+		if len(page) < revocationPage {
+			return out, nil
+		}
+		after = &page[len(page)-1]
+	}
+}
+
+const revocationPage = 100
 
 func (a *API) getIssuerMoveLeftovers(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
@@ -145,7 +175,9 @@ func (a *API) revokeIssuerMoveLeftovers(w http.ResponseWriter, r *http.Request) 
 func (a *API) revokeLeftovers(ctx context.Context, tenantID, key string, principal authz.Principal, reason string, left []issuerMoveLeftover) (int, any, error) {
 	ids := make([]string, 0, len(left))
 	for _, one := range left {
-		ids = append(ids, one.IdentityID)
+		if !slices.Contains(ids, one.IdentityID) {
+			ids = append(ids, one.IdentityID)
+		}
 	}
 	revoked, err := a.revokeNamedIdentities(ctx, tenantID, key, principal, orchestrator.BulkRevokeRequest{IDs: ids, Reason: reason})
 	if err != nil {
@@ -175,18 +207,19 @@ func issuerMoveLeftoverSchemas() map[string]*Schema {
 		return &Schema{Type: "object", Properties: props, Required: required}
 	}
 	certificate := func() map[string]*Schema {
-		return map[string]*Schema{"site": str(), "identity_id": str(), "serial": str(), "issuer": str(), "not_after": stamp()}
+		return map[string]*Schema{"site": str(), "identity_id": str(), "serial": str(), "issuer": str(), "not_after": stamp(),
+			"superseded": {Type: "boolean", Description: "A renewal replaced this certificate. Revoking what is left takes it too."}}
 	}
 	result := certificate()
 	result["status"], result["error"], result["notice"] = &Schema{Type: "string", Enum: []string{"revoked", "skipped", "failed"}}, str(), str()
 	return map[string]*Schema{
 		"IssuerMoveLeftovers": object(map[string]*Schema{
-			"certificates": list(object(certificate(), "site", "identity_id", "serial", "issuer")),
+			"certificates": list(object(certificate(), "site", "identity_id", "serial", "issuer", "superseded")),
 			"refused": list(object(map[string]*Schema{"site": str(), "serial": str(), "ca": str(), "answer": str(), "refused_at": stamp()},
 				"site", "serial", "ca", "answer", "refused_at")),
 			"digest": str()}, "certificates", "refused", "digest"),
 		"IssuerMoveRevokeRequest": object(map[string]*Schema{"digest": str(), "reason": str()}, "digest"),
-		"IssuerMoveRevokeResult": object(map[string]*Schema{"results": list(object(result, "site", "identity_id", "serial", "issuer", "status")),
+		"IssuerMoveRevokeResult": object(map[string]*Schema{"results": list(object(result, "site", "identity_id", "serial", "issuer", "superseded", "status")),
 			"note": str()}, "results", "note"),
 	}
 }

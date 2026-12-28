@@ -874,6 +874,16 @@ function ScopedApprovals({ scope }: { scope: string }) {
               <ReviewFact label={t("approvals.design.policyResult")} value={t("approvals.design.policyRequired")} />
               <ReviewFact label={t("approvals.design.requester")} value={personText(selectedRequest)} />
               <ReviewFact label={t("approvals.design.approvalProgress")} value={`${selectedRequest.approval_count}/${selectedRequest.required_approvals}`} />
+              {selectedRequest.deciders_count !== undefined ? (
+                <ReviewFact
+                  label={t("approvals.deciders.label")}
+                  value={
+                    selectedRequest.deciders_count === 0
+                      ? t("approvals.deciders.none")
+                      : [String(selectedRequest.deciders_count), (selectedRequest.deciders ?? []).join(", ")].filter(Boolean).join(": ")
+                  }
+                />
+              ) : null}
               <ReviewFact label={t("approvals.design.expires")} value={formatDateTime(selectedRequest.expires_at)} />
               <ReviewFact label={t("approvals.design.requestId")} value={selectedRequest.id} mono />
               <ReviewedTarget row={selectedRequest} />

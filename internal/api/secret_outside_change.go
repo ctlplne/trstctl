@@ -35,29 +35,29 @@ type scopedSyncOutsideChange struct {
 	// change raises one alert.
 	seen  string
 	since time.Time
+	// deleting reports that the plan removes the key instead of writing it.
+	deleting bool
 }
 
 // writtenByAnother reports that the target's value is not the one delivered last. A key with
 // no delivery yet may still hold what a person put there before the sync took it over, which
 // the plan already says.
-func (a *API) writtenByAnother(ctx context.Context, tenantID string, scoped secretsync.ScopedTarget, target, key, current string) (bool, error) {
+func (a *API) writtenByAnother(ctx context.Context, tenantID string, scoped secretsync.ScopedTarget, target, key, current string) (outside, known bool, err error) {
 	name, version, found, err := a.secrets.be.Store.LatestDeliveredSecretSync(ctx, tenantID, target, key)
 	if err != nil || !found {
-		return false, err
+		return false, false, err
 	}
-	delivered, err := a.secrets.be.Store.GetSecretVersion(ctx, tenantID, name, version)
-	if store.IsNotFound(err) {
-		return false, nil
+	// A key that is to be deleted has a deleted source, whose values are kept for a while.
+	sealed, found, err := a.secrets.be.Store.KeptSecretValue(ctx, tenantID, name, version)
+	if err != nil || !found {
+		return false, false, err
 	}
+	plain, err := a.secrets.open(ctx, tenantID, sealed, sealAAD(tenantID, name))
 	if err != nil {
-		return false, err
-	}
-	plain, err := a.secrets.open(ctx, tenantID, delivered.Sealed, sealAAD(tenantID, name))
-	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer clear(plain)
-	return current != secretsync.ScopedDigestOf(scoped, plain), nil
+	return current != secretsync.ScopedDigestOf(scoped, plain), true, nil
 }
 
 // noticeOutsideChanges queues one alert for every value an automatic pass found that it did
@@ -71,9 +71,12 @@ func (a *API) noticeOutsideChanges(ctx context.Context, tenantID string, d store
 				detail += " " + who
 			}
 		}
-		if d.HoldOutsideChange {
+		switch {
+		case d.HoldOutsideChange:
 			detail += " trstctl keeps that value until a person applies the plan of the sync " + d.Name + " under /secrets."
-		} else {
+		case change.deleting:
+			detail += " The source of the key is gone, so trstctl deletes it (sync " + d.Name + ")."
+		default:
 			detail += " trstctl writes the value of the source over it (sync " + d.Name + ")."
 		}
 		operation := "secret-changed-outside:" + d.ID + ":" + change.key + ":" + change.seen

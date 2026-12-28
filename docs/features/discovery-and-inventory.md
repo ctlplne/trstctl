@@ -968,6 +968,10 @@ trstctl-cli lifecycle issuer-moves leftovers <move id>      # what is left to re
 trstctl-cli lifecycle issuer-moves revoke-leftovers <move id> -f revoke.json --force   # {"digest": "..."}
 ```
 
+`leftovers` lists every certificate that revoking takes: each site's certificate that
+nothing renews, and the earlier certificates of the same identity, marked `superseded` when
+a renewal replaced them, each with its end. The digest covers all of them.
+
 Add `"confirmed": true` to a site whose `proof` is `person`.
 
 ```json

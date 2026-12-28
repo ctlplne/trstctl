@@ -281,7 +281,7 @@ func (a *API) planCloudRemoval(ctx context.Context, tenantID string, req cloudRe
 		}
 		foreign := false
 		if exists {
-			if foreign, err = a.writtenByAnother(ctx, tenantID, scoped, c.Target, c.RemoteKey, held); err != nil {
+			if foreign, _, err = a.writtenByAnother(ctx, tenantID, scoped, c.Target, c.RemoteKey, held); err != nil {
 				return plan, err
 			}
 		}

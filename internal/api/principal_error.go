@@ -29,6 +29,8 @@ type apiError struct {
 	// selfApproval marks the refusal of a requester deciding their own request, which is
 	// put on record.
 	selfApproval bool
+	// tooFew marks a request that not enough people could decide.
+	tooFew bool
 }
 
 func (e *apiError) Error() string { return e.detail }

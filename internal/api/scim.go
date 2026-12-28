@@ -24,6 +24,10 @@ type SCIMConfig struct {
 	MemberChanged orchestrator.MemberChangeHook
 	Enabled       bool
 	Tokens        []SCIMToken
+	// Writable reports whether the license behind provisioning is current. When it is
+	// not, the directory may still take people and rights away, and add nothing. Nil
+	// means that nothing limits provisioning.
+	Writable func() bool
 }
 
 type SCIMToken struct {

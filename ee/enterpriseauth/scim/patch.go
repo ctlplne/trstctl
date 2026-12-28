@@ -65,7 +65,7 @@ func ApplyUserPatch(u *User, ops []PatchOperation) error {
 			if err != nil {
 				return err
 			}
-			u.Active = b
+			u.Active = Flag(b)
 		case "username":
 			u.UserName = jsonString(op.Value)
 		case "externalid":
@@ -87,7 +87,7 @@ func ApplyUserPatch(u *User, ops []PatchOperation) error {
 				if err != nil {
 					return err
 				}
-				u.Active = b
+				u.Active = Flag(b)
 			}
 			if v, ok := jsonKey(m, "externalId"); ok {
 				u.ExternalID = trimJSONString(v)

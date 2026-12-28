@@ -41,6 +41,8 @@ type providerSCIMHandler struct {
 	access    OperatorAccessStore
 	mutations MutationSink
 	clock     func() time.Time
+	// writable is false when the license ran out; nil means no limit.
+	writable func() bool
 }
 
 type providerSCIMRole struct {
@@ -201,7 +203,7 @@ func (h *providerSCIMHandler) userByID(w http.ResponseWriter, r *http.Request, t
 			return
 		}
 		if !activePresent {
-			in.Active = current.Active
+			in.Active = scim.Flag(current.Active)
 		}
 		identity, mutateErr := h.upsertUser(r.Context(), token, current.ID, in, providerSCIMMutationKey(r, token, raw), providerSCIMBinding(r, token, raw))
 		if mutateErr != nil {
@@ -354,8 +356,17 @@ func (h *providerSCIMHandler) upsertUser(ctx context.Context, token SCIMToken, p
 		email = userName
 	}
 	identity.ExternalID, identity.UserName, identity.Email = externalID, userName, email
-	identity.DisplayName, identity.Role, identity.Active = displayName, role, in.Active
+	identity.DisplayName, identity.Role, identity.Active = displayName, role, bool(in.Active)
 	identity.Source, identity.UpdatedAt = "scim:"+token.Name, now
+	if h.lapsed() {
+		takes, err := h.onlyTakesAway(ctx, current, identity, currentErr == nil)
+		if err != nil {
+			return OperatorIdentity{}, err
+		}
+		if !takes {
+			return OperatorIdentity{}, providerSCIMLapsed()
+		}
+	}
 	typ := EventOperatorUpserted
 	if !identity.Active {
 		typ = EventOperatorOffboarded
@@ -488,7 +499,7 @@ func operatorIdentityToSCIM(identity OperatorIdentity, base string) providerSCIM
 	return providerSCIMUser{
 		User: scim.User{
 			Schemas: []string{scim.SchemaUser}, ID: identity.ID, ExternalID: identity.ExternalID,
-			UserName: identity.UserName, DisplayName: identity.DisplayName, Active: identity.Active,
+			UserName: identity.UserName, DisplayName: identity.DisplayName, Active: scim.Flag(identity.Active),
 			Emails: []scim.Email{{Value: identity.Email, Primary: true}},
 			Meta:   &scim.Meta{ResourceType: "User", Created: &created, LastModified: &updated, Location: location},
 		},

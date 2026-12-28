@@ -89,6 +89,9 @@ type ApprovalIntent struct {
 	Facts             []string
 	RequiredApprovals int
 	TTL               time.Duration
+	// Admit is asked before a new request is recorded, and refuses it with its error. No
+	// part of the request's digest.
+	Admit func(context.Context) error
 }
 
 type ApprovalAuthority struct {

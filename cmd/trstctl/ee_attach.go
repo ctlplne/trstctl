@@ -174,7 +174,7 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 	}
 	if lic != nil && lic.Has(license.FeatureEnterpriseSSO) {
 		deps.TenantAuthFactory = eeenterpriseauth.Build
-		deps.CommercialWriteGates = append(deps.CommercialWriteGates, enterpriseSSOWriteGates(lic)...)
+		deps.TenantAuthFactory = licensedProvisioning(lic, deps.TenantAuthFactory)
 	}
 	// Search only reads, so it stays attached after the license expires.
 	if lic != nil && lic.Has(license.FeaturePAMRecordingSearch) {
@@ -915,11 +915,16 @@ func auditComplianceWriteGates(lic *license.Manager) []server.CommercialWriteGat
 	}
 }
 
-func enterpriseSSOWriteGates(lic *license.Manager) []server.CommercialWriteGate {
-	return []server.CommercialWriteGate{{
-		Prefixes: []string{"/scim/v2"},
-		Writable: featureWritable(lic, license.FeatureEnterpriseSSO),
-	}}
+// licensedProvisioning tells SCIM whether the license is current. It gets no write gate: after it ran out the directory
+// still has to be able to take people away, which the method does not tell.
+func licensedProvisioning(lic *license.Manager, build func(editionseam.TenantAuthDeps) (editionseam.TenantAuthConfig, error)) func(editionseam.TenantAuthDeps) (editionseam.TenantAuthConfig, error) {
+	return func(d editionseam.TenantAuthDeps) (editionseam.TenantAuthConfig, error) {
+		out, err := build(d)
+		if out.SCIM != nil {
+			out.SCIM.Writable = featureWritable(lic, license.FeatureEnterpriseSSO)
+		}
+		return out, err
+	}
 }
 
 // attachEEAccessReviews wires access reviews that come back on a schedule.

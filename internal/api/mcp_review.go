@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/idemgc"
 	"trstctl.com/trstctl/internal/mcpserver"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -215,6 +216,12 @@ func (a *API) reviewMCPMutation(w http.ResponseWriter, r *http.Request, m *mcpRe
 		case store.ApprovalStatusSuperseded:
 			return nil, store.ErrApprovalSuperseded
 		case store.ApprovalStatusConsumed:
+			// A receipt is kept at least this long after its call ran. Past that, no receipt
+			// no longer means that the call never finished, and running it again would be a
+			// second change under one approval.
+			if row.ConsumedAt == nil || time.Since(*row.ConsumedAt) >= idemgc.DefaultRetention {
+				return nil, errStatus(http.StatusConflict, "this approval was already used; propose the call again with a new Idempotency-Key")
+			}
 			// This exact request ran before and has no receipt: the operation refused it, for
 			// example until its own approval was given, or the process stopped. It runs again
 			// under the same key, by which the operation itself knows what it has done.

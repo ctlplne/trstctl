@@ -133,6 +133,7 @@ func (s *Service) afterReport(ctx context.Context, tx pgx.Tx, tenantID string, s
 	failed := report.State == StateFailed || report.State == StatePartial
 	if failed && r.State == RolloutRunning && report.ReleaseID == r.ReleaseID && report.OfferSequence == site.OfferSequence && !r.leftOut(site.ID) {
 		r.State, r.Why = RolloutHalted, site.Name+" reports that applying failed. Nothing new is applied until somebody resumes."
+		r.Stops++
 		out = append(out, event(EventRolloutHalted, r))
 		out = append(out, b.reask()...)
 	}
@@ -268,6 +269,7 @@ func (s *Service) Pause(ctx context.Context, tenantID, id, by string) (*Rollout,
 			return false, refuseAs(http.StatusConflict, "Only a running rollout can be paused.")
 		}
 		r.State, r.Why = RolloutPaused, by+" paused the rollout."
+		r.Stops++
 		return true, nil
 	})
 }
@@ -337,6 +339,7 @@ func (s *Service) TakeBack(ctx context.Context, tenantID, id, by string, req Tak
 		slices.Sort(r.TakenBack)
 		r.Why = by + " took the release back: " + reason
 		r.State = RolloutHalted
+		r.Stops++
 		if len(r.TakenBack) == len(offered) {
 			r.State = RolloutWithdrawn
 		}

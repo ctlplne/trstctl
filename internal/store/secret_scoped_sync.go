@@ -99,6 +99,7 @@ type SecretScopedSyncApplyItem struct {
 	Action        string // create | update | delete
 	JobID         string
 	DeleteID      string
+	Seen          string // what the plan read under a key to delete
 }
 
 // SecretScopedSyncDeleteOutboxKey is the one outbox identity of a delete.
@@ -272,7 +273,8 @@ func (s *Store) ApplySecretScopedSyncAppliedTx(ctx context.Context, tx pgx.Tx, t
 			payload, err := json.Marshal(struct {
 				TenantEpoch string `json:"tenant_epoch"`
 				ID          string `json:"id"`
-			}{tenantEpoch, item.DeleteID})
+				Seen        string `json:"seen,omitempty"`
+			}{tenantEpoch, item.DeleteID, item.Seen})
 			if err != nil {
 				return err
 			}

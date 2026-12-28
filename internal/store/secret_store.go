@@ -1273,6 +1273,23 @@ func (s *Store) GetSecretVersion(ctx context.Context, tenantID, name string, ver
 	return out, err
 }
 
+// KeptSecretValue returns the sealed value of one version of a secret, also of a deleted
+// secret whose history is still kept.
+func (s *Store) KeptSecretValue(ctx context.Context, tenantID, name string, version int) ([]byte, bool, error) {
+	var sealed []byte
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT sealed FROM (
+			  SELECT sealed, 0 AS deleted FROM secret_store_versions WHERE tenant_id = $1 AND name = $2 AND version = $3
+			  UNION ALL
+			  SELECT sealed, 1 FROM secret_store_tombstone_versions WHERE tenant_id = $1 AND name = $2 AND version = $3
+			) AS kept ORDER BY deleted LIMIT 1`, tenantID, name, version).Scan(&sealed)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	return sealed, err == nil, err
+}
+
 // ListSecretVersions returns every stored version of a secret, newest first,
 // without the sealed value: when each was written, by whom and by what, and
 // the version a recovery copied. A secret without versions is not found.

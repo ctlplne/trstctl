@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -470,6 +471,11 @@ func (a *API) roleAssignmentRefusal(ctx context.Context, tenantID string, princi
 	// permission, so an operator or a role-provisioning token cannot create an
 	// administrator (F266). Other roles stay assignable with access:role.assign.
 	if !principal.Can(authz.Wildcard, target) {
+		comeBack, err := a.signInRolesThatComeBack(ctx, tenantID, subject, roles)
+		if err != nil {
+			return "", err
+		}
+		roles = append(slices.Clone(roles), comeBack...)
 		resolved, err := a.resolveRoles(ctx, tenantID, roles)
 		if err != nil {
 			return "", err

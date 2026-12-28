@@ -2907,8 +2907,8 @@ func (o *Orchestrator) upsertTenantMember(ctx context.Context, tenantID string, 
 	requireActive, _ := ctx.Value(requireActiveMemberUpsertKey{}).(bool)
 	var command store.TenantMemberUpsertCommand
 	if scimOnly {
-		command, _, err = o.store.ClaimSCIMTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive, o.decidedMember(nil, member.Roles))
-	} else if admit = o.decidedMember(admit, member.Roles); admit != nil {
+		command, _, err = o.store.ClaimSCIMTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive, o.decidedMember(nil, member.Roles, false))
+	} else if admit = o.decidedMember(admit, member.Roles, true); admit != nil {
 		command, _, err = o.store.ClaimAuthorizedTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive, admit)
 	} else {
 		command, _, err = o.store.ClaimTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive)

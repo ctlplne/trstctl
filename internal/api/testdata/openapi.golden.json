@@ -44949,13 +44949,18 @@
                 },
                 "site": {
                   "type": "string"
+                },
+                "superseded": {
+                  "description": "A renewal replaced this certificate. Revoking what is left takes it too.",
+                  "type": "boolean"
                 }
               },
               "required": [
                 "site",
                 "identity_id",
                 "serial",
-                "issuer"
+                "issuer",
+                "superseded"
               ],
               "type": "object"
             },
@@ -45351,6 +45356,10 @@
                     "failed"
                   ],
                   "type": "string"
+                },
+                "superseded": {
+                  "description": "A renewal replaced this certificate. Revoking what is left takes it too.",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -45358,6 +45367,7 @@
                 "identity_id",
                 "serial",
                 "issuer",
+                "superseded",
                 "status"
               ],
               "type": "object"
@@ -67297,6 +67307,17 @@
             "format": "date-time",
             "type": "string"
           },
+          "deciders": {
+            "description": "Who they are, for a caller with access:read.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deciders_count": {
+            "description": "How many can decide this waiting request: those who hold the right, other than the requester and whoever gains by it. At most 25 are counted.",
+            "type": "integer"
+          },
           "ended_reason": {
             "description": "Set on a superseded request that its requester withdrew.",
             "enum": [
@@ -83678,6 +83699,13 @@
       },
       "SystemReadout": {
         "properties": {
+          "approver_gaps": {
+            "description": "Where a second person decides: the requests for which the organization has too few people, one sentence each.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "build_date": {
             "type": "string"
           },

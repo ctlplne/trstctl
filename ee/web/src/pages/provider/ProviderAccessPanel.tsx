@@ -49,7 +49,18 @@ const builtInRoleCatalog: ProviderRoleCatalog = {
   permissions: [],
 };
 
-export function ProviderAccessPanel({ onAuthError, canWrite, rolesWrite = false }: { onAuthError: () => void; canWrite: boolean; rolesWrite?: boolean }) {
+export function ProviderAccessPanel({
+  onAuthError,
+  canWrite,
+  canRemove = canWrite,
+  rolesWrite = false,
+}: {
+  onAuthError: () => void;
+  canWrite: boolean;
+  /** Ending or taking away access stays possible when nothing may be added. */
+  canRemove?: boolean;
+  rolesWrite?: boolean;
+}) {
   const access = useApiQuery(["provider", "operator-access"], providerApi.listOperatorAccess, { live: { intervalMs: 15_000 } });
   // A90: the role catalog drives the role select and the custom-role editor.
   // An older or mocked client without the roles read keeps the built-ins.
@@ -97,13 +108,20 @@ export function ProviderAccessPanel({ onAuthError, canWrite, rolesWrite = false 
   }, [selectedOperator, firstGrantId]);
   const form = useForm<GrantForm>({
     resolver: zodResolver(grantSchema),
-    defaultValues: { operatorId: "", customerId: "", operation: "read", expiresAt: "" },
+    defaultValues: {
+      operatorId: "",
+      customerId: "",
+      operation: "read",
+      expiresAt: "",
+    },
   });
   const setRows = (next: ProviderOperatorAccess) => {
     queryClient.setQueryData<ProviderOperatorAccess[]>(["provider", "operator-access"], (rows) =>
       (rows ?? []).map((row) => (row.identity.id === next.identity.id ? next : row)),
     );
-    void queryClient.invalidateQueries({ queryKey: ["provider", "operator-access"] });
+    void queryClient.invalidateQueries({
+      queryKey: ["provider", "operator-access"],
+    });
     void queryClient.invalidateQueries({ queryKey: ["provider", "session"] });
   };
   const fail = (error: unknown) => {
@@ -111,7 +129,9 @@ export function ProviderAccessPanel({ onAuthError, canWrite, rolesWrite = false 
       onAuthError();
       return;
     }
-    form.setError("root", { message: error instanceof Error ? error.message : String(error) });
+    form.setError("root", {
+      message: error instanceof Error ? error.message : String(error),
+    });
   };
   const grant = form.handleSubmit(async (values) => {
     form.clearErrors("root");
@@ -155,7 +175,10 @@ export function ProviderAccessPanel({ onAuthError, canWrite, rolesWrite = false 
     setRoleError("");
     setRoleStatus("");
     try {
-      const saved = await providerApi.putRole(roleName.trim(), { description: roleDescription.trim(), permissions: rolePermissions });
+      const saved = await providerApi.putRole(roleName.trim(), {
+        description: roleDescription.trim(),
+        permissions: rolePermissions,
+      });
       setRoleStatus(translateNow("provider.access.roles.saved", { name: saved.name }));
       setRoleName("");
       setRoleDescription("");
@@ -199,7 +222,7 @@ export function ProviderAccessPanel({ onAuthError, canWrite, rolesWrite = false 
         {translateNow("source.provider.access.title.aud580001")}
       </h2>
       <ProviderDirectoryReadiness />
-      {canWrite ? <ProviderLeaver /> : null}
+      {canRemove ? <ProviderLeaver /> : null}
       <p className="mt-1 text-caption text-muted-foreground">{translateNow("source.provider.access.intro.aud580002")}</p>
       <p className="mt-1 text-caption text-muted-foreground">{translateNow("provider.access.role.ceiling")}</p>
 
@@ -319,7 +342,9 @@ export function ProviderAccessPanel({ onAuthError, canWrite, rolesWrite = false 
                     setSelectedOperatorId(row.identity.id);
                   }}
                 >
-                  {translateNow("provider.access.delegations.open", { count: row.delegations.length })}
+                  {translateNow("provider.access.delegations.open", {
+                    count: row.delegations.length,
+                  })}
                 </Button>
               ),
           },
@@ -355,7 +380,11 @@ export function ProviderAccessPanel({ onAuthError, canWrite, rolesWrite = false 
                   {translateNow("provider.access.delegations.previous")}
                 </Button>
                 <span className="text-caption text-muted-foreground" aria-live="polite">
-                  {translateNow("provider.access.delegations.range", { start: grantStart + 1, end: grantStart + grantPage.length, total: grants.length })}
+                  {translateNow("provider.access.delegations.range", {
+                    start: grantStart + 1,
+                    end: grantStart + grantPage.length,
+                    total: grants.length,
+                  })}
                 </span>
                 <Button
                   type="button"
@@ -384,8 +413,16 @@ export function ProviderAccessPanel({ onAuthError, canWrite, rolesWrite = false 
                 />
               ),
             },
-            { id: "operation", header: translateNow("source.provider.access.operation.aud580005"), cell: (grant) => grant.operation },
-            { id: "source", header: translateNow("provider.access.delegations.source"), cell: (grant) => grantSourceLabel(grant.source) },
+            {
+              id: "operation",
+              header: translateNow("source.provider.access.operation.aud580005"),
+              cell: (grant) => grant.operation,
+            },
+            {
+              id: "source",
+              header: translateNow("provider.access.delegations.source"),
+              cell: (grant) => grantSourceLabel(grant.source),
+            },
             {
               id: "evidence",
               header: translateNow("provider.access.delegations.evidence"),
@@ -416,7 +453,7 @@ export function ProviderAccessPanel({ onAuthError, canWrite, rolesWrite = false 
               id: "actions",
               header: translateNow("source.provider.col.actions.l3prov0017"),
               cell: (grant) =>
-                selectedOperator && canWrite && !grant.revoked_at && (!grant.expires_at || Date.parse(grant.expires_at) > Date.now()) ? (
+                selectedOperator && canRemove && !grant.revoked_at && (!grant.expires_at || Date.parse(grant.expires_at) > Date.now()) ? (
                   <Button
                     type="button"
                     size="sm"

@@ -41,8 +41,12 @@ type ApprovalRequestRecord struct {
 	EvidenceRefs      []string                  `json:"evidence_refs"`
 	Asked             []approvalAsked           `json:"asked,omitempty"`
 	// Facts are the stored lines that Asked is read from; the answer carries Asked.
-	Facts             []string `json:"-"`
-	OwnRequest        bool     `json:"own_request"`
+	Facts      []string `json:"-"`
+	OwnRequest bool     `json:"own_request"`
+	// DeciderCount and Deciders say who can decide a waiting request; the names are for a
+	// caller who may read the organization's people.
+	DeciderCount      *int     `json:"deciders_count,omitempty"`
+	Deciders          []string `json:"deciders,omitempty"`
 	ApprovalCount     int      `json:"approval_count"`
 	RequiredApprovals int      `json:"required_approvals"`
 	Status            string   `json:"status"`
@@ -168,7 +172,7 @@ func (a *API) describeForReviewer(ctx context.Context, tenantID, principal strin
 			return err
 		}
 	}
-	return nil
+	return a.sayWhoCanDecide(ctx, tenantID, items)
 }
 
 // describeCover counts the certificate request's approval where it stood for
@@ -727,7 +731,15 @@ func approvalDecisionBinding(command ApprovalDecisionCommand) (string, error) {
 }
 
 func approvalAPIError(err error) error {
+	var short *TooFewDecidersError
 	switch {
+	case errors.As(err, &short):
+		refusal := errStatus(http.StatusConflict, short.Detail)
+		refusal.tooFew = true
+		return refusal
+	case errors.Is(err, store.ErrApprovalGains):
+		return errStatus(http.StatusForbidden, strings.TrimPrefix(err.Error(), store.ErrApprovalGains.Error()+": ")+
+			", so your approval does not count. Another person has to approve it")
 	case errors.Is(err, store.ErrApprovalRequestNotFound), errors.Is(err, store.ErrApprovalDigestMismatch):
 		return errStatus(http.StatusNotFound, "resource not found")
 	case errors.Is(err, store.ErrApprovalSelfDecision), errors.Is(err, store.ErrSelfIssuanceApproval):

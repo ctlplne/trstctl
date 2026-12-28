@@ -72,7 +72,7 @@ func deliver(t *testing.T, channel string, a Alert, mayRead bool) Alert {
 	sent := &capture{name: channel}
 	d := NewDispatcher(sent)
 	d.SetPublicOrigin(publicOrigin)
-	d.SetNames(fakeNames{}, func(context.Context, string, string) (bool, error) { return mayRead, nil })
+	d.SetNames(fakeNames{}, func(context.Context, string, string) (Sight, error) { return Sight{People: mayRead}, nil })
 	a.TenantID = "tenant"
 	words := d.wordings(context.Background(), func() Alert { a.LinkBase = publicOrigin; return a }())
 	if err := sent.Notify(context.Background(), words.forChannel(channel)); err != nil {

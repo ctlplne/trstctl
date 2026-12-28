@@ -219,6 +219,8 @@ func approvalNamed(raw string) [2]string {
 func TestOnePersonCannotStopAnAuditFeed(t *testing.T) {
 	h := newHistoryHarness(t, Deps{EnablePolicyGate: true, RequireApproval: true, RequiredApprovals: 1})
 	admin := seedScopedTokenSubject(t, h.store, h.tenant, "first-admin", "*")
+	// Somebody who could decide: a change that nobody could decide is refused outright.
+	seedScopedTokenSubject(t, h.store, h.tenant, "second-admin", "*")
 	const path = "/api/v1/audit/feeds/8f000000-0000-4000-8000-000000000008"
 	feed := map[string]any{"name": "siem", "provider": "syslog", "endpoint_url": "syslog+tls://collector.example.com:6514",
 		"token_ref": "", "interval_seconds": 60, "batch_size": 100, "enabled": true}

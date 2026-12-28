@@ -3474,7 +3474,7 @@ token's `group_roles`, below.
 
 <!-- edition-ledger:begin paid-enterprise_sso -->
 > **Needs an Enterprise license:** tenant SAML/LDAP/SCIM (Enterprise SSO) (`enterprise_sso`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
-> When a license ends, everything goes on for 30 days of grace; after that, SAML and LDAP sign-in keep working, so that nobody is locked out, and SCIM changes are refused.
+> When a license ends, everything goes on for 30 days of grace; after that, SAML and LDAP sign-in keep working, so that nobody is locked out. SCIM can still remove people and rights; it cannot add them.
 <!-- edition-ledger:end paid-enterprise_sso -->
 
 OIDC sign-in, described above and below, is free. The SAML and LDAP / Active Directory settings in
@@ -3484,7 +3484,7 @@ this section need the license; see [License](#license).
 
 <!-- edition-ledger:begin paid-enterprise_sso -->
 > **Needs an Enterprise license:** tenant SAML/LDAP/SCIM (Enterprise SSO) (`enterprise_sso`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
-> When a license ends, everything goes on for 30 days of grace; after that, SAML and LDAP sign-in keep working, so that nobody is locked out, and SCIM changes are refused.
+> When a license ends, everything goes on for 30 days of grace; after that, SAML and LDAP sign-in keep working, so that nobody is locked out. SCIM can still remove people and rights; it cannot add them.
 <!-- edition-ledger:end paid-enterprise_sso -->
 
 SCIM 2.0 provisioning requires Enterprise SSO and is optional and separate from browser sign-on. Enable it when

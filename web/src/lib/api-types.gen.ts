@@ -8676,7 +8676,7 @@ export interface IssuerMoveActionRequest {
 }
 
 export interface IssuerMoveLeftovers {
-  certificates: { identity_id: string; issuer: string; not_after?: string; serial: string; site: string }[];
+  certificates: { identity_id: string; issuer: string; not_after?: string; serial: string; site: string; superseded: boolean }[];
   digest: string;
   refused: { answer: string; ca: string; refused_at: string; serial: string; site: string }[];
 }
@@ -8719,7 +8719,7 @@ export interface IssuerMoveRevokeRequest {
 
 export interface IssuerMoveRevokeResult {
   note: string;
-  results: ({ error?: string; identity_id: string; issuer: string; not_after?: string; notice?: string; serial: string; site: string; status: "revoked" | "skipped" | "failed" })[];
+  results: ({ error?: string; identity_id: string; issuer: string; not_after?: string; notice?: string; serial: string; site: string; status: "revoked" | "skipped" | "failed"; superseded: boolean })[];
 }
 
 export interface IssuerRequest {
@@ -13449,6 +13449,8 @@ export interface PendingApprovalRequest {
   certificate_review?: CertificateSigningReview;
   covered_by?: { decided_at: string; decided_by: string; decided_by_person?: string; issuance_request_id: string; single_operator?: boolean };
   created_at: string;
+  deciders?: string[];
+  deciders_count?: number;
   ended_reason?: "withdrawn_by_requester";
   evidence_refs: string[];
   expires_at: string;
@@ -16722,6 +16724,7 @@ export interface SystemDependency {
 }
 
 export interface SystemReadout {
+  approver_gaps?: string[];
   build_date: string;
   commit: string;
   connections?: SystemConnection[];

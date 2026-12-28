@@ -307,7 +307,14 @@ export const messages = {
   },
   "move.leftovers.review": { defaultMessage: "Show what is left", description: "Moving the certificates of one authority." },
   "move.leftovers.none": { defaultMessage: "Nothing is left to revoke.", description: "Moving the certificates of one authority." },
-  "move.leftovers.item": { defaultMessage: "{name}: serial {serial}, issued by {issuer}", description: "Moving the certificates of one authority." },
+  "move.leftovers.item": {
+    defaultMessage: "{name}: serial {serial}, issued by {issuer}, ends {end}",
+    description: "Moving the certificates of one authority.",
+  },
+  "move.leftovers.superseded": {
+    defaultMessage: "{name}: serial {serial}, issued by {issuer}, ends {end}. A renewal replaced it.",
+    description: "Moving the certificates of one authority.",
+  },
   "move.leftovers.revoke": {
     defaultMessage: "Revoke {count, plural, one {this certificate} other {these # certificates}}",
     description: "Moving the certificates of one authority.",
@@ -12950,6 +12957,11 @@ export const messages = {
   "admin.system.replicaNoLeader": {
     defaultMessage: "No replica leads right now",
     description: "No control-plane replica runs the background work at this moment.",
+  },
+  "approvals.deciders.label": { defaultMessage: "People who can decide this", description: "Fact about a waiting approval request: how many and who." },
+  "approvals.deciders.none": {
+    defaultMessage: "Nobody. Give a colleague the right to decide it under Access.",
+    description: "A waiting approval request that nobody can decide.",
   },
   "admin.system.signerCheck": { defaultMessage: "Signer isolation", description: "Health check label for signer process mode." },
   "admin.system.signerNotAnswering": {

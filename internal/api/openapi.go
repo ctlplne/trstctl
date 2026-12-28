@@ -1723,6 +1723,8 @@ func componentSchemas() map[string]*Schema {
 			Items: object(map[string]*Schema{"argument": str(), "text": str()}, "argument", "text")},
 		"own_request":        {Type: "boolean", Description: "The caller made this request, or an API token that the caller created did. Another person approves it, or the caller as the only operator in single-operator mode."},
 		"approval_count":     {Type: "integer"},
+		"deciders_count":     {Type: "integer", Description: "How many can decide this waiting request: those who hold the right, other than the requester and whoever gains by it. At most 25 are counted."},
+		"deciders":           {Type: "array", Items: str(), Description: "Who they are, for a caller with access:read."},
 		"required_approvals": {Type: "integer"},
 		"status":             {Type: "string", Enum: operationApprovalStatuses},
 		"ended_reason":       {Type: "string", Enum: []string{"withdrawn_by_requester"}, Description: "Set on a superseded request that its requester withdrew."},
@@ -5083,6 +5085,7 @@ func componentSchemas() map[string]*Schema {
 		"connections":           {Type: "array", Description: "The control plane's own connections (web and API, agents, signer), how each is protected and when its certificates end.", Items: ref("SystemConnection")},
 		"unbounded_logins": {Type: "array", Description: "Machine login methods that accept every subject of their issuer. Set bound_subjects or bound_claims on them.",
 			Items: object(map[string]*Schema{"method": str(), "issuer": str()}, "method", "issuer")},
+		"approver_gaps": {Type: "array", Items: str(), Description: "Where a second person decides: the requests for which the organization has too few people, one sentence each."},
 	}, "version", "commit", "build_date", "go_version", "started_at", "uptime_seconds", "signer_mode", "fips_module_active", "dependencies", "idempotency_results")
 	systemConnection := object(map[string]*Schema{
 		"name":                   {Type: "string", Enum: []string{ConnectionAPI, ConnectionAgents, ConnectionSigner}},

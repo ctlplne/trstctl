@@ -81,7 +81,7 @@ var featureLapse = map[Feature]string{
 	FeatureHASupport:          "federation goes on replicating and the support catalog is shown read-only.",
 	FeatureBYOK:               "keys that are already in an HSM or a KMS keep signing, renewing and revoking, and no new one is made there.",
 	FeatureGovernance:         "misuse detection goes on and its findings stay readable.",
-	FeatureEnterpriseSSO:      "SAML and LDAP sign-in keep working, so that nobody is locked out, and SCIM changes are refused.",
+	FeatureEnterpriseSSO:      "SAML and LDAP sign-in keep working, so that nobody is locked out. SCIM can still remove people and rights; it cannot add them.",
 	FeatureAuditCompliance:    "schedules that are running, anchoring, retention and legal holds go on, but no schedule is added or resumed and no run is queued again.",
 	FeaturePAMRecordingSearch: "search keeps working, because it only reads.",
 	FeatureEstateCBOM:         "you can still read, export and verify what was collected, and end and remove it, but nothing new is collected or imported.",

@@ -5,11 +5,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/crypto"
 )
 
 // Cases for privileged access are an Enterprise feature. Core keeps the routes,
@@ -40,10 +43,24 @@ type PAMCaseHoldKeeper interface {
 	HoldsEndedElsewhere(ctx context.Context, tenantID, sessionID, by string) error
 }
 
-// DecideHoldRelease holds the release of a legal hold to a second person, where
-// the installation asks for two, for a licensed handler.
-func (a *API) DecideHoldRelease(ctx context.Context, tenantID string, r *http.Request, id, held string) error {
-	return a.decideHoldRelease(ctx, tenantID, r, id, held)
+// DecideRecordingRelease holds the release of a recording to a second person,
+// where the installation asks for two. The approval is for the holds that stand
+// now: one that is placed later needs its own.
+func (a *API) DecideRecordingRelease(ctx context.Context, tenantID string, r *http.Request, sessionID string) error {
+	version := ""
+	if a.store != nil {
+		holds, err := a.store.ListPAMRecordingHolds(ctx, tenantID, sessionID)
+		if err != nil {
+			return err
+		}
+		var standing strings.Builder
+		for _, h := range holds {
+			fmt.Fprintf(&standing, "%q %q %s\n", h.CaseID, h.Subject, h.PlacedAt.UTC().Format(time.RFC3339Nano))
+		}
+		// A digest: the approval must not name the cases that keep the recording.
+		version = "holds:" + crypto.SHA256Hex([]byte(standing.String()))
+	}
+	return a.decideHoldRelease(ctx, tenantID, r, sessionID, "the recording of session "+sessionID, version)
 }
 
 // PAMCaseSummary is one case in the list.

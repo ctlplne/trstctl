@@ -12,9 +12,11 @@ import (
 // advisory UI state, not a grant: every action still repeats the existing
 // privilege, entitlement, delegation and dependency checks when it executes.
 type ConsoleAuthority struct {
-	Available      bool `json:"available"`
-	AccessRead     bool `json:"access_read"`
-	AccessWrite    bool `json:"access_write"`
+	Available   bool `json:"available"`
+	AccessRead  bool `json:"access_read"`
+	AccessWrite bool `json:"access_write"`
+	// AccessRemove: may take an operator's access away, also after the license ran out.
+	AccessRemove   bool `json:"access_remove"`
 	Provision      bool `json:"provision"`
 	IsolationDrill bool `json:"isolation_drill"`
 	// RolesWrite (A90): may define or delete custom Provider roles.
@@ -65,6 +67,7 @@ func (s *Service) consoleAuthority(ctx context.Context, actor Operator) ConsoleA
 	canBreakGlassWrite := can(PermBreakGlassRequest) || can(PermBreakGlassConsent)
 	a.AccessRead = s.requireAdminAccessRead(ctx, actor) == nil && s.access != nil
 	a.AccessWrite = a.AccessRead && can(PermOperatorsAdmin)
+	a.AccessRemove = a.AccessRead && s.removalPermission(ctx, actor, PermOperatorsAdmin) == nil
 	a.RolesWrite = can(PermRolesAdmin) && s.roleStore() != nil
 	a.IsolationDrill = can(PermIsolationDrill) && s.drills != nil
 	for _, customer := range set.CustomersFor(actor.ID) {

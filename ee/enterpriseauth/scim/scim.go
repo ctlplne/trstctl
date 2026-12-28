@@ -51,8 +51,19 @@ type User struct {
 	Name        *Name    `json:"name,omitempty"`
 	DisplayName string   `json:"displayName,omitempty"`
 	Emails      []Email  `json:"emails,omitempty"`
-	Active      bool     `json:"active"`
+	Active      Flag     `json:"active"`
 	Meta        *Meta    `json:"meta,omitempty"`
+}
+
+// Flag is a SCIM boolean. Some directories send it as a string ("False"), and a
+// deactivation in that spelling has to be heard as one.
+type Flag bool
+
+// UnmarshalJSON reads true and false, with or without quotes and in any case.
+func (f *Flag) UnmarshalJSON(raw []byte) error {
+	value, err := parseSCIMBool(raw)
+	*f = Flag(value)
+	return err
 }
 
 // FullName is the person's name to show. A directory may send it whole or in parts.

@@ -900,7 +900,7 @@ func (a *API) mayEndHolds(ctx context.Context, tenantID string, r *http.Request,
 			return errStatus(http.StatusConflict, "a review is deciding whether this recording stays; its reviewer releases it or keeps it")
 		}
 	}
-	return a.decideHoldRelease(ctx, tenantID, r, sessionID, "the recording of session "+sessionID)
+	return a.DecideRecordingRelease(ctx, tenantID, r, sessionID)
 }
 
 // terminatePAMSession ends another principal's live gateway session (A255).

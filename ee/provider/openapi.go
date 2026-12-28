@@ -327,7 +327,7 @@ func providerOpenAPISchemas() map[string]any {
 			"manifest", "signature", "public_key_der"),
 		"ProviderAuthMethods":       object(map[string]any{"methods": array(str)}, "methods"),
 		"ProviderSession":           object(map[string]any{"id": str, "email": str, "role": str, "mfa": boolean, "authority": providerSchemaRef("ProviderAuthority")}, "id", "role", "mfa", "authority"),
-		"ProviderAuthority":         object(map[string]any{"available": boolean, "access_read": boolean, "access_write": boolean, "provision": boolean, "isolation_drill": boolean, "roles_write": boolean, "customers": map[string]any{"type": "object", "additionalProperties": providerSchemaRef("ProviderCustomerAuthority")}}),
+		"ProviderAuthority":         object(map[string]any{"available": boolean, "access_read": boolean, "access_write": boolean, "access_remove": boolean, "provision": boolean, "isolation_drill": boolean, "roles_write": boolean, "customers": map[string]any{"type": "object", "additionalProperties": providerSchemaRef("ProviderCustomerAuthority")}}),
 		"ProviderCustomerAuthority": object(map[string]any{"read_quota": boolean, "write_quota": boolean, "write_brand": boolean, "suspend": boolean, "resume": boolean, "offboard": boolean, "break_glass": boolean, "break_glass_write": boolean}),
 		"ProviderProvisionRequest":  object(map[string]any{"slug": str, "name": str}, "slug", "name"),
 		"ProviderTenant":            object(map[string]any{"id": str, "slug": str, "name": str, "status": str, "created_at": time, "updated_at": time}, "id", "slug", "name", "status"),

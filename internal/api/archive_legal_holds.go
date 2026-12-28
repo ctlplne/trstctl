@@ -172,7 +172,11 @@ func (a *API) releaseArchiveLegalHold(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if err := a.decideHoldRelease(ctx, tenantID, r, id, "archive hold "+id); err != nil {
+		version, err := a.archiveHoldVersion(ctx, tenantID, id)
+		if err != nil {
+			return 0, nil, mapArchiveLegalHoldError(err)
+		}
+		if err := a.decideHoldRelease(ctx, tenantID, r, id, "archive hold "+id, version); err != nil {
 			return 0, nil, err
 		}
 		hold, err := a.orch.ReleaseArchiveLegalHold(ctx, tenantID, id)
@@ -181,6 +185,19 @@ func (a *API) releaseArchiveLegalHold(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusOK, toArchiveLegalHoldResponse(hold), nil
 	})
+}
+
+// archiveHoldVersion tells apart the releases of one hold. A released hold stays released,
+// but a release that the bucket refused can be asked for again, and that is a new decision.
+func (a *API) archiveHoldVersion(ctx context.Context, tenantID, id string) (string, error) {
+	if a.store == nil {
+		return "", nil
+	}
+	hold, err := a.store.GetArchiveLegalHold(ctx, tenantID, id)
+	if err != nil || hold.Status != "failed" {
+		return "", err
+	}
+	return "refused:" + strconv.FormatUint(hold.EventSequence, 10), nil
 }
 
 const archiveLegalHoldPageMax = 500

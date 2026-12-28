@@ -18637,6 +18637,8 @@ PendingApprovalRequest = TypedDict(
         'certificate_review': dict[str, Any],
         'covered_by': dict[str, Any],
         'created_at': str,
+        'deciders': list[str],
+        'deciders_count': int,
         'ended_reason': str,
         'evidence_refs': list[str],
         'expires_at': str,
@@ -23182,6 +23184,7 @@ SystemDependency = TypedDict(
 SystemReadout = TypedDict(
     'SystemReadout',
     {
+        'approver_gaps': list[str],
         'build_date': str,
         'commit': str,
         'connections': list[dict[str, Any]],

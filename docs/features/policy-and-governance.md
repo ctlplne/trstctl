@@ -1787,10 +1787,26 @@ A change set or baseline reports such a step as waiting for approval; apply it
 again after the approval. A person whom you took the right to decide from in the
 last 30 days still counts as somebody who could decide.
 
+An approval is spent by the one change that it was asked for. After the member, the
+feed, the role or the hold has changed since, the same command asks again.
+
+Somebody who gains by a change does not count as one of its approvers: the member who
+gets a role, whoever made the key that gets it, the holders of a custom role that gets
+more rights, and the person whom an erasure removes. Somebody who approved the role of a
+directory group does not get that role through the group; another person grants it. A
+single operator approves as before.
+
+A change in this table that too few people could decide is not recorded: the answer says
+how many more people need which right. Each waiting request says how many can decide it,
+and **System health** says for which requests the organization lacks people. A person
+counts as a member, after a first sign-in, or with an access key that they made for
+themselves.
+
 | Change | Second person |
 | --- | --- |
 | Activate or roll back a lifecycle rule | Yes |
-| Give a member, or a custom role that members hold, the right to decide requests or administer | Yes. While too few people could ever approve it, the grant goes through and its record says so |
+| Give a member, or a custom role that members hold or that a group rule gives, the right to decide requests or administer | Yes. While too few people could ever approve it, the grant goes through and its record says so |
+| Empty the role list of a member whose sign-in gives roles that decide or administer | Yes: those roles apply again |
 | Erase a person | Yes |
 | Release a report or archive legal hold (`?reason=`) | Yes |
 | Change an audit feed that is on | Yes, every change except its name and a shorter interval |

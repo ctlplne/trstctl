@@ -50,6 +50,16 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   The connection can be tested from there.
 - A site whose first installation passed the listener check only later can be taken back from a move; before,
   it was told that the host keeps no earlier certificate.
+- After an Enterprise or Provider license ran out, SCIM and the Provider console can still take people and
+  rights away; only adding, reactivating and granting are refused.
+- An approval of a governed change works once: after the member, feed, role or hold changed, the same command
+  asks again. Emptying a member's role list asks for a second person when roles of the sign-in come back, and
+  whoever gains by a change does not count as an approver.
+- A governed change that too few people could decide is refused at once with what to do. Each waiting request
+  says who can decide it, and System health says where an organization lacks people.
+- A delete of a scoped sync reads the key first and keeps a value that somebody else wrote.
+- A notice shows a reader only the certificate facts that their rights let them read.
+- The list of what a move of certificates left names every certificate that revoking it takes.
 - Notices about a certificate say its names, where it is installed, the CA and the owner.
 - A halted or paused agent upgrade also takes back orders without maintenance windows, and an agent installs a fetched build only when the control plane still gives the order at that moment and the window is open.
 - On Windows, withdrawing the upgrade consent (`trstctl-agent upgrade-setup --off`) survives a repair or update of the installer, and a consent file that an ordinary account made or may change does not count. A publisher key in a folder that another account can change is refused.

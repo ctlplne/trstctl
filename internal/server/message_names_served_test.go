@@ -36,8 +36,8 @@ func TestServedMessagesCallPeopleAndThingsByName(t *testing.T) {
 		}
 	}
 	for who, want := range map[string]bool{subject: true, "00u1secretsonly": false, "nobody-0000": false} {
-		if may, err := h.srv.api.MayReadPeople(ctx, h.tenant, who); err != nil || may != want {
-			t.Errorf("may %s read people = %t %v, want %t", who, may, err, want)
+		if sight, err := h.srv.api.ReaderSight(ctx, h.tenant, who); err != nil || sight.People != want {
+			t.Errorf("may %s read people = %t %v, want %t", who, sight.People, err, want)
 		}
 	}
 	owner, err := h.srv.orch.CreateOwner(ctx, h.tenant, "team", "Payments", "")

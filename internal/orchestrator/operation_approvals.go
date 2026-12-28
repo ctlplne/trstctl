@@ -116,6 +116,9 @@ type OperationApprovalIntent struct {
 	// ExpiresAtNotAfter keeps a durable prior policy decision from gaining time on recovery.
 	// Zero preserves the existing request identity and lifetime behavior.
 	ExpiresAtNotAfter time.Time
+	// Admit is asked before a request that does not exist yet is recorded; its error
+	// refuses the request.
+	Admit func(context.Context) error
 }
 
 type OperationApprovalDecision struct {
@@ -164,6 +167,16 @@ func (o *Orchestrator) EnsureOperationApprovalRequest(ctx context.Context, tenan
 		canonicalRequest, err = validateCanonicalOperationApprovalRequestEvent(
 			retainedRequest, tenantID, intent, requestID,
 		)
+		if err != nil {
+			return store.OperationApprovalRequest{}, err
+		}
+	}
+
+	if intent.Admit != nil && !retainedRequestFound {
+		_, err := o.store.GetOperationApproval(ctx, tenantID, requestID)
+		if errors.Is(err, store.ErrApprovalRequestNotFound) {
+			err = intent.Admit(ctx)
+		}
 		if err != nil {
 			return store.OperationApprovalRequest{}, err
 		}
@@ -407,6 +420,16 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 			}
 			if err := validateOperationApprovalDecisionTarget(request, decision, own); err != nil {
 				return err
+			}
+			if !decision.SoleOperator && decision.Decision == store.ApprovalDecisionApprove {
+				why, err := o.store.GainsByChangeTx(ctx, tx, tenantID, store.ApprovalSubject{ResourceKind: request.ResourceKind,
+					ResourceID: request.ResourceID, ResourceName: request.ResourceName}, decision.Approver)
+				if err != nil {
+					return err
+				}
+				if why != "" {
+					return fmt.Errorf("%w: %s", store.ErrApprovalGains, why)
+				}
 			}
 			if decision.SoleOperator {
 				standing, err := o.store.RequestSingleOperatorStandingTx(ctx, tx, decision.Approver, request)

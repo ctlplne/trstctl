@@ -36,7 +36,7 @@ type providerLeaveResult struct {
 // host tokens that act as the person. Running it again finishes what an earlier run did not.
 func (s *Service) leave(ctx context.Context, actor Operator, operatorID, reason string) (providerLeaveResult, error) {
 	result := providerLeaveResult{Customers: []leftCustomer{}}
-	if err := s.requirePermission(ctx, actor, PermOperatorsAdmin); err != nil {
+	if err := s.removalPermission(ctx, actor, PermOperatorsAdmin); err != nil {
 		return result, err
 	}
 	operatorID, reason = strings.TrimSpace(operatorID), strings.TrimSpace(reason)

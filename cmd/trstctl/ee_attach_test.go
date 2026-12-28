@@ -389,9 +389,6 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 	attachGates := func(lic *license.Manager) *server.Deps {
 		deps := &server.Deps{}
 		attachEEProviderBYOK(nil, nil, lic, deps)
-		if lic.Has(license.FeatureEnterpriseSSO) {
-			deps.CommercialWriteGates = append(deps.CommercialWriteGates, enterpriseSSOWriteGates(lic)...)
-		}
 		if lic.Has(license.FeatureAuditCompliance) {
 			deps.CommercialWriteGates = append(deps.CommercialWriteGates, auditComplianceWriteGates(lic)...)
 		}
@@ -404,8 +401,6 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 	for _, c := range [][2]string{
 		{http.MethodPost, "/api/v1/managed-keys"},
 		{http.MethodPost, "/api/v1/managed-keys/rotate"},
-		{http.MethodPost, "/scim/v2/Users"},
-		{http.MethodPatch, "/scim/v2/Users/abc"},
 		{http.MethodPost, "//api/v1/managed-keys/../managed-keys"},
 		{http.MethodPost, "/api/v1/compliance/report-schedules"},
 		{http.MethodPost, "/api/v1/compliance/report-schedules/sch-1/resume"},
@@ -428,6 +423,9 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 		{http.MethodDelete, "/api/v1/kmip/clients/x"},
 		{http.MethodPost, "/api/v1/kmip/clients"}, // KMIP is free core, never license-gated
 		{http.MethodPost, "/auth/saml/acs"},
+		// The SCIM handler decides by what a request does, so no gate stands before it.
+		{http.MethodDelete, "/scim/v2/Users/abc"},
+		{http.MethodPatch, "/scim/v2/Users/abc"},
 		{http.MethodPost, "/api/v1/certificates"},
 	} {
 		if refuses(expired, c[0], c[1]) {
@@ -453,7 +451,7 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps := attachGates(active)
-	if len(deps.CommercialWriteGates) == 0 || refuses(deps, http.MethodPost, "/api/v1/managed-keys") || refuses(deps, http.MethodPost, "/scim/v2/Users") {
+	if len(deps.CommercialWriteGates) == 0 || refuses(deps, http.MethodPost, "/api/v1/managed-keys") {
 		t.Fatal("an active license must stay writable")
 	}
 }

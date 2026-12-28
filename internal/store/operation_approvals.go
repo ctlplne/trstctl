@@ -57,6 +57,8 @@ var (
 	ErrApprovalExpired                  = errors.New("store: approval request expired")
 	ErrApprovalSuperseded               = errors.New("store: approval request superseded")
 	ErrApprovalConsumed                 = errors.New("store: approval authority already consumed")
+	// ErrApprovalGains refuses the approval of somebody who gains by the change.
+	ErrApprovalGains = errors.New("store: the approver gains by this change")
 	// ErrApprovalWithdrawn is the superseded refusal for a request its requester took back.
 	// ErrApprovalNotWithdrawable refuses to withdraw a request that a reviewer denied.
 	ErrApprovalNotWithdrawable = errors.New("store: a request that was denied cannot be withdrawn")

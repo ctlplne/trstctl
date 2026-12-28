@@ -392,6 +392,19 @@ Discovery surface states this next to the counts rather than leaving a zero to b
 misread. It also only sees certificates a CA chose to log, which in practice means
 public issuance: a private CA that logs nothing is invisible here by construction.
 
+### What a notice tells its reader
+
+A notice about a certificate can say its names, its CA, where it is installed and who owns
+it. What a reader gets depends on how the notice reaches them:
+
+- In the console and the API, the names and the CA need `certs:read`, the places
+  `connectors:read`, the owner `owners:read`, and the names of people `access:read`.
+- A message to one person holds what that person's roles let them read. A contact who has
+  no account and no role gets the notice as it was written, without these facts.
+- A message to a channel (mail, chat, pager, webhook) carries all of them, because an
+  administrator chose where the channel leads. Paging, ticket and collector services get
+  no person's name. Send a channel only where its readers may see these facts.
+
 ### Drift detection (F18)
 
 After the agent installs a credential, drift detection notices if reality diverges from

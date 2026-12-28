@@ -160,13 +160,14 @@ func (c storeApprovalChecker) AuthorizeApproval(ctx context.Context, intent api.
 		ResourceName: intent.ResourceName, Action: intent.Action, Requester: intent.Requester,
 		FromState: intent.FromState, ToState: intent.ToState, TargetVersion: intent.TargetVersion,
 		Reason: intent.Reason, EvidenceRefs: intent.EvidenceRefs, Facts: intent.Facts,
-		RequiredApprovals: required, TTL: intent.TTL,
+		RequiredApprovals: required, TTL: intent.TTL, Admit: intent.Admit,
 	})
 	if err != nil {
 		// Keep the public denial generic. The operator log identifies the failed
 		// storage step without printing the request body, token, or key material.
 		var granted *orchestrator.ApprovalAlreadyGrantedError
-		if c.logger != nil && !errors.As(err, &granted) {
+		var short *api.TooFewDecidersError
+		if c.logger != nil && !errors.As(err, &granted) && !errors.As(err, &short) {
 			c.logger.Error("approval request persistence failed", slog.String("error", err.Error()))
 		}
 		return api.ApprovalAuthority{Failure: err}, false, "could not record the immutable approval request"

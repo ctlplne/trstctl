@@ -539,7 +539,7 @@ func (s *Service) serveGoOn(a *api.API, w http.ResponseWriter, r *http.Request, 
 			return nil, err
 		}
 		action, sentence := "resume", "Let the open stages of release "+release.Name+" apply again."
-		from := rollout.State + " " + rollout.Why
+		from := rollout.State + " " + strconv.Itoa(rollout.Stops) + " " + rollout.Why
 		if advance {
 			action = "advance"
 			from = "stage " + strconv.Itoa(rollout.Open)

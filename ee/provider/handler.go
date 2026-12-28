@@ -33,11 +33,15 @@ import (
 
 // NewHandler returns the licensed Provider/MSP HTTP surface.
 func NewHandler(cfg Config) http.Handler {
-	return &handler{
+	h := &handler{
 		svc: NewService(cfg), idem: cfg.Idempotency, saml: cfg.SAML, oidcLogin: cfg.OIDCLogin,
 		scim:     newSCIMHandler(cfg.SCIM, cfg.Access, cfg.Mutations, cfg.Clock),
 		evidence: cfg.Evidence, evidenceVerificationJWKS: append([]byte(nil), cfg.EvidenceVerificationJWKS...),
 	}
+	if h.scim != nil {
+		h.scim.writable = func() bool { return h.svc.license.Mode(license.FeatureProviderPlane) == license.ModeEnabled }
+	}
+	return h
 }
 
 type handler struct {
@@ -93,7 +97,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Apply the current entitlement before that shortcut, including for an
 		// exact replay of a previously successful customer-data result. Logout
 		// remains available so an operator can clear a browser session.
-		if r.URL.Path != "/provider/v1/auth/logout" && h.svc.license.Mode(license.FeatureProviderPlane) == license.ModeReadOnly {
+		if r.URL.Path != "/provider/v1/auth/logout" && !takesAccessAway(r) && h.svc.license.Mode(license.FeatureProviderPlane) == license.ModeReadOnly {
 			writeProviderError(w, ErrReadOnly)
 			return
 		}
@@ -170,9 +174,8 @@ func (h *handler) serveIdentityRoute(w http.ResponseWriter, r *http.Request) boo
 	case strings.HasPrefix(r.URL.Path, "/provider/scim/v2"):
 		if h.scim == nil {
 			http.NotFound(w, r)
-		} else if h.svc.license.Mode(license.FeatureProviderPlane) == license.ModeReadOnly && r.Method != http.MethodGet {
-			writeProviderSCIMError(w, http.StatusForbidden, "mutability", "Provider plane is read-only under the current entitlement")
 		} else {
+			// The directory handler refuses what adds; what takes away goes through.
 			h.scim.ServeHTTP(w, r)
 		}
 		return true
@@ -570,7 +573,11 @@ func (h *handler) admitIdempotencyTenant(r *http.Request, op Operator, tenant st
 	}
 	ctx := r.Context()
 	if strings.HasPrefix(strings.TrimPrefix(r.URL.Path, "/provider/v1/"), "operators/") {
-		if _, err := h.svc.mutationPermissions(ctx, op, PermOperatorsAdmin); err != nil {
+		allowed := h.svc.requirePermission
+		if takesAccessAway(r) {
+			allowed = h.svc.removalPermission
+		}
+		if err := allowed(ctx, op, PermOperatorsAdmin); err != nil {
 			return err
 		}
 		if _, err := h.svc.store.Tenant(ctx, tenant); err != nil {

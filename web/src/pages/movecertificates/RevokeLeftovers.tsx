@@ -11,7 +11,7 @@ const statusMessages = { revoked: "move.leftovers.revoked", skipped: "move.lefto
 /** Revoke everything that is left of a move as one reviewed step, with a result for each
  * certificate and what a CA refused. */
 export function RevokeLeftovers({ id, onRevoked }: { id: string; onRevoked: () => void }) {
-  const { t } = useTranslation();
+  const { t, formatDateTime } = useTranslation();
   const canRevoke = useCan("certs:revoke");
   const retry = useRetryKey();
   const [busy, setBusy] = useState(false);
@@ -59,7 +59,7 @@ export function RevokeLeftovers({ id, onRevoked }: { id: string; onRevoked: () =
       {result && (
         <ul role="status" className="grid gap-1">
           {result.results.map((one) => (
-            <li key={one.identity_id}>
+            <li key={`${one.identity_id}/${one.serial}`}>
               {t(statusMessages[one.status], { name: one.site, serial: one.serial })} {one.error} {one.notice}
             </li>
           ))}
@@ -70,7 +70,14 @@ export function RevokeLeftovers({ id, onRevoked }: { id: string; onRevoked: () =
           {left.certificates.length === 0 && <p>{t("move.leftovers.none")}</p>}
           <ul className="grid gap-1">
             {left.certificates.map((one) => (
-              <li key={one.identity_id}>{t("move.leftovers.item", { name: one.site, serial: one.serial, issuer: one.issuer })}</li>
+              <li key={`${one.identity_id}/${one.serial}`}>
+                {t(one.superseded ? "move.leftovers.superseded" : "move.leftovers.item", {
+                  name: one.site,
+                  serial: one.serial,
+                  issuer: one.issuer,
+                  end: one.not_after ? formatDateTime(one.not_after) : "-",
+                })}
+              </li>
             ))}
           </ul>
           {left.refused.length > 0 && (

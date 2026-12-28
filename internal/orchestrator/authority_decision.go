@@ -23,6 +23,9 @@ import (
 type AuthorityRules struct {
 	TwoPeople bool
 	Roles     *authz.Registry
+	// ByRule reports whether a group rule of an identity provider gives the role, so that
+	// people who have not signed in yet can get it too.
+	ByRule func(ctx context.Context, tenantID, role string) (bool, error)
 }
 
 // GovernAuthority sets the rules. It is set once, while the program is assembled.
@@ -92,7 +95,9 @@ func (o *Orchestrator) governingRolesTx(ctx context.Context, tx pgx.Tx, tenantID
 
 // decidedMember adds to a member command's admission that every role that the member does not
 // hold yet, and that decides or administers, was decided.
-func (o *Orchestrator) decidedMember(admit store.TenantMemberAdmission, roles []string) store.TenantMemberAdmission {
+// comeBack says that the roles of the person's last sign-in apply again if the record
+// names no role; a directory's own write leaves that to the directory.
+func (o *Orchestrator) decidedMember(admit store.TenantMemberAdmission, roles []string, comeBack bool) store.TenantMemberAdmission {
 	if !o.authority.TwoPeople {
 		return admit
 	}
@@ -106,16 +111,28 @@ func (o *Orchestrator) decidedMember(admit store.TenantMemberAdmission, roles []
 		if err != nil {
 			return err
 		}
+		restored := comeBack && exists && !namesARole(roles) && (status != "active" || namesARole(held))
 		if !exists || status != "active" {
 			held = nil
 		}
 		added := slices.DeleteFunc(slices.Clone(roles), func(role string) bool { return slices.Contains(held, role) })
+		if restored {
+			signIn, err := o.store.SSOSignInRolesTx(ctx, tx, tenantID, subject)
+			if err != nil {
+				return err
+			}
+			added = append(added, signIn...)
+		}
 		governing, err := o.governingRolesTx(ctx, tx, tenantID, added)
 		if err != nil {
 			return err
 		}
 		return requireDecided(ctx, MemberDecision(subject), governing)
 	}
+}
+
+func namesARole(roles []string) bool {
+	return slices.ContainsFunc(roles, func(role string) bool { return strings.TrimSpace(role) != "" })
 }
 
 // requireDecidedInvitation holds an invitation, which gives its role when it is accepted, to
@@ -152,26 +169,31 @@ func governing(permissions []string) []string {
 }
 
 // RoleGain reports what a definition of a custom role would give the people who hold it:
-// the rights to decide or administer that are new, and how many people get them.
-func (o *Orchestrator) RoleGain(ctx context.Context, tenantID, name string, permissions []string) ([]string, int, error) {
+// the rights to decide or administer that are new, how many people get them, and whether a
+// group rule gives the role to people who may not have signed in yet.
+func (o *Orchestrator) RoleGain(ctx context.Context, tenantID, name string, permissions []string) ([]string, int, bool, error) {
 	existing, err := o.store.GetTenantCustomRole(ctx, tenantID, name)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) && !store.IsNotFound(err) {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	gained := GainedRights(existing.Permissions, permissions)
 	if len(gained) == 0 {
-		return nil, 0, nil
+		return nil, 0, false, nil
 	}
 	holders, err := o.store.TenantCustomRoleReach(ctx, tenantID, name)
-	return gained, holders, err
+	if err != nil || o.authority.ByRule == nil {
+		return gained, holders, false, err
+	}
+	byRule, err := o.authority.ByRule(ctx, tenantID, name)
+	return gained, holders, byRule, err
 }
 
 func (o *Orchestrator) requireDecidedRole(ctx context.Context, tenantID string, def projections.TenantCustomRoleUpserted) error {
 	if !o.authority.TwoPeople {
 		return nil
 	}
-	gained, holders, err := o.RoleGain(ctx, tenantID, def.Name, append(slices.Clone(def.Permissions), def.AddedPermissions...))
-	if err != nil || holders == 0 {
+	gained, holders, byRule, err := o.RoleGain(ctx, tenantID, def.Name, append(slices.Clone(def.Permissions), def.AddedPermissions...))
+	if err != nil || (holders == 0 && !byRule) {
 		return err
 	}
 	return requireDecided(ctx, RoleDecision(def.Name), gained)

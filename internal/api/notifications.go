@@ -1850,14 +1850,23 @@ func (a *API) nameNoticeOwners(ctx context.Context, tenantID string, items []not
 }
 
 // sayNoticeCertificate names the certificate of a notice as its delivery does, so the
-// console and the command line say what the mail said. An approval request keeps the view
-// that its reviewer is allowed.
+// console and the command line say what the mail said, as far as the caller may read
+// certificates, destinations and owners. An approval request keeps the view that its
+// reviewer is allowed.
 func (a *API) sayNoticeCertificate(ctx context.Context, n notificationResponse) notificationResponse {
 	if n.Kind == notify.KindApprovalRequest {
 		return n
 	}
+	sight := notify.Sight{
+		Certificates: applicationSectionAllowed(ctx, n.TenantID, authz.CertsRead),
+		Places:       applicationSectionAllowed(ctx, n.TenantID, authz.ConnectorsRead),
+		Owners:       applicationSectionAllowed(ctx, n.TenantID, authz.OwnersRead),
+	}
+	if !sight.Owners {
+		n.OwnerName = ""
+	}
 	n.Detail = notify.WithCertificate(ctx, a.store, notify.Alert{Kind: n.Kind, TenantID: n.TenantID, Detail: n.Detail,
-		CertificateID: n.CertificateID, CertificateFingerprint: n.CertificateFingerprint, IdentityID: n.IdentityID, OwnerName: n.OwnerName}).Detail
+		CertificateID: n.CertificateID, CertificateFingerprint: n.CertificateFingerprint, IdentityID: n.IdentityID, OwnerName: n.OwnerName}, sight).Detail
 	return n
 }
 

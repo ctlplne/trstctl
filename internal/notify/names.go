@@ -25,9 +25,24 @@ type NameLookup interface {
 	ThingNames(ctx context.Context, tenantID string, ids []string) (map[string]store.ThingName, error)
 }
 
-// MayReadPeople reports whether the person with this sign-in subject may see the
-// organization's people.
-type MayReadPeople func(ctx context.Context, tenantID, subject string) (bool, error)
+// Sight is what the reader of a message may see in the product.
+type Sight struct {
+	// People: the names of the organization's people.
+	People bool
+	// Certificates: the names and the CA of a certificate.
+	Certificates bool
+	// Places: where a certificate is installed.
+	Places bool
+	// Owners: who owns a certificate.
+	Owners bool
+}
+
+// EverySight is the sight of a message that goes to a channel: an administrator of the
+// organization chose where the channel leads.
+var EverySight = Sight{People: true, Certificates: true, Places: true, Owners: true}
+
+// ReaderSight reports what the person with this sign-in subject may see.
+type ReaderSight func(ctx context.Context, tenantID, subject string) (Sight, error)
 
 // AlertReference is an ID behind a name that a message shows, for a receiver that is a program.
 type AlertReference struct {
@@ -35,9 +50,10 @@ type AlertReference struct {
 	Name string `json:"name"`
 }
 
-// SetNames lets messages call people and things by name.
-func (d *Dispatcher) SetNames(lookup NameLookup, mayReadPeople MayReadPeople) {
-	d.names, d.mayReadPeople = lookup, mayReadPeople
+// SetNames lets messages call people and things by name. sight holds a message to one
+// person to what that person may see.
+func (d *Dispatcher) SetNames(lookup NameLookup, sight ReaderSight) {
+	d.names, d.sight = lookup, sight
 }
 
 // namesPeople are the channels that carry an organization's messages to its own people.
@@ -169,7 +185,7 @@ func (d *Dispatcher) wordings(ctx context.Context, a Alert) wordings {
 	}
 	out.outside = named(a, called, nil)
 	out.own = out.outside
-	if !d.recipientMayReadPeople(ctx, a) || len(subjects) == 0 {
+	if !d.sightOf(ctx, a).People || len(subjects) == 0 {
 		return out
 	}
 	people, err := d.names.SubjectNames(ctx, a.TenantID, subjects)
@@ -181,14 +197,17 @@ func (d *Dispatcher) wordings(ctx context.Context, a Alert) wordings {
 	return out
 }
 
-// recipientMayReadPeople holds a message to one person to what that person may see. A
-// message to a channel goes where an administrator of the organization sends it.
-func (d *Dispatcher) recipientMayReadPeople(ctx context.Context, a Alert) bool {
-	if a.Recipient == nil || d.mayReadPeople == nil {
-		return true
+// sightOf holds a message to one person to what that person may see. When that cannot be
+// read, the message tells only what was queued.
+func (d *Dispatcher) sightOf(ctx context.Context, a Alert) Sight {
+	if a.Recipient == nil || d.sight == nil {
+		return EverySight
 	}
-	may, err := d.mayReadPeople(ctx, a.TenantID, a.Recipient.Subject)
-	return err == nil && may
+	sight, err := d.sight(ctx, a.TenantID, a.Recipient.Subject)
+	if err != nil {
+		return Sight{}
+	}
+	return sight
 }
 
 // named puts the names into the texts of a. A thing's name can hold a sign-in subject,

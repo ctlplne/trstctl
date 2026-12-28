@@ -328,7 +328,7 @@ type DeliveryReceiptLedger interface {
 type Dispatcher struct {
 	linkBase      string
 	names         NameLookup
-	mayReadPeople MayReadPeople
+	sight         ReaderSight
 	expiryOwners  *ExpiryOwners
 	channels      []Notifier
 	resolver      PolicyResolver
@@ -451,7 +451,11 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	channels, route, err := d.effectiveChannels(ctx, alert)
 	// Every channel names the certificate the same way. The addition is made for this
 	// delivery only: the queued notice stays as it was written.
-	alert = WithCertificate(ctx, d.directory, alert)
+	sight := d.sightOf(ctx, alert)
+	alert = WithCertificate(ctx, d.directory, alert, sight)
+	if !sight.Owners {
+		alert.OwnerName = ""
+	}
 	// The binding authorizes delivery only. Generic webhooks serialize
 	// the alert and must never receive an internal routing identifier.
 	alert.TestChannelBinding = ""

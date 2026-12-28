@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/server"
 	corestore "trstctl.com/trstctl/internal/store"
@@ -192,16 +193,33 @@ func TestProviderWorkSessionInACustomerWorkspace(t *testing.T) {
 // One action ends a leaver's grants, work session and host tokens in every customer, and leaves
 // the customer's own tokens alone.
 func TestProviderLeaverActionClosesEveryWayIn(t *testing.T) {
+	providerLeaverClosesEveryWayIn(t, providerLicense(t, 10))
+}
+
+// A license that ran out does not keep an operator who left in the provider plane.
+func TestProviderLeaverActionWorksAfterTheLicenseRanOut(t *testing.T) {
+	providerLeaverClosesEveryWayIn(t, readOnlyConsentLicense(t))
+}
+
+// providerLeaverClosesEveryWayIn prepares under a current license and runs the leaver
+// action under leaving.
+func providerLeaverClosesEveryWayIn(t *testing.T, leaving *license.Manager) {
+	t.Helper()
 	ctx := t.Context()
 	st, log, sink := isolatedProviderFixture(t)
 	customer := CustomerID("leaver-customer")
 	var orch *orchestrator.Orchestrator
+	var lapsed http.Handler
 	srv, err := server.Build(ctx, server.Deps{Store: st, Log: log, EnablePolicyGate: true,
 		APIOptions: []api.Option{api.WithAuth(api.AuthConfig{Sessions: auth.NewSessionIssuer([]byte("work-session-test-signing-secret-32b"), time.Hour)})},
 		ProviderHandlerFactory: func(o *orchestrator.Orchestrator, services api.ProviderTenantServices) (http.Handler, error) {
 			orch = o
-			return NewHandler(Config{License: providerLicense(t, 10), Store: NewPGStore(st), Mutations: sink, Access: NewPGAccessStore(st),
-				Authenticator: stubAuth{accept: templateOperatorCredential}, Delegations: NewPGDelegationSource(st), Work: services}), nil
+			config := Config{License: providerLicense(t, 10), Store: NewPGStore(st), Mutations: sink, Access: NewPGAccessStore(st),
+				Authenticator: stubAuth{accept: templateOperatorCredential}, Delegations: NewPGDelegationSource(st), Work: services}
+			current := NewHandler(config)
+			config.License = leaving
+			lapsed = NewHandler(config)
+			return current, nil
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -239,7 +257,7 @@ func TestProviderLeaverActionClosesEveryWayIn(t *testing.T) {
 	}
 	host := orchestrator.WithHostMinter(events.ContextWithActor(ctx, events.Actor{Subject: eventspec.LocalTokenCreateActor}), "root", "msp-host")
 	omarHost, piaHost, own := mint(host, "omar"), mint(host, "pia"), mint(system, "omar")
-	rec := templateRequest(t, h, http.MethodPost, "/provider/v1/operators/omar/leave", "omar-leaves", map[string]string{"reason": "left the company"})
+	rec := templateRequest(t, lapsed, http.MethodPost, "/provider/v1/operators/omar/leave", "omar-leaves", map[string]string{"reason": "left the company"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("leave = %d %s", rec.Code, rec.Body.String())
 	}

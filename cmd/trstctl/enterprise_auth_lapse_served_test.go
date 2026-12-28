@@ -89,7 +89,7 @@ func (p *lapseIdP) GetServiceProvider(_ *http.Request, id string) (*saml.EntityD
 }
 
 // An organization that signs in through SAML keeps doing so after its license
-// ends; only new provisioning through SCIM is refused. With no license at all the
+// ends; only what SCIM would add is refused. With no license at all the
 // program refuses the company sign-in settings with one sentence.
 func TestServedSAMLSignInSurvivesALapsedLicense(t *testing.T) {
 	if testing.Short() {
@@ -119,6 +119,12 @@ func TestServedSAMLSignInSurvivesALapsedLicense(t *testing.T) {
 		TenantMappings: []config.TenantMapping{{Subject: idp.principal, TenantID: tenant, Roles: []string{"admin"}}},
 	}
 	idp.spID, idp.spMeta = cfg.Auth.SAML.EntityID, cfg.Auth.SAML.MetadataURL
+	const scimToken = "lapsed-license-scim-token" // #nosec G101 -- fabricated test credential (CWE-798)
+	scimTokenFile := t.TempDir() + "/scim.token"
+	if err := os.WriteFile(scimTokenFile, []byte(scimToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Auth.SCIM = config.SCIM{Enabled: true, Tokens: []config.SCIMToken{{Name: "okta", TenantID: tenant, TokenFile: scimTokenFile}}}
 
 	if err := attachEE(ctx, cfg, slog.Default(), license.Community(), &server.Deps{}); err == nil ||
 		err.Error() != "SAML, LDAP and SCIM login require an Enterprise license." {
@@ -129,7 +135,7 @@ func TestServedSAMLSignInSurvivesALapsedLicense(t *testing.T) {
 	if got := lapsed.Mode(license.FeatureEnterpriseSSO); got != license.ModeReadOnly {
 		t.Fatalf("lapsed license mode = %v, want read only", got)
 	}
-	deps := server.Deps{Store: st, Log: log, SAML: cfg.Auth.SAML}
+	deps := server.Deps{Store: st, Log: log, SAML: cfg.Auth.SAML, SCIM: cfg.Auth.SCIM}
 	if err := attachEE(ctx, cfg, slog.Default(), lapsed, &deps); err != nil {
 		t.Fatalf("attach with a lapsed license: %v", err)
 	}
@@ -170,7 +176,22 @@ func TestServedSAMLSignInSurvivesALapsedLicense(t *testing.T) {
 	if status, body := read(client.Get(base + "/auth/me")); status != http.StatusOK || !strings.Contains(string(body), tenant) {
 		t.Fatalf("/auth/me = %d %s, want the signed-in person of the organization", status, body)
 	}
-	if status, body := read(client.Post(base+"/scim/v2/Users", "application/scim+json", strings.NewReader(`{}`))); status != http.StatusForbidden || !strings.Contains(string(body), "license") {
-		t.Fatalf("SCIM write under a lapsed license = %d %s, want the license refusal", status, body)
+	// The directory may still take people away. A person whom nobody provisioned is not
+	// found, which shows that the request reached SCIM; adding one is refused.
+	scimDo := func(method, path, body string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, base+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+scimToken)
+		req.Header.Set("Content-Type", "application/scim+json")
+		return read(http.DefaultClient.Do(req))
+	}
+	if status, body := scimDo(http.MethodDelete, "/scim/v2/Users/left@example.test", ""); status != http.StatusNotFound {
+		t.Fatalf("SCIM delete under a lapsed license = %d %s, want it to be heard", status, body)
+	}
+	if status, body := scimDo(http.MethodPost, "/scim/v2/Users", `{"userName":"new@example.test","active":true}`); status != http.StatusForbidden || !strings.Contains(string(body), "license") {
+		t.Fatalf("SCIM create under a lapsed license = %d %s, want the license refusal", status, body)
 	}
 }
