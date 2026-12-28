@@ -3138,6 +3138,7 @@ export interface Api {
   releaseComplianceReportLegalHold(id: string, reason?: string): Promise<ComplianceReportRun>;
   downloadScheduledReport(id: string): Promise<string>;
   policyVersions(): Promise<PolicyVersionList>;
+  policyVersion(id: string): Promise<PolicyVersion>;
   createPolicyVersion(input: PolicyVersionRequest): Promise<PolicyVersion>;
   activatePolicyVersion(id: string, input: PolicyVersionActionRequest): Promise<PolicyVersion>;
   rollbackPolicyVersion(id: string, input: PolicyVersionActionRequest): Promise<PolicyVersion>;
@@ -4504,6 +4505,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     ),
   downloadScheduledReport: (id) => downloadSameOriginFile(`/api/v1/compliance/report-runs/${encodeURIComponent(id)}/artifact`, `trstctl-report-${id}.json`),
   policyVersions: () => req<PolicyVersionList>("/api/v1/policy/versions"),
+  policyVersion: (id) => req<PolicyVersion>(`/api/v1/policy/versions/${encodeURIComponent(id)}`),
   createPolicyVersion: (input) => mutate<PolicyVersion>("POST", "/api/v1/policy/versions", input),
   activatePolicyVersion: (id, input) => mutate<PolicyVersion>("POST", `/api/v1/policy/versions/${encodeURIComponent(id)}/activate`, input),
   rollbackPolicyVersion: (id, input) => mutate<PolicyVersion>("POST", `/api/v1/policy/versions/${encodeURIComponent(id)}/rollback`, input),

@@ -21,6 +21,9 @@ func DecodeJSONStrict(r *http.Request, v any) error {
 	return decodeJSONWithLimitOptions(r, v, defaultRESTJSONBodyLimit, true)
 }
 
+// DecodeOptionalJSON is DecodeJSONStrict for a body that may be left out.
+func DecodeOptionalJSON(r *http.Request, v any) error { return decodeOptionalJSON(r, v) }
+
 // AuthenticatedPrincipalSubject returns the exact authenticated subject already
 // placed in the request context by the shared authorization middleware. Licensed
 // handlers use this instead of accepting caller-asserted operator identities.

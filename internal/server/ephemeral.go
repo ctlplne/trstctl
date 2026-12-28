@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/config"
@@ -664,6 +665,7 @@ func (s *ephemeralIssuerService) ensureEphemeralApprovalRequest(ctx context.Cont
 		FromState: "attested", ToState: toState, TargetVersion: 0,
 		Reason:            "authorize one exact attested ephemeral credential issuance",
 		EvidenceRefs:      evidenceRefs,
+		Facts:             askedEphemeral(att, s.ttl(req.TTLSeconds)),
 		RequiredApprovals: s.requiredApprovals, TTL: s.approvalTTL,
 	})
 }
@@ -752,4 +754,15 @@ func ephemeralIssuanceFromConfig(c config.EphemeralIssuance) EphemeralIssuanceCo
 		out.ApprovalTTL = d
 	}
 	return out
+}
+
+// askedEphemeral is what a second person reads about one attested credential,
+// whose evidence holds digests.
+func askedEphemeral(att attest.Attestation, lifetime time.Duration) []string {
+	var asked approvalresource.Asked
+	asked.Add("who gets the credential", att.Subject)
+	asked.Add("how that identity is proven", att.Method)
+	asked.Each("claim", att.Selectors, "")
+	asked.Add("lifetime", lifetime.String())
+	return asked
 }

@@ -302,7 +302,7 @@ func startGatewayFixture(t *testing.T, opts gatewayFixtureOptions) *gatewayFixtu
 	f.ctx = ctx
 	startServedExternalCADispatcher(t, h.servedHarness)
 	if opts.unrecorded {
-		h.srv.pam.recordings = nil
+		h.srv.pam.recordings, h.srv.pam.gatewayRecordingOptional = nil, true
 	}
 	if opts.clock != nil {
 		h.srv.pam.clock = opts.clock

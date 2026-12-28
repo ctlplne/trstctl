@@ -131,6 +131,7 @@ type API struct {
 
 	defaultProfileName              string
 	revocationNotices               []string
+	recordingNotices                []string
 	workloadIdentities              WorkloadIdentityService
 	managedOfferingProviderTenantID string
 	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
@@ -391,6 +392,7 @@ type config struct {
 
 	defaultProfileName              string
 	revocationNotices               []string
+	recordingNotices                []string
 	workloadIdentities              WorkloadIdentityService
 	managedOfferingProviderTenantID string
 	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
@@ -958,6 +960,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	a.platformCA = cfg.platformCA
 	a.defaultProfileName = cfg.defaultProfileName
 	a.revocationNotices = cfg.revocationNotices
+	a.recordingNotices = cfg.recordingNotices
 	a.workloadIdentities = cfg.workloadIdentities
 	a.admitTenant = cfg.admitTenant
 	a.provisionTenant = cfg.provisionTenant
@@ -1761,6 +1764,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/ownership/attribution", opID: "listOwnershipAttribution", summary: "List NHI ownership attribution across human, team, vendor, and orphaned records", handler: a.listOwnershipAttribution, query: []param{topRowsQuery, {name: "match", typ: "string", desc: "return only the records whose id, reference or name is this, in upper or lower case; repeat the parameter for up to 100 of them"}}, resSchema: "OwnershipAttribution", successCode: "200", perm: authz.NHIRead},
 		{method: "POST", path: "/api/v1/policy/versions", opID: "createPolicyVersion", summary: "Author a lifecycle policy module version", handler: a.createPolicyVersion, reqSchema: "PolicyVersionRequest", resSchema: "PolicyVersion", successCode: "201", mutation: true, perm: authz.PolicyWrite},
 		{method: "GET", path: "/api/v1/policy/versions", opID: "listPolicyVersions", summary: "List authored and active lifecycle policy versions", handler: a.listPolicyVersions, resSchema: "PolicyVersionList", successCode: "200", perm: authz.PolicyRead},
+		{method: "GET", path: "/api/v1/policy/versions/{id}", opID: "getPolicyVersion", summary: "Read one lifecycle policy version with the text of its rule, who wrote it and its state", handler: a.getPolicyVersion, pathParams: policyVersionPath, resSchema: "PolicyVersion", successCode: "200", perm: authz.PolicyRead},
 		{method: "POST", path: "/api/v1/policy/versions/{id}/activate", opID: "activatePolicyVersion", summary: "Activate a lifecycle policy version for the served mutation gate", handler: a.activatePolicyVersion, pathParams: policyVersionPath, reqSchema: "PolicyVersionActionRequest", resSchema: "PolicyVersion", successCode: "200", mutation: true, perm: authz.PolicyWrite},
 		{method: "POST", path: "/api/v1/policy/versions/{id}/rollback", opID: "rollbackPolicyVersion", summary: "Rollback the active lifecycle policy version to its prior module", handler: a.rollbackPolicyVersion, pathParams: policyVersionPath, reqSchema: "PolicyVersionActionRequest", resSchema: "PolicyVersion", successCode: "200", mutation: true, perm: authz.PolicyWrite},
 		{method: "POST", path: "/api/v1/policy/try-past", opID: "tryPolicyOnPastRequests", summary: "Say which past certificate requests a candidate rule would have decided otherwise, without storing anything. Names, people and reasons are shown only to a caller with audit:read", handler: a.tryPolicyOnPastRequests, reqSchema: "PolicyTryRequest", resSchema: "PolicyTry", successCode: "200", perm: authz.PolicyWrite},

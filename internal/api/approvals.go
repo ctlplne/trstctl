@@ -46,6 +46,9 @@ type ApprovalRequestRecord struct {
 	ApprovalCount     int      `json:"approval_count"`
 	RequiredApprovals int      `json:"required_approvals"`
 	Status            string   `json:"status"`
+	// CoveredBy names the certificate request decision that stood for this
+	// signing approval.
+	CoveredBy *store.ApprovalCover `json:"covered_by,omitempty"`
 	// EndedReason is "withdrawn_by_requester" when the requester took the request back.
 	EndedReason string `json:"ended_reason,omitempty"`
 	CreatedAt   string `json:"created_at"`
@@ -151,6 +154,8 @@ func (a *API) describeForReviewer(ctx context.Context, tenantID, principal strin
 		items[i].Asked = append(askedFromEvidence(append(items[i].EvidenceRefs, items[i].Facts...)), a.migrationAsked(ctx, tenantID, items[i])...)
 		items[i].Asked = append(items[i].Asked, a.keyAsked(ctx, tenantID, items[i])...)
 		items[i].Asked = append(items[i].Asked, a.requestEffects(ctx, tenantID, items[i])...)
+		items[i].Asked = append(items[i].Asked, askedFromReferences(items[i].EvidenceRefs)...)
+		items[i].Asked = append(items[i].Asked, a.ownerAsked(ctx, tenantID, items[i].EvidenceRefs)...)
 		requester := items[i].Requester
 		if _, known := own[requester]; !known {
 			var err error
@@ -159,7 +164,25 @@ func (a *API) describeForReviewer(ctx context.Context, tenantID, principal strin
 			}
 		}
 		items[i].OwnRequest = own[requester]
+		if err := a.describeCover(ctx, tenantID, &items[i]); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// describeCover counts the certificate request's approval where it stood for
+// the signing approval, and says who gave it.
+func (a *API) describeCover(ctx context.Context, tenantID string, item *ApprovalRequestRecord) error {
+	if a.store == nil || item.ResourceKind != "identity" || item.Action != "issue" || item.ApprovalCount != 0 ||
+		item.Status != store.ApprovalStatusApproved && item.Status != store.ApprovalStatusConsumed {
+		return nil
+	}
+	cover, err := a.store.SigningCover(ctx, tenantID, item.ID)
+	if err != nil || cover == nil {
+		return err
+	}
+	item.CoveredBy, item.ApprovalCount = cover, item.RequiredApprovals
 	return nil
 }
 
@@ -218,6 +241,9 @@ func (a *API) listApprovalRequests(w http.ResponseWriter, r *http.Request) {
 	if err := a.describeForReviewer(r.Context(), tenantID, principal.Subject, items); err != nil {
 		a.writeError(w, err)
 		return
+	}
+	for i := range items {
+		items[i].Asked = append(items[i].Asked, a.ruleAsked(r, tenantID, items[i])...)
 	}
 	list := approvalRequestList{Items: items, NextCursor: next}
 	if !slices.Contains(visibility, authz.Wildcard) && a.store != nil && (status == "" || status == store.ApprovalStatusPending) {

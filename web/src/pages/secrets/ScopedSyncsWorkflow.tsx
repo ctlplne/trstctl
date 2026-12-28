@@ -1,3 +1,4 @@
+import { waitingRequestID } from "@/lib/approvalWaiting";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -159,7 +160,7 @@ export function ScopedSyncsWorkflow({ targets }: { targets: string[] }) {
       setSelected(await api.getSecretScopedSync(selected.id));
     } catch (cause) {
       const reason = apiProblemMessage(cause, t("secrets.scopedSyncs.applyFailed"));
-      const request = reason.includes("approval_required:") ? approvalRequestOf(reason) : null;
+      const request = waitingRequestID(cause);
       if (request) {
         setError(null);
         setAwaiting(request);

@@ -344,6 +344,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"owners", "attribution"}, Method: "GET", Path: "/api/v1/ownership/attribution", Query: []string{"match", "limit"}, Summary: "List NHI ownership attribution across human, team, vendor, and orphaned records"},
 	{Name: []string{"policy", "versions", "create"}, Method: "POST", Path: "/api/v1/policy/versions", Body: bodyFile, Summary: "Author a lifecycle policy module version"},
 	{Name: []string{"policy", "versions", "list"}, Method: "GET", Path: "/api/v1/policy/versions", Summary: "List authored and active lifecycle policy versions"},
+	{Name: []string{"policy", "versions", "get"}, Method: "GET", Path: "/api/v1/policy/versions/{id}", Summary: "Read one rule version: its text, who wrote it and its state"},
 	{Name: []string{"policy", "versions", "activate"}, Method: "POST", Path: "/api/v1/policy/versions/{id}/activate", Body: bodyFile, Summary: "Activate a lifecycle policy version"},
 	{Name: []string{"policy", "versions", "rollback"}, Method: "POST", Path: "/api/v1/policy/versions/{id}/rollback", Body: bodyFile, Summary: "Rollback the active lifecycle policy version"},
 	{Name: []string{"policy", "try-past"}, Method: "POST", Path: "/api/v1/policy/try-past", Body: bodyFile, ReadOnly: true, Summary: "Say which past certificate requests a candidate rule would have decided otherwise"},

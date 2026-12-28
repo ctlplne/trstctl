@@ -13,7 +13,7 @@ import (
 
 func (s *pamService) requireDesktopGateway(ctx context.Context, tenantID, targetID string) error {
 	if s.recordings == nil {
-		return fmt.Errorf("%w: desktop sessions need encrypted recording storage and audit signing", api.ErrPAMInvalid)
+		return fmt.Errorf("%w: desktop sessions are always recorded, and this control plane cannot record: %s", api.ErrPAMInvalid, s.recordingGapText())
 	}
 	target, err := s.getPAMTarget(ctx, tenantID, pamTargetRDP, targetID)
 	if err != nil {

@@ -26,7 +26,29 @@ inevitable audit. Without these, the platform is a liability; with them, it's wh
 
 ## How it works
 
-### The policy engine (F28)
+### How many people each approval asks for
+
+The counts below are people other than the one who asks. "Ordinary" is an installation with
+`ca.policy.require_approval` on. "Regulated" is `ca.governance_mode: regulated`. In
+single-operator mode, which a regulated installation does not offer, the only operator's
+marked approval stands for the whole count.
+
+| Approval | Ordinary | Regulated | Single operator |
+| --- | --- | --- | --- |
+| A certificate request (`issuance-requests approve`) | 1 | 1 | your own, marked |
+| Signing that certificate | 1: the approval of the request is that approval | 2, besides the decision on the request | your own decision on the request covers it |
+| Revocation, renewal and other certificate operations; code signing; managed keys; stored secrets | `ca.policy.required_approvals`, at least 1 | at least 2 | 1, marked |
+| Privileged sessions, check-outs, command reviews, account actions, discovery imports | `pam.required_approvals`, at least 1 (an access template may ask for more) | at least 2 | 1, marked |
+| Governed changes: rules for certificate requests, roles, erasure of a person, legal holds, the audit feed | 1 | 2 | 1, marked |
+| A role that the identity provider gives through a group | one more than a governed change | one more | 2 |
+| SSH revocation list adoption, release of an uncertain delivery, reconciliation of service accounts | 1 | 1 | 1, marked |
+| CA key ceremonies | the number chosen for the ceremony | the number chosen for the ceremony | not covered by the mode |
+
+The record of a signing approval that a request's approval covered names that request, who
+approved it and when (`covered_by`), and the `identity.issued` event carries the same
+(`approval_covered_by`).
+
+## The policy engine (F28)
 
 When `ca.policy.enabled` is true, every `issue`, `deploy`, and `revoke` transition
 passes through an embedded **[OPA](../glossary.md) / Rego** policy gate before it

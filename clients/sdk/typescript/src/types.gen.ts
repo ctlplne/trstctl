@@ -11867,6 +11867,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/policy/versions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one lifecycle policy version with the text of its rule, who wrote it and its state */
+        get: operations["getPolicyVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/policy/versions/{id}/activate": {
         parameters: {
             query?: never;
@@ -23723,6 +23740,11 @@ export interface components {
             /** Format: byte */
             digest: string;
             key_id: string;
+            /**
+             * Format: byte
+             * @description The signed bytes themselves, when they say what is signed, such as cosign's image payload. digest must be their SHA-256. The approval review shows the repository and image digest read from them. At most 64 KiB.
+             */
+            payload?: string;
             preview_fingerprint?: string;
             /** @description Why this artifact is signed. The approval review shows it. Printable text without control characters. */
             reason?: string;
@@ -28774,6 +28796,14 @@ export interface components {
             issue_approvals?: number;
             /** @description How many people besides the requester must approve the signing of an approved request. Absent when signing needs no decision of its own. */
             issue_approvals_required?: number;
+            issue_covered_by?: {
+                decided_at: string;
+                decided_by: string;
+                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                decided_by_person?: string;
+                issuance_request_id: string;
+                single_operator?: boolean;
+            };
             issued_at?: string;
             issued_by?: string;
             /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
@@ -32142,6 +32172,13 @@ export interface components {
             ended: {
                 /** @description Waiting or approved-but-unused requests this call withdrew. */
                 approval_requests: number;
+                /** @description The person's open certificate requests, which this call canceled. */
+                certificate_requests?: {
+                    id: string;
+                    subject: string;
+                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    subject_person?: string;
+                }[];
                 /** @description Emergency responder entries this call removed. */
                 emergency_responders: number;
                 /** @description Open privileged sessions this call ended. */
@@ -34455,6 +34492,8 @@ export interface components {
              * @description A revoked or terminated gateway session whose gateway has not reported its end may still serve connections until this time, its native deadline (A255).
              */
             uncertain_until?: string;
+            /** @description Why the session is not recorded; a recorded session has none. */
+            unrecorded_reason?: string;
         };
         PAMSessionActivationRequest: {
             /** Format: uuid */
@@ -35146,6 +35185,14 @@ export interface components {
                 text: string;
             }[];
             certificate_review?: components["schemas"]["CertificateSigningReview"];
+            covered_by?: {
+                decided_at: string;
+                decided_by: string;
+                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                decided_by_person?: string;
+                issuance_request_id: string;
+                single_operator?: boolean;
+            };
             /** Format: date-time */
             created_at: string;
             /**
@@ -39747,6 +39794,7 @@ export interface components {
             fips_module_active: boolean;
             go_version: string;
             idempotency_results: components["schemas"]["IdempotencyResultProtectionReadout"];
+            recording_notices?: string[];
             replica?: components["schemas"]["SystemReplica"];
             /** @enum {string} */
             signer_mode: "child" | "external" | "none";
@@ -39950,6 +39998,7 @@ export interface components {
             key_backup_confirmed: boolean;
             organization_name: string;
             organization_named: boolean;
+            recording_notices?: string[];
             /** @description Independent approvals are arranged: the tenant chose single-operator mode, or at least two active members can administer or approve. */
             second_administrator: boolean;
             /** @description Exact tenant authority ID selected for setup; empty when deferred. */
@@ -76246,6 +76295,46 @@ export interface operations {
         responses: {
             /** @description success */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyVersion"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPolicyVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

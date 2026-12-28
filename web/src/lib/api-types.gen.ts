@@ -5043,6 +5043,7 @@ export interface CodeSigningRequest {
   artifact_type: string;
   digest: string;
   key_id: string;
+  payload?: string;
   preview_fingerprint?: string;
   reason?: string;
 }
@@ -8516,6 +8517,7 @@ export interface IssuanceRequest {
   issuance_status?: string;
   issue_approvals?: number;
   issue_approvals_required?: number;
+  issue_covered_by?: { decided_at: string; decided_by: string; decided_by_person?: string; issuance_request_id: string; single_operator?: boolean };
   issued_at?: string;
   issued_by?: string;
   issued_by_person?: string;
@@ -11094,7 +11096,7 @@ export interface OffboardMemberRequest {
 }
 
 export interface OffboardMemberResponse {
-  ended: { approval_requests: number; emergency_responders: number; pam_sessions: number; secret_projects: number; ssh_certificates: number; ssh_reach?: SSHRevocationReach };
+  ended: { approval_requests: number; certificate_requests?: { id: string; subject: string; subject_person?: string }[]; emergency_responders: number; pam_sessions: number; secret_projects: number; ssh_certificates: number; ssh_reach?: SSHRevocationReach };
   member: Member;
   revoked_token_count: number;
   rotation_evidence: string;
@@ -12810,6 +12812,7 @@ export interface PAMSession {
   target_id: string;
   target_type: string;
   uncertain_until?: string;
+  unrecorded_reason?: string;
 }
 
 export interface PAMSessionActivationRequest {
@@ -13351,6 +13354,7 @@ export interface PendingApprovalRequest {
   approval_count: number;
   asked?: { argument: string; text: string }[];
   certificate_review?: CertificateSigningReview;
+  covered_by?: { decided_at: string; decided_by: string; decided_by_person?: string; issuance_request_id: string; single_operator?: boolean };
   created_at: string;
   ended_reason?: "withdrawn_by_requester";
   evidence_refs: string[];
@@ -16634,6 +16638,7 @@ export interface SystemReadout {
   fips_module_active: boolean;
   go_version: string;
   idempotency_results: IdempotencyResultProtectionReadout;
+  recording_notices?: string[];
   replica?: SystemReplica;
   signer_mode: "child" | "external" | "none";
   started_at: string;
@@ -16799,6 +16804,7 @@ export interface TenantSetupChecklist {
   key_backup_confirmed: boolean;
   organization_name: string;
   organization_named: boolean;
+  recording_notices?: string[];
   second_administrator: boolean;
   setup_issuer_id?: string;
   setup_issuer_source?: "" | "deferred" | "private" | "external";

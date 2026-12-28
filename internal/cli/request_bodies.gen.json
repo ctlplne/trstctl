@@ -4930,6 +4930,11 @@
     "required": true
    },
    {
+    "name": "payload",
+    "type": "string (byte)",
+    "description": "The signed bytes themselves, when they say what is signed, such as cosign's image payload"
+   },
+   {
     "name": "preview_fingerprint",
     "type": "string"
    },
@@ -4962,6 +4967,11 @@
     "name": "key_id",
     "type": "string",
     "required": true
+   },
+   {
+    "name": "payload",
+    "type": "string (byte)",
+    "description": "The signed bytes themselves, when they say what is signed, such as cosign's image payload"
    },
    {
     "name": "preview_fingerprint",

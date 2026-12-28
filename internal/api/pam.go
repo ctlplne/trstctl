@@ -31,6 +31,8 @@ var (
 	ErrPAMRejected       = errors.New("api: PAM session rejected")
 	ErrPAMTerminal       = errors.New("api: PAM session already ending or ended")
 	ErrPAMTargetConflict = errors.New("api: PAM target conflicts with existing registration")
+	// ErrPAMNotRecorded means there is no recording to read, and says why.
+	ErrPAMNotRecorded = errors.New("api: PAM session is not recorded")
 )
 
 // PAMService is the served privileged-access broker. The API owns the
@@ -268,6 +270,8 @@ type PAMSessionRequest struct {
 	ResolvedCommandPolicy *accessrules.Policy
 	ResolvedWebSignIn     *accessweb.SignIn
 	ResolvedTemplateRefs  []string
+	// ResolvedUnrecorded says why the session will not be recorded, or "".
+	ResolvedUnrecorded string
 	// ResolvedDatabaseGatewayRequestDigest is set by the control plane before
 	// template resolution, from the decoded command and authenticated requester.
 	ResolvedDatabaseGatewayRequestDigest string
@@ -390,6 +394,9 @@ type PAMSession struct {
 	DatabaseGatewayReplay bool `json:"-"`
 	// Delivery is "direct" or "gateway".
 	Delivery string `json:"delivery,omitempty"`
+	// UnrecordedReason says why the session is not recorded; a recorded
+	// session has none.
+	UnrecordedReason string `json:"unrecorded_reason,omitempty"`
 	// GatewayEnd (A255) is the gateway's own report that it ended the
 	// session. A revoked or terminated gateway session without one is
 	// uncertain until UncertainUntil, its native deadline: the gateway may be
@@ -852,6 +859,10 @@ func (a *API) pamRecordingRead(w http.ResponseWriter, r *http.Request, read func
 	}
 	out, err := read(svc, tenantID, strings.TrimSpace(r.PathValue("id")))
 	if err != nil {
+		if errors.Is(err, ErrPAMNotRecorded) {
+			a.writePAMError(w, err)
+			return
+		}
 		a.writeError(w, err)
 		return
 	}
@@ -932,6 +943,9 @@ func (a *API) writePAMError(w http.ResponseWriter, err error) bool {
 			WithExtension("error", "insufficient_user_authentication").WithExtension("max_age", maxAge))
 	case errors.Is(err, ErrPAMUnavailable):
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled").WithExtension("code", "pam_broker_disabled"))
+	case errors.Is(err, ErrPAMNotRecorded):
+		a.writeProblem(w, problem.New(http.StatusNotFound, "There is no recording: "+strings.TrimPrefix(err.Error(), ErrPAMNotRecorded.Error()+": ")).
+			WithExtension("code", "pam_session_not_recorded"))
 	case errors.Is(err, ErrPAMInvalid):
 		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, strings.TrimPrefix(err.Error(), ErrPAMInvalid.Error()+": ")))
 	case errors.Is(err, ErrPAMRejected):

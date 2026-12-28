@@ -1273,6 +1273,10 @@ jq -n --arg subject "$name" --arg owner '<owner-id>' --rawfile csr "$name.csr" \
 trstctl-cli issuance-requests open -f request.json
 ```
 
+A request made on the command line carries its certificate request (`csr_pem`).
+Where control-plane key generation is off, `open` refuses a request without one,
+because nothing could sign it after its approval.
+
 Make the certificate request where the key lives; the key stays there. [Who reviews the request
 and who signs it](features/issuance-and-cas.md#who-can-review-signing-after-intake) depends on your
 approval settings. When the new certificate is in service, revoke or retire the old identity.

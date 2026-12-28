@@ -186,6 +186,31 @@ func (s *Store) ListIssuanceRequests(ctx context.Context, tenantID, status strin
 	return out, err
 }
 
+// OpenIssuanceRequestsOf lists the requests of one requester that are still
+// waiting, or approved and not yet issued.
+func (s *Store) OpenIssuanceRequestsOf(ctx context.Context, tenantID, requester string) ([]IssuanceRequest, error) {
+	var out []IssuanceRequest
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT `+issuanceRequestCols+` FROM issuance_requests
+			  WHERE tenant_id = $1 AND requester = $2 AND status IN ('requested', 'approved')
+			  ORDER BY created_at LIMIT 500`, tenantID, requester)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			r, err := scanIssuanceRequest(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, r)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // TenantsWithExpirableIssuanceRequests enumerates tenants holding a request that
 // is still waiting (or approved and not yet prepared, C0437) and past due, so the leader-only sweep can visit each under
 // its own RLS context.

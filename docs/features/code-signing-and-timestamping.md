@@ -266,8 +266,8 @@ signature with the chain; permissions, policy and approvals apply to every signa
 
 ```bash
 cosign generate registry.example.com/app@sha256:<digest> > payload.json
-printf '{"key_id":"release-key","artifact_type":"oci-image","digest":"%s"}' \
-  "$(openssl dgst -sha256 -binary payload.json | base64)" > sign.json
+printf '{"key_id":"release-key","artifact_type":"oci-image","digest":"%s","payload":"%s","artifact_name":"app 1.0.0","reason":"release 1.0.0"}' \
+  "$(openssl dgst -sha256 -binary payload.json | base64)" "$(base64 < payload.json | tr -d '\n')" > sign.json
 trstctl-cli code-signing sign -f sign.json > signed.json
 jq -j .signature signed.json > payload.sig
 # once the outbox has published the signature (code-signing identities shows it verified):
@@ -279,6 +279,11 @@ trstctl-cli code-signing keys certificate release-key | jq -r .public_key_der | 
 SIGSTORE_REKOR_PUBLIC_KEY=rekor.pub cosign verify --key release-key.pub --offline=true \
   registry.example.com/app@sha256:<digest>
 ```
+
+Where a second person approves, send `payload` as above: trstctl checks that `digest` is its
+SHA-256 and shows the approver the image repository and image digest read from it.
+`artifact_name` and `reason` are shown as the requester's words. Without `payload` the review
+says that which image is signed cannot be checked.
 
 trstctl publishes each signature to Rekor through the outbox and records the log's
 receipt only once it verifies (the entry binds the submitted digest, signature and key;

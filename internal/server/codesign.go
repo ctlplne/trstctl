@@ -237,18 +237,21 @@ type codeSigningCommand struct {
 	ArtifactType string `json:"artifact_type"`
 	Digest       []byte `json:"digest"`
 	// ArtifactName and Reason are the caller's words for the approval review.
-	ArtifactName    string `json:"artifact_name,omitempty"`
-	Reason          string `json:"reason,omitempty"`
-	IdentityMethod  string `json:"identity_method,omitempty"`
-	IdentityPayload []byte `json:"identity_payload,omitempty"`
-	FulcioSAN       string `json:"fulcio_san,omitempty"`
-	FulcioIssuer    string `json:"fulcio_issuer,omitempty"`
+	ArtifactName string `json:"artifact_name,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	// ReviewFacts is read by the approver only; it is no part of the command.
+	ReviewFacts     []string `json:"-"`
+	IdentityMethod  string   `json:"identity_method,omitempty"`
+	IdentityPayload []byte   `json:"identity_payload,omitempty"`
+	FulcioSAN       string   `json:"fulcio_san,omitempty"`
+	FulcioIssuer    string   `json:"fulcio_issuer,omitempty"`
 }
 
 func (s *servedCodeSigningService) SignCode(ctx context.Context, tenantID, idempotencyKey string, req api.CodeSigningRequest) (api.CodeSigningResponse, error) {
 	return s.submitAndWait(ctx, tenantID, idempotencyKey, codeSigningCommand{
 		Mode: "key", Principal: req.Principal, KeyID: req.KeyID,
 		ArtifactType: req.ArtifactType, Digest: req.Digest, ArtifactName: req.ArtifactName, Reason: req.Reason,
+		ReviewFacts: req.ReviewFacts,
 	})
 }
 
@@ -665,7 +668,7 @@ func (s *servedCodeSigningService) authorizeCodeSigningCommand(
 	intent := api.ApprovalIntent{
 		TenantID: tenantID, ResourceKind: "code_signing", ResourceID: resourceID,
 		ResourceName: resourceName, Action: codeSigningApprovalAction, Requester: command.Principal,
-		Reason: "authorize one exact code-signing command",
+		Reason: "authorize one exact code-signing command", Facts: command.ReviewFacts,
 		EvidenceRefs: []string{
 			"request-sha256:" + requestHash,
 			"idempotency-key-sha256:" + keyDigest,

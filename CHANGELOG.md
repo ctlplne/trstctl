@@ -2831,6 +2831,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 
 ### Installation
 
+- **Check this before you upgrade a deployment with access gateways:** a gateway session that nothing would record is now refused, naming the missing setting (`audit.archive_object_store`). Set `pam.gateway_recording: optional` to keep opening them unrecorded; they then say so. Approvals show what is asked in words, including a rule's changed lines and its trial on past requests (also `GET /api/v1/policy/versions/{id}` and `policy versions get`); a signing approval covered by the certificate request's approval says who gave it; a request that could never be issued is refused when it is made; a step that waits for approval says so, names who can decide and links to the request; taking a person off cancels their open certificate requests and names them.
 - The release workflow checks anonymous downloads and image pulls, then
   exercises both public installers through first issuance, import and a
   second sign-in. The installer accepts a version before or after the mode

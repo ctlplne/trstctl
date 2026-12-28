@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -244,4 +245,42 @@ func (s *Store) PreparedSigningCSRs(ctx context.Context, tenantID string, identi
 			return rows.Err()
 		})
 	return out, err
+}
+
+// ApprovalCover is the decision that stood for a signing approval which nobody
+// gave on the signing request itself: the approval of the certificate request.
+type ApprovalCover struct {
+	IssuanceRequestID string    `json:"issuance_request_id"`
+	DecidedBy         string    `json:"decided_by"`
+	DecidedAt         time.Time `json:"decided_at"`
+	SingleOperator    bool      `json:"single_operator,omitempty"`
+}
+
+// SigningCover says which certificate request decision covered a signing
+// approval, or nil when its own reviewers gave it. A signing request is approved
+// without any decision of its own only when that decision covers it
+// (signingIntakeApprovalTx).
+func (s *Store) SigningCover(ctx context.Context, tenantID, approvalID string) (*ApprovalCover, error) {
+	var cover *ApprovalCover
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var found ApprovalCover
+		err := tx.QueryRow(ctx, `SELECT r.id::text, r.decided_by, r.decided_at, r.sole_operator
+			FROM operation_approval_requests a
+			JOIN issuance_requests r ON r.tenant_id = a.tenant_id AND r.identity_id::text = a.resource_id
+			WHERE a.tenant_id = $1 AND a.id::text = $2 AND a.resource_kind = 'identity' AND a.action = 'issue'
+			  AND a.required_approvals = 1 AND a.status IN ('approved', 'consumed')
+			  AND r.decided_at IS NOT NULL AND r.decided_by <> ''
+			  AND NOT EXISTS (SELECT 1 FROM operation_approval_decisions d
+			                   WHERE d.tenant_id = $1 AND d.request_id::text = $2)`, tenantID, approvalID).
+			Scan(&found.IssuanceRequestID, &found.DecidedBy, &found.DecidedAt, &found.SingleOperator)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err == nil {
+			found.DecidedAt = found.DecidedAt.UTC()
+			cover = &found
+		}
+		return err
+	})
+	return cover, err
 }

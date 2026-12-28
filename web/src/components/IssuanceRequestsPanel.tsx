@@ -55,6 +55,7 @@ export function signingNeedsAttention(item: IssuanceRequest) {
 }
 
 export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: IssuanceRequestsPanelProps = {}) {
+  const { formatDateTime } = useTranslation();
   const queryClient = useQueryClient();
   const requests = useApiQuery(issuanceRequestsQueryKey, readIssuanceRequests);
   const [busyRequestID, setBusyRequestID] = useState<string | null>(null);
@@ -218,9 +219,20 @@ export function IssuanceRequestsPanel({ currentPrincipal, onReviewOwn, scope }: 
                       item.status
                     )}
                   </span>
-                  {(item.status === "requested" || item.status === "approved") && awaitsIssueApprovals(item) ? (
+                  {item.issue_covered_by ? (
                     <p className="mt-1 text-caption text-muted-foreground">
-                      <T k="governance.issue.announce" values={{ required: item.issue_approvals_required ?? 0 }} />
+                      {translateNow("approval.covered", {
+                        who: item.issue_covered_by.decided_by,
+                        when: formatDateTime(item.issue_covered_by.decided_at),
+                      })}
+                    </p>
+                  ) : (item.status === "requested" || item.status === "approved") && awaitsIssueApprovals(item) ? (
+                    <p className="mt-1 text-caption text-muted-foreground">
+                      {item.status === "requested" && item.issue_approvals_required === 1 ? (
+                        translateNow("approval.coversSigning")
+                      ) : (
+                        <T k="governance.issue.announce" values={{ required: item.issue_approvals_required ?? 0 }} />
+                      )}
                     </p>
                   ) : null}
                   {observed && observed !== "issued" ? (

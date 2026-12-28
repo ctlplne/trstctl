@@ -57,10 +57,12 @@ type IdempotencyResultProtectionReadout struct {
 
 // SystemReadout is the served answer to "what is running, and is it healthy".
 type SystemReadout struct {
-	Version   string `json:"version"`
-	Commit    string `json:"commit"`
-	BuildDate string `json:"build_date"`
-	GoVersion string `json:"go_version"`
+	// RecordingNotices says which privileged sessions cannot be recorded.
+	RecordingNotices []string `json:"recording_notices,omitempty"`
+	Version          string   `json:"version"`
+	Commit           string   `json:"commit"`
+	BuildDate        string   `json:"build_date"`
+	GoVersion        string   `json:"go_version"`
 	// StartedAt and UptimeSeconds answer "did this just restart?" — the first
 	// question after unexplained behavior.
 	StartedAt     time.Time `json:"started_at"`
@@ -195,11 +197,12 @@ func (a *API) getPlatformSystem(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if a.systemReadout == nil {
-		a.writeJSON(w, http.StatusOK, SystemReadout{GoVersion: runtime.Version(), Dependencies: []SystemDependency{}, IdempotencyResults: protection})
+		a.writeJSON(w, http.StatusOK, SystemReadout{RecordingNotices: a.recordingNotices, GoVersion: runtime.Version(), Dependencies: []SystemDependency{}, IdempotencyResults: protection})
 		return
 	}
 	readout := a.systemReadout()
 	readout.IdempotencyResults = protection
+	readout.RecordingNotices = a.recordingNotices
 	all := readout.UnboundedLogins
 	readout.UnboundedLogins = nil
 	for _, method := range all {

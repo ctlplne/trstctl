@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { RevocationGapNotice } from "@/components/RevocationGapNotice";
 import { ConnectionsPanel } from "@/components/ConnectionsPanel";
 import { cn } from "@/lib/utils";
+import { RecordingNotices } from "@/components/RecordingNotices";
 import { DRPosturePanel } from "@/components/DRPosturePanel";
 import { UpgradePreflightPanel } from "@/components/UpgradePreflightPanel";
 import { DetailDrawer } from "@/components/DetailDrawer";
@@ -325,6 +326,7 @@ export function AdminSystem() {
         actions={<AdminHeaderActions />}
       />
       <RevocationGapNotice />
+      <RecordingNotices notices={systemReadout?.recording_notices} />
       {systemError && (
         <p role="alert" className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {systemError}

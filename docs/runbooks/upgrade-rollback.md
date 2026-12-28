@@ -54,6 +54,12 @@ pipelines on a test installation first.
   `key_generation` out of such a destination. The new requests are proven against stand-ins built
   from the vendors' documentation, not on devices; see the
   [support matrix](../features/connector-support-matrix.md).
+- **A privileged session through a gateway needs a place for its recording.** 0.7.5 and earlier
+  opened it without a recording when none was set up, and said nothing. Now it is refused, and the
+  refusal names the setting. Set `object_store` and `audit.archive_object_store`, or set
+  `pam.gateway_recording` to `optional`: then the session opens, and its approval, the session and
+  the history say that it was not recorded. `trstctl --check-config` tells you before the upgrade
+  is in use. Sessions that go straight to their target were never recorded and are marked so.
 - **Changes of how you are governed wait for a second person** where two people decide about
   certificates: policy rules, roles that decide or administer, erasures, legal holds and the audit
   feed. Such a call answers with the request that it opened. This holds for change sets, tenant

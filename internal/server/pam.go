@@ -152,6 +152,11 @@ type PAMConfig struct {
 	// GatewayLostAfter is how long a pooled gateway may go without a
 	// heartbeat before it is lost (A278); zero is two minutes.
 	GatewayLostAfter time.Duration
+	// GatewayRecordingOptional opens gateway sessions that cannot be recorded
+	// instead of refusing them (pam.gateway_recording), and RecordingGap says
+	// which setting is missing for recordings.
+	GatewayRecordingOptional bool
+	RecordingGap             string
 	// RecordingStagingBytes bounds the sealed bytes one session's recording
 	// may have waiting for the object store (A278); a tenant may stage
 	// sixteen times this. Zero is 16 MiB.
@@ -290,8 +295,12 @@ type pamService struct {
 	// recordings stores gateway session recordings (A255); nil when the
 	// deployment has no object store, tenant sealing or audit signing key.
 	// recordingRetention deletes sealed ones past it (zero keeps them).
-	recordings         *pamRecordings
-	recordingRetention time.Duration
+	recordings *pamRecordings
+	// gatewayRecordingOptional and recordingGap decide and explain what
+	// happens to a gateway session that nothing records.
+	gatewayRecordingOptional bool
+	recordingGap             string
+	recordingRetention       time.Duration
 	// signInRetention is how long recorded sign-ins are kept (A274).
 	signInRetention time.Duration
 	// unusedAfter is how long a brokered account may go unused before it
@@ -479,7 +488,7 @@ func newPAMService(d pamDeps) (*pamService, error) {
 		windowsDependentInventoryEnabled:    d.WindowsDependentInventoryEnabled,
 		windowsLocalAccountInventoryEnabled: d.WindowsLocalAccountInventoryEnabled,
 		browser:                             newPAMBrowser(),
-		recordings:                          recordings, recordingRetention: cfg.RecordingRetention, signInRetention: signInRetentionOrDefault(cfg.SignInRetention), unusedAfter: unusedAfterOrDefault(cfg.UnusedAfter), gatewayLostAfter: gatewayLostAfterOrDefault(cfg.GatewayLostAfter), recordingStagingBytes: cfg.RecordingStagingBytes, uploader: newPAMRecordingUploader(), certificationInterval: cfg.CertificationInterval, certificationReviewer: cfg.CertificationReviewer, auditSigner: d.AuditSigner, healthInterval: healthInterval, health: health,
+		recordings:                          recordings, gatewayRecordingOptional: cfg.GatewayRecordingOptional, recordingGap: cfg.RecordingGap, recordingRetention: cfg.RecordingRetention, signInRetention: signInRetentionOrDefault(cfg.SignInRetention), unusedAfter: unusedAfterOrDefault(cfg.UnusedAfter), gatewayLostAfter: gatewayLostAfterOrDefault(cfg.GatewayLostAfter), recordingStagingBytes: cfg.RecordingStagingBytes, uploader: newPAMRecordingUploader(), certificationInterval: cfg.CertificationInterval, certificationReviewer: cfg.CertificationReviewer, auditSigner: d.AuditSigner, healthInterval: healthInterval, health: health,
 		store: d.Store, log: d.Log, projector: projections.New(d.Store), audit: audit,
 		attestors: cfg.Attestors, databases: databaseTargets,
 		providers: d.Providers, kek: d.KEK, outbox: d.Outbox, wakeOutbox: d.WakeOutbox, tenantCrypto: d.TenantCrypto,
@@ -854,6 +863,7 @@ func (s *pamService) RequestPAMSession(ctx context.Context, tenantID, requester 
 		FromState: "attested", ToState: "active", TargetVersion: 0,
 		Reason:            req.Reason,
 		EvidenceRefs:      evidenceRefs,
+		Facts:             recordingFacts(req.ResolvedUnrecorded),
 		RequiredApprovals: requiredApprovals, TTL: s.approvalTTL,
 	}, pamAutoApprovalRequest{Kind: "session", TargetType: req.TargetType, TargetID: req.TargetID, Role: req.Role, RunID: req.RunID, Reason: originalReason, TTLSeconds: int(s.ttl(req.TTLSeconds) / time.Second)}, req.RequestID)
 	if err != nil {
@@ -2018,21 +2028,26 @@ func (s *pamService) endUnservedSession(ctx context.Context, tenantID, id, actor
 }
 
 func (s *pamService) startedPayload(tenantID, idempotencyKey, requester, id string, now, expiresAt time.Time, att attest.Attestation, req api.PAMSessionRequest, backendRef, sshKeyID string, sshSerial uint64) (api.PAMSession, projections.PAMSessionStarted) {
-	audit := json.RawMessage(`{}`)
-	if data, err := json.Marshal(map[string]any{
+	facts := map[string]any{
 		"target_type":  req.TargetType,
 		"target_id":    req.TargetID,
 		"role":         req.Role,
 		"requested_by": requester,
 		"subject":      att.Subject,
 		"method":       att.Method,
-	}); err == nil {
+	}
+	if req.ResolvedUnrecorded != "" {
+		// The free-form audit record is one every release reads.
+		facts[pamAuditUnrecorded] = req.ResolvedUnrecorded
+	}
+	audit := json.RawMessage(`{}`)
+	if data, err := json.Marshal(facts); err == nil {
 		audit = data
 	}
 	session := api.PAMSession{
 		ID: id, TargetID: req.TargetID, TargetType: req.TargetType, Role: req.Role, CommandPolicy: req.ResolvedCommandPolicy,
 		Status: api.PAMSessionStatusActive, Subject: att.Subject, RequestedBy: requester,
-		Reason: req.Reason, StartedAt: now, ExpiresAt: expiresAt, Attestation: &att,
+		Reason: req.Reason, StartedAt: now, ExpiresAt: expiresAt, Attestation: &att, UnrecordedReason: req.ResolvedUnrecorded,
 		Audit: jsonMap(audit),
 	}
 	return session, projections.PAMSessionStarted{
@@ -2229,13 +2244,22 @@ func pamSessionFromStore(rec store.PAMSession) api.PAMSession {
 		RevocationRequestedBy: rec.RevocationRequestedBy, RevocationReason: rec.RevocationReason,
 		RevocationRequestedAt: rec.RevocationRequestedAt,
 		RevocationFailure:     rec.RevocationFailure, RevocationFailedAt: rec.RevocationFailedAt,
-		Attestation: verified,
-		Audit:       jsonMap(rec.Audit),
-		Delivery:    pamDeliveryName(rec.Delivery),
-		GatewayEnd:  pamGatewayEnd(rec), UncertainUntil: pamUncertainUntil(rec),
+		Attestation:      verified,
+		Audit:            jsonMap(rec.Audit),
+		UnrecordedReason: pamUnrecordedReason(rec.Audit),
+		Delivery:         pamDeliveryName(rec.Delivery),
+		GatewayEnd:       pamGatewayEnd(rec), UncertainUntil: pamUncertainUntil(rec),
 		// A278: revoked because the pooled gateway that owned it was lost.
 		GatewayLost: rec.Delivery == "gateway" && rec.RevocationRequestedBy == pamGatewayHealthActor,
 	}
+}
+
+// pamAuditUnrecorded is where a session's start keeps why it is not recorded.
+const pamAuditUnrecorded = "unrecorded"
+
+func pamUnrecordedReason(audit json.RawMessage) string {
+	reason, _ := jsonMap(audit)[pamAuditUnrecorded].(string)
+	return reason
 }
 
 // pamGatewayEnd is the gateway's report of a session's end, if it came.
@@ -2282,7 +2306,7 @@ func jsonMap(raw []byte) map[string]any {
 // broker. The provider's protected administrator ref stays in its own config;
 // tenant-managed attester trust is resolved per request.
 func pamFromConfig(c config.PAM) PAMConfig {
-	out := PAMConfig{Enabled: c.Enabled, RequiredApprovals: c.RequiredApprovals, AutoApprovalAlone: c.AutoApprovalAlone}
+	out := PAMConfig{GatewayRecordingOptional: c.GatewayRecording == config.GatewayRecordingOptional, Enabled: c.Enabled, RequiredApprovals: c.RequiredApprovals, AutoApprovalAlone: c.AutoApprovalAlone}
 	if d, err := time.ParseDuration(strings.TrimSpace(c.DefaultTTL)); err == nil {
 		out.DefaultTTL = d
 	}

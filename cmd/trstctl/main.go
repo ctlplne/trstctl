@@ -404,6 +404,7 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		writeChangedSettings(stdout, cfg)
 		nameMisspelledSettings(stdout, os.Environ(), cfg.UnknownSettings)
 		notices := append(cfg.RevocationNotices(), cfg.AlertNotices()...)
+		notices = append(notices, cfg.RecordingNotices()...)
 		notices = append(notices, databaseHostNotices(context.Background(), cfg.SecretIntegrations.DynamicProviders, net.DefaultResolver.LookupHost)...)
 		for _, notice := range notices {
 			_, _ = fmt.Fprintf(stdout, "notice: %s\n", notice)

@@ -2464,6 +2464,10 @@ type PAM struct {
 	// recording is kept before its objects are deleted, unless a legal hold
 	// keeps it; empty keeps recordings.
 	RecordingRetention string `json:"recording_retention,omitempty"`
+	// GatewayRecording says what happens to a session through an access gateway
+	// when nothing keeps recordings: "required" (the default) refuses it,
+	// "optional" opens it unrecorded and says so wherever the session is shown.
+	GatewayRecording string `json:"gateway_recording,omitempty"`
 	// SignInRetention (A274) is how long the sign-ins bypass detection read
 	// are kept; empty is 90 days.
 	SignInRetention string `json:"signin_retention,omitempty"`
@@ -6749,6 +6753,11 @@ func validatePAM(p PAM) []error {
 	_ = parsePositive("recording_retention", p.RecordingRetention)
 	_ = parsePositive("signin_retention", p.SignInRetention)
 	_ = parsePositive("unused_after", p.UnusedAfter)
+	switch p.GatewayRecording {
+	case "", GatewayRecordingRequired, GatewayRecordingOptional:
+	default:
+		errs = append(errs, errors.New("pam.gateway_recording must be required or optional"))
+	}
 	if p.RecordingStagingBytes != 0 && p.RecordingStagingBytes < 1<<20 {
 		errs = append(errs, errors.New("pam.recording_staging_bytes must be 0 (16 MiB) or at least 1 MiB"))
 	}

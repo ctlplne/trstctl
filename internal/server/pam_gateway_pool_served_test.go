@@ -44,7 +44,7 @@ func TestServedGatewayPoolFailsOverA278(t *testing.T) {
 		// certificate. These gateways beat every 400 ms so a 2 s lost-after
 		// window can be observed, so the deployment is configured for that pace.
 		d.AgentHeartbeatInterval = 250 * time.Millisecond
-		d.PAM = PAMConfig{Enabled: true, DefaultTTL: time.Minute, MaxTTL: 3 * time.Minute, ExpiryInterval: 100 * time.Millisecond,
+		d.PAM = PAMConfig{GatewayRecordingOptional: true, Enabled: true, DefaultTTL: time.Minute, MaxTTL: 3 * time.Minute, ExpiryInterval: 100 * time.Millisecond,
 			GatewayLostAfter: 2 * time.Second, Attestors: []attest.Attestor{servedPAMAttestor{}}}
 	})
 	ctx, cancel := context.WithCancel(context.Background())

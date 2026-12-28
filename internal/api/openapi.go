@@ -1723,6 +1723,7 @@ func componentSchemas() map[string]*Schema {
 		"required_approvals": {Type: "integer"},
 		"status":             {Type: "string", Enum: operationApprovalStatuses},
 		"ended_reason":       {Type: "string", Enum: []string{"withdrawn_by_requester"}, Description: "Set on a superseded request that its requester withdrew."},
+		"covered_by":         approvalCoverSchema(),
 		"created_at":         timestamp(), "expires_at": timestamp(),
 	}, "id", "intent_digest", "resource_id", "resource_name", "resource_kind", "action", "requester", "target_version", "evidence_refs", "approval_count", "required_approvals", "status", "created_at", "expires_at")
 	approvalRequestRecord.ApprovalActions = byKind
@@ -5067,7 +5068,7 @@ func componentSchemas() map[string]*Schema {
 		"recovery": str(),
 	}, "served", "protection_mode", "state", "progress_completed", "progress_total", "retryable", "legacy_history_exposure", "last_transition_evidence_refs", "local_wrapper_zero_egress", "remote_wrapper_state", "recovery")
 	systemReadout := object(map[string]*Schema{
-		"version": str(), "commit": str(), "build_date": str(), "go_version": str(),
+		"recording_notices": {Type: "array", Items: str()}, "version": str(), "commit": str(), "build_date": str(), "go_version": str(),
 		"started_at": timestamp(), "uptime_seconds": {Type: "integer"},
 		"signer_mode":           {Type: "string", Enum: []string{"child", "external", "none"}},
 		"deployment_key_loaded": {Type: "boolean", Description: "Whether this control plane opened a deployment encryption key wrapper."},
@@ -5675,6 +5676,7 @@ func componentSchemas() map[string]*Schema {
 			"approval_requests":    {Type: "integer", Description: "Waiting or approved-but-unused requests this call withdrew."},
 			"emergency_responders": {Type: "integer", Description: "Emergency responder entries this call removed."},
 			"secret_projects":      {Type: "integer", Description: "Memberships of secrets projects this call ended."},
+			"certificate_requests": {Type: "array", Description: "The person's open certificate requests, which this call canceled.", Items: object(map[string]*Schema{"id": str(), "subject": str()}, "id", "subject")},
 		}, "pam_sessions", "ssh_certificates", "approval_requests", "emergency_responders", "secret_projects"),
 	}, "member", "revoked_token_count", "rotation_evidence", "ended")
 	apiTokenEndsSoon := &Schema{Type: "boolean", Description: "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header."}
@@ -7130,9 +7132,10 @@ func componentSchemas() map[string]*Schema {
 		"gateway_end": object(map[string]*Schema{
 			"ended": {Type: "string", Enum: []string{"deadline", "recalled"}}, "ended_at": timestamp(),
 		}, "ended", "ended_at"),
-		"uncertain_until": {Type: "string", Format: "date-time", Description: "A revoked or terminated gateway session whose gateway has not reported its end may still serve connections until this time, its native deadline (A255)."},
-		"gateway_lost":    {Type: "boolean", Description: "The pooled gateway that owned the session stopped reporting, so the session was revoked (A278); it may still serve until uncertain_until."},
-		"emergency":       ref("PAMEmergencyGrant"),
+		"uncertain_until":   {Type: "string", Format: "date-time", Description: "A revoked or terminated gateway session whose gateway has not reported its end may still serve connections until this time, its native deadline (A255)."},
+		"unrecorded_reason": {Type: "string", Description: "Why the session is not recorded; a recorded session has none."},
+		"gateway_lost":      {Type: "boolean", Description: "The pooled gateway that owned the session stopped reporting, so the session was revoked (A278); it may still serve until uncertain_until."},
+		"emergency":         ref("PAMEmergencyGrant"),
 	}, "id", "target_id", "target_type", "role", "status", "subject", "requested_by", "started_at", "expires_at")
 	// A258: access templates and emergency access.
 	pamTemplate := object(map[string]*Schema{
@@ -7838,6 +7841,7 @@ func componentSchemas() map[string]*Schema {
 	issuanceRequestSchema := object(map[string]*Schema{
 		"issue_approvals_required": {Type: "integer", Description: "How many people besides the requester must approve the signing of an approved request. Absent when signing needs no decision of its own."},
 		"issue_approvals":          {Type: "integer", Description: "How many of them have approved."},
+		"issue_covered_by":         approvalCoverSchema(),
 		"certificate_id":           {Type: "string", Format: "uuid", Description: "On a read of one issued request, the certificate that it got."},
 		"issuance_status":          {Type: "string", Description: "On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued."},
 		"issuance_failure_code":    {Type: "string", Description: "Safe local category for the last observed failed attempt. Check the named issuer before considering a retry."},
@@ -8010,7 +8014,7 @@ func componentSchemas() map[string]*Schema {
 		"setup_issuer_id":     {Type: "string", Description: "Exact tenant authority ID selected for setup; empty when deferred."},
 		"guide_complete":      {Type: "boolean"}, "key_backup_confirmed": {Type: "boolean"},
 		"first_workload_certificate": {Type: "boolean"}, "agent_seen": {Type: "boolean"},
-		"ca_configured": {Type: "boolean"}, "second_administrator": {Type: "boolean", Description: "Independent approvals are arranged: the tenant chose single-operator mode, or at least two active members can administer or approve."}, "identity_provider_configured": {Type: "boolean", Description: "An external browser login method is configured on the control plane."},
+		"recording_notices": {Type: "array", Items: str()}, "ca_configured": {Type: "boolean"}, "second_administrator": {Type: "boolean", Description: "Independent approvals are arranged: the tenant chose single-operator mode, or at least two active members can administer or approve."}, "identity_provider_configured": {Type: "boolean", Description: "An external browser login method is configured on the control plane."},
 	}, "organization_name", "organization_named", "guide_complete", "key_backup_confirmed", "first_workload_certificate", "agent_seen", "ca_configured", "second_administrator", "identity_provider_configured")
 	singleOperatorInput := object(map[string]*Schema{
 		"enabled": {Type: "boolean", Description: "True to let the only operator of this tenant approve their own requests; false to require another approver."},
@@ -9717,6 +9721,7 @@ func componentSchemas() map[string]*Schema {
 		"key_id": str(), "artifact_type": str(), "digest": {Type: "string", Format: "byte"}, "preview_fingerprint": str(),
 		"artifact_name": {Type: "string", MaxLength: 256, Description: "What is signed, such as the file name. The approval review shows it. Printable text without control characters."},
 		"reason":        {Type: "string", MaxLength: 512, Description: "Why this artifact is signed. The approval review shows it. Printable text without control characters."},
+		"payload":       {Type: "string", Format: "byte", Description: "The signed bytes themselves, when they say what is signed, such as cosign's image payload. digest must be their SHA-256. The approval review shows the repository and image digest read from them. At most 64 KiB."},
 	}, "key_id", "artifact_type", "digest")
 	codeSigningKeylessReq := object(map[string]*Schema{
 		"artifact_type": str(), "digest": {Type: "string", Format: "byte"},
@@ -11809,3 +11814,11 @@ func (a *API) Spec() *Document { return a.spec }
 // discoveryTriageStatusEnum is every triage status a finding reports (A106
 // adds remediated and accepted_risk).
 var discoveryTriageStatusEnum = []string{"unmanaged", "investigating", "managed", "dismissed", "remediated", "accepted_risk"}
+
+// approvalCoverSchema is the certificate request decision that stood for a
+// signing approval.
+func approvalCoverSchema() *Schema {
+	return object(map[string]*Schema{
+		"issuance_request_id": str(), "decided_by": str(), "decided_at": str(), "single_operator": {Type: "boolean"},
+	}, "issuance_request_id", "decided_by", "decided_at")
+}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
@@ -73,7 +74,7 @@ func (a *API) decideGovernanceChange(ctx context.Context, tenantID, requester, c
 	digest := "statement_sha256:" + crypto.SHA256Hex(statement)
 	intent := ApprovalIntent{TenantID: tenantID, ResourceKind: change.ResourceKind, ResourceID: change.ResourceID,
 		ResourceName: change.Name, Action: change.Action, Requester: requester, FromState: change.From, ToState: digest,
-		TargetVersion: 1, Reason: record.Reason, EvidenceRefs: []string{digest}, Facts: change.Statement,
+		TargetVersion: 1, Reason: record.Reason, EvidenceRefs: []string{digest}, Facts: statementAsked(change.Statement),
 		RequiredApprovals: change.Approvals}
 	authority, approved, why := exact.AuthorizeApproval(ctx, intent)
 	if authority.Failure != nil {
@@ -299,4 +300,11 @@ func changeRequester(ctx context.Context) string {
 	}
 	actor, _ := events.ActorFromContext(ctx)
 	return actor.Subject
+}
+
+// statementAsked is a governed change as the second person reads it.
+func statementAsked(statement []string) []string {
+	var asked approvalresource.Asked
+	asked.Each("change", statement, "")
+	return asked
 }

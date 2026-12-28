@@ -72,7 +72,7 @@ func TestServedGatewayKeepsThePostgresCredentialFromTheClientA254(t *testing.T) 
 	gatewayID := agentRowID(servedTestTenant, "role-agent")
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleGateway}, []string{relay.KindAccessGatewaySession}, func(d *Deps) {
 		wirePAMPostgresProvider(d, adminDSNRef, time.Minute)
-		d.PAM = PAMConfig{
+		d.PAM = PAMConfig{GatewayRecordingOptional: true,
 			Enabled: true, DefaultTTL: 30 * time.Second, MaxTTL: time.Minute, ExpiryInterval: 50 * time.Millisecond,
 			Attestors: []attest.Attestor{servedPAMAttestor{}},
 			PostgresTargets: []PAMPostgresTarget{{TenantID: servedTestTenant, ID: "pg-gw", ProviderID: "pam-pg-provider",

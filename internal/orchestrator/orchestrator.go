@@ -802,7 +802,13 @@ func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID
 		sideEffectKey = transitionOutboxIdempotencyKey(eventID, idempotencyKey)
 		schemaVersion = projections.LifecycleSideEffectEventSchemaVersion
 	}
-	basePayload := transitionPayload{SelectedRenewal: option.selectedRenewal, IdentityID: identityID, From: from, To: to, Reason: reason, IdempotencyKey: idempotencyKey, SubjectCSRPEM: subjectCSRPEM, Approval: approval, Issuance: issuance, OwnershipReadiness: ownershipReadiness}
+	var coveredBy *store.ApprovalCover
+	if approval != nil && from == StateRequested && to == StateIssued {
+		if coveredBy, err = o.store.SigningCover(ctx, tenantID, approval.RequestID); err != nil {
+			return err
+		}
+	}
+	basePayload := transitionPayload{ApprovalCoveredBy: coveredBy, SelectedRenewal: option.selectedRenewal, IdentityID: identityID, From: from, To: to, Reason: reason, IdempotencyKey: idempotencyKey, SubjectCSRPEM: subjectCSRPEM, Approval: approval, Issuance: issuance, OwnershipReadiness: ownershipReadiness}
 	terminalRequestBinding := ""
 	if terminal {
 		boundRequest, err := json.Marshal(struct {

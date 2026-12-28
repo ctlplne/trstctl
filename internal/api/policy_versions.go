@@ -301,6 +301,32 @@ func (a *API) listPolicyVersions(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, policyVersionListResponse{Items: items, Active: active, Counts: summary, Enforcement: posture})
 }
 
+// getPolicyVersion reads one version whole: an approver agrees to a text, not to
+// a digest of it.
+func (a *API) getPolicyVersion(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	state, err := a.policyVersions(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	rec := state.items[strings.TrimSpace(r.PathValue("id"))]
+	if rec == nil {
+		a.writeError(w, errStatus(http.StatusNotFound, "there is no rule version with this ID"))
+		return
+	}
+	out := *rec
+	if out.Module, err = a.policyVersionModuleText(r.Context(), rec); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, out)
+}
+
 //trstctl:mutation
 func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")

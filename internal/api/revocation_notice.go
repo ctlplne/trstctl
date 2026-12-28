@@ -45,3 +45,10 @@ func issuesCertificates(path string) bool {
 	}
 	return strings.HasSuffix(path, "/issue")
 }
+
+// WithRecordingNotices gives the API the sentences that say which privileged
+// sessions cannot be recorded, and which setting records them. System health
+// and the setup page show them before the first session.
+func WithRecordingNotices(notices []string) Option {
+	return func(c *config) { c.recordingNotices = notices }
+}

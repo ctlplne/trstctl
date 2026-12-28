@@ -1,4 +1,5 @@
 // Shared HTTP and browser authority state for startup and lazy route clients.
+import { readWaiting } from "@/lib/approvalWaiting";
 import { translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { editConflictReviewer, readConflict, rememberedRecord, rememberRevisions, type EditRecord } from "@/lib/editConflict";
@@ -78,6 +79,19 @@ function inRoleWords(body: string): string {
   } catch {
     return body;
   }
+}
+
+/** A step that waits for an approval says so in words: who can decide it and
+ * which request it is. The server's own text stays in the body for code. */
+function inApprovalWords(body: string): string {
+  const waiting = readWaiting(body);
+  if (!waiting) return body;
+  const problem = JSON.parse(body) as { detail?: string };
+  const detail =
+    waiting.deciders.length > 0
+      ? translateNow("approval.waiting.named", { who: waiting.deciders.join(", "), id: waiting.requestId })
+      : translateNow("approval.waiting.unnamed", { id: waiting.requestId });
+  return JSON.stringify({ ...problem, detail, server_detail: problem.detail, approval_request_id: waiting.requestId });
 }
 
 /** The event that says the server no longer knows this browser session. The auth layer listens and
@@ -275,7 +289,7 @@ export async function req<T>(path: string, init?: RequestInit, keepReceived = fa
     throw new ApiError(429, await res.text(), parseRetryAfter(res.headers.get("Retry-After")));
   }
   if (res.status === 403) {
-    const refusal = new ApiError(403, inRoleWords(await res.text()));
+    const refusal = new ApiError(403, inApprovalWords(inRoleWords(await res.text())));
     // A page may draw this itself. A change that is refused is said aloud in any case,
     // so that no button ever does nothing without a word.
     if (isUnsafeMethod(method)) window.dispatchEvent(new CustomEvent(changeRefusedEventName, { detail: refusal.message }));

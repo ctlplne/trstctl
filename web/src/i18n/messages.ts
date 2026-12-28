@@ -2680,6 +2680,8 @@ export const messages = {
     description: "Session detail: gateway lost explanation (A278).",
   },
   "admin.access.recording": { defaultMessage: "Recording", description: "Session detail: its gateway recording (A278)." },
+  "admin.access.notRecorded": { defaultMessage: "Not recorded", description: "Session badge: this session runs without a recording." },
+  "admin.access.notRecordedWhy": { defaultMessage: "Not recorded: {reason}", description: "Session detail: why there is no recording." },
   "admin.access.recordingSealed": { defaultMessage: "Sealed: {chunks} chunks", description: "Session detail: recording sealed (A278)." },
   "admin.access.recordingIncomplete": {
     defaultMessage: "Recording is incomplete: final chunk missing ({chunks} stored)",
@@ -4823,6 +4825,31 @@ export const messages = {
   "sshTrust.certificate.download": { defaultMessage: "Download certificate", description: "Save the issued SSH certificate as a -cert.pub file." },
   "request.issued.openCertificate": { defaultMessage: "Open the certificate and download it", description: "Link from an issued request to its certificate." },
   "access.denied.changeRefused": { defaultMessage: "Nothing was changed", description: "Title of the notice for a refused change." },
+  "recordingNotice.heading": { defaultMessage: "Privileged session recording", description: "Notice before the first session." },
+  "approval.covered": {
+    defaultMessage: "Covered by the approval of the certificate request: {who}, {when}. No further approval is asked for.",
+    description: "Which decision covered a signing approval.",
+  },
+  "approval.coversSigning": {
+    defaultMessage: "Approving this request also covers its signing. No further approval is asked for.",
+    description: "One-approval mode, shown on a request that waits.",
+  },
+  "approval.ruleText": { defaultMessage: "Text of the rule", description: "Approval review: the rule version's text." },
+  "approval.ruleTextUnavailable": {
+    defaultMessage: "The text of the rule could not be read. Do not approve what you cannot read.",
+    description: "Approval review: the rule version could not be loaded.",
+  },
+  "approval.waiting.named": {
+    defaultMessage: "Waiting for approval. {who} can decide it on the Approvals page (request {id}).",
+    description: "A step that waits for another person's approval, with who can give it.",
+  },
+  "approval.waiting.unnamed": {
+    defaultMessage: "Waiting for approval. Another person with the right to decide it can do so on the Approvals page (request {id}).",
+    description: "A step that waits for another person's approval.",
+  },
+  "approval.waiting.open": { defaultMessage: "Open the request", description: "Link from a waiting step to its approval request." },
+  "approval.waiting.title": { defaultMessage: "Waiting for approval", description: "Title of a step that waits for another person." },
+  "approval.waiting.actionFailed": { defaultMessage: "The change was not applied", description: "Title of a refused rule activation or rollback." },
   "access.denied.askForRole": {
     defaultMessage: "Your role does not let you {action}. Ask a tenant administrator for the {role} role.",
     description: "A request that the server refused for lack of a right.",
@@ -12049,6 +12076,10 @@ export const messages = {
     defaultMessage:
       "Offboarded {subject}. Ended: {count, plural, one {# access key} other {# access keys}}, {sessions, plural, one {# privileged session} other {# privileged sessions}}, {certificates, plural, one {# SSH certificate} other {# SSH certificates}}, {requests, plural, one {# request} other {# requests}}, {responders, plural, one {# emergency responder entry} other {# emergency responder entries}}, {projects, plural, one {# secrets project membership} other {# secrets project memberships}}.",
     description: "Durable-readback confirmation after destructive person offboarding.",
+  },
+  "admin.access.offboardedRequests": {
+    defaultMessage: "Canceled open certificate requests: {names}. Ask again for what is still needed.",
+    description: "Offboarding confirmation: the person's certificate requests that were canceled.",
   },
   "admin.access.privilegedSessions": { defaultMessage: "Privileged sessions", description: "Privileged access session section heading." },
   "admin.access.noSessions": { defaultMessage: "No privileged sessions are recorded.", description: "Empty privileged session state." },

@@ -176,7 +176,7 @@ export TRSTCTL_TOKEN="$(cat /secure/ci-release-pipeline.token)"
 trstctl-cli --idempotency-key release-1.0.0 code-signing sign -f sign.json > signed-file.json
 ```
 
-`artifact_name` (up to 256 bytes) and `reason` (up to 512 bytes) are optional, printable text. The person who approves sees both. The first call answers 403 with `approval_required` and a request ID. A second administrator approves it
+`artifact_name` (up to 256 bytes) and `reason` (up to 512 bytes) are optional, printable text. The person who approves sees both, marked as your words; for a container image, [send the signed payload too](../features/code-signing-and-timestamping.md#sign-with-notation-cosign-and-other-stock-tools), so that they read the repository and image digest. The first call answers 403 with `approval_required` and a request ID. A second administrator approves it
 (`trstctl-cli approval-requests approve <request-id> <intent-digest>`) or denies it
 (`approval-requests deny <request-id> <intent-digest> "<reason>"`). Run the same command
 again: the CLI remembers the key of the first attempt (a pipeline that does not keep a configuration folder passes the

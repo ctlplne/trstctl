@@ -19387,6 +19387,7 @@
                 "tryPolicyOnPastRequests",
                 "createPolicyVersion",
                 "listPolicyVersions",
+                "getPolicyVersion",
                 "activatePolicyVersion",
                 "rollbackPolicyVersion",
                 "listNHIPolicyCompliance",

@@ -1,3 +1,4 @@
+import { waitingRequestID } from "@/lib/approvalWaiting";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Dialog } from "@/components/Dialog";
@@ -44,8 +45,8 @@ export function ChangeProfileDialog({ identity, onClose, onChanged }: { identity
       if (!review) onChanged?.();
     } catch (err) {
       const reason = apiProblemMessage(err, t("identityProfile.failed"));
-      const pending = /approval_required:identity_profile request_id=([0-9a-f-]{36})/.exec(reason);
-      if (pending) setWaiting(pending[1]);
+      const pending = waitingRequestID(err);
+      if (pending) setWaiting(pending);
       else {
         changeKey.current = null;
         setError(reason);

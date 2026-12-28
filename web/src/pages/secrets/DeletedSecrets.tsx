@@ -1,3 +1,4 @@
+import { waitingRequestID } from "@/lib/approvalWaiting";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -64,10 +65,10 @@ export function DeletedSecrets({ refreshKey, onRestored }: { refreshKey: number;
       await load();
     } catch (cause) {
       const reason = apiProblemMessage(cause, t("secrets.deleted.restoreFailed"));
-      const pending = /approval_required:\S+ request_id=([0-9a-f-]{36})/.exec(reason);
+      const pending = waitingRequestID(cause);
       if (pending) {
         setError(null);
-        setAwaiting({ name, request: pending[1] });
+        setAwaiting({ name, request: pending });
       } else {
         settleRefused(scope, command, cause);
         restoreKeys.current.delete(name);

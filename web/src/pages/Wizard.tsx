@@ -1,3 +1,4 @@
+import { RecordingNotices } from "@/components/RecordingNotices";
 import { GovernanceSummary } from "@/components/GovernanceSummary";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
@@ -275,6 +276,7 @@ function WizardBody({ pollMs }: { pollMs: number }) {
         technicalDetails={t("wizard.header.technicalDetails")}
       />
       <GovernanceSummary />
+      <RecordingNotices notices={setup.data?.recording_notices} />
 
       <StepShell
         steps={steps}

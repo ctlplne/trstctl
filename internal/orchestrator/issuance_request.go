@@ -276,8 +276,9 @@ func (o *Orchestrator) decideIssuanceRequestLocked(ctx context.Context, tenantID
 	} else if soleOperator {
 		return store.IssuanceRequest{}, fmt.Errorf("%w: a single-operator decision is an approval", store.ErrApprovalSoleOperatorUnavailable)
 	}
-	// Canceling is the requester's own right, and only theirs.
-	if to == issuancerequest.StateCancelled && decidedBy != current.Requester {
+	// Canceling is the requester's own right, and only theirs, until the
+	// requester is taken off.
+	if to == issuancerequest.StateCancelled && decidedBy != current.Requester && !requesterRemoved(ctx) {
 		return store.IssuanceRequest{}, ErrIssuanceRequestWrongRequester
 	}
 	if to == issuancerequest.StateApproved && current.ProfileInactive {

@@ -201,6 +201,7 @@ func (s *pamService) withTemplate(ctx context.Context, tenantID string, req api.
 	req.ResolvedWebSignIn = nil
 	req.ResolvedTemplateRefs = nil
 	req.ResolvedReauthenticateWithin = 0
+	req.ResolvedUnrecorded = ""
 	req.TemplateResolved = false
 	t, refs, recorded, err := s.pamRequestTemplate(ctx, tenantID, req.TargetType, req.TargetID, req.TemplateID)
 	if err != nil {
@@ -231,6 +232,9 @@ func (s *pamService) withTemplate(ctx context.Context, tenantID string, req api.
 		req.ResolvedWebSignIn = &signIn
 	}
 	if t == nil {
+		if req.ResolvedUnrecorded, err = s.sessionRecording(ctx, tenantID, req.TargetType, req.TargetID); err != nil {
+			return req, 0, nil, err
+		}
 		return req, s.requiredApprovals, refs, nil
 	}
 	req.ResolvedReauthenticateWithin = time.Duration(t.ReauthenticateWithinSeconds) * time.Second
@@ -241,7 +245,10 @@ func (s *pamService) withTemplate(ctx context.Context, tenantID string, req api.
 		}
 	}
 	if t.RequireRecording && !recorded {
-		return req, 0, nil, fmt.Errorf("%w: this template requires a recorded gateway session and configured recording storage", api.ErrPAMInvalid)
+		return req, 0, nil, s.templateNeedsRecording()
+	}
+	if req.ResolvedUnrecorded, err = s.sessionRecording(ctx, tenantID, req.TargetType, req.TargetID); err != nil {
+		return req, 0, nil, err
 	}
 	req.TemplateID = t.ID
 	reason := t.Reason

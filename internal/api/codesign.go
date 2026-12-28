@@ -63,6 +63,11 @@ type CodeSigningRequest struct {
 	ArtifactName       string `json:"artifact_name,omitempty"`
 	Reason             string `json:"reason,omitempty"`
 	PreviewFingerprint string `json:"preview_fingerprint,omitempty"`
+	// Payload is the bytes whose SHA-256 is Digest, such as cosign's image
+	// payload. When sent, the approver reads what it names.
+	Payload []byte `json:"payload,omitempty"`
+	// ReviewFacts is filled by the server from the fields above.
+	ReviewFacts []string `json:"-"`
 }
 
 type CodeSigningKeylessRequest struct {
@@ -280,6 +285,12 @@ func (a *API) previewCodeArtifact(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	facts, err := codeSigningReviewFacts(req)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	req.ReviewFacts = facts
 	if err := refuseUnboundKey(r.Context(), req.KeyID); err != nil {
 		a.writeError(w, err)
 		return

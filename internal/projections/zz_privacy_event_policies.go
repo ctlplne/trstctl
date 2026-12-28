@@ -621,6 +621,11 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/compromise_containment/outbox_id", opaque),
 		privacyRule("/compromise_containment/receipt_id", opaque))
 	identityTransitionV8 := privacyRules(identityTransitionV8Rules...)
+	identityTransitionCovered := privacyRules(append(append([]events.PrivacyFieldRule(nil), identityTransitionV4.Rules...),
+		privacyRule("/approval_covered_by/issuance_request_id", opaque),
+		privacyRule("/approval_covered_by/decided_by", exact),
+		privacyRule("/approval_covered_by/decided_at", opaque),
+		privacyRule("/approval_covered_by/single_operator", opaque))...)
 	agentHeartbeat := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/agent", exact),
 		privacyRule("/version", opaque), privacyRule("/status", opaque),
@@ -1544,7 +1549,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		policies[privacyEventPolicyKey{EventType: eventType, Version: 1}] = identityTransitionV1
 		policies[privacyEventPolicyKey{EventType: eventType, Version: LifecycleEventSchemaVersion}] = identityTransitionV2
 		policies[privacyEventPolicyKey{EventType: eventType, Version: LifecycleSideEffectEventSchemaVersion}] = identityTransitionV3
-		policies[privacyEventPolicyKey{EventType: eventType, Version: LifecycleApprovalEventSchemaVersion}] = identityTransitionV4
+		policies[privacyEventPolicyKey{EventType: eventType, Version: LifecycleApprovalEventSchemaVersion}] = identityTransitionCovered
 	}
 	policies[privacyEventPolicyKey{EventType: EventIdentityTakenBack, Version: 1}] = identityTransitionV1
 	selectedRenewalRules := append([]events.PrivacyFieldRule(nil), identityTransitionV4.Rules...)
@@ -1837,7 +1842,8 @@ type privacyIdentityTransitionEffectV3 struct {
 
 type privacyIdentityTransitionV4 struct {
 	privacyIdentityTransitionV3
-	Approval *store.OperationApprovalUse `json:"approval"`
+	Approval          *store.OperationApprovalUse `json:"approval"`
+	ApprovalCoveredBy *store.ApprovalCover        `json:"approval_covered_by,omitempty"`
 }
 
 type privacySelectedRenewal struct {

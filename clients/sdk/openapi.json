@@ -26638,6 +26638,11 @@
           "key_id": {
             "type": "string"
           },
+          "payload": {
+            "description": "The signed bytes themselves, when they say what is signed, such as cosign's image payload. digest must be their SHA-256. The approval review shows the repository and image digest read from them. At most 64 KiB.",
+            "format": "byte",
+            "type": "string"
+          },
           "preview_fingerprint": {
             "type": "string"
           },
@@ -44187,6 +44192,32 @@
             "description": "How many people besides the requester must approve the signing of an approved request. Absent when signing needs no decision of its own.",
             "type": "integer"
           },
+          "issue_covered_by": {
+            "properties": {
+              "decided_at": {
+                "type": "string"
+              },
+              "decided_by": {
+                "type": "string"
+              },
+              "decided_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
+              "issuance_request_id": {
+                "type": "string"
+              },
+              "single_operator": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "issuance_request_id",
+              "decided_by",
+              "decided_at"
+            ],
+            "type": "object"
+          },
           "issued_at": {
             "type": "string"
           },
@@ -55832,6 +55863,29 @@
                 "description": "Waiting or approved-but-unused requests this call withdrew.",
                 "type": "integer"
               },
+              "certificate_requests": {
+                "description": "The person's open certificate requests, which this call canceled.",
+                "items": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "subject": {
+                      "type": "string"
+                    },
+                    "subject_person": {
+                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "subject"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "emergency_responders": {
                 "description": "Emergency responder entries this call removed.",
                 "type": "integer"
@@ -64095,6 +64149,10 @@
             "description": "A revoked or terminated gateway session whose gateway has not reported its end may still serve connections until this time, its native deadline (A255).",
             "format": "date-time",
             "type": "string"
+          },
+          "unrecorded_reason": {
+            "description": "Why the session is not recorded; a recorded session has none.",
+            "type": "string"
           }
         },
         "required": [
@@ -66410,6 +66468,32 @@
           },
           "certificate_review": {
             "$ref": "#/components/schemas/CertificateSigningReview"
+          },
+          "covered_by": {
+            "properties": {
+              "decided_at": {
+                "type": "string"
+              },
+              "decided_by": {
+                "type": "string"
+              },
+              "decided_by_person": {
+                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "type": "string"
+              },
+              "issuance_request_id": {
+                "type": "string"
+              },
+              "single_operator": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "issuance_request_id",
+              "decided_by",
+              "decided_at"
+            ],
+            "type": "object"
           },
           "created_at": {
             "format": "date-time",
@@ -82827,6 +82911,12 @@
           "idempotency_results": {
             "$ref": "#/components/schemas/IdempotencyResultProtectionReadout"
           },
+          "recording_notices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "replica": {
             "$ref": "#/components/schemas/SystemReplica"
           },
@@ -83478,6 +83568,12 @@
           },
           "organization_named": {
             "type": "boolean"
+          },
+          "recording_notices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "second_administrator": {
             "description": "Independent approvals are arranged: the tenant chose single-operator mode, or at least two active members can administer or approve.",
@@ -140888,6 +140984,64 @@
         ],
         "summary": "Author a lifecycle policy module version",
         "x-trstctl-permission": "policy:write"
+      }
+    },
+    "/api/v1/policy/versions/{id}": {
+      "get": {
+        "operationId": "getPolicyVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyVersion"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read one lifecycle policy version with the text of its rule, who wrote it and its state",
+        "x-trstctl-permission": "policy:read"
       }
     },
     "/api/v1/policy/versions/{id}/activate": {

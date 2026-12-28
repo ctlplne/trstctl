@@ -709,6 +709,9 @@ function ScopedApprovals({ scope }: { scope: string }) {
                   <p className="break-all font-mono text-xs">
                     {request.id} · {request.intent_digest}
                   </p>
+                  {request.covered_by ? (
+                    <p>{t("approval.covered", { who: request.covered_by.decided_by, when: formatDate(request.covered_by.decided_at) })}</p>
+                  ) : null}
                   {request.ended_reason === "withdrawn_by_requester" ? <p>{t("approvals.design.withdrawnByRequester")}</p> : null}
                   <div className="flex flex-wrap items-center gap-3">
                     <Link className="w-fit text-brand-accent underline" to={approvalAuditHref(request)}>
@@ -843,6 +846,7 @@ function ScopedApprovals({ scope }: { scope: string }) {
 
             <GenericRequestSummary row={selectedRequest} detailed />
             <AskedList asked={selectedRequest.asked ?? []} />
+            {selectedRequest.resource_kind === "policy_version" ? <RuleVersionText id={selectedRequest.resource_id} /> : null}
             {selectedRequest.resource_kind === "pam_service_reconcile" ? (
               reconcileReview.data && !reconcileSourceUnavailable ? (
                 <PAMReconciliationIntent
@@ -1314,6 +1318,22 @@ function ReviewedTarget({ row }: { row: ApprovalQueueRow }) {
       <ReviewFact label={t("approvals.design.reviewedLease")} value={id} mono />
       <ReviewFact label={t("approvals.design.reviewedLeaseState")} value={digest} mono className="sm:col-span-2" />
     </>
+  );
+}
+
+/** The rule itself: an approver agrees to a text, not to its ID. */
+function RuleVersionText({ id }: { id: string }) {
+  const { t } = useTranslation();
+  const version = useApiQuery(["policy-version", id], () => api.policyVersion(id), { retry: false });
+  if (version.error) return <ErrorState title={t("approval.ruleText")}>{t("approval.ruleTextUnavailable")}</ErrorState>;
+  if (!version.data) return null;
+  return (
+    <section className="grid min-w-0 gap-2">
+      <h3 className="font-semibold">{t("approval.ruleText")}</h3>
+      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-control border border-border bg-muted/20 p-3 font-mono text-xs">
+        {version.data.module}
+      </pre>
+    </section>
   );
 }
 

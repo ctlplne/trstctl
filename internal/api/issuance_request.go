@@ -89,18 +89,21 @@ type issuanceRequestResponse struct {
 	// IssueApprovalsRequired is how many people besides the requester must approve the
 	// signing of an approved request; absent when signing needs no decision of its own.
 	// IssueApprovals is how many have.
-	IssueApprovalsRequired int    `json:"issue_approvals_required,omitempty"`
-	IssueApprovals         int    `json:"issue_approvals,omitempty"`
-	DecidedBy              string `json:"decided_by,omitempty"`
-	SoleOperator           bool   `json:"sole_operator,omitempty"`
-	DecisionReason         string `json:"decision_reason,omitempty"`
-	DecidedAt              string `json:"decided_at,omitempty"`
-	IdentityID             string `json:"identity_id,omitempty"`
-	CertificateID          string `json:"certificate_id,omitempty"`
-	IssuedBy               string `json:"issued_by,omitempty"`
-	IssuedAt               string `json:"issued_at,omitempty"`
-	ExpiresAt              string `json:"expires_at"`
-	CreatedAt              string `json:"created_at"`
+	IssueApprovalsRequired int `json:"issue_approvals_required,omitempty"`
+	IssueApprovals         int `json:"issue_approvals,omitempty"`
+	// IssueCoveredBy is set where the approval of this request stands for the
+	// signing approval, so no further approval is asked for.
+	IssueCoveredBy *store.ApprovalCover `json:"issue_covered_by,omitempty"`
+	DecidedBy      string               `json:"decided_by,omitempty"`
+	SoleOperator   bool                 `json:"sole_operator,omitempty"`
+	DecisionReason string               `json:"decision_reason,omitempty"`
+	DecidedAt      string               `json:"decided_at,omitempty"`
+	IdentityID     string               `json:"identity_id,omitempty"`
+	CertificateID  string               `json:"certificate_id,omitempty"`
+	IssuedBy       string               `json:"issued_by,omitempty"`
+	IssuedAt       string               `json:"issued_at,omitempty"`
+	ExpiresAt      string               `json:"expires_at"`
+	CreatedAt      string               `json:"created_at"`
 }
 
 type issuanceRequestPreparationResponse struct {
@@ -389,10 +392,8 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 			preview.Warnings = append(preview.Warnings, hierarchyLinkWarning)
 		}
 	}
-	if csrPEM == "" {
-		preview.KeyOrigin = "deprecated_control_plane_generation"
-		preview.Warnings = append(preview.Warnings,
-			"No CSR was supplied. A later compatibility path may generate a private key inside the control plane; use a requester-generated CSR to keep the private key on the machine.")
+	if err := a.blockNeverIssuable(ctx, tenantID, csrPEM, strings.TrimSpace(body.Profile), &preview); err != nil {
+		return issuanceRequestPreviewResponse{}, err
 	}
 
 	owner, err := a.store.GetOwner(ctx, tenantID, ownerID)
@@ -473,6 +474,34 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 	}
 	preview.Ready = len(preview.Blockers) == 0
 	return preview, nil
+}
+
+// blockNeverIssuable refuses, before anybody is asked to approve, a request
+// that could not be signed afterwards as it stands.
+func (a *API) blockNeverIssuable(ctx context.Context, tenantID, csrPEM, profileName string, preview *issuanceRequestPreviewResponse) error {
+	if profileName == "" && a.gate.Profile == "" {
+		var several *apiError
+		if _, err := a.ruleForUnnamedRequest(ctx, tenantID, ""); errors.As(err, &several) {
+			preview.Blockers = append(preview.Blockers, "this organization has several certificate rules; name one in profile")
+		} else if err != nil {
+			return err
+		}
+	}
+	if csrPEM != "" {
+		return nil
+	}
+	preview.KeyOrigin = "deprecated_control_plane_generation"
+	if err := a.refuseControlPlaneKeygen(ctx, tenantID, orchestrator.IdentityKeygenReplacement); errors.Is(err, orchestrator.ErrControlPlaneKeygenOff) {
+		preview.Blockers = append(preview.Blockers, "no certificate request (csr_pem) was supplied, and control-plane key generation is off for this organization: "+
+			"make the key and a certificate request on the machine that will hold the key (openssl req -new) and send it in csr_pem, "+
+			"or enroll the destination on the Connectors page, where the host makes its own key")
+	} else if err != nil {
+		return err
+	} else {
+		preview.Warnings = append(preview.Warnings,
+			"No CSR was supplied. A later compatibility path may generate a private key inside the control plane; use a requester-generated CSR to keep the private key on the machine.")
+	}
+	return nil
 }
 
 // issuerPreviewBlocker is the blocker text for an issuer resolution error that
@@ -964,7 +993,8 @@ func lifetimeText(ttl time.Duration) string {
 // needs and has, so that nobody is offered a certificate that cannot be issued yet.
 func (a *API) observeIssueApprovals(ctx context.Context, tenantID string, items []issuanceRequestResponse) error {
 	for i, row := range items {
-		if row.Status != issuancerequest.StateApproved && row.Status != issuancerequest.StateRequested {
+		if row.Status != issuancerequest.StateApproved && row.Status != issuancerequest.StateRequested &&
+			row.Status != issuancerequest.StateIssued {
 			continue
 		}
 		governed := a.gate.RequireApproval
@@ -980,19 +1010,49 @@ func (a *API) observeIssueApprovals(ctx context.Context, tenantID string, items 
 			continue
 		}
 		items[i].IssueApprovalsRequired = a.requiredApprovals()
-		if row.IdentityID == "" || a.store == nil {
-			continue
-		}
-		approval, err := a.store.LatestOperationApprovalForResource(ctx, tenantID, "identity", row.IdentityID, "issue")
-		if errors.Is(err, store.ErrApprovalRequestNotFound) {
-			continue
-		}
-		if err != nil {
+		if err := a.observeSigningApproval(ctx, tenantID, row, &items[i]); err != nil {
 			return err
-		}
-		if approval.Status == store.ApprovalStatusPending || approval.Status == store.ApprovalStatusApproved {
-			items[i].IssueApprovalsRequired, items[i].IssueApprovals = approval.RequiredApprovals, approval.ApprovalCount
 		}
 	}
 	return nil
+}
+
+// observeSigningApproval fills in how far the signing of one request is
+// approved. Where one approval is asked for, the person who approved the request
+// is that approver; a signing request in the queue says what really applies.
+func (a *API) observeSigningApproval(ctx context.Context, tenantID string, row issuanceRequestResponse, out *issuanceRequestResponse) error {
+	if out.IssueApprovalsRequired == 1 && row.Status == issuancerequest.StateApproved && humanDecider(row.DecidedBy) {
+		at, _ := time.Parse(time.RFC3339, row.DecidedAt)
+		out.IssueApprovals = 1
+		out.IssueCoveredBy = &store.ApprovalCover{IssuanceRequestID: row.ID, DecidedBy: row.DecidedBy, DecidedAt: at, SingleOperator: row.SoleOperator}
+	}
+	if row.IdentityID == "" || a.store == nil {
+		return nil
+	}
+	approval, err := a.store.LatestOperationApprovalForResource(ctx, tenantID, "identity", row.IdentityID, "issue")
+	if errors.Is(err, store.ErrApprovalRequestNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch approval.Status {
+	case store.ApprovalStatusPending, store.ApprovalStatusApproved, store.ApprovalStatusConsumed:
+	default:
+		return nil
+	}
+	cover, err := a.store.SigningCover(ctx, tenantID, approval.ID)
+	if err != nil {
+		return err
+	}
+	out.IssueApprovalsRequired, out.IssueApprovals, out.IssueCoveredBy = approval.RequiredApprovals, approval.ApprovalCount, cover
+	if cover != nil {
+		out.IssueApprovals = approval.RequiredApprovals
+	}
+	return nil
+}
+
+// humanDecider reports whether a person, not a rule or the server, decided.
+func humanDecider(decidedBy string) bool {
+	return decidedBy != "" && !strings.HasPrefix(decidedBy, "auto-approval:") && !strings.HasPrefix(decidedBy, "trstctl:")
 }

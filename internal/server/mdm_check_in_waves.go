@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/mdm"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -78,11 +79,18 @@ func (s *Server) RequestMDMCheckInWaveApproval(ctx context.Context, tenantID, re
 		views = append(views, api.MDMCheckInWaveDevice{DeviceID: d.MDMDeviceID, DeviceName: d.DeviceName})
 	}
 	refs = append(refs, mdmScheduleEvidenceRef(sched))
+	names := make([]string, 0, len(views))
+	for _, v := range views {
+		names = append(names, v.DeviceName+" ("+v.DeviceID+")")
+	}
+	var asked approvalresource.Asked
+	asked.Each("device", names, "")
+	asked.Add("asked through", provider+" at "+sched.BaseURL)
 	request, err := s.orch.EnsureOperationApprovalRequest(ctx, tenantID, orchestrator.OperationApprovalIntent{
 		ResourceKind: "mdm_check_in_wave", ResourceID: mdmCheckInWaveResourceID(provider, deviceIDs),
 		ResourceName: fmt.Sprintf("%s check-in wave of %d devices", provider, len(deviceIDs)),
 		Action:       "check_in", Requester: requester, FromState: "managed", ToState: "check_in_requested", TargetVersion: 1,
-		Reason: input.Reason, EvidenceRefs: refs, RequiredApprovals: required, TTL: mdmCheckInApprovalTTL,
+		Reason: input.Reason, EvidenceRefs: refs, Facts: asked, RequiredApprovals: required, TTL: mdmCheckInApprovalTTL,
 	})
 	if err != nil {
 		return api.MDMCheckInWaveApproval{}, err

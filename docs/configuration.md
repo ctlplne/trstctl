@@ -4995,6 +4995,17 @@ neither (A254); a gateway-bound SSH target also pins its host keys in
 `host_key_fingerprints` (one to eight `SHA256:...` fingerprints). `pam.recording_retention`
 (a duration, e.g. `2160h`) deletes a sealed gateway session recording's objects that long
 after it was sealed unless a legal hold keeps it; empty keeps recordings (A255).
+
+**Recording needs `audit.archive_object_store: true`** (with `object_store`); configuring
+`object_store` alone keeps no recordings. `pam.gateway_recording` says what happens to a
+session through a gateway when nothing keeps recordings: `required` (the default) refuses the
+request and names the missing setting; `optional` opens the session unrecorded, and the
+approval, the session list and the recording's answer say so. `--check-config`, the setup page
+and System health say which applies before the first session. Sessions that go straight to
+their target (no `gateway_agent_id`) and AWS console handoffs are never recorded and say so
+too; an access template with `require_recording` refuses them. When the object store is away
+during a session, sealed chunks wait in PostgreSQL up to `pam.recording_staging_bytes` and the
+gateway then holds the session's traffic; a gateway that can no longer upload ends the session.
 `pam.unused_after` (a positive duration; empty is `2160h`) flags a brokered account with
 no session or check-out for that long (A276). `pam.gateway_lost_after` (a duration of at
 least `30s`; empty is `2m`) is how long a pooled gateway may go without a heartbeat before

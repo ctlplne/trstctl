@@ -246,6 +246,7 @@ func (s *pamService) RequestPAMCheckout(ctx context.Context, tenantID, requester
 		EvidenceRefs: []string{"pam-checkout-sha256:" + digest, "pam-checkout-target:" + req.TargetType + "/" + req.TargetID,
 			"pam-checkout-account:" + target.cfg.AccountSecret, "pam-checkout-ttl:" + strconv.Itoa(req.TTLSeconds), "pam-checkout-template:" + req.TemplateID, pamCheckoutPolicyRef(policyRefs)},
 		RequiredApprovals: requiredApprovals, TTL: s.approvalTTL,
+		Facts: recordingFacts("a check-out reveals the credential; what is done with it is not recorded"),
 	}, pamAutoApprovalRequest{Kind: "checkout", TargetType: req.TargetType, TargetID: req.TargetID, Reason: originalReason, TTLSeconds: req.TTLSeconds}, req.RequestID)
 	if err != nil {
 		return api.PAMCheckoutReview{}, err

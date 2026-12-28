@@ -752,7 +752,13 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
         responders: result.ended.emergency_responders,
         projects: result.ended.secret_projects,
       });
-      setNotice(result.ended.ssh_reach ? `${ended} ${sshReachMessage(result.ended.ssh_reach)}` : ended);
+      const canceled = result.ended.certificate_requests ?? [];
+      const notes = [
+        ended,
+        canceled.length > 0 ? t("admin.access.offboardedRequests", { names: canceled.map((request) => request.subject).join(", ") }) : "",
+        result.ended.ssh_reach ? sshReachMessage(result.ended.ssh_reach) : "",
+      ];
+      setNotice(notes.filter(Boolean).join(" "));
       setOffboardSubject("");
       setOffboardReason("");
       setOffboardConfirmed(false);
@@ -2312,7 +2318,11 @@ function PAMDetailDialog({
           <DetailRow term={t("admin.access.revocationFailedAt")}>{formatOptionalDate(current.revocation_failed_at, formatPolicy)}</DetailRow>
         ) : null}
         {current.ended_at ? <DetailRow term={t("admin.access.ended")}>{formatOptionalDate(current.ended_at, formatPolicy)}</DetailRow> : null}
-        {current.delivery === "gateway" ? <PAMRecordingRow sessionID={current.id} /> : null}
+        {current.unrecorded_reason ? (
+          <DetailRow term={t("admin.access.recording")}>{t("admin.access.notRecordedWhy", { reason: current.unrecorded_reason })}</DetailRow>
+        ) : current.delivery === "gateway" ? (
+          <PAMRecordingRow sessionID={current.id} />
+        ) : null}
         {current.gateway_end ? (
           <DetailRow term={t("admin.access.gatewayEnded")}>
             <span className="grid gap-1">
@@ -3072,10 +3082,19 @@ function disabledPAMBroker(error: unknown): boolean {
 
 function PAMSessionStatus({ session }: { session: PAMSession }) {
   const { t } = useTranslation();
-  if (session.target_type === "ssh" && session.status === "revoked") {
-    return <StatusBadge value={session.status} label={t("admin.access.krlUnverified")} tone="warning" />;
-  }
-  return <StatusBadge value={session.status} label={session.status} tone={pamStatusTone(session.status)} />;
+  const status =
+    session.target_type === "ssh" && session.status === "revoked" ? (
+      <StatusBadge value={session.status} label={t("admin.access.krlUnverified")} tone="warning" />
+    ) : (
+      <StatusBadge value={session.status} label={session.status} tone={pamStatusTone(session.status)} />
+    );
+  if (!session.unrecorded_reason) return status;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {status}
+      <StatusBadge value="not_recorded" label={t("admin.access.notRecorded")} tone="warning" />
+    </span>
+  );
 }
 
 function pamStatusTone(status: string): StatusTone {

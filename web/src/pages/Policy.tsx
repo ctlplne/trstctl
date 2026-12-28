@@ -218,8 +218,10 @@ function PolicyContent() {
   const versionTotal = policyPage?.counts?.total ?? policyVersions.length;
   const activePolicyVersion = policyPage?.active?.active && policyPage.active.status === "active" ? policyPage.active : null;
   const policyVersionLoading = policyQuery.loading;
-  const [policyActionError, setPolicyVersionError] = useState<string | null>(null);
-  const policyVersionError = policyQuery.error ?? policyActionError;
+  // A refused activation says nothing about the protection in force, so it is
+  // kept apart from a failed read.
+  const [policyActionError, setPolicyActionError] = useState<string | null>(null);
+  const policyVersionError = policyQuery.error;
   const [policySubmitError, setPolicySubmitError] = useState<string | null>(null);
   const enforcement = policyPage?.enforcement;
   const verifiedEnforcement =
@@ -572,7 +574,7 @@ function PolicyContent() {
 
   async function activatePolicyVersion(version: PolicyVersion, reason: string) {
     setPolicyVersionAction(`activate:${version.id}`);
-    setPolicyVersionError(null);
+    setPolicyActionError(null);
     setPolicyVersionNotice(null);
     try {
       const activated = await api.activatePolicyVersion(version.id, {
@@ -582,7 +584,7 @@ function PolicyContent() {
       setPolicyVersionNotice(`Policy version ${activated.module_sha256.slice(0, 12)} activated.`);
       await refreshPolicyVersions();
     } catch (err) {
-      setPolicyVersionError(describePolicyError(err, "policy activation failed"));
+      setPolicyActionError(describePolicyError(err, "policy activation failed"));
     } finally {
       setPolicyVersionAction(null);
     }
@@ -590,7 +592,7 @@ function PolicyContent() {
 
   async function rollbackPolicyVersion(version: PolicyVersion, reason: string) {
     setPolicyVersionAction(`rollback:${version.id}`);
-    setPolicyVersionError(null);
+    setPolicyActionError(null);
     setPolicyVersionNotice(null);
     try {
       const rolledBack = await api.rollbackPolicyVersion(version.id, {
@@ -600,7 +602,7 @@ function PolicyContent() {
       setPolicyVersionNotice(`Policy version ${rolledBack.module_sha256.slice(0, 12)} rolled back.`);
       await refreshPolicyVersions();
     } catch (err) {
-      setPolicyVersionError(describePolicyError(err, "policy rollback failed"));
+      setPolicyActionError(describePolicyError(err, "policy rollback failed"));
     } finally {
       setPolicyVersionAction(null);
     }
@@ -811,6 +813,7 @@ function PolicyContent() {
 
             {policyVersionLoading && <LoadingState>{t("policy.versions.loading")}</LoadingState>}
             {policyVersionError && <ErrorState title={t("policy.versions.unavailableTitle")}>{policyVersionError}</ErrorState>}
+            {policyActionError && <ErrorState title={t("approval.waiting.actionFailed")}>{policyActionError}</ErrorState>}
             {policyVersionNotice && (
               <p className="rounded-md border border-border bg-muted p-3 text-sm" role="status">
                 {policyVersionNotice}

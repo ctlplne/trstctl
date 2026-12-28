@@ -6,6 +6,8 @@ import (
 	"context"
 	"slices"
 	"strings"
+
+	"trstctl.com/trstctl/internal/store"
 )
 
 type candidate struct{ subject, why string }
@@ -27,6 +29,10 @@ func (d *directory) candidates(rule Rule, it *Item, load map[string]int) []candi
 	case RuleOwner:
 		if o, ok := d.owner(it.OwnerRecord); ok {
 			add("owner named by the owner record", d.names(o)...)
+			// The address of a team's or workload's record is its contact.
+			if s, found := d.person(o.Email); found && o.Kind != store.OwnerUser {
+				add("owner named by the owner record", s)
+			}
 		}
 	case RuleManager:
 		// The manager is who the holder's own owner record names after them.
@@ -62,6 +68,7 @@ func (d *directory) candidates(rule Rule, it *Item, load map[string]int) []candi
 // there is none.
 func (d *directory) assign(ctx context.Context, rules []Rule, it *Item, load map[string]int) error {
 	var skipped []string
+	ownerAsked := false
 	for _, rule := range rules {
 		for _, c := range d.candidates(rule, it, load) {
 			why, err := d.eligible(ctx, c.subject, it.Concerned)
@@ -70,12 +77,18 @@ func (d *directory) assign(ctx context.Context, rules []Rule, it *Item, load map
 			}
 			if why == "" {
 				it.Reviewer, it.ReviewerRule = c.subject, c.why
+				if ownerAsked && rule.Kind != RuleOwner {
+					it.ReviewerRule += ": the owner record names nobody who can review this"
+				}
 				load[c.subject]++
 				return nil
 			}
 			if !slices.Contains(skipped, why) && len(skipped) < 4 {
 				skipped = append(skipped, why)
 			}
+		}
+		if rule.Kind == RuleOwner && it.OwnerRecord != "" {
+			ownerAsked = true
 		}
 	}
 	it.ReviewerRule = "no independent reviewer"

@@ -259,6 +259,9 @@ type transitionPayload struct {
 	// event append followed by a PostgreSQL rollback.
 	CompromiseContainment *endpointContainmentRequestedV2 `json:"compromise_containment,omitempty"`
 	Approval              *store.OperationApprovalUse     `json:"approval,omitempty"`
+	// ApprovalCoveredBy names the certificate request decision that stood for
+	// the approval above, when nobody decided the signing request itself.
+	ApprovalCoveredBy *store.ApprovalCover `json:"approval_covered_by,omitempty"`
 	// Issuance is the exact profile revision and TTL used by an issuance that
 	// does not require dual control. Approval-gated issuance carries the same
 	// binding inside Approval instead, so each command has one canonical copy.

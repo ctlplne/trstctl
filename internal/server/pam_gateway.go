@@ -189,6 +189,11 @@ func (s *pamService) gatewaySessionIntent(ctx context.Context, rec store.PAMSess
 			return accessgateway.SessionIntent{}, err
 		}
 	}
+	// A job written now must not turn a session that has to be recorded into
+	// one that is not.
+	if s.recordings == nil && !s.gatewayRecordingOptional {
+		return accessgateway.SessionIntent{}, fmt.Errorf("%w: recording is required: %s", api.ErrPAMInvalid, s.recordingGapText())
+	}
 	intent := accessgateway.SessionIntent{SessionID: rec.ID, TargetType: rec.TargetType, TargetID: rec.TargetID,
 		ExpiresAt: rec.ExpiresAt, TicketDigest: rec.GatewayTicketDigest, RequiredAgentID: rec.GatewayAgentID,
 		Record: s.recordings != nil, CommandPolicy: rec.CommandPolicy}

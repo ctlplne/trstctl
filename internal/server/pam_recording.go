@@ -640,8 +640,8 @@ func (s *Server) pamStoreRecordingChunk() func(ctx context.Context, tenantID, ag
 
 // GetPAMRecording serves a session's recording index (A255).
 func (s *Server) GetPAMRecording(ctx context.Context, tenantID, sessionID string) (api.PAMRecording, error) {
-	if s.pam == nil || s.pam.recordings == nil {
-		return api.PAMRecording{}, api.ErrPAMUnavailable
+	if err := s.recordingReadable(ctx, tenantID, sessionID); err != nil {
+		return api.PAMRecording{}, err
 	}
 	if _, err := uuid.Parse(sessionID); err != nil {
 		return api.PAMRecording{}, pgx.ErrNoRows
@@ -670,8 +670,8 @@ func (s *Server) GetPAMRecording(ctx context.Context, tenantID, sessionID string
 
 // VerifyPAMRecording checks a sealed recording against its signed manifest.
 func (s *Server) VerifyPAMRecording(ctx context.Context, tenantID, sessionID string) (api.PAMRecordingVerification, error) {
-	if s.pam == nil || s.pam.recordings == nil {
-		return api.PAMRecordingVerification{}, api.ErrPAMUnavailable
+	if err := s.recordingReadable(ctx, tenantID, sessionID); err != nil {
+		return api.PAMRecordingVerification{}, err
 	}
 	if _, err := uuid.Parse(sessionID); err != nil {
 		return api.PAMRecordingVerification{}, pgx.ErrNoRows
@@ -798,8 +798,8 @@ func (s *pamService) recordRead(ctx context.Context, tenantID, sessionID, actor,
 }
 
 func (s *Server) pamRecordingFor(ctx context.Context, tenantID, sessionID string) (store.PAMRecording, error) {
-	if s.pam == nil || s.pam.recordings == nil {
-		return store.PAMRecording{}, api.ErrPAMUnavailable
+	if err := s.recordingReadable(ctx, tenantID, sessionID); err != nil {
+		return store.PAMRecording{}, err
 	}
 	if _, err := uuid.Parse(sessionID); err != nil {
 		return store.PAMRecording{}, pgx.ErrNoRows

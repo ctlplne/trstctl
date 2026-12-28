@@ -712,11 +712,12 @@ and the automatic IdP bind to host loopback; another machine cannot use this
 evaluation administrator. Open **Set up trstctl** on the welcome screen. If
 Home opens on the dashboard, go to the [setup wizard](https://localhost:8443/wizard).
 The default Compose profile creates three certificates for CMP and SCEP during
-startup, so inventory can already contain certificates. The wizard has seven
-screens. Name your organization and choose approvers, check the signer and
+startup, so inventory can already contain certificates. The wizard has eight
+steps. Name your organization and choose approvers, check the signer and
 back up its deployment key, review enrollment protocols, issue a workload
-certificate, try an integration, connect an agent and review setup. An
-organization administrator can finish or reopen the guide for the tenant.
+certificate, try an integration, connect an agent, choose where warnings go and
+review setup. An organization administrator can finish or reopen the guide for
+the tenant.
 
 If agent enrollment is your first task, choose **Install an agent first** on the
 certificate screen. You can finish setup and return to issuance later. Home

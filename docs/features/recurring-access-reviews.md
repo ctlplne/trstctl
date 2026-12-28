@@ -25,7 +25,7 @@ away really went. A recurring review answers that without anybody building a lis
 
 You choose a scope:
 
-- **Everything**.
+- **Everything**: the whole organization. In a definition file it is `{"type":"organization"}`.
 - **One department**: the business unit on the owner records. It holds the members that those
   records name (a person's own address, or a team's contacts), their roles and keys, the machine
   identities and secrets projects those records own, the members of those projects, and brokered
@@ -89,7 +89,10 @@ The rules are tried in order for each row. The first one that names an active me
 
 - `manager`: the next name after the holder on the holder's own owner record. For access that no
   person holds, the second name of its owner record.
-- `owner`: the first name of the owner record.
+- `owner`: the first name of the owner record, which is the first entry of its escalation list
+  (for a record of one person, that person's address); then the others, and for a team or
+  workload record its contact address. A row that goes to a later rule instead says that the
+  owner record names nobody who can review it.
 - `named`: the listed people (`"subjects": ["a", "b"]`), sharing the rows.
 - `role`: members who hold a role (`"role": "operator"`), sharing the rows.
 

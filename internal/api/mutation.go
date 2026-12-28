@@ -414,7 +414,7 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 			err = errStatus(http.StatusConflict, "Idempotency-Key was already used for a different authenticated request")
 		}
 		a.recordSelfApprovalRefusal(ctx, tenantID, r, err)
-		a.writeError(w, err)
+		a.writeError(w, a.sayWhoDecides(r, tenantID, err))
 		return
 	}
 	if firstResponse != nil {

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { HeldByAgentLink } from "@/components/HeldByAgentLink";
+import { approvalRequestHref, waitingRequestInText } from "@/lib/approvalWaiting";
 
 export function LoadingState({ children }: { children: ReactNode }) {
   return (
@@ -11,7 +12,24 @@ export function LoadingState({ children }: { children: ReactNode }) {
   );
 }
 
+/** A refusal that only waits for another person's approval is a state, not a
+ * failure: it says who can decide and leads to the request. */
+function WaitingState({ message, request }: { message: string; request: string }) {
+  const { t } = useTranslation();
+  return (
+    <div role="status" data-state-primitive="waiting" className="ui-panel min-w-0 max-w-full px-3 py-2 text-sm wrap-anywhere">
+      <p className="font-medium">{t("approval.waiting.title")}</p>
+      <p className="mt-1 min-w-0 text-muted-foreground">{message.replace(/ \(HTTP 403\)$/, "")}</p>
+      <a className="mt-1 inline-block text-brand-accent underline" href={approvalRequestHref(request)}>
+        {t("approval.waiting.open")}
+      </a>
+    </div>
+  );
+}
+
 export function ErrorState({ title, children }: { title: string; children?: ReactNode }) {
+  const request = typeof children === "string" ? waitingRequestInText(children) : null;
+  if (request) return <WaitingState message={children as string} request={request} />;
   return (
     <div
       role="alert"

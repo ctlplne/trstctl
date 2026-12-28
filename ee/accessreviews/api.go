@@ -240,7 +240,10 @@ func (s *Service) ServeAccessCampaigns(a *api.API, op string, w http.ResponseWri
 		change(http.StatusOK, func(ctx context.Context, tenantID string) (any, error) { return campaign(s.Stop(ctx, tenantID, id)) })
 	case "startAccessCampaignRound":
 		var req roundRequest
-		if decode(&req) {
+		// Every field of a round has a default, so the body may be left out.
+		if err := api.DecodeOptionalJSON(r, &req); err != nil {
+			a.WriteError(w, api.ErrWithStatus(http.StatusBadRequest, err))
+		} else {
 			change(http.StatusCreated, func(ctx context.Context, tenantID string) (any, error) {
 				round, err := s.Start(ctx, tenantID, id, req.EndsAt)
 				if err != nil {
