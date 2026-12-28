@@ -6590,6 +6590,7 @@ export interface EstateProgress {
 export interface EstateShare {
   active: boolean;
   agreed_by?: string;
+  agreed_by_person?: string;
   card?: EstateCard;
   center: string;
   created_at: string;

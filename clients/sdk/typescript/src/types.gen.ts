@@ -24611,6 +24611,8 @@ export interface components {
         EstateShare: {
             active: boolean;
             agreed_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            agreed_by_person?: string;
             card?: components["schemas"]["EstateCard"];
             center: string;
             /** Format: date-time */

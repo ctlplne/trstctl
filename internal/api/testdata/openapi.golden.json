@@ -34411,6 +34411,10 @@
           "agreed_by": {
             "type": "string"
           },
+          "agreed_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
           "card": {
             "$ref": "#/components/schemas/EstateCard"
           },

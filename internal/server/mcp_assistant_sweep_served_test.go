@@ -153,7 +153,7 @@ var (
 	apiAddressInWords = regexp.MustCompile(`/api/v1/`)
 )
 
-var featureOff = regexp.MustCompile(`is not (configured|enabled|licensed)|are not configured`)
+var featureOff = regexp.MustCompile(`is not (configured|enabled|licensed|set up)|are not configured`)
 
 // Every read tool of the catalog answers in a broken installation: no server error, no answer
 // that the assistant's own filter refuses, and no address of the API where a reason belongs.

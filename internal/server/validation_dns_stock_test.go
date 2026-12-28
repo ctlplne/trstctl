@@ -276,7 +276,7 @@ func TestServedOrdersAndTheirDNSRecordsWithStockBINDAndPebble(t *testing.T) {
 			t.Fatalf("%s: %s", name, out)
 		}
 	}
-	if out := order("order-refused", "refused.corp.test", http.StatusBadGateway); !strings.Contains(string(out), "CAA") {
+	if out := order("order-refused", "refused.corp.test", http.StatusUnprocessableEntity); !strings.Contains(string(out), "CAA") {
 		t.Fatalf("CAA refusal: %s", out)
 	}
 	if got := lab.txt(t, "_acme-challenge.corp.test"); !slices.Equal(got, []string{"somebody-elses-record"}) {

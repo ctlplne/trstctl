@@ -15504,6 +15504,7 @@
                 "breakglass issue",
                 "breakglass issues list",
                 "breakglass offline-certificates",
+                "breakglass revoke-offline-certificate",
                 "breakglass issues get",
                 "breakglass rotation-ceremony",
                 "breakglass rotate",

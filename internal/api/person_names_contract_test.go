@@ -24,6 +24,7 @@ var sentByACaller = []string{
 	"change.plan.report.assignee", "change.report.assignee", "change.plan.report.approval.by",
 	"change.plan.report.exception.by", "change.report.approval.by", "change.report.exception.by",
 	"secret_projects.members.subject", "normalized_request.subject",
+	"approved_request.principal", // what started the ceremony, kept as it was sent
 }
 
 // namesNoPerson lists, by field name, values that look like a person's and are none.

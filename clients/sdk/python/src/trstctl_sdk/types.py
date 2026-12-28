@@ -9086,6 +9086,7 @@ EstateShare = TypedDict(
     {
         'active': bool,
         'agreed_by': str,
+        'agreed_by_person': str,
         'card': dict[str, Any],
         'center': str,
         'created_at': str,

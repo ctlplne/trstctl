@@ -106,6 +106,7 @@ var mcpNotSecretArguments = map[string]string{ // #nosec G101 -- names of argume
 	"private_egress_cidrs":         "network ranges",
 	"public_key":                   "a public key",
 	"public_key_pem":               "a public key",
+	"public_jwks":                  "public keys",
 	"public_ca_key":                "a public key",
 	"signer_public_key_pem":        "a public key",
 	"ssh_public_key":               "a public key",

@@ -22,7 +22,7 @@ import (
 
 // signInFields are the field names under which an answer carries the subject of somebody.
 var signInFields = map[string]bool{
-	"acknowledged_by": true, "actioned_by": true, "activated_by": true, "actor": true, "approved_by": true,
+	"acknowledged_by": true, "actioned_by": true, "activated_by": true, "actor": true, "agreed_by": true, "approved_by": true,
 	"approver": true, "approver_subject": true, "approvers": true, "assigned_by": true, "assignee": true,
 	"attached_by": true, "by": true, "ceremony_approved_by": true, "ceremony_opened_by": true, "closed_by": true, "consent_by": true,
 	"created_by": true, "cut_over_by": true, "decided_by": true, "decision_by": true, "declared_by": true,

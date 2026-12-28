@@ -412,7 +412,11 @@ func (m *mcpAnswer) failure(f *mcpserver.Finding, identityID string) {
 	var deliveries struct {
 		Items []connectorDeliveryResponse `json:"items"`
 	}
-	if m.read("/api/v1/connectors/deliveries?limit=1&identity_id="+url.QueryEscape(identityID), &deliveries, "why a delivery failed", authz.ConnectorsRead) &&
+	// Nothing is missing from the answer when no delivery failed.
+	principal, _ := m.r.Context().Value(principalCtxKey).(authz.Principal)
+	mayRead := principal.Can(authz.ConnectorsRead, authz.Scope{TenantID: principal.TenantID})
+	if (mayRead || f.Attributes["inventory_state"] == "delivery_failed") &&
+		m.read("/api/v1/connectors/deliveries?limit=1&identity_id="+url.QueryEscape(identityID), &deliveries, "why a delivery failed", authz.ConnectorsRead) &&
 		len(deliveries.Items) == 1 && deliveries.Items[0].Status == "failed" {
 		last := deliveries.Items[0]
 		reasons["delivery_failure"] = strings.TrimSpace(last.Target + ": " + strings.TrimSpace(last.Reason+" "+last.Detail))

@@ -269,8 +269,8 @@ func (a *API) endpointEnrollmentSnapshot(ctx context.Context, tenantID, keyDiges
 		if err != nil {
 			return nil, err
 		}
-		if !preview.Ready {
-			return nil, unansweredDestination(preview.DestinationCertificate)
+		if err := preview.DestinationCertificate.unanswered(); err != nil {
+			return nil, err
 		}
 		if req.PreviewFingerprint == "" {
 			return nil, errStatus(http.StatusConflict, "preview_fingerprint is required; preview the exact endpoint before enrollment; nothing was queued or changed")

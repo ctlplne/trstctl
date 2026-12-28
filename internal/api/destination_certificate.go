@@ -67,10 +67,7 @@ func (a *API) validateReviewedDestinationCertificate(ctx context.Context, tenant
 	if err != nil {
 		return err
 	}
-	if now != nil && !now.Confirmed {
-		return unansweredDestination(now)
-	}
-	return nil
+	return now.unanswered()
 }
 
 // recordDestinationAnswer writes the answer of this request into the history, on the
@@ -180,6 +177,15 @@ func destinationCertificateFact(c *endpointDestinationCertificate) string {
 	}
 	return "Confirmed as yours: the certificate already in " + c.Path + " on " + c.Host +
 		" (SHA-256 " + c.CertificateSHA256 + "). " + proof
+}
+
+// unanswered refuses as long as the destination has a certificate that nobody has spoken for.
+// A preview can be unready for another reason, which has its own refusal.
+func (c *endpointDestinationCertificate) unanswered() error {
+	if c == nil || c.Confirmed {
+		return nil
+	}
+	return unansweredDestination(c)
 }
 
 // unansweredDestination is the refusal of a binding whose question nobody answered.

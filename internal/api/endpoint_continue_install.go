@@ -84,8 +84,8 @@ func (a *API) continueInstall(ctx context.Context, tenantID string, req endpoint
 	if err != nil {
 		return none, prepared, err
 	}
-	if !preview.Ready {
-		return none, prepared, unansweredDestination(preview.DestinationCertificate)
+	if err := preview.DestinationCertificate.unanswered(); err != nil {
+		return none, prepared, err
 	}
 	if req.PreviewFingerprint != preview.RequestFingerprint {
 		return none, prepared, errStatus(http.StatusConflict, "this destination changed after your review; review the request again. Nothing was queued or changed")
