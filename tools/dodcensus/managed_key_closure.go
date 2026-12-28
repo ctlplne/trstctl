@@ -402,8 +402,10 @@ func inspectManagedKeyDualControl(syntax *managedKeyRuntimeSyntax) error {
 			managedKeyPathArg("action"), managedKeyAnyArg())
 	})
 	self := managedKeyFindStatement(helper.Body, func(statement ast.Stmt) bool {
-		return managedKeyAssignedCall(statement, []string{"self"}, "dodManagedKeyRequest",
-			managedKeyPathArg("r"), managedKeyPathArg("http.MethodPost"),
+		// The person who asked, with a key of their own: a key of the host is refused for what
+		// it is, which would prove nothing about approving one's own request.
+		return managedKeyAssignedCall(statement, []string{"self"}, "dodManagedKeyRequestWithToken",
+			managedKeyPathArg("r"), managedKeyPathArg("r.ownToken"), managedKeyPathArg("http.MethodPost"),
 			managedKeyStringArg("/api/v1/managed-keys/approvals"), managedKeyAnyArg(), managedKeyPathArg("approval"))
 	})
 	approvalLoop := managedKeyFindStatement(helper.Body, func(statement ast.Stmt) bool {
