@@ -12,6 +12,7 @@ func TestConnectorSubstrateRejectsArbitrarySignalsAndReadbackPaths(t *testing.T)
 	repo := filepath.Clean(filepath.Join("..", ".."))
 	target := filepath.Join(repo, "tools", "dodcensus", "substrates", "connector_target.py")
 	const source = `
+import base64
 import json
 import pathlib
 import runpy
@@ -62,7 +63,23 @@ with tempfile.TemporaryDirectory() as folder:
     assert before != state.effect_digest()
     assert not state.binding_proof()
     assert b"new.crt" in state.binding_reply(ns["F5_PROFILE"])
+    assert not state.binding_proof(), "nobody asked where the key in use is held"
+    state.preview_reads.add(ns["F5_KEY"])
     assert state.binding_proof()
+
+    # The issuers arrive first, in a file of their own; the certkey names what a client gets.
+    state = State("connector.netscaler", pathlib.Path(folder))
+    def upload(name, text):
+        content = base64.b64encode(f"-----BEGIN CERTIFICATE-----\n{text}\n-----END CERTIFICATE-----\n".encode()).decode()
+        state.record("POST", "/nitro/v1/config/systemfile", {}, json.dumps({"systemfile": {"filename": name, "filecontent": content}}).encode())
+    def bind(name):
+        return state.binding_write("POST", "/nitro/v1/config/sslcertkey?action=update",
+            json.dumps({"sslcertkey": {"certkey": "dod-target", "cert": name}}).encode())
+    upload("dod-target-0123-chain.crt", "aXNzdWVy")
+    assert not bind("dod-target-0123.crt"), "a certkey for a file that is not there"
+    upload("dod-target-0123.crt", "bGVhZg==")
+    assert bind("dod-target-0123.crt")
+    assert b"bGVhZg==" in state.cert and b"aXNzdWVy" not in state.cert
 
     state = State("connector.paloalto", pathlib.Path(folder))
     def call(**params):

@@ -936,6 +936,8 @@ type Deps struct {
 
 // Server is the assembled control plane.
 type Server struct {
+	// claimableJobKinds are the job kinds that agents are handed.
+	claimableJobKinds map[string]bool
 	// rehearsalCopy delivers nothing, also at its stop.
 	rehearsalCopy bool
 	// firstRun is the leader-only first-run step; nil when first run is off.
@@ -2171,7 +2173,9 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 		return nil, nil, err
 	}
 	s.slack = slackApp
+	s.claimableJobKinds = AgentClaimableJobKinds(d.AgentClaimableJobKinds)
 	defaults := s.baseAPIOptions(d, ea)
+	defaults = append(defaults, api.WithOrderedRolloutAgents(s))
 	defaults = append(defaults, api.WithCloudMachineChanges(s))
 	if d.AuditSigningKey != nil {
 		defaults = append(defaults, api.WithPQCCampaignClosureSigner(d.AuditSigningKey))
@@ -3372,7 +3376,7 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		metrics:          s.agentMetrics,
 		// A1: nothing is claimable until an operator enables a kind AND an
 		// agent-side executor for it exists. Empty is the honest default.
-		claimableJobKinds: AgentClaimableJobKinds(d.AgentClaimableJobKinds),
+		claimableJobKinds: s.claimableJobKinds,
 		maxLiveClaims:     d.AgentMaxLiveClaimsPerAgent,
 		recordGrace:       resultRecordGrace,
 		outbox:            s.outbox,
@@ -3428,6 +3432,7 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		keyHomeSigned:         s.keyHomeSigned,
 		rolloutJobReport:      s.rolloutJobReport,
 		parkKeyHomeJob:        s.parkKeyHomeJob,
+		keyHomeFailed:         s.keyHomeFailed,
 		// B3: the Workload API moved to the hosts; this is the node API it calls.
 		issueWorkloadSVID:   s.issueWorkloadSVID,
 		syncWorkloadEntries: s.syncWorkloadEntries,

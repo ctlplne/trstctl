@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/orderedrollout"
+	"trstctl.com/trstctl/internal/servedstatus"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -250,6 +251,11 @@ func (s *Server) advanceOrderedRollout(ctx context.Context, tenantID, runID stri
 			}
 		}
 	}
+	if !run.Step.Over() {
+		if err := s.reconcileOrderedRolloutJobs(ctx, tenantID, runID); err != nil {
+			return err
+		}
+	}
 	for range orderedRolloutMoves {
 		plan, current, _, err := s.orch.LoadOrderedRolloutRun(ctx, tenantID, runID)
 		if err != nil {
@@ -278,7 +284,10 @@ func (s *Server) advanceOrderedRollout(ctx context.Context, tenantID, runID stri
 			break
 		}
 	}
-	return s.settleOrderedRolloutIdentity(ctx, tenantID, run)
+	if err := s.settleOrderedRolloutIdentity(ctx, tenantID, run); err != nil || run.Step.Over() {
+		return err
+	}
+	return s.noteClosedKeyJob(ctx, tenantID, runID)
 }
 
 // settleOrderedRolloutIdentity ends the renewal of an identity whose run ended
@@ -286,6 +295,11 @@ func (s *Server) advanceOrderedRollout(ctx context.Context, tenantID, runID stri
 func (s *Server) settleOrderedRolloutIdentity(ctx context.Context, tenantID string, run orderedrollout.Run) error {
 	if run.Step != orderedrollout.StepUndone && run.Step != orderedrollout.StepEnded {
 		return nil
+	}
+	if run.Step == orderedrollout.StepUndone || len(run.Switched) == 0 {
+		if err := s.recordKeptCertificate(ctx, tenantID, run); err != nil {
+			return err
+		}
 	}
 	state, err := s.orch.State(ctx, tenantID, run.IdentityID)
 	if err != nil || state != orchestrator.StateRenewing {
@@ -303,6 +317,42 @@ func (s *Server) settleOrderedRolloutIdentity(ctx context.Context, tenantID stri
 	if errors.Is(err, orchestrator.ErrInvalidTransition) {
 		return nil
 	}
+	if err != nil || run.Why != orderedrollout.WhyKeyLost {
+		return err
+	}
+	// Nothing serves the lost key's certificate: renew again by itself.
+	return s.orch.Transition(ctx, tenantID, run.IdentityID, orchestrator.StateRenewing,
+		"the sealed copies of the key of run "+run.ID+" were gone; renewing again with a new key")
+}
+
+// recordKeptCertificate says that the certificate from before a run is still the
+// one in service. Signing its successor marked it replaced; without this, the
+// next renewal would start from a certificate that no server ever had.
+func (s *Server) recordKeptCertificate(ctx context.Context, tenantID string, run orderedrollout.Run) error {
+	if run.Old == nil {
+		return nil
+	}
+	old, err := s.store.GetCertificateByFingerprint(ctx, tenantID, run.Old.Fingerprint)
+	if store.IsNotFound(err) || (err == nil && old.Status != "superseded") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	plan, _, _, err := s.orch.LoadOrderedRolloutRun(ctx, tenantID, run.ID)
+	if err != nil {
+		return err
+	}
+	home, _, ok := plan.Destination(plan.KeyHome)
+	if !ok {
+		return errors.New("server: the order names no key home")
+	}
+	key := "ordered-rollout-kept:" + run.ID
+	_, err = s.orch.RecordConnectorDeliveryWithEventID(ctx, tenantID, uuid.NewSHA1(uuid.NameSpaceOID, []byte(tenantID+"\x00"+key)).String(),
+		store.ConnectorDeliveryReceipt{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(key+"\x00"+tenantID)).String(), IdentityID: &run.IdentityID,
+			Destination: orchestrator.DestinationConnectorRollback, Connector: home.Connector, Target: home.TargetName,
+			Fingerprint: run.Old.Fingerprint, Status: servedstatus.ConnectorRolledBack, Reason: "ordered_rollout_kept_the_certificate_in_service",
+			IdempotencyKey: key})
 	return err
 }
 

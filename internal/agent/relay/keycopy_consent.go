@@ -125,6 +125,9 @@ type KeyCopyWanted struct {
 	// is set instead.
 	Agent   string
 	AgentID string
+	// Named is the receiver's name as the control plane gives it, for the
+	// sentence that says what to add.
+	Named string
 	// Pin is the receiver key that offered to receive; empty when no offer
 	// exists yet.
 	Pin string
@@ -164,6 +167,9 @@ func CheckKeyCopy(grants []KeyCopyGrant, want KeyCopyWanted) (string, error) {
 func nameOrPlaceholder(want KeyCopyWanted) string {
 	if want.Agent != "" {
 		return want.Agent
+	}
+	if mtls.ValidateAgentCommonName(want.Named) == nil && sshtrustrollout.EnrolledAgentID(want.TenantID, want.Named) == want.AgentID {
+		return want.Named
 	}
 	return "NAME-OF-THE-RECEIVING-AGENT"
 }

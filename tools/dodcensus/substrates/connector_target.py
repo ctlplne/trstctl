@@ -181,6 +181,7 @@ def verify_sigv4(method: str, raw_path: str, headers, body: bytes, *, access_key
         return False
 
 
+F5_KEY = "/mgmt/tm/sys/file/ssl-key/~Common~prior.key"
 F5_PROFILE = "/mgmt/tm/ltm/profile/client-ssl/dod-profile"
 NS_CERT = "/nitro/v1/config/sslcertkey/dod-target"
 NS_BIND = "/nitro/v1/config/sslcertkey_sslvserver_binding/dod-target"
@@ -196,7 +197,7 @@ DUAL_TARGETS = {"connector.cisco", "connector.fortigate", "connector.paloalto"}
 BINDING_READS = {
     "connector.registry": {A10_PROFILE},
     "connector.a10": {A10_PROFILE},
-    "connector.f5": {F5_PROFILE},
+    "connector.f5": {F5_PROFILE, F5_KEY},
     "connector.netscaler": {NS_CERT, NS_BIND},
     "connector.kemp": {KEMP_API},
     "connector.cisco": {ISE_NODE},
@@ -240,6 +241,8 @@ class State:
                 self.preview_reads.add(path)
             result = {
                 F5_PROFILE: self.profile,
+                # A key file, not a key in the FIPS card or a network HSM.
+                F5_KEY: {"name": "prior.key", "securityType": "normal"},
                 A10_PROFILE: {"client-ssl": {"name": "dod-target", "certificate-list": self.certificate_list}},
                 KEMP_API: {},
                 NS_CERT: {"sslcertkey": [{"certkey": "dod-target", "cert": self.active + ".crt"}]},
@@ -357,7 +360,11 @@ class State:
                     item = json.loads(body)["sslcertkey"]
                     if item["certkey"] != "dod-target":
                         return False
-                    self.active = item["cert"].removesuffix(".crt")
+                    named = item["cert"].rsplit("/", 1)[-1]
+                    if named not in self.files:
+                        return False
+                    self.cert = self.files[named]
+                    self.active = named.removesuffix(".crt")
             except (ValueError, TypeError, KeyError):
                 return False
             return True
@@ -382,7 +389,14 @@ class State:
                 # client receives is the one that the template names.
                 names = re.findall(rb'filename="([^"]+)"', body)  # the settings, then the file
                 if names:
-                    self.files[names[-1].decode()] = cert
+                    self.files[names[-1].decode()] = cert.rstrip() + b"\n"  # without the line end of the form
+            elif cert and self.entry_id == "connector.netscaler":
+                # The issuers are a file of their own here too; the certkey names the file
+                # with the certificate that a client receives.
+                try:
+                    self.files[json.loads(body)["systemfile"]["filename"]] = cert
+                except (ValueError, TypeError, KeyError):
+                    pass
             elif cert and (not self.cert or self.entry_id in DUAL_TARGETS):
                 self.cert = cert
 
@@ -468,7 +482,8 @@ class State:
                 # certificate and key, and the issuers when there are any
                 return len(uploads) in (2, 3)
             if entry == "connector.netscaler":
-                return paths.count(("POST", "/nitro/v1/config/systemfile")) == 2
+                # certificate and key, and the issuers when there are any
+                return paths.count(("POST", "/nitro/v1/config/systemfile")) in (2, 3)
             if entry == "connector.paloalto":
                 with self.lock:
                     return {"dod-target", self.active} <= self.pairs

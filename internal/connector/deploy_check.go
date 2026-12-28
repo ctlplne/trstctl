@@ -19,6 +19,26 @@ import (
 // has been sent to the target when it is returned.
 var ErrDeploymentMaterial = errors.New("connector: the certificate material cannot be delivered")
 
+// DeploymentMaterialReason is why CheckDeployment refused, in its own words, or
+// "" for any other error. The words name certificates and never hold key material.
+func DeploymentMaterialReason(err error) string {
+	var refusal *materialRefusal
+	if !errors.As(err, &refusal) {
+		return ""
+	}
+	return refusal.why
+}
+
+type materialRefusal struct{ why string }
+
+func (r *materialRefusal) Error() string { return ErrDeploymentMaterial.Error() + ": " + r.why }
+
+func (*materialRefusal) Unwrap() error { return ErrDeploymentMaterial }
+
+func refuseMaterial(format string, args ...any) error {
+	return &materialRefusal{why: fmt.Sprintf(format, args...)}
+}
+
 // rsaOrECDSAFamilies are the appliances and cloud stores. Their documents name
 // RSA and ECDSA keys; none that was read says that they take another kind.
 var rsaOrECDSAFamilies = map[string]bool{
@@ -37,20 +57,20 @@ func CheckDeployment(family string, dep Deployment, now time.Time) error {
 		var block *pem.Block
 		block, rest = pem.Decode(rest)
 		if block == nil || block.Type != "CERTIFICATE" {
-			return fmt.Errorf("%w: the certificate file holds something other than certificates", ErrDeploymentMaterial)
+			return refuseMaterial("the certificate file holds something other than certificates")
 		}
 		chain = append(chain, block.Bytes)
 	}
 	if err := crypto.VerifyCertificateChainLinks(chain, now); err != nil {
-		return fmt.Errorf("%w: it must hold the certificate first and then each issuer in order: %w", ErrDeploymentMaterial, err)
+		return refuseMaterial("the certificate file must hold the certificate first and then each issuer in order: %v", err)
 	}
 	info, err := certinfo.Inspect(chain[0])
 	if err != nil {
-		return fmt.Errorf("%w: the certificate does not parse", ErrDeploymentMaterial)
+		return refuseMaterial("the certificate does not parse")
 	}
 	classical := info.KeyAlgorithm == "RSA" || info.KeyAlgorithm == "ECDSA"
 	if rsaOrECDSAFamilies[family] && !classical {
-		return fmt.Errorf("%w: %s takes an RSA or ECDSA key, and this certificate has a %s key", ErrDeploymentMaterial, family, info.KeyAlgorithm)
+		return refuseMaterial("%s takes an RSA or ECDSA key, and this certificate has a %s key", family, info.KeyAlgorithm)
 	}
 	// The standard TLS loader reads no post-quantum key, so for one the pair
 	// is proven by the listener check after the delivery.
@@ -60,7 +80,7 @@ func CheckDeployment(family string, dep Deployment, now time.Time) error {
 		return nil
 	}
 	if err := crypto.VerifyCertKeyMatchPEM(dep.CertPEM, dep.KeyPEM); err != nil {
-		return fmt.Errorf("%w: the private key does not belong to the certificate", ErrDeploymentMaterial)
+		return refuseMaterial("the private key does not belong to the certificate")
 	}
 	return nil
 }

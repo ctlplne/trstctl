@@ -40,7 +40,8 @@ import (
 	"trstctl.com/trstctl/internal/netsec"
 )
 
-const maxShippedBinaryBytes = 256 << 20
+// The control plane with its symbols passed 256 MiB on 2026-12-28.
+const maxShippedBinaryBytes = 384 << 20
 
 const (
 	runtimePrivilegeDropper     = "/usr/bin/setpriv"

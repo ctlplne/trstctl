@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/decommission/reprotect"
@@ -176,12 +177,9 @@ func (d *issuanceDispatcher) recoverAgentJobCertificateUnderFence(
 	if err := d.bindAgentCSRMigrationSuccessor(ctx, tenantID, job.IdempotencyKey, intent, fingerprint); err != nil {
 		return nil, err
 	}
-	if len(chainPEM) == 0 {
-		chainPEM = d.chainPEM
-	}
 	return &transport.SignJobCSRResponse{
 		CertificatePEM: certPEM,
-		ChainPEM:       append([]byte(nil), chainPEM...),
+		ChainPEM:       d.hostChain(certPEM, chainPEM),
 		Fingerprint:    fingerprint,
 	}, nil
 }
@@ -349,14 +347,27 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 	if err := d.bindAgentCSRMigrationSuccessor(ctx, tenantID, job.IdempotencyKey, intent, fingerprint); err != nil {
 		return nil, err
 	}
-	if len(chainPEM) == 0 {
-		chainPEM = d.chainPEM
-	}
 	return &transport.SignJobCSRResponse{
 		CertificatePEM: certPEM,
-		ChainPEM:       append([]byte(nil), chainPEM...),
+		ChainPEM:       d.hostChain(certPEM, chainPEM),
 		Fingerprint:    fingerprint,
 	}, nil
+}
+
+// hostChain is what goes to a host behind its certificate: the issuers that the CA
+// returned. A CA that returned none, and a result that an earlier release recorded without
+// them, gets the built-in CA's chain only where that CA signed the certificate. Any other
+// issuer behind a certificate breaks its clients.
+func (d *issuanceDispatcher) hostChain(certPEM, chainPEM []byte) []byte {
+	if len(chainPEM) == 0 {
+		leaf, leafErr := certinfo.LeafDER(certPEM)
+		issuer, issuerErr := certinfo.LeafDER(d.chainPEM)
+		if leafErr != nil || issuerErr != nil || crypto.VerifyCertificateChainLinks([][]byte{leaf, issuer}, time.Now()) != nil {
+			return nil
+		}
+		chainPEM = d.chainPEM
+	}
+	return append([]byte(nil), chainPEM...)
 }
 
 // agentCSRAuthoritySelection names the authority that signs a host job's CSR.

@@ -56839,6 +56839,12 @@
           "name": {
             "type": "string"
           },
+          "not_ready": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "open_run_id": {
             "type": "string"
           },
@@ -56918,6 +56924,12 @@
                 "name": {
                   "type": "string"
                 },
+                "not_ready": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "open_run_id": {
                   "type": "string"
                 },
@@ -56964,6 +56976,12 @@
       },
       "OrderedRolloutPreview": {
         "properties": {
+          "not_ready": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "order": {
             "type": "object"
           },
@@ -57319,6 +57337,46 @@
             },
             "type": "array"
           },
+          "waiting": {
+            "items": {
+              "properties": {
+                "agent": {
+                  "type": "string"
+                },
+                "agent_last_seen_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "destination_id": {
+                  "type": "string"
+                },
+                "look_at": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string"
+                },
+                "since": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "destination_id",
+                "since",
+                "why",
+                "look_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "why": {
             "type": "string"
           }
@@ -57561,6 +57619,46 @@
                       "destination_id",
                       "unit_id",
                       "state"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "waiting": {
+                  "items": {
+                    "properties": {
+                      "agent": {
+                        "type": "string"
+                      },
+                      "agent_last_seen_at": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "destination_id": {
+                        "type": "string"
+                      },
+                      "look_at": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "phase": {
+                        "type": "string"
+                      },
+                      "since": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "why": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "destination_id",
+                      "since",
+                      "why",
+                      "look_at"
                     ],
                     "type": "object"
                   },
@@ -67704,6 +67802,13 @@
           },
           "intent_digest": {
             "type": "string"
+          },
+          "not_ready": {
+            "description": "What would stop the work today, such as an agent that needs another version. It is read when the request is shown and is no part of what is approved.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "own_request": {
             "description": "The caller made this request, or an API token that the caller created did. Another person approves it, or the caller as the only operator in single-operator mode.",

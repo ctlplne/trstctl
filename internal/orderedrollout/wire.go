@@ -81,9 +81,12 @@ type Report struct {
 
 // Recipient is one destination that gets a copy of the private key.
 type Recipient struct {
-	DestinationID string          `json:"destination_id"`
-	AgentID       string          `json:"agent_id"`
-	Offer         json.RawMessage `json:"offer,omitempty"`
+	DestinationID string `json:"destination_id"`
+	AgentID       string `json:"agent_id"`
+	// AgentName is what the host's administrator writes into the profile. It
+	// only names the receiver in a sentence: the permission is matched by AgentID.
+	AgentName string          `json:"agent_name,omitempty"`
+	Offer     json.RawMessage `json:"offer,omitempty"`
 }
 
 // RenewBlock is the "rollout" member of an endpoint.renew payload. The agent

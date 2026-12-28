@@ -38,6 +38,9 @@ type governedChange struct {
 	From, Reason string
 	// Statement says what changes, one sentence each.
 	Statement []string
+	// Beside are stored lines that are read with the request and Warnings what the
+	// requester hears; neither is part of what is approved.
+	Beside, Warnings []string
 	// Approvals is how many people decide it where the requester is no person; zero means
 	// the installation's number.
 	Approvals int
@@ -76,7 +79,7 @@ func (a *API) decideGovernanceChange(ctx context.Context, tenantID, requester, c
 	digest := "statement_sha256:" + crypto.SHA256Hex(statement)
 	intent := ApprovalIntent{TenantID: tenantID, ResourceKind: change.ResourceKind, ResourceID: change.ResourceID,
 		ResourceName: change.Name, Action: change.Action, Requester: requester, FromState: change.From, ToState: digest,
-		TargetVersion: 1, Reason: record.Reason, EvidenceRefs: []string{digest}, Facts: statementAsked(change.Statement),
+		TargetVersion: 1, Reason: record.Reason, EvidenceRefs: []string{digest}, Facts: append(statementAsked(change.Statement), change.Beside...),
 		RequiredApprovals: change.Approvals}
 	required := change.Approvals
 	if required <= 0 {
@@ -100,6 +103,9 @@ func (a *API) decideGovernanceChange(ctx context.Context, tenantID, requester, c
 		}
 		if why == "" {
 			why = "another person must approve this change"
+		}
+		if len(change.Warnings) > 0 {
+			why += ". " + strings.Join(change.Warnings, " ")
 		}
 		return &decisionPendingError{requestID: authority.RequestID, apiError: errStatus(http.StatusForbidden,
 			fmt.Sprintf("dual control: approval_required:%s request_id=%s intent_digest=%s: %s",

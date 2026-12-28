@@ -30,6 +30,9 @@ func hostInstallFailureReason(intent DeployIntent, cause error) (string, string)
 	if errors.As(cause, &material) {
 		return DeployStepMaterial, "Nothing was changed on this host: " + material.reason + "."
 	}
+	if why := connector.DeploymentMaterialReason(cause); why != "" {
+		return DeployStepMaterial, "Nothing was changed on this host: " + why + "."
+	}
 	step := DeployStepConnector
 	reason := "Installation failed."
 	switch hostInstallFailurePhrase(cause) {

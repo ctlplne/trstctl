@@ -480,17 +480,17 @@ func TestReminders(t *testing.T) {
 	l := newLab(t, testPlan())
 	l.behave["fw"] = "refuse"
 	r := l.drive(l.start(), nil)
-	if ReminderDue(r, l.now) != 0 {
+	if ReminderDue(r, r.StoppedAt, l.now) != 0 {
 		t.Fatal("a reminder right after the first notice")
 	}
 	for _, want := range []int{14, 7, 3, 1} {
 		at := r.Old.NotAfter.Add(-time.Duration(want)*24*time.Hour + time.Minute)
-		if got := ReminderDue(r, at); got != want {
+		if got := ReminderDue(r, r.StoppedAt, at); got != want {
 			t.Fatalf("at %d days: %d", want, got)
 		}
 		l.now = at
 		r = l.apply(r, Input{Kind: InputReminded, Generation: want})
-		if ReminderDue(r, at) != 0 {
+		if ReminderDue(r, r.StoppedAt, at) != 0 {
 			t.Fatal("told twice")
 		}
 	}

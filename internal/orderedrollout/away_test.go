@@ -26,7 +26,11 @@ func TestARunThatWaitsForWeeksRemindsAndThenFinishes(t *testing.T) {
 		for _, w := range Wanted(l.p, r, l.now) {
 			r = l.do(r, w)
 		}
-		if due := ReminderDue(r, l.now); due != 0 {
+		due := 0
+		for _, notice := range Notices(l.p, r, r.Waits(l.p), "shop", l.now) {
+			due = max(due, notice.Reminder)
+		}
+		if due != 0 {
 			reminded = append(reminded, due)
 			r = l.apply(r, Input{Kind: InputReminded, Generation: due})
 		}

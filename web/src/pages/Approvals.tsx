@@ -846,6 +846,15 @@ function ScopedApprovals({ scope }: { scope: string }) {
 
             <GenericRequestSummary row={selectedRequest} detailed />
             <AskedList asked={selectedRequest.asked ?? []} />
+            {selectedRequest.not_ready?.length ? (
+              <ul className="grid gap-1 rounded-control border border-border p-4 text-sm">
+                {selectedRequest.not_ready.map((line) => (
+                  <li key={line} className="wrap-anywhere">
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             {selectedRequest.resource_kind === "policy_version" ? <RuleVersionText id={selectedRequest.resource_id} /> : null}
             {selectedRequest.resource_kind === "pam_service_reconcile" ? (
               reconcileReview.data && !reconcileSourceUnavailable ? (

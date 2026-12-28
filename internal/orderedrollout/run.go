@@ -112,6 +112,9 @@ type Job struct {
 	Why        string    `json:"why,omitempty"`
 	// WaitingSince is when a unit here was first heard to be waiting, and has been since.
 	WaitingSince time.Time `json:"waiting_since,omitzero"`
+	// Closed says that the key home's renewal job has ended for good: another
+	// try needs a new job, and that makes a new key.
+	Closed bool `json:"closed,omitempty"`
 }
 
 // Phase names that are not phases of a destination.
@@ -179,6 +182,12 @@ type Run struct {
 	WasStopped bool `json:"was_stopped,omitempty"`
 	// Cleaned says that the agents were told to forget what the run left there.
 	Cleaned bool `json:"cleaned,omitempty"`
+	// Rekey says that the run is being taken back only to start over with a new
+	// key.
+	Rekey bool `json:"rekey,omitempty"`
+	// Past keeps the generation of jobs that were dropped, so that no job is ever
+	// queued twice under one name.
+	Past map[string]int `json:"past,omitempty"`
 	// Reminded is the last reminder about a stopped run, in days before the end
 	// of the old certificate.
 	Reminded int `json:"reminded,omitempty"`
@@ -194,6 +203,7 @@ func (r Run) Clone() Run {
 		out.Jobs[k] = &c
 	}
 	out.Offers = maps.Clone(r.Offers)
+	out.Past = maps.Clone(r.Past)
 	out.Copied = slices.Clone(r.Copied)
 	out.Switched = slices.Clone(r.Switched)
 	out.Added = slices.Clone(r.Added)
@@ -217,6 +227,8 @@ type Input struct {
 	Sequence int `json:"sequence,omitempty"`
 	// Reason is why a unit is left out, or why the key home failed.
 	Reason string `json:"reason,omitempty"`
+	// Renewal comes with InputRenewal.
+	Renewal json.RawMessage `json:"renewal,omitempty"`
 }
 
 // InputKind names what happened.
@@ -235,6 +247,11 @@ const (
 	InputIssued InputKind = "issued"
 	// InputKeyFailed is a renewal job of the key home that failed.
 	InputKeyFailed InputKind = "key_failed"
+	// InputKeyClosed says that the renewal job of the key home, which failed, has
+	// ended for good.
+	InputKeyClosed InputKind = "key_closed"
+	// InputRenewal replaces the prepared renewal of the key home with a new one.
+	InputRenewal InputKind = "renewal"
 	// InputKeyInstalled is the key home's report that it installed and serves.
 	InputKeyInstalled InputKind = "key_installed"
 	InputClosed       InputKind = "closed"
@@ -260,9 +277,9 @@ const (
 	InputReminded InputKind = "reminded"
 )
 
-// whyKeyLost ends a run that lost its copies before anything served the new
-// certificate; a new run with a new key takes its place.
-const whyKeyLost = "the sealed copies of the key were no longer kept, as after a restore; a new run makes a new key"
+// WhyKeyLost ends a run that lost its copies before anything served the new
+// certificate. Whoever settles the run starts a new one, which makes a new key.
+const WhyKeyLost = "the sealed copies of the key were no longer kept, as after a restore; a new run makes a new key"
 
 // ErrNotNow refuses a person's act that the state of the run does not allow.
 var ErrNotNow = errors.New("the run cannot do this now")
@@ -305,10 +322,19 @@ func Start(p Plan, id, trigger string, old Certificate, compromise bool, now tim
 func (r *Run) want(destination string, phase Phase, notBefore time.Time) {
 	key := JobKey(destination, phase)
 	if j := r.Jobs[key]; j != nil {
-		j.State, j.Generation, j.NotBefore, j.Attempts, j.Why = JobWanted, j.Generation+1, notBefore, 0, ""
+		j.State, j.Generation, j.NotBefore, j.Attempts, j.Why, j.Closed = JobWanted, j.Generation+1, notBefore, 0, "", false
 		return
 	}
-	r.Jobs[key] = &Job{DestinationID: destination, Phase: phase, State: JobWanted, Generation: 1, NotBefore: notBefore}
+	r.Jobs[key] = &Job{DestinationID: destination, Phase: phase, State: JobWanted, Generation: r.Past[key] + 1, NotBefore: notBefore}
+}
+
+// drop forgets a job and keeps its generation.
+func (r *Run) drop(key string) {
+	if r.Past == nil {
+		r.Past = map[string]int{}
+	}
+	r.Past[key] = r.Jobs[key].Generation
+	delete(r.Jobs, key)
 }
 
 func (r *Run) job(destination string, phase Phase) *Job { return r.Jobs[JobKey(destination, phase)] }
@@ -403,11 +429,28 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 		case StepSwitch:
 			j = r.job(p.KeyHome, PhaseSwitch)
 		}
-		if j == nil || j.State == JobDone {
+		// The first reason stands: a second word about the same failure is general.
+		if j == nil || j.State == JobDone || j.State == JobStopped {
 			return current, nil
 		}
 		j.State, j.Why = JobStopped, text(in.Reason)
 		r.stop(now, cmp.Or(text(in.Reason), "the key home could not renew"), "look at the agent of the key home, then retry, or take the run back")
+	case InputKeyClosed:
+		j := r.keyJob(p)
+		if j == nil || j.State != JobStopped || j.Closed {
+			return current, nil
+		}
+		j.Closed = true
+		if len(r.Switched) > 0 {
+			r.Next = "take the run back, then renew again: a retry cannot help, because the renewal job that made this key has ended"
+		} else {
+			r.Next = "correct it and retry, which starts over with a new key, or take the run back"
+		}
+	case InputRenewal:
+		if r.Step != StepKey || len(in.Renewal) == 0 {
+			return current, nil
+		}
+		r.Renewal = slices.Clone(in.Renewal)
 	case InputKeyInstalled:
 		if r.Step != StepSwitch || r.done(p.KeyHome, PhaseSwitch) {
 			return current, nil
@@ -426,6 +469,17 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 		if r.Status != StatusStopped {
 			return current, notNow("only a stopped run can be retried")
 		}
+		if j := r.keyJob(p); j != nil && j.Closed {
+			if len(r.Switched) > 0 {
+				return current, notNow("a server serves the new certificate and the renewal job that made its key has ended: take the run back, then renew again")
+			}
+			if r.Step == StepSwitch {
+				// What was put beside the old certificate leaves first.
+				r.takeBack(p, now)
+				r.Rekey, r.Why = true, "starting over with a new key"
+				break
+			}
+		}
 		for _, j := range r.Jobs {
 			if j.State != JobStopped {
 				continue
@@ -438,6 +492,10 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 			return current, err
 		}
 	case InputTakeBack:
+		if r.Step == StepUndo && r.Rekey {
+			r.Rekey, r.Why = false, ""
+			break
+		}
 		if r.Step == StepUndo {
 			return current, notNow("the run is already being taken back")
 		}
@@ -483,7 +541,7 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 		}
 		if len(r.Switched) == 0 {
 			r.goTo(StepEnded, now)
-			r.Why = whyKeyLost
+			r.Why = WhyKeyLost
 		} else {
 			r.stop(now, "the sealed copy of the key for a destination is no longer kept, as after a restore",
 				"take the run back, then renew again with a new key")
@@ -543,7 +601,9 @@ func (r *Run) keyHomeServes(p Plan, j *Job, now time.Time) {
 // expected.
 func (r *Run) answer(p Plan, in Input, now time.Time) bool {
 	j := r.job(in.DestinationID, in.Phase)
-	if j == nil || j.State != JobSent || j.Generation != in.Generation {
+	// An agent can take and answer a job before it is marked as sent. Only a job
+	// that was queued has a generation that an answer can name.
+	if j == nil || (j.State != JobSent && j.State != JobWanted) || j.Generation != in.Generation {
 		return false
 	}
 	if in.Kind == InputJobFailed {
@@ -763,11 +823,43 @@ func (r *Run) takeBack(p Plan, now time.Time) {
 	}
 	for key, j := range r.Jobs {
 		if j.State != JobDone && j.Phase != phaseOffer && j.Phase != phaseKey {
-			delete(r.Jobs, key)
+			r.drop(key)
 		}
 	}
 	r.goTo(StepUndo, now)
 	r.Status = StatusRunning
+}
+
+// keyJob is the job of the key home that the current step waits for.
+func (r Run) keyJob(p Plan) *Job {
+	switch r.Step {
+	case StepKey:
+		return r.Jobs[JobKey(p.KeyHome, phaseKey)]
+	case StepSwitch:
+		return r.Jobs[JobKey(p.KeyHome, PhaseSwitch)]
+	}
+	return nil
+}
+
+// startOver goes back to before the key, after everything that was changed has
+// been taken back. The checks stand. A destination that was undone dropped its
+// one-time key with that, so it is asked for a new offer.
+func (r *Run) startOver(p Plan, now time.Time) {
+	for _, d := range p.Copies() {
+		if r.Jobs[JobKey(d.TargetID, PhaseUndo)] != nil {
+			delete(r.Offers, d.TargetID)
+			if r.Jobs[JobKey(d.TargetID, phaseOffer)] != nil {
+				r.drop(JobKey(d.TargetID, phaseOffer))
+			}
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(r.Jobs)) {
+		if phase := r.Jobs[key].Phase; phase != PhaseCheck && phase != phaseOffer {
+			r.drop(key)
+		}
+	}
+	r.New, r.Copied, r.Switched, r.Added, r.Probe, r.Rekey = nil, nil, nil, nil, nil, false
+	r.goTo(StepCheck, now)
 }
 
 // advance moves through every step whose work is complete.
@@ -914,7 +1006,10 @@ func (r *Run) advanceOne(p Plan, now time.Time) {
 				all = false
 			}
 		}
-		if all {
+		switch {
+		case all && r.Rekey:
+			r.startOver(p, now)
+		case all:
 			r.goTo(StepUndone, now)
 			if r.New != nil {
 				r.Next = "the new certificate was not revoked; revoke it if you will not use it"

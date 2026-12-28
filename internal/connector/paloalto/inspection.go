@@ -432,8 +432,12 @@ func (r *phaseRun) idle(ctx context.Context, objects []string) error {
 	if err != nil {
 		return err
 	}
+	gone, err := r.goneObjects(ctx, changed)
+	if err != nil {
+		return err
+	}
 	for _, xpath := range changed {
-		if !strings.HasPrefix(xpath, r.ruleAt) && !slices.ContainsFunc(objects, func(name string) bool {
+		if !strings.HasPrefix(xpath, r.ruleAt) && !slices.ContainsFunc(slices.Concat(objects, gone), func(name string) bool {
 			return strings.HasSuffix(xpath, "/certificate/entry[@name='"+name+"']")
 		}) {
 			return refused("The account "+r.settings.CommitAdmin+" has uncommitted changes that trstctl did not make. A commit would take them along.",
@@ -441,6 +445,36 @@ func (r *phaseRun) idle(ctx context.Context, objects []string) error {
 		}
 	}
 	return nil
+}
+
+// goneObjects are the certificate objects that trstctl named, that the account
+// has on its list of changes and that neither configuration holds: an import
+// that was taken back. A commit changes nothing for them.
+func (r *phaseRun) goneObjects(ctx context.Context, changed []string) ([]string, error) {
+	var named []string
+	for _, xpath := range changed {
+		_, entry, found := strings.Cut(xpath, "/certificate/entry[@name='")
+		if name, ok := strings.CutSuffix(entry, "']"); found && ok && strings.HasPrefix(name, r.settings.CertificateName+"-") {
+			named = append(named, name)
+		}
+	}
+	if len(named) == 0 {
+		return nil, nil
+	}
+	ours := func(name string) bool { return slices.Contains(named, name) }
+	running, err := r.d.c.certificateObjects(ctx, r.sb, "show", r.holders, ours)
+	if err != nil {
+		return nil, err
+	}
+	staged, err := r.d.c.certificateObjects(ctx, r.sb, "get", r.holders, ours)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(named, func(name string) bool {
+		_, active := running[name]
+		_, candidate := staged[name]
+		return active || candidate
+	}), nil
 }
 
 func (r *phaseRun) objectName(fingerprint string) string {

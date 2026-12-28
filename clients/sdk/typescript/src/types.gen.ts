@@ -32712,6 +32712,7 @@ export interface components {
             id: string;
             identity_id: string;
             name: string;
+            not_ready?: string[];
             open_run_id?: string;
             order: Record<string, never>;
             revision: number;
@@ -32737,6 +32738,7 @@ export interface components {
                 id: string;
                 identity_id: string;
                 name: string;
+                not_ready?: string[];
                 open_run_id?: string;
                 order: Record<string, never>;
                 revision: number;
@@ -32748,6 +32750,7 @@ export interface components {
             next_cursor?: string;
         };
         OrderedRolloutPreview: {
+            not_ready?: string[];
             order: Record<string, never>;
             statement: string[];
         };
@@ -32853,6 +32856,18 @@ export interface components {
                 version?: string;
                 why?: string;
             }[];
+            waiting?: {
+                agent?: string;
+                /** Format: date-time */
+                agent_last_seen_at?: string;
+                destination_id: string;
+                look_at: string;
+                name?: string;
+                phase?: string;
+                /** Format: date-time */
+                since: string;
+                why: string;
+            }[];
             why?: string;
         };
         OrderedRolloutRunList: {
@@ -32927,6 +32942,18 @@ export interface components {
                     unit_id: string;
                     version?: string;
                     why?: string;
+                }[];
+                waiting?: {
+                    agent?: string;
+                    /** Format: date-time */
+                    agent_last_seen_at?: string;
+                    destination_id: string;
+                    look_at: string;
+                    name?: string;
+                    phase?: string;
+                    /** Format: date-time */
+                    since: string;
+                    why: string;
                 }[];
                 why?: string;
             }[];
@@ -35826,6 +35853,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             intent_digest: string;
+            /** @description What would stop the work today, such as an agent that needs another version. It is read when the request is shown and is no part of what is approved. */
+            not_ready?: string[];
             /** @description The caller made this request, or an API token that the caller created did. Another person approves it, or the caller as the only operator in single-operator mode. */
             own_request?: boolean;
             reason?: string;

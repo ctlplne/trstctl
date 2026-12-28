@@ -15383,6 +15383,7 @@ OrderedRollout = TypedDict(
         'id': str,
         'identity_id': str,
         'name': str,
+        'not_ready': list[str],
         'open_run_id': str,
         'order': dict[str, Any],
         'revision': int,
@@ -15424,6 +15425,7 @@ OrderedRolloutList = TypedDict(
 OrderedRolloutPreview = TypedDict(
     'OrderedRolloutPreview',
     {
+        'not_ready': list[str],
         'order': dict[str, Any],
         'statement': list[str],
     },
@@ -15481,6 +15483,7 @@ OrderedRolloutRun = TypedDict(
         'traffic': str,
         'trigger': str,
         'units': list[dict[str, Any]],
+        'waiting': list[dict[str, Any]],
         'why': str,
     },
     total=False,
@@ -18657,6 +18660,7 @@ PendingApprovalRequest = TypedDict(
         'from_state': str,
         'id': str,
         'intent_digest': str,
+        'not_ready': list[str],
         'own_request': bool,
         'reason': str,
         'requester': str,

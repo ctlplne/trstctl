@@ -259,6 +259,7 @@ type API struct {
 	regulatedGovernance                bool
 	approvalsRequired                  int
 	remediation                        bool
+	orderedRolloutAgents               OrderedRolloutAgents
 	notificationChannels               []string
 	notificationTestBindings           notify.ChannelTestBindings
 	notificationEgress                 func(string, string) error
@@ -484,6 +485,7 @@ type config struct {
 	regulatedGovernance        bool
 	approvalsRequired          int
 	remediation                bool
+	orderedRolloutAgents       OrderedRolloutAgents
 	notificationChannels       []string
 	notificationTestBindings   notify.ChannelTestBindings
 	notificationEgress         func(string, string) error
@@ -882,6 +884,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		regulatedGovernance:         cfg.regulatedGovernance,
 		approvalsRequired:           cfg.approvalsRequired,
 		remediation:                 cfg.remediation,
+		orderedRolloutAgents:        cfg.orderedRolloutAgents,
 		notificationChannels:        append([]string(nil), cfg.notificationChannels...),
 		notificationTestBindings:    cfg.notificationTestBindings,
 		notificationEgress:          cfg.notificationEgress,

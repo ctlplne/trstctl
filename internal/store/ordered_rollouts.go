@@ -371,3 +371,43 @@ func (s *Store) CancelRunJobs(ctx context.Context, tenantID, runID, held string)
 		return err
 	})
 }
+
+// OrderedRolloutQueuedJob is what the queue says about one job of a run.
+type OrderedRolloutQueuedJob struct {
+	// Open says that the job still waits for its end; else Ended is how it closed.
+	Open  bool
+	Ended string
+	// Held says that an agent holds it now, and Parked that it is offered to
+	// nobody until somebody releases it.
+	Held, Parked bool
+}
+
+// OrderedRolloutQueuedJobs looks up jobs on the queue by their keys. A key with
+// no job is not in the result.
+func (s *Store) OrderedRolloutQueuedJobs(ctx context.Context, tenantID string, keys []string, now time.Time) (map[string]OrderedRolloutQueuedJob, error) {
+	out := map[string]OrderedRolloutQueuedJob{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT idempotency_key, status, claim_completed_at IS NOT NULL,
+			coalesce(claimed_by_agent_id IS NOT NULL AND claim_expires_at >= $3, false),
+			agent_next_attempt_at = 'infinity'
+			FROM outbox WHERE tenant_id = $1 AND idempotency_key = ANY($2::text[])`, tenantID, keys, now.UTC())
+		if err != nil {
+			return err
+		}
+		var key, status string
+		var completed, held, parked bool
+		_, err = pgx.ForEachRow(rows, []any{&key, &status, &completed, &held, &parked}, func() error {
+			job := OrderedRolloutQueuedJob{Open: status == "pending" && !completed, Held: held, Parked: parked}
+			if !job.Open {
+				job.Ended = status
+			}
+			out[key] = job
+			return nil
+		})
+		return err
+	})
+	return out, err
+}

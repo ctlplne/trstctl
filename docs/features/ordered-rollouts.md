@@ -48,11 +48,36 @@ A run stops only where traffic works. It says what happened, where, and what you
 ## Set one up
 
 In the console, open **Inspected sites** and choose **Keep an inspected site renewed**. For a Palo Alto
-firewall, follow [the guide](../guides/palo-alto-inbound-inspection.md). From the command line:
+firewall, follow [the guide](../guides/palo-alto-inbound-inspection.md). From the command line, with an
+example of a web server behind a firewall that inspects it:
+
+You need a host agent on the server and
+a network relay that reaches the firewall, both started with `--relay-claim`, and `endpoint.renew` in
+`agent_channel.claimable_job_kinds`.
 
 1. Bind the certificate to the server that serves it, and set that destination to make its key on the
-   host ([deployment connectors](deployment-connectors.md)).
-2. Write the order, for example `rollout.json`:
+   host (`"executor": "agent"`, see [deployment connectors](deployment-connectors.md)).
+2. Save the firewall as a destination. For PAN-OS, store the API key as a secret and name the
+   decryption rule ([PAN-OS settings](deployment-connectors.md#pan-os-keep-an-inspected-sites-certificate-current)):
+
+```json
+{
+  "name": "edge firewall",
+  "connector": "paloalto",
+  "config": {
+    "required_agent_id": "<relay's agent ID>",
+    "endpoint": "https://firewall.example.com",
+    "api_key_ref": "secret://connectors/firewall",
+    "commit_admin": "<the administrator that the API key belongs to>",
+    "inspection_rule": "<decryption rule>"
+  }
+}
+```
+
+3. On the server's host, allow the copy of the key to the relay. Nothing is copied without this, and the
+   control plane cannot add it. Follow
+   [a key that two named places share](../custody.md#a-key-that-two-named-places-share).
+4. Write the order, for example `rollout.json`:
 
 ```json
 {
@@ -61,14 +86,23 @@ firewall, follow [the guide](../guides/palo-alto-inbound-inspection.md). From th
   "stages": [
     {"mode": "beside", "destinations": [{"target_id": "<firewall>", "copy_key": true}]},
     {"mode": "serve", "destinations": [{"target_id": "<web server>"}]}
-  ]
+  ],
+  "observe": {"agent_id": "<agent on the clients' side>", "address": "shop.example.com:443", "server_name": "shop.example.com"},
+  "overlap_hours": 24
 }
 ```
 
-3. Read what an approver reads: `trstctl-cli ordered-rollouts preview -f rollout.json`. It names every
-   destination, every copy of the private key and what happens to the old certificate.
-4. Save it: `trstctl-cli ordered-rollouts create -f rollout.json`. Where a second person decides, the
+`observe` names the address that clients use, so that the check goes through the firewall. Without it the
+key home's agent checks the server's own listener.
+
+5. Read what an approver reads: `trstctl-cli ordered-rollouts preview -f rollout.json`. It names every
+   destination, every copy of the private key and what happens to the old certificate. `not_ready` names
+   an agent that needs another version or setting.
+6. Save it: `trstctl-cli ordered-rollouts create -f rollout.json`. Where a second person decides, the
    first call answers that an approval is needed; send the same command again after it.
+7. Renew once while you watch: `echo '{}' | trstctl-cli ordered-rollouts run <rollout> -f -`. If the host
+   does not allow the copy yet, the run stops at the check and shows the entry to add; add it, then
+   `echo '{}' | trstctl-cli ordered-rollouts retry <run> -f -`.
 
 Every destination except the key home uses the key home's private key, so each needs `copy_key`.
 A key that cannot leave its host, such as a key in a TPM or an HSM, cannot be copied, and the check
@@ -107,7 +141,8 @@ is told when a run stops, and again as the old certificate comes near its end.
 The owner of the certificate and the owner of the destination that holds a run up are told:
 
 - when a run stops, and again as the old certificate comes near its end;
-- when a destination has been waited for for an hour;
+- when a destination has been waited for for an hour, or sooner when the old certificate comes near its
+  end, and again as that end comes nearer;
 - when a run that had stopped finishes;
 - when a run was taken back.
 
@@ -127,6 +162,52 @@ in the certificate's assurance record. To list what one destination holds:
 The old certificate is in service again. The inventory, renewal planning and the expiry alerts say so.
 The new certificate is marked as replaced and is **not revoked** by itself. Revoke it if you will not
 use it: it was copied to the places that its page lists.
+
+## When a run waits
+
+A run never waits without saying so. `run-show` and `runs` list under `waiting` each destination that the
+run waits for: the agent, since when, when the control plane last heard from it, and what to look at on
+its host.
+
+- **An agent has not taken its job.** Check that it runs with `--relay-claim` and reaches the control
+  plane. Its log says why it takes no job.
+- **A unit cannot be asked**, such as a firewall that is switched off or locked by another
+  administrator. The unit says what it needs. The run asks again by itself.
+
+A job that can no longer be answered does not stay open. The run asks again, and stops with the reason
+after three tries. It stops at once when the agent was removed: enroll an agent under the same name on
+that host, then retry or take the run back.
+
+Before a job is queued, the control plane checks the agent. A run stops, and the preview says so
+beforehand, when:
+
+- the agent runs a version without these jobs: upgrade it to the version of the control plane;
+- the agent runs without `--relay-claim` (or, on a server, `--host-exec-profile`);
+- the control plane hands out no such jobs: add `endpoint.renew` to
+  `agent_channel.claimable_job_kinds` (`TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS`).
+
+This is read when you preview, save or decide. It is not part of what is approved, so a pending approval
+stays good when an agent goes away and comes back.
+
+An agent too old to say what it can do is not stopped: the run waits, and says that its version may be
+too old.
+
+When the renewal job of the key home has ended for good, **Retry** starts over with a new key, as long as
+no server serves the new certificate; what was added to the firewall leaves first. After a server has
+switched, take the run back and renew again.
+
+## What stops or delays a run
+
+| What happens | What the run does | What you do |
+|---|---|---|
+| Another administrator holds a lock on the firewall | Waits and names the administrator | Nothing, or ask them to release it |
+| Somebody changed the rule and has not committed | Stops and says so | Commit or revert the change, then retry |
+| The rule already holds 12 certificates | Stops at the check | Take one out of the rule, then retry |
+| The firewall is off before anything changed | Tries three times within a few minutes, then stops | Retry when it is back |
+| The firewall is off later | Waits for it, and says so after an hour | Switch it on |
+| The relay's host was set up anew | The key home refuses the unknown receiver key | Revoke the old agent certificate, enroll the agent again, change the pin in the host profile, retry |
+| The kept copy of the key is gone, as after a restore, before a server changed | Ends, and a new run starts with a new key | Nothing |
+| Somebody put another certificate on the server by hand | The check does not notice. Connections through the firewall fail until a run switches the server | Do not change the server by hand; start a run to repair it |
 
 ## Keep the record
 

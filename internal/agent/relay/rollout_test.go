@@ -414,7 +414,7 @@ func TestAnOrderedRolloutFromConsentToUndo(t *testing.T) {
 		return relay.RolloutDestination{Destination: fakeFirewall{keys: &fwKeys, certs: &fwCerts}}, nil
 	})
 	run := rolloutRun{ref: orderedrollout.JobRef{RolloutID: "ro1", RunID: "run1", Generation: 1}, home: web1}
-	copiesTo := []orderedrollout.Recipient{{DestinationID: "target-fw", AgentID: agentIDOf(fw)}, {DestinationID: web2.targetID, AgentID: agentIDOf(web2)}}
+	copiesTo := []orderedrollout.Recipient{{DestinationID: "target-fw", AgentID: agentIDOf(fw), AgentName: "fw-relay"}, {DestinationID: web2.targetID, AgentID: agentIDOf(web2)}}
 	check := orderedrollout.StepPayload{Ref: run.refAt(web1.targetID, orderedrollout.PhaseCheck), Target: web1.target(),
 		Request: orderedrollout.Request{Phase: orderedrollout.PhaseCheck, Old: &web1.old}, Recipients: copiesTo}
 
@@ -422,7 +422,8 @@ func TestAnOrderedRolloutFromConsentToUndo(t *testing.T) {
 	// the entry to add.
 	got := web1.answer(orderedrollout.JobStep, check)
 	if got.Answer == nil || got.Answer.Units[0].State != orderedrollout.UnitRefused ||
-		!strings.Contains(got.Answer.Units[0].Why, `"certificate_names":["localhost"]`) {
+		!strings.Contains(got.Answer.Units[0].Why, `"certificate_names":["localhost"]`) ||
+		!strings.Contains(got.Answer.Units[0].Why, `"agent":"fw-relay"`) {
 		t.Fatalf("check without permission = %+v", got.Answer)
 	}
 	web1.allow(allowCopy("fw-relay", receiverPin(t, fw)), allowCopy("web2", receiverPin(t, web2)))

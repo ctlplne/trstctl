@@ -510,6 +510,9 @@ First read the pin on the receiving host, for example on the relay
 sudo trstctl-agent key-copy pin
 ```
 
+An agent that you started by hand keeps its state elsewhere: add `--state` with the folder that it was
+given in `--host-rollback-dir`, or with `host-rollbacks` beside its `--key` when it was given none.
+
 Then, on a sending Linux host that uses the agent package (replace the pin):
 
 ```bash

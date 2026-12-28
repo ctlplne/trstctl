@@ -1486,6 +1486,13 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 			return nil, status.Error(codes.Unavailable, "native inventory failure could not be retained")
 		}
 	}
+	// The run of an ordered rollout says why its key home failed, in the agent's
+	// words; the lifecycle below only hears that it failed.
+	if claim.Destination == agentJobKindEndpointRenew && a.keyHomeFailed != nil {
+		if err := a.keyHomeFailed(ctx, info.TenantID, claim.Payload, a.agentDetailForHistory(ctx, info.TenantID, agentID, req)); err != nil {
+			return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "take the failed renewal into its run")
+		}
+	}
 	migrationHandled, detail, err := a.recordFailedJobOutcome(ctx, info, agentID, claim, req)
 	if err != nil {
 		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record failed agent job outcome")
@@ -1506,6 +1513,13 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	}
 	if err := a.recordVerifiedReceipt(ctx, info, req, claim.Destination, now); err != nil {
 		return nil, status.Error(codes.Unavailable, "signed job receipt could not be stored; retry the same report")
+	}
+	// The run hears before the job is closed, as for an executed one: a job that
+	// is closed while its run still waits is never answered.
+	if isRolloutJob(claim.Destination) && a.rolloutJobReport != nil {
+		if err := a.rolloutJobReport(ctx, info.TenantID, claim.Destination, claim.Payload, req.Detail, true); err != nil {
+			return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "take the failed rollout job into its run")
+		}
 	}
 	var ok bool
 	var releaseErr error
@@ -1529,11 +1543,6 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	}
 	if releaseErr != nil {
 		return nil, status.Errorf(codes.Internal, "release agent job: %v", releaseErr)
-	}
-	if ok && isRolloutJob(claim.Destination) && a.rolloutJobReport != nil {
-		if err := a.rolloutJobReport(ctx, info.TenantID, claim.Destination, claim.Payload, req.Detail, true); err != nil && a.logger != nil {
-			a.logger.Warn("a failed rollout job was not taken into its run", slog.String("tenant_id", info.TenantID), slog.Int64("job_id", req.JobID), slog.String("error", err.Error()))
-		}
 	}
 	if ok && !permanent && claim.Destination == agentJobKindEndpointRenew && a.parkKeyHomeJob != nil {
 		a.parkKeyHomeJob(ctx, info.TenantID, claim.IdempotencyKey, claim.Payload)

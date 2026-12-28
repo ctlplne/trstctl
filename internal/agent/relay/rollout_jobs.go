@@ -288,7 +288,7 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 		server := &serverDestination{profile: profile, ledger: hostRollback, client: client, target: payload.Target,
 			credentials: credentials, job: job}
 		for _, copyTo := range payload.Recipients {
-			server.copiesTo = append(server.copiesTo, copyTo.AgentID)
+			server.copiesTo = append(server.copiesTo, copyTo)
 		}
 		if identity != nil {
 			server.tenantID = identity.TenantID()

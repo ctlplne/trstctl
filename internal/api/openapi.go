@@ -1726,6 +1726,7 @@ func componentSchemas() map[string]*Schema {
 		"evidence_refs": {Type: "array", Items: str()},
 		"asked": {Type: "array", Description: "What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown.",
 			Items: object(map[string]*Schema{"argument": str(), "text": str()}, "argument", "text")},
+		"not_ready":          {Type: "array", Items: str(), Description: "What would stop the work today, such as an agent that needs another version. It is read when the request is shown and is no part of what is approved."},
 		"own_request":        {Type: "boolean", Description: "The caller made this request, or an API token that the caller created did. Another person approves it, or the caller as the only operator in single-operator mode."},
 		"approval_count":     {Type: "integer"},
 		"deciders_count":     {Type: "integer", Description: "How many can decide this waiting request: those who hold the right, other than the requester and whoever gains by it. At most 25 are counted."},

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,33 @@ import (
 // destinations, approved once, and the runs that go through it.
 
 const orderedRolloutListLimit = 200
+
+// OrderedRolloutAgents says what the agents of an order can do, and what a run
+// waits for.
+type OrderedRolloutAgents interface {
+	// OrderedRolloutAgentGap says why an agent would never take a job of a kind,
+	// or "".
+	OrderedRolloutAgentGap(ctx context.Context, tenantID, agentID, kind string) (string, error)
+	OrderedRolloutWaiting(ctx context.Context, tenantID string, plan orderedrollout.Plan, run orderedrollout.Run) ([]OrderedRolloutWaiting, error)
+}
+
+// WithOrderedRolloutAgents wires the answers about the agents of ordered
+// rollouts.
+func WithOrderedRolloutAgents(agents OrderedRolloutAgents) Option {
+	return func(c *config) { c.orderedRolloutAgents = agents }
+}
+
+// OrderedRolloutWaiting is one place that a run waits for.
+type OrderedRolloutWaiting struct {
+	DestinationID string     `json:"destination_id"`
+	Name          string     `json:"name"`
+	Phase         string     `json:"phase,omitempty"`
+	Agent         string     `json:"agent,omitempty"`
+	Since         time.Time  `json:"since"`
+	LastSeenAt    *time.Time `json:"agent_last_seen_at,omitempty"`
+	Why           string     `json:"why"`
+	LookAt        string     `json:"look_at"`
+}
 
 type orderedRolloutDestinationRequest struct {
 	TargetID      string `json:"target_id"`
@@ -85,6 +113,7 @@ type orderedRolloutResponse struct {
 	HeldWhy    string              `json:"held_why,omitempty"`
 	Order      orderedrollout.Plan `json:"order"`
 	Statement  []string            `json:"statement,omitempty"`
+	NotReady   []string            `json:"not_ready,omitempty"`
 	OpenRunID  string              `json:"open_run_id,omitempty"`
 	CreatedAt  time.Time           `json:"created_at,omitzero"`
 	UpdatedAt  time.Time           `json:"updated_at,omitzero"`
@@ -93,6 +122,9 @@ type orderedRolloutResponse struct {
 type orderedRolloutPreviewResponse struct {
 	Order     orderedrollout.Plan `json:"order"`
 	Statement []string            `json:"statement"`
+	// NotReady says what a run would stop at today. It is no part of what is
+	// approved.
+	NotReady []string `json:"not_ready,omitempty"`
 }
 
 type orderedRolloutRunDestination struct {
@@ -128,6 +160,7 @@ type orderedRolloutRunResponse struct {
 	LeftOut        []orderedrollout.LeftOutUnit   `json:"left_out,omitempty"`
 	Probe          *orderedrollout.Probe          `json:"probe,omitempty"`
 	KeyCopies      []store.OrderedRolloutKeyCopy  `json:"key_copies"`
+	Waiting        []OrderedRolloutWaiting        `json:"waiting,omitempty"`
 }
 
 type orderedRolloutRecordResponse struct {
@@ -258,6 +291,9 @@ func (a *API) getOrderedRollout(w http.ResponseWriter, r *http.Request) {
 type orderedRolloutDraft struct {
 	plan      orderedrollout.Plan
 	statement []string
+	// notReady is beside the statement, and needs are what it is read from.
+	notReady []string
+	needs    []string
 }
 
 func (a *API) draftOrderedRollout(ctx context.Context, tenantID, id string, req orderedRolloutRequest) (orderedRolloutDraft, error) {
@@ -377,7 +413,12 @@ func (a *API) draftOrderedRollout(ctx context.Context, tenantID, id string, req 
 	if window != "" {
 		statement = append(statement, window)
 	}
-	return orderedRolloutDraft{plan: plan, statement: statement}, nil
+	needs := orderedRolloutNeeds(plan)
+	notReady, err := a.orderedRolloutNotReady(ctx, tenantID, needs)
+	if err != nil {
+		return orderedRolloutDraft{}, err
+	}
+	return orderedRolloutDraft{plan: plan, statement: statement, notReady: notReady, needs: needs}, nil
 }
 
 // orderedRolloutWindow refuses an overlap that the certificate in service has no time
@@ -416,6 +457,54 @@ func (a *API) certificateInService(ctx context.Context, tenantID string, identit
 		return store.Certificate{}, false, err
 	}
 	return issued[len(issued)-1], true, nil
+}
+
+// orderedRolloutNeed starts a stored line of an approval request that says which
+// agent has to run which job. The line is read, not approved.
+const orderedRolloutNeed = "rollout_needs: "
+
+// orderedRolloutNeeds lists those lines for a plan.
+func orderedRolloutNeeds(plan orderedrollout.Plan) []string {
+	var out []string
+	need := func(agent, kind string) {
+		if line := orderedRolloutNeed + agent + " " + kind; !slices.Contains(out, line) {
+			out = append(out, line)
+		}
+	}
+	for _, d := range plan.Destinations() {
+		need(d.AgentID, orderedrollout.JobStep)
+		if d.Copy {
+			need(d.AgentID, orderedrollout.JobOffer)
+		}
+	}
+	if plan.Observe != nil {
+		need(plan.Observe.AgentID, orderedrollout.JobObserve)
+	}
+	return out
+}
+
+// orderedRolloutNotReady says, as things are now, which agent needs which
+// version or setting before a run can use it.
+func (a *API) orderedRolloutNotReady(ctx context.Context, tenantID string, lines []string) ([]string, error) {
+	if a.orderedRolloutAgents == nil {
+		return nil, nil
+	}
+	var out []string
+	for _, line := range lines {
+		rest, found := strings.CutPrefix(line, orderedRolloutNeed)
+		agent, kind, two := strings.Cut(rest, " ")
+		if !found || !two {
+			continue
+		}
+		gap, err := a.orderedRolloutAgents.OrderedRolloutAgentGap(ctx, tenantID, agent, kind)
+		if err != nil {
+			return nil, err
+		}
+		if sentence := "Not ready today: " + gap + "."; gap != "" && !slices.Contains(out, sentence) {
+			out = append(out, sentence)
+		}
+	}
+	return out, nil
 }
 
 // orderedRolloutStatement is what an approver reads: every destination, every
@@ -481,7 +570,7 @@ func (a *API) previewOrderedRollout(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		return orderedRolloutPreviewResponse{Order: withoutDestinationConfig(draft.plan), Statement: draft.statement}, nil
+		return orderedRolloutPreviewResponse{Order: withoutDestinationConfig(draft.plan), Statement: draft.statement, NotReady: draft.notReady}, nil
 	})
 }
 
@@ -501,6 +590,7 @@ func (a *API) saveOrderedRollout(ctx context.Context, tenantID, command string, 
 	if err := a.decideGovernanceChange(ctx, tenantID, principal.Subject, command, governedChange{
 		Change: "ordered_rollout.save", ResourceKind: "ordered_rollout", Action: "approve", ResourceID: draft.plan.IdentityID,
 		Name: draft.plan.Name, From: fmt.Sprintf("revision:%d", revision-1), Reason: req.Reason, Statement: draft.statement,
+		Beside: draft.needs, Warnings: draft.notReady,
 	}); err != nil {
 		return none, err
 	}
@@ -513,7 +603,7 @@ func (a *API) saveOrderedRollout(ctx context.Context, tenantID, command string, 
 		return none, err
 	}
 	out, err := a.orderedRolloutView(ctx, tenantID, saved)
-	out.Statement = draft.statement
+	out.Statement, out.NotReady = draft.statement, draft.notReady
 	return out, err
 }
 
@@ -672,6 +762,11 @@ func (a *API) orderedRolloutRunView(ctx context.Context, tenantID, runID string)
 			out.Destinations = append(out.Destinations, item)
 		}
 	}
+	if a.orderedRolloutAgents != nil {
+		if out.Waiting, err = a.orderedRolloutAgents.OrderedRolloutWaiting(ctx, tenantID, plan, run); err != nil {
+			return out, err
+		}
+	}
 	if out.Units, err = a.store.ListOrderedRolloutUnits(ctx, tenantID, runID); err != nil {
 		return out, err
 	}
@@ -798,8 +893,10 @@ func orderedRolloutSchemas() map[string]*Schema {
 	stage := object(map[string]*Schema{"mode": mode, "together": boolean(), "destinations": list(destination)}, "mode", "destinations")
 	observe := object(map[string]*Schema{"agent_id": str(), "address": str(), "server_name": str()}, "agent_id", "address")
 	rollout := object(map[string]*Schema{"id": str(), "name": str(), "identity_id": str(), "revision": integer(), "status": str(),
-		"held_why": str(), "order": open(), "statement": list(str()), "open_run_id": str(), "created_at": when(), "updated_at": when()},
+		"held_why": str(), "order": open(), "statement": list(str()), "not_ready": list(str()), "open_run_id": str(), "created_at": when(), "updated_at": when()},
 		"id", "name", "identity_id", "revision", "status", "order")
+	waiting := object(map[string]*Schema{"destination_id": str(), "name": str(), "phase": str(), "agent": str(), "since": when(),
+		"agent_last_seen_at": when(), "why": str(), "look_at": str()}, "destination_id", "since", "why", "look_at")
 	runDestination := object(map[string]*Schema{"target_id": str(), "name": str(), "mode": str(), "phase": str(), "state": str(), "why": str()}, "target_id", "name", "mode")
 	unit := object(map[string]*Schema{"run_id": str(), "destination_id": str(), "unit_id": str(), "name": str(), "kind": str(), "version": str(),
 		"phase": str(), "state": str(), "active": list(str()), "why": str(), "next": str(), "seen_at": when()}, "destination_id", "unit_id", "state")
@@ -810,7 +907,7 @@ func orderedRolloutSchemas() map[string]*Schema {
 	run := object(map[string]*Schema{"id": str(), "rollout_id": str(), "identity_id": str(), "revision": integer(), "sequence": integer(),
 		"trigger": str(), "compromise": boolean(), "step": str(), "status": str(), "why": str(), "next": str(), "traffic": str(), "old_fingerprint": str(),
 		"new_fingerprint": str(), "overlap_until": when(), "started_at": when(), "changed_at": when(), "ended_at": when(),
-		"destinations": list(runDestination), "units": list(unit), "left_out": list(leftOut), "probe": probe, "key_copies": list(keyCopy)},
+		"destinations": list(runDestination), "units": list(unit), "left_out": list(leftOut), "probe": probe, "key_copies": list(keyCopy), "waiting": list(waiting)},
 		"id", "rollout_id", "identity_id", "step", "status", "sequence", "destinations", "units", "key_copies")
 	return map[string]*Schema{
 		"OrderedRolloutRequest": object(map[string]*Schema{"name": str(), "identity_id": str(), "stages": list(stage), "key_home": str(),
@@ -818,7 +915,7 @@ func orderedRolloutSchemas() map[string]*Schema {
 			"revision": integer(), "reason": str()}, "name", "identity_id", "stages"),
 		"OrderedRollout":             rollout,
 		"OrderedRolloutList":         object(map[string]*Schema{"items": list(rollout), "next_cursor": str()}, "items"),
-		"OrderedRolloutPreview":      object(map[string]*Schema{"order": open(), "statement": list(str())}, "order", "statement"),
+		"OrderedRolloutPreview":      object(map[string]*Schema{"order": open(), "statement": list(str()), "not_ready": list(str())}, "order", "statement"),
 		"OrderedRolloutEndRequest":   object(map[string]*Schema{"reason": str()}),
 		"OrderedRolloutStartRequest": object(map[string]*Schema{"reason": str()}),
 		"OrderedRolloutActRequest":   object(map[string]*Schema{"sequence": integer(), "destination_id": str(), "unit_id": str(), "reason": str()}),

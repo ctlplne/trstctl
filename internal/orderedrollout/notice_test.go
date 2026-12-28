@@ -50,13 +50,13 @@ func TestNoticesSayWhatWhereTrafficAndWhatToDo(t *testing.T) {
 			"Traffic keeps working.", "run-show run-7", "retry, leave one unit out, or take-back"}},
 		"a server that failed": {atSwitch, NoticeStopped, "web2", true, []string{"Check web/two now", "could not confirm"}},
 		"waiting": {waiting, NoticeWaiting, "fw", false, []string{"is waiting for fw/edge.", "PA-1: offline.",
-			"It goes on by itself", "Traffic keeps working.", "bring the destination back"}},
+			"After that the run goes on by itself.", "Traffic keeps working.", "bring the destination back"}},
 		"finished": {done, NoticeFinished, "", true, []string{"finished after it had been stopped", "PA-2", "Connections through fw/edge can fail"}},
 		"taken back": {back, NoticeTakenBack, "", false, []string{"the old certificate is in service again", "Traffic keeps working.",
 			"was not revoked; revoke it", "Automatic renewal of this certificate waits"}},
 		"after the old one ended": {ended, NoticeStopped, "", true, []string{"The old certificate has ended"}},
 	} {
-		got := Notices(p, want.run, "shop.example.com", t0)
+		got := Notices(p, want.run, want.run.Waits(p), "shop.example.com", t0)
 		if len(got) != 1 || got[0].Kind != want.kind || got[0].Failing != want.failing || strings.Join(got[0].Stuck, ",") != want.stuck {
 			t.Errorf("%s: %+v", name, got)
 			continue
@@ -73,20 +73,20 @@ func TestNoticesSayWhatWhereTrafficAndWhatToDo(t *testing.T) {
 	quiet := noticeRun(StepDone, StatusRunning)
 	quiet.WasStopped = false
 	for name, run := range map[string]Run{"a short wait": young, "a run that never stopped": quiet, "an ended run": noticeRun(StepEnded, StatusRunning)} {
-		if got := Notices(p, run, "shop.example.com", t0); len(got) != 0 {
+		if got := Notices(p, run, run.Waits(p), "shop.example.com", t0); len(got) != 0 {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
 	// A reminder says that the run is still stopped, under a key of its own.
 	late := noticeRun(StepAdd, StatusStopped)
-	first := Notices(p, late, "shop", t0)[0]
-	week := Notices(p, late, "shop", late.Old.NotAfter.Add(-6*24*time.Hour))[0]
+	first := Notices(p, late, late.Waits(p), "shop", t0)[0]
+	week := Notices(p, late, late.Waits(p), "shop", late.Old.NotAfter.Add(-6*24*time.Hour))[0]
 	if week.Reminder != 7 || week.Key == first.Key || week.Headline != "Ordered renewal is still stopped" {
 		t.Errorf("reminder = %+v after %+v", week, first)
 	}
 	// So does one about a run that waits; the limit that had passed was in the first notice.
-	first = Notices(p, waiting, "shop", t0)[0]
-	week = Notices(p, waiting, "shop", waiting.Old.NotAfter.Add(-6*24*time.Hour))[0]
+	first = Notices(p, waiting, waiting.Waits(p), "shop", t0)[0]
+	week = Notices(p, waiting, waiting.Waits(p), "shop", waiting.Old.NotAfter.Add(-6*24*time.Hour))[0]
 	if first.Reminder != 0 || week.Reminder != 7 || week.Key == first.Key || week.Headline != "Ordered renewal is still waiting" ||
 		!strings.Contains(week.Detail, "The old certificate stays in service until the run goes on.") {
 		t.Errorf("reminder = %+v after %+v", week, first)

@@ -86,7 +86,7 @@ func TestHostManagementReferencesRequireReviewedTargetAuthority(t *testing.T) {
 	// Existing queued bytes are never rewritten when a host claims the names.
 	legacy, _ := json.Marshal(RelayDeployIntent{Connector: target.Type, TargetID: target.ID, Revision: target.RevisionID, TargetConfig: config})
 	original := append([]byte(nil), legacy...)
-	projected, err := svc.projectClaimedJobPayload(store.AgentJob{Destination: agentJobKindEndpointRenew, Payload: legacy})
+	projected, err := svc.projectClaimedJobPayload(store.AgentJob{TenantID: h.tenant, Destination: agentJobKindEndpointRenew, Payload: legacy})
 	var intent RelayDeployIntent
 	if err != nil || json.Unmarshal(projected, &intent) != nil || len(intent.CredentialRefs) != 1 || !bytes.Equal(original, legacy) {
 		t.Fatal("legacy projection lost authority or changed queued bytes")

@@ -424,6 +424,7 @@ type agentService struct {
 	keyHomeSigned    func(context.Context, string, []byte, []transport.SealedKeyCopy, *transport.SignJobCSRResponse) error
 	rolloutJobReport func(context.Context, string, string, []byte, string, bool) error
 	parkKeyHomeJob   func(context.Context, string, string, []byte)
+	keyHomeFailed    func(context.Context, string, []byte, string) error
 	// issueWorkloadSVID mints SVIDs for a workload a host agent attested (epic
 	// B3). Nil means the control plane serves no workload-identity surface and
 	// FetchWorkloadSVID fails closed, which is the honest answer for a

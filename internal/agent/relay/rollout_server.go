@@ -35,7 +35,7 @@ type serverDestination struct {
 	job         Job
 	tenantID    string
 	// copiesTo names the agents that the key made here is to be copied to.
-	copiesTo []string
+	copiesTo []orderedrollout.Recipient
 }
 
 func (*serverDestination) Phases() []orderedrollout.Phase {
@@ -191,8 +191,8 @@ func (d *serverDestination) copiesRefusal(old *orderedrollout.Certificate) strin
 		return strings.TrimPrefix(err.Error(), "relay: ")
 	}
 	names := certificateNames(info)
-	for _, agentID := range d.copiesTo {
-		if _, err := CheckKeyCopy(grants, KeyCopyWanted{TenantID: d.tenantID, Names: names, AgentID: agentID}); err != nil {
+	for _, to := range d.copiesTo {
+		if _, err := CheckKeyCopy(grants, KeyCopyWanted{TenantID: d.tenantID, Names: names, AgentID: to.AgentID, Named: to.AgentName}); err != nil {
 			return err.Error()
 		}
 	}

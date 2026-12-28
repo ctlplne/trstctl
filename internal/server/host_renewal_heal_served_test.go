@@ -3,11 +3,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -377,6 +379,27 @@ func (h *healingHost) issueFirst() string {
 		h.t.Fatalf("dispatch the first issuance: %v %v", ok, err)
 	}
 	return h.healed("first issuance", h.served())
+}
+
+// An external CA that returns no issuer gets none added: the built-in CA's certificate
+// once went to the host behind a certificate that this CA had not signed.
+func TestServedAHostGetsNoIssuerThatDidNotSignItsCertificate(t *testing.T) {
+	upstream := &outageCA{name: "leaf-only"}
+	host := newHealingHost(t, "leaf-only.test", "720h", func(*roleHarness) (string, string) { return "external", upstream.name },
+		func(d *Deps) { d.ExternalCAs = []ExternalCA{{ID: upstream.name, Type: "leaf-only-test", CA: upstream}} })
+	host.issueFirst()
+	var installed []byte
+	if err := filepath.WalkDir(host.root, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && strings.HasSuffix(path, ".crt") {
+			installed, err = os.ReadFile(path) // #nosec G122 G304 -- the test's own temporary files (CWE-22, CWE-367)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := bytes.Count(installed, []byte("-----BEGIN CERTIFICATE-----")); n != 1 {
+		t.Fatalf("the host has %d certificates in its file, want the one that the CA returned", n)
+	}
 }
 
 // TestServedHostRenewalHealsAfterAnOutageA36 is the owner's lab finding

@@ -199,7 +199,7 @@ func TestServedHostTokenCannotChangeTrustSwitchesOfClaimedTenant(t *testing.T) {
 	// The customer's consent to a provider emergency grant is the customer's own.
 	code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/provider-access/consents/grant-1", hostToken, "claimed-consent",
 		map[string]any{"approve": true})
-	if code != http.StatusForbidden || !strings.Contains(string(body), "host_cli") {
+	if code != http.StatusForbidden || !strings.Contains(string(body), "a decision comes from a person: this access key was made on the server's host") {
 		t.Fatalf("claimed tenant, host token casting the customer's consent = HTTP %d %s, want 403", code, body)
 	}
 

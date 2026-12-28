@@ -113,13 +113,14 @@ func TestServedOrderedRolloutRebuildAndRestoreInTheMiddle(t *testing.T) {
 		t.Errorf("places after a rebuild %+v, before %+v", after.Holders, before.Holders)
 	}
 
-	// A restore loses the sealed copies: the run that has changed no server ends.
+	// A restore loses the sealed copies: the run that has changed no server ends, and the
+	// certificate renews again by itself, with a new key.
 	if err := lab.store.DeleteOrderedRolloutSealedCopies(ctx, lab.tenant, lab.run().ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	lab.until(orderedrollout.StepEnded, lab.seeing(old, next))
 	lab.sweep()
-	if run := lab.run(); run.Step != orderedrollout.StepEnded || !strings.Contains(run.Why, "restore") || lab.served() != old || lab.status() != "renewal_failed" {
+	if run := lab.run(); run.Step != orderedrollout.StepEnded || !strings.Contains(run.Why, "restore") || lab.served() != old || lab.status() != "renewing" {
 		t.Fatalf("after a lost copy: %s %q, identity %s", run.Step, run.Why, lab.status())
 	}
 	lab.nowhere(marker, "after the run")

@@ -77,6 +77,18 @@ func (s *Server) doOrderedRolloutWork(ctx context.Context, tenantID string, plan
 	}
 	sent := orderedrollout.Input{Kind: orderedrollout.InputSent, DestinationID: w.DestinationID, Phase: w.Phase, Generation: w.Generation}
 	ref := orderedrollout.JobRef{RolloutID: run.RolloutID, RunID: run.ID, DestinationID: w.DestinationID, Phase: w.Phase, Generation: w.Generation}
+	// Nothing is queued for an agent that would never take it.
+	if agentID, kind, needed := rolloutWorkAgent(plan, w); needed {
+		gap, err := s.OrderedRolloutAgentGap(ctx, tenantID, agentID, kind)
+		if err != nil {
+			return err
+		}
+		if gap != "" {
+			job := orderedrollout.Outstanding{DestinationID: w.DestinationID, Phase: w.Phase, Generation: w.Generation,
+				KeyHome: w.Kind == orderedrollout.WorkRenew || w.Kind == orderedrollout.WorkRelease}
+			return apply(lostRolloutJob(job, gap, true))
+		}
+	}
 	switch w.Kind {
 	case orderedrollout.WorkRevoke:
 		if err := s.revokeOrderedRolloutPredecessor(ctx, tenantID, run); err != nil {
@@ -157,7 +169,11 @@ func (s *Server) doOrderedRolloutWork(ctx context.Context, tenantID string, plan
 	payload := orderedrollout.StepPayload{Ref: ref, Target: target, Request: orderedRolloutRequest(plan, run, destination, mode, w.Phase)}
 	if w.Phase == orderedrollout.PhaseCheck && destination.TargetID == plan.KeyHome {
 		for _, receiver := range plan.Copies() {
-			payload.Recipients = append(payload.Recipients, orderedrollout.Recipient{DestinationID: receiver.TargetID, AgentID: receiver.AgentID})
+			named := orderedrollout.Recipient{DestinationID: receiver.TargetID, AgentID: receiver.AgentID}
+			if agent, err := s.store.GetAgent(ctx, tenantID, receiver.AgentID); err == nil {
+				named.AgentName = agent.Name
+			}
+			payload.Recipients = append(payload.Recipients, named)
 		}
 	}
 	if destination.Copy && (w.Phase == orderedrollout.PhaseAdd || w.Phase == orderedrollout.PhaseSwitch) {
@@ -233,6 +249,17 @@ func (s *Server) queueKeyHomeRenewal(ctx context.Context, tenantID string, plan 
 	if !ok {
 		return false, errors.New("server: the order names no key home")
 	}
+	queued, err := s.store.OrderedRolloutQueuedJobs(ctx, tenantID, []string{prepared.Key}, time.Now())
+	if err != nil {
+		return false, err
+	}
+	if row, found := queued[prepared.Key]; found && !row.Open {
+		// The job ended for good: nothing holds its key any more, so a new job
+		// makes a new one.
+		if prepared, err = s.replaceKeyHomeRenewal(ctx, d, tenantID, run, prepared, w.Generation); err != nil {
+			return false, err
+		}
+	}
 	block := &orderedrollout.RenewBlock{Ref: orderedrollout.JobRef{RolloutID: run.RolloutID, RunID: run.ID, DestinationID: plan.KeyHome, Generation: w.Generation}}
 	for _, receiver := range plan.Copies() {
 		block.Recipients = append(block.Recipients, orderedrollout.Recipient{DestinationID: receiver.TargetID, AgentID: receiver.AgentID, Offer: run.Offers[receiver.TargetID]})
@@ -242,6 +269,33 @@ func (s *Server) queueKeyHomeRenewal(ctx context.Context, tenantID string, plan 
 		return false, err
 	}
 	return s.store.ReleaseParkedAgentJob(ctx, tenantID, prepared.Key)
+}
+
+// replaceKeyHomeRenewal records a further attempt of a renewal whose job ended,
+// with its own job name, and makes it the run's renewal.
+func (s *Server) replaceKeyHomeRenewal(ctx context.Context, d *issuanceDispatcher, tenantID string, run orderedrollout.Run,
+	prepared preparedKeyHomeRenewal, generation int,
+) (preparedKeyHomeRenewal, error) {
+	old, err := s.store.GetRotationRun(ctx, tenantID, prepared.Intent.RotationRunID)
+	if err != nil {
+		return prepared, err
+	}
+	first, _, _ := strings.Cut(old.IdempotencyKey, ":again:")
+	key := fmt.Sprintf("%s:again:%d", first, generation)
+	attempt := rotationRunEvidence{ID: evidenceID("rotation", tenantID, key, 0), IdentityID: old.IdentityID, Trigger: old.Trigger,
+		Reason: old.Reason, PredecessorFingerprint: old.PredecessorFingerprint, IdempotencyKey: key}
+	if err := d.recordRotationRun(ctx, tenantID, attempt, "running", ""); err != nil {
+		return prepared, err
+	}
+	// The name that a host renewal of this attempt has, so that its result
+	// closes the attempt.
+	prepared.Key, prepared.Intent.RotationRunID = "host-renew:renew:"+key, attempt.ID
+	raw, err := json.Marshal(prepared)
+	if err != nil {
+		return prepared, err
+	}
+	_, err = s.orch.ApplyOrderedRollout(ctx, tenantID, run.ID, "", orderedrollout.Input{Kind: orderedrollout.InputRenewal, Renewal: raw})
+	return prepared, err
 }
 
 func (s *Server) openSealedCopy(ctx context.Context, tenantID, runID, destinationID string) (json.RawMessage, error) {
@@ -371,6 +425,21 @@ func (s *Server) keyHomeReported(ctx context.Context, tenantID string, intent Re
 	}
 	s.releaseEndedSwitch(ctx, tenantID, run.ID)
 	return outcome, nil
+}
+
+// keyHomeFailed stops the run of a failed renewal of a key home with the reason
+// that its agent gave.
+func (s *Server) keyHomeFailed(ctx context.Context, tenantID string, payload []byte, reason string) error {
+	var intent RelayDeployIntent
+	if json.Unmarshal(payload, &intent) != nil || intent.Rollout == nil {
+		return nil
+	}
+	_, err := s.orch.ApplyOrderedRollout(ctx, tenantID, intent.Rollout.Ref.RunID, "",
+		orderedrollout.Input{Kind: orderedrollout.InputKeyFailed, Reason: "the key home could not renew or install: " + reason})
+	if store.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 // releaseEndedSwitch drops the sealed copies that a finished phase no longer needs.

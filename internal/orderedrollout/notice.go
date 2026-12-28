@@ -28,6 +28,79 @@ const (
 	NoticeTakenBack NoticeKind = "taken_back"
 )
 
+// Wait is a destination that holds a running run up.
+type Wait struct {
+	// DestinationID is empty for the fresh connection.
+	DestinationID, Name string
+	Phase               Phase
+	Since               time.Time
+	// Heard is when people hear of it first.
+	Heard time.Time
+	Why   string
+	// LookAt says what a person can look at.
+	LookAt string
+}
+
+// HeardAt is when people hear of a wait that began at since: after an hour, and
+// sooner when the old certificate comes near its end.
+func HeardAt(r Run, since time.Time) time.Time {
+	after := WaitingNoticeAfter
+	if r.Old != nil && !r.Old.NotAfter.IsZero() {
+		after = min(after, max(r.Old.NotAfter.Sub(since)/10, time.Minute))
+	}
+	return since.Add(after)
+}
+
+// Phase is what a step asks of the destinations.
+func (s Step) Phase() Phase {
+	switch s {
+	case StepAdd:
+		return PhaseAdd
+	case StepSwitch:
+		return PhaseSwitch
+	case StepObserve:
+		return PhaseObserve
+	case StepRemove:
+		return PhaseRemove
+	case StepUndo:
+		return PhaseUndo
+	}
+	return PhaseCheck
+}
+
+// Waits lists the destinations whose units could not be asked or changed yet,
+// as their agents said.
+func (r Run) Waits(p Plan) []Wait {
+	if r.Status != StatusRunning || r.Step.Over() {
+		return nil
+	}
+	var out []Wait
+	wait := func(id, name string, j *Job) {
+		if j == nil || j.State == JobDone || j.State == JobStopped || j.Why == "" {
+			return
+		}
+		w := Wait{DestinationID: id, Name: name, Phase: j.Phase, Since: r.StepSince, Why: j.Why,
+			LookAt: "the units of the run say what each of them needs"}
+		if !j.WaitingSince.IsZero() {
+			w.Since = j.WaitingSince
+		}
+		if j.Attempts > 0 {
+			w.LookAt = "the run tries again by itself and stops after the third try; the log of the agent says more"
+		} else if i := slices.IndexFunc(j.Units, func(u Unit) bool { return u.State != UnitDone && u.Next != "" }); i >= 0 {
+			w.LookAt = j.Units[i].Next
+		}
+		w.Heard = HeardAt(r, w.Since)
+		out = append(out, w)
+	}
+	for _, d := range p.Destinations() {
+		wait(d.TargetID, cmp.Or(d.TargetName, d.TargetID), r.job(d.TargetID, r.Step.Phase()))
+	}
+	if r.Step == StepObserve {
+		wait("", "the fresh connection", r.job("", phaseObserve))
+	}
+	return out
+}
+
 // Notice is one thing to tell the owners.
 type Notice struct {
 	Kind NoticeKind
@@ -109,9 +182,9 @@ func sentence(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// Notices lists what there is to tell about a run as it is now. certificate names
-// the certificate for a person.
-func Notices(p Plan, r Run, certificate string, now time.Time) []Notice {
+// Notices lists what there is to tell about a run as it is now, with the
+// destinations that hold it up. certificate names the certificate for a person.
+func Notices(p Plan, r Run, waits []Wait, certificate string, now time.Time) []Notice {
 	traffic, failing := Traffic(p, r, now)
 	join := func(parts ...string) string {
 		return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), " ")
@@ -138,7 +211,7 @@ func Notices(p Plan, r Run, certificate string, now time.Time) []Notice {
 				stuck = append(stuck, j.DestinationID)
 			}
 		}
-		due := ReminderDue(r, now)
+		due := ReminderDue(r, r.StoppedAt, now)
 		headline := "Ordered renewal stopped"
 		if due > 0 {
 			headline = "Ordered renewal is still stopped"
@@ -150,25 +223,22 @@ func Notices(p Plan, r Run, certificate string, now time.Time) []Notice {
 		return nil
 	}
 	var out []Notice
-	due := ReminderDue(r, now)
-	for _, key := range waiting(r) {
-		j := r.Jobs[key]
-		if now.Sub(j.WaitingSince) < WaitingNoticeAfter {
+	for _, w := range waits {
+		if now.Before(w.Heard) {
 			continue
 		}
-		name := cmp.Or(destinationNames(p, []string{j.DestinationID}), "the fresh connection")
-		if due > 0 {
+		notice := Notice{Kind: NoticeWaiting, Key: fmt.Sprintf("ordered-rollout-waiting:%s:%s:%s:%d", r.ID, w.DestinationID, w.Phase, w.Since.Unix()),
+			Stuck: []string{w.DestinationID}, Headline: "Ordered renewal is waiting", Failing: failing}
+		says := "is waiting for " + w.Name + "."
+		if notice.Reminder = ReminderDue(r, w.Heard, now); notice.Reminder > 0 {
 			// The end of the old certificate comes nearer: people hear of it again.
-			out = append(out, Notice{Kind: NoticeWaiting, Key: fmt.Sprintf("ordered-rollout-waits:%s:%s:%d", r.ID, key, due),
-				Stuck: []string{j.DestinationID}, Headline: "Ordered renewal is still waiting", Failing: failing, Reminder: due,
-				Detail: join("The ordered renewal of "+certificate+" still waits for "+name+".", sentence(j.Why),
-					"The old certificate stays in service until the run goes on.", traffic, commands(r))})
-			continue
+			notice.Key = fmt.Sprintf("ordered-rollout-waits:%s:%s:%s:%d", r.ID, w.DestinationID, w.Phase, notice.Reminder)
+			notice.Headline = "Ordered renewal is still waiting"
+			says = "still waits for " + w.Name + ". The old certificate stays in service until the run goes on."
 		}
-		out = append(out, Notice{Kind: NoticeWaiting, Key: fmt.Sprintf("ordered-rollout-waiting:%s:%s:%d", r.ID, key, j.WaitingSince.Unix()),
-			Stuck: []string{j.DestinationID}, Headline: "Ordered renewal is waiting", Failing: failing,
-			Detail: join("The ordered renewal of "+certificate+" is waiting for "+name+".", sentence(j.Why),
-				"It goes on by itself when the unit answers.", traffic, commands(r))})
+		notice.Detail = join("The ordered renewal of "+certificate, says, sentence(w.Why), sentence(w.LookAt),
+			"After that the run goes on by itself.", traffic, commands(r))
+		out = append(out, notice)
 	}
 	return out
 }

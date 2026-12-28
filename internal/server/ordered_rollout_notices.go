@@ -16,6 +16,9 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+// orderedRolloutHeardAt is when people hear of a wait; a test hears at once.
+var orderedRolloutHeardAt = orderedrollout.HeardAt
+
 // noticeOrderedRollout tells what is new about a run to the owner of the certificate,
 // and to the owners of the destinations that hold it up.
 func (s *Server) noticeOrderedRollout(ctx context.Context, tenantID string, plan orderedrollout.Plan, run orderedrollout.Run) error {
@@ -26,7 +29,16 @@ func (s *Server) noticeOrderedRollout(ctx context.Context, tenantID string, plan
 	if err != nil {
 		return err
 	}
-	for _, notice := range orderedrollout.Notices(plan, run, ident.Name, time.Now().UTC()) {
+	waiting, err := s.OrderedRolloutWaiting(ctx, tenantID, plan, run)
+	if err != nil {
+		return err
+	}
+	waits := make([]orderedrollout.Wait, 0, len(waiting))
+	for _, w := range waiting {
+		waits = append(waits, orderedrollout.Wait{DestinationID: w.DestinationID, Name: w.Name, Phase: orderedrollout.Phase(w.Phase),
+			Since: w.Since, Heard: orderedRolloutHeardAt(run, w.Since), Why: w.Why, LookAt: w.LookAt})
+	}
+	for _, notice := range orderedrollout.Notices(plan, run, waits, ident.Name, time.Now().UTC()) {
 		if err := s.sendRolloutNotice(ctx, tenantID, ident, plan, run, notice); err != nil {
 			return err
 		}

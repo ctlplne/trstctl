@@ -41,7 +41,10 @@ type ApprovalRequestRecord struct {
 	EvidenceRefs      []string                  `json:"evidence_refs"`
 	Asked             []approvalAsked           `json:"asked,omitempty"`
 	// Facts are the stored lines that Asked is read from; the answer carries Asked.
-	Facts      []string `json:"-"`
+	Facts []string `json:"-"`
+	// NotReady says what would stop the work today, read when the request is
+	// shown.
+	NotReady   []string `json:"not_ready,omitempty"`
 	OwnRequest bool     `json:"own_request"`
 	// DeciderCount and Deciders say who can decide a waiting request; the names are for a
 	// caller who may read the organization's people.
@@ -160,6 +163,13 @@ func (a *API) describeForReviewer(ctx context.Context, tenantID, principal strin
 		items[i].Asked = append(items[i].Asked, a.requestEffects(ctx, tenantID, items[i])...)
 		items[i].Asked = append(items[i].Asked, askedFromReferences(items[i].EvidenceRefs)...)
 		items[i].Asked = append(items[i].Asked, a.ownerAsked(ctx, tenantID, items[i].EvidenceRefs)...)
+		if items[i].ResourceKind == "ordered_rollout" && items[i].Status == "pending" {
+			gaps, err := a.orderedRolloutNotReady(ctx, tenantID, items[i].Facts)
+			if err != nil {
+				return err
+			}
+			items[i].NotReady = gaps
+		}
 		requester := items[i].Requester
 		if _, known := own[requester]; !known {
 			var err error
