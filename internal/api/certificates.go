@@ -772,6 +772,12 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 			response.Places = append(response.Places, certificatePlace(p))
 		}
 		response.PlacesNotShown = notShown
+		firewalls, err := a.inspectionPlaces(r.Context(), tenantID, c.Fingerprint)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		response.Places = append(response.Places, firewalls...)
 	}
 	if response.RevocationObservations, err = a.certificateRevocationObservations(r.Context(), tenantID, c.ID); err != nil {
 		a.writeError(w, err)

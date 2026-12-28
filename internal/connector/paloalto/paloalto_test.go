@@ -64,6 +64,7 @@ func deploy(t *testing.T, srv *paloaltotest.Server, apiKey []byte, dep connector
 // key in one file.
 func TestDeployImportsCertificateAndKey(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	if err := deploy(t, srv, testAPIKey, connector.NewDeployment(certName, sampleCert, sampleKey)); err != nil {
@@ -97,6 +98,7 @@ func TestDeployImportsCertificateAndKey(t *testing.T) {
 // Every import has a passphrase of its own.
 func TestEveryImportHasItsOwnPassphrase(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 	for i := 0; i < 2; i++ {
 		if err := deploy(t, srv, testAPIKey, connector.NewDeployment(certName, sampleCert, sampleKey)); err != nil {
@@ -112,6 +114,7 @@ func TestEveryImportHasItsOwnPassphrase(t *testing.T) {
 // anything is sent.
 func TestDeployRefusesAWrongChainOrKeyBeforeSendingIt(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 	leafEnd := bytes.Index(sampleCert, []byte("-----END CERTIFICATE-----")) + len("-----END CERTIFICATE-----\n")
 	swapped := append(append([]byte(nil), sampleCert[leafEnd:]...), sampleCert[:leafEnd]...)
@@ -134,6 +137,7 @@ func TestDeployRefusesAWrongChainOrKeyBeforeSendingIt(t *testing.T) {
 // who names nothing still gets a predictable object rather than a rejected call.
 func TestDeployUsesDefaultObjectNameForEmptyTarget(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	if err := deploy(t, srv, testAPIKey, connector.NewDeployment("", sampleCert, sampleKey)); err != nil {
@@ -149,6 +153,7 @@ func TestDeployUsesDefaultObjectNameForEmptyTarget(t *testing.T) {
 // private-key import, which the double would reject as a non-PEM body.
 func TestDeployImportsCertificateOnlyWhenNoKeySupplied(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	if err := deploy(t, srv, testAPIKey, connector.NewDeployment(certName, sampleCert, nil)); err != nil {
@@ -170,6 +175,7 @@ func TestDeployImportsCertificateOnlyWhenNoKeySupplied(t *testing.T) {
 // import overwrites the named object in place, so nothing accumulates.
 func TestDeployIsIdempotent(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	dep := connector.NewDeployment(certName, sampleCert, sampleKey)
@@ -193,6 +199,7 @@ func TestDeployIsIdempotent(t *testing.T) {
 // every call.
 func TestDeployFailsOnWrongAPIKey(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	err := deploy(t, srv, []byte("wrong-key"), connector.NewDeployment(certName, sampleCert, sampleKey))
@@ -208,6 +215,7 @@ func TestDeployFailsOnWrongAPIKey(t *testing.T) {
 // mistaken for "no authentication required".
 func TestDeployFailsOnMissingAPIKey(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	if err := deploy(t, srv, nil, connector.NewDeployment(certName, sampleCert, sampleKey)); err == nil {
@@ -222,6 +230,7 @@ func TestDeployFailsOnMissingAPIKey(t *testing.T) {
 // 2xx is necessary but not sufficient.
 func TestDeployFailsWhenDeviceReportsErrorInsideA200(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 	srv.InjectFailure(http.StatusOK, []byte(`<response status="error"><msg><line>refused</line></msg></response>`))
 
@@ -243,6 +252,7 @@ func TestDeployFailsWhenDeviceReportsErrorInsideA200(t *testing.T) {
 // both, so the assertion is exact rather than incidental.
 func TestNon2xxErrorRedactsTheDeviceResponseBody(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	leak := append([]byte("<response status=\"error\">import failed for key="), testAPIKey...)
@@ -310,6 +320,7 @@ func TestPrivateKeyNeverAppearsInAnyError(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := paloaltotest.New(testAPIKey)
+			noKeyReads(t, srv)
 			defer srv.Close()
 			switch {
 			case tc.injectOn != "":
@@ -350,6 +361,7 @@ func TestPrivateKeyNeverAppearsInAnyError(t *testing.T) {
 // was, and leaves no certificate without its key behind.
 func TestRefusedKeyPairImportLeavesNothingBehind(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 	srv.InjectFailureFor("keypair", http.StatusBadGateway,
 		[]byte(`<response status="error"><result><msg>key rejected</msg></result></response>`))
@@ -370,6 +382,7 @@ func TestRefusedKeyPairImportLeavesNothingBehind(t *testing.T) {
 // address: a device and every proxy log addresses.
 func TestNoSecretAppearsInARequestURL(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 	c := paloalto.New(srv.URL(), testAPIKey, paloalto.WithSSLTLSProfile("web-profile", "trstctl"))
 	defer c.Close()
@@ -449,4 +462,11 @@ func TestPaloAltoWithoutAProfileRefusesRollback(t *testing.T) {
 	if !errors.Is(err, connector.ErrRollbackNotConfigured) {
 		t.Errorf("RunRollback err = %v, want ErrRollbackNotConfigured", err)
 	}
+}
+
+// noKeyReads fails the test when a request gets a private key in its answer: the
+// sealed keys of every site stay on the firewall.
+func noKeyReads(t *testing.T, srv *paloaltotest.Server) {
+	t.Helper()
+	srv.OnKeyRead(func(xpath string) { t.Errorf("a private key left the firewall with %s", xpath) })
 }

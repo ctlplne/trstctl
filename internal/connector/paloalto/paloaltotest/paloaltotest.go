@@ -79,6 +79,14 @@ type change struct {
 	elements []*node
 }
 
+// privateKeyMark stands where a device keeps the sealed private key of an entry.
+const privateKeyMark = "-AQ==SEALED-BY-THE-MASTER-KEY-OF-THIS-STAND-IN"
+
+type cannedAnswer struct {
+	match func(url.Values) bool
+	body  []byte
+}
+
 type job struct {
 	id          int
 	kind        string
@@ -120,7 +128,7 @@ type Server struct {
 	configLocks  map[string]bool
 
 	logs    []LogEntry
-	logJobs map[int][]LogEntry
+	logJobs map[int]string
 
 	failStatus       int
 	failBody         []byte
@@ -130,6 +138,12 @@ type Server struct {
 	// commitFailures is how many of the next commit requests are refused.
 	commitFailures int
 	offline        bool
+	before         func(url.Values) bool
+	keyReads       []string
+	onKeyRead      func(xpath string)
+	answers        []cannedAnswer
+	skew           time.Duration
+	zone           *time.Location
 
 	// Keys that the firewall generated itself, the pending request each such
 	// object holds until a certificate is imported for it, and how often a
@@ -146,6 +160,10 @@ type Options struct {
 	Hostname string
 	Version  string
 	Vsys     []string
+	// ClockSkew is how far the firewall's clock is from this machine's, and
+	// Zone the time zone in which it writes times.
+	ClockSkew time.Duration
+	Zone      *time.Location
 }
 
 // NewDevice returns a stand-in firewall without a listener; Handler serves it.
@@ -154,9 +172,9 @@ func NewDevice(apiKey []byte, options Options) *Server {
 	s := &Server{
 		admins: map[string][]byte{Administrator: append([]byte(nil), apiKey...)},
 		serial: options.Serial, host: options.Hostname, version: options.Version,
-		vsys: slices.Clone(options.Vsys), keys: map[string][]byte{}, clock: time.Now,
+		vsys: slices.Clone(options.Vsys), skew: options.ClockSkew, zone: options.Zone, keys: map[string][]byte{}, clock: time.Now,
 		commitLocks: map[string]bool{}, configLocks: map[string]bool{},
-		logJobs: map[int][]LogEntry{}, deviceKeys: map[string]*crypto.LockedSigner{}, csrs: map[string][]byte{},
+		logJobs: map[int]string{}, deviceKeys: map[string]*crypto.LockedSigner{}, csrs: map[string][]byte{},
 	}
 	if s.serial == "" {
 		s.serial = "007000000000001"
@@ -169,6 +187,9 @@ func NewDevice(apiKey []byte, options Options) *Server {
 	}
 	if len(s.vsys) == 0 {
 		s.vsys = []string{"vsys1"}
+	}
+	if s.zone == nil {
+		s.zone = time.Local
 	}
 	s.active = &node{tag: "config"}
 	root := []step{{tag: "config"}}
@@ -533,13 +554,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	offline := s.offline
 	s.mu.Unlock()
 	if offline {
-		if hijacker, ok := w.(http.Hijacker); ok {
-			if conn, _, err := hijacker.Hijack(); err == nil {
-				_ = conn.Close()
-				return
-			}
-		}
-		w.WriteHeader(http.StatusServiceUnavailable)
+		drop(w)
 		return
 	}
 	admin, ok := s.authorized(r)
@@ -583,6 +598,19 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	for key, values := range form {
 		q[key] = append(q[key], values...)
+	}
+	s.mu.Lock()
+	before, answers := s.before, s.answers
+	s.mu.Unlock()
+	if before != nil && before(q) {
+		drop(w)
+		return
+	}
+	for _, canned := range answers {
+		if canned.match(q) {
+			writeEnvelope(w, http.StatusOK, string(canned.body))
+			return
+		}
 	}
 	switch q.Get("type") {
 	case "config":
@@ -676,7 +704,7 @@ func (s *Server) handleImport(w http.ResponseWriter, admin string, q url.Values,
 		s.keys[xpath] = keyPEM
 	}
 	if len(s.keys[xpath]) > 0 {
-		entry.children = append(entry.children, &node{tag: "private-key", text: "(protected)"})
+		entry.children = append(entry.children, &node{tag: "private-key", text: privateKeyMark})
 	}
 	s.pending = append(s.pending, change{admin: admin, action: "edit", xpath: xpath, path: path, elements: []*node{entry}})
 	s.imports = append(s.imports, Import{Name: name, Category: category, Vsys: vsys,
@@ -741,7 +769,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, admin string, q url.Values)
 	action, xpath := q.Get("action"), q.Get("xpath")
 	switch action {
 	case "get", "show":
-		path, err := parseXPath(xpath)
+		names := strings.HasSuffix(xpath, "/entry/@name")
+		path, err := parseXPath(strings.TrimSuffix(xpath, "/entry/@name"))
 		if err != nil {
 			writeError(w, http.StatusOK, 12, err.Error())
 			return
@@ -751,12 +780,26 @@ func (s *Server) handleConfig(w http.ResponseWriter, admin string, q url.Values)
 			config = s.candidate()
 		}
 		found := config.find(path)
-		if found == nil {
+		if found == nil || names && len(found.children) == 0 {
 			writeEnvelope(w, http.StatusOK, `<response status="success" code="7"><result/></response>`)
 			return
 		}
 		var b strings.Builder
-		found.write(&b)
+		if names {
+			for _, c := range found.children {
+				if c.tag == "entry" {
+					(&node{tag: "entry", name: c.name}).write(&b)
+				}
+			}
+		} else {
+			found.write(&b)
+		}
+		if strings.Contains(b.String(), privateKeyMark) {
+			s.keyReads = append(s.keyReads, xpath)
+			if s.onKeyRead != nil {
+				s.onKeyRead(xpath)
+			}
+		}
 		writeEnvelope(w, http.StatusOK, `<response status="success" code="19"><result total-count="1" count="1">`+b.String()+`</result></response>`)
 	case "set", "edit", "delete":
 		if err := s.change(admin, action, xpath, q.Get("element")); err != nil {
@@ -987,6 +1030,8 @@ func (s *Server) handleOp(w http.ResponseWriter, admin, cmd string) {
 	defer s.mu.Unlock()
 	s.settle()
 	switch {
+	case command.at("show", "clock") != nil:
+		writeResult(w, escape(s.now().Format("Mon Jan 2 15:04:05 MST 2006"))+"\n")
 	case command.at("show", "system", "info") != nil:
 		multi := "off"
 		if len(s.vsys) > 1 {
@@ -1098,7 +1143,8 @@ func (s *Server) generate(w http.ResponseWriter, admin, cmd string) {
 	xpath := sharedPath + "/certificate/entry[@name='" + gen.CertificateName + "']"
 	path, _ := parseXPath(xpath)
 	s.pending = append(s.pending, change{admin: admin, action: "edit", xpath: xpath, path: path,
-		elements: []*node{{tag: "entry", name: gen.CertificateName}}})
+		elements: []*node{{tag: "entry", name: gen.CertificateName,
+			children: []*node{{tag: "private-key", text: privateKeyMark}}}}})
 	s.deviceKeys[gen.CertificateName] = key
 	s.csrs[gen.CertificateName] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
 	writeEnvelope(w, http.StatusOK, `<response status="success"><result>Successfully generated</result></response>`)
@@ -1182,4 +1228,55 @@ func writeEnvelope(w http.ResponseWriter, status int, doc string) {
 	w.Header().Set("Content-Type", "application/xml")
 	w.WriteHeader(status)
 	_, _ = io.WriteString(w, doc)
+}
+
+func drop(w http.ResponseWriter) {
+	if hijacker, ok := w.(http.Hijacker); ok {
+		if conn, _, err := hijacker.Hijack(); err == nil {
+			_ = conn.Close()
+			return
+		}
+	}
+	w.WriteHeader(http.StatusServiceUnavailable)
+}
+
+// now is the firewall's own time.
+func (s *Server) now() time.Time { return s.clock().Add(s.skew).In(s.zone) }
+
+// Before calls hook before each request that carries a known key, with its
+// parameters and without any lock, so that a test can act at that moment. When
+// hook returns true the connection is dropped, as when the caller stops.
+func (s *Server) Before(hook func(url.Values) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.before = hook
+}
+
+// Answer replaces the answer to the requests that match with body, as a broken
+// proxy or changed firmware would; Answer(nil, nil) ends it.
+func (s *Server) Answer(match func(url.Values) bool, body []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if match == nil {
+		s.answers = nil
+		return
+	}
+	s.answers = append(s.answers, cannedAnswer{match: match, body: body})
+}
+
+// OnKeyRead calls report when a configuration request gets the sealed private
+// key of a certificate entry in its answer. A client never needs it.
+func (s *Server) OnKeyRead(report func(xpath string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onKeyRead = report
+}
+
+// MarkKeyInHSM makes the named shared certificate one whose key lies in a
+// hardware security module, and commits that.
+func (s *Server) MarkKeyInHSM(name string) error {
+	if err := s.Change(Administrator, "set", sharedPath+"/certificate/entry[@name='"+name+"']", "<private-key-on-hsm>yes</private-key-on-hsm>"); err != nil {
+		return err
+	}
+	return s.Commit(Administrator)
 }

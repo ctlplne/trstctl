@@ -5639,7 +5639,8 @@
      "secret_store",
      "service_account",
      "ssh",
-     "ssh_trust"
+     "ssh_trust",
+     "tls_inspection"
     ]
    },
    {
@@ -5760,7 +5761,8 @@
      "secret_store",
      "service_account",
      "ssh",
-     "ssh_trust"
+     "ssh_trust",
+     "tls_inspection"
     ]
    },
    {
@@ -14362,7 +14364,8 @@
      "secret_store",
      "service_account",
      "ssh",
-     "ssh_trust"
+     "ssh_trust",
+     "tls_inspection"
     ]
    },
    {

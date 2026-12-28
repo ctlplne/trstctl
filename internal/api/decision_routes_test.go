@@ -155,6 +155,12 @@ var operationsThatDecideNothing = map[string]string{
 		"retryKeyCompromiseEffect decommissionNHI bulkRevokeCertificates revokeRogueCertificateAtIssuer " +
 		"prepareIssuanceRequest revokeIssuerMoveLeftovers disableKeyVaultCertificate",
 	"runs a rehearsal": "startRehearsalRun",
+	"changes how a certificate reaches several places, and asks for a decision where a second person decides": "createOrderedRollout updateOrderedRollout " +
+		"endOrderedRollout leaveOutOrderedRolloutUnit",
+	"runs what was approved, or puts it back": "startOrderedRolloutRun retryOrderedRolloutRun takeBackOrderedRolloutRun " +
+		"pauseOrderedRolloutRun resumeOrderedRolloutRun",
+	"moves certificates to another authority; each group and each exception is decided on its own": "addADCSForest removeADCSForest " +
+		"readADCSForest saveADCSProgram removeADCSProgram startADCSWave continueADCSGroup rollbackADCSGroup",
 	"responds to incidents; an action that needs two people asks for their approvals": "executeIncident startFleetReissuance closeServiceNowTicket createServiceNowTicket " +
 		"dispatchResponseIntegrations pauseFleetReissuance resumeFleetReissuance rollbackFleetReissuance " +
 		"takeBackFleetReissuance revokeReplacedFleetReissuance removeFleetReissuanceAnchors runRemediationPlaybook " +

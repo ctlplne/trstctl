@@ -50,6 +50,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/hostaccounts"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/ownership"
 	"trstctl.com/trstctl/internal/pamdiscovery"
@@ -296,6 +297,7 @@ const (
 	EventDiscoveryScheduleResumed       = "discovery.schedule.resumed"
 	EventDiscoveryScheduleRetired       = "discovery.schedule.retired"
 	EventSSHTrustCollectionQueued       = "ssh.trust_collection.queued"
+	EventInspectionDiscoveryQueued      = "discovery.inspection.queued"
 	EventDiscoveryRunQueued             = "discovery.run.queued"
 	EventDiscoveryRunStarted            = "discovery.run.started"
 	EventDiscoveryFindingRecorded       = "discovery.finding.recorded"
@@ -6897,6 +6899,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventDiscoveryScheduleRetired:                 {1: true, 2: true},
 	EventDiscoveryRunQueued:                       {1: true, DiscoveryEnrollmentGroupsQueuedSchemaVersion: true, DiscoveryEndpointProbeQueuedSchemaVersion: true, DiscoveryDirectoryTLSQueuedSchemaVersion: true},
 	EventSSHTrustCollectionQueued:                 {1: true},
+	EventInspectionDiscoveryQueued:                {1: true},
 	EventDiscoveryRunStarted:                      {1: true},
 	EventDiscoveryFindingRecorded:                 {1: true, DiscoveryAttackPathFindingSchemaVersion: true},
 	EventDiscoveryFindingTriageChanged:            {1: true},
@@ -9312,6 +9315,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		return p.store.ApplyDiscoveryScheduleControlTx(ctx, tx, e.TenantID, pl.ID,
 			action, int64(e.Sequence), e.Time) // #nosec G115 -- checked against MaxInt64 above.
+	case EventInspectionDiscoveryQueued:
+		pl, err := inspectiondiscovery.DecodeCommand(e.Data)
+		if err != nil {
+			return err
+		}
+		return p.store.ApplyDiscoveryRunQueuedTx(ctx, tx, store.DiscoveryRun{ID: pl.ID, TenantID: e.TenantID, SourceID: pl.SourceID, ScheduleID: pl.ScheduleID, RetryOfRunID: pl.RetryOfRunID, Status: "queued", RequestedBy: pl.RequestedBy, Execution: pl.Execution, RequiredAgentRole: pl.RequiredAgentRole, RequiredAgentID: pl.RequiredAgentID, CreatedAt: e.Time})
 	case EventSSHTrustCollectionQueued:
 		pl, err := sshcollection.DecodeCommand(e.Data)
 		if err != nil {

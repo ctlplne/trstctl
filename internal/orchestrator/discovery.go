@@ -27,6 +27,7 @@ import (
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
 	"trstctl.com/trstctl/internal/discovery/sourcecatalog"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/store"
@@ -648,6 +649,13 @@ func (o *Orchestrator) QueueDiscoveryRun(ctx context.Context, tenantID string, i
 		resolved.KeepChain = o.keepScannedChains && resolved.Mode == segmentscan.ModeTLS && !resolved.DryRun
 		queued = resolved
 		command = resolved
+	case inspectiondiscovery.SourceKind:
+		resolved, err := o.resolveInspectionRun(ctx, tenantID, source, in, id, requestedBy)
+		if err != nil {
+			return store.DiscoveryRun{}, err
+		}
+		queued = projections.DiscoveryRunQueued{ID: id, SourceID: in.SourceID, ScheduleID: in.ScheduleID, RetryOfRunID: in.RetryOfRunID, RequestedBy: requestedBy, Execution: resolved.Execution, RequiredAgentRole: resolved.RequiredAgentRole, RequiredAgentID: resolved.RequiredAgentID}
+		command, destination, eventType = resolved, inspectiondiscovery.Destination, projections.EventInspectionDiscoveryQueued
 	case sshcollection.SourceKind:
 		if in.DryRun {
 			return store.DiscoveryRun{}, errors.New("SSH trust collection is read-only; use preflight for an effect-free plan")

@@ -37,6 +37,7 @@ import (
 	"trstctl.com/trstctl/internal/discovery/serviceaccount"
 	"trstctl.com/trstctl/internal/discovery/sourcecatalog"
 	"trstctl.com/trstctl/internal/inputtext"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/pamsignin"
@@ -1221,6 +1222,11 @@ func (a *API) admitDiscoverySource(ctx context.Context, r *http.Request, tenantI
 			if !readiness.Ready {
 				return store.DiscoverySource{}, errStatus(http.StatusBadRequest, readiness.BlockedReason)
 			}
+		}
+	}
+	if kind == inspectiondiscovery.SourceKind {
+		if err := a.validateInspectionSource(ctx, tenantID, cfg); err != nil {
+			return store.DiscoverySource{}, err
 		}
 	}
 	if kind == sshcollection.SourceKind {

@@ -77,7 +77,10 @@ type Certificate struct {
 
 // Probe is a connection that an agent made on the clients' side.
 type Probe struct {
-	From        string    `json:"from"`
+	From string `json:"from"`
+	// FromAddress is the address and port that the connection came from, as the
+	// host of From sees them. A device that inspects finds the connection by it.
+	FromAddress string    `json:"from_address,omitempty"`
 	To          string    `json:"to"`
 	ServerName  string    `json:"server_name"`
 	Fingerprint string    `json:"fingerprint"`

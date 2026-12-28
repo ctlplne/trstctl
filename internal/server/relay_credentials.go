@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/hostaccounts"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/revocationhealth"
@@ -112,6 +113,12 @@ func (r *relayCredentialResolver) resolveJobCredential(
 		// relay re-bind before it could contact the target.
 		return r.resolveTargetReferenceNames(ctx, tenantID, intent.TargetID, intent.TargetRevision,
 			intent.Connector, intent.TargetConfig, collectSecretRefs(intent.TargetConfig))
+	case inspectiondiscovery.Destination:
+		command, err := inspectiondiscovery.DecodeCommand(job.Payload)
+		if err != nil {
+			return redeemedMaterial{}, err
+		}
+		return r.resolveSourceReferenceNames(ctx, tenantID, command.SourceID, []string{command.APIKeyRef})
 	case sshcollection.Destination:
 		command, err := sshcollection.DecodeCommand(job.Payload)
 		if err != nil {

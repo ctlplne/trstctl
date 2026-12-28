@@ -260,6 +260,70 @@
       "documentation_ref": "docs/features/discovery-and-inventory.md#network-and-ssh-scopes"
     },
     {
+      "kind": "tls_inspection",
+      "label": "Firewall TLS inspection",
+      "purpose": "Find which SSL Inbound Inspection rules of a Palo Alto firewall hold which certificates, and which server each one belongs to.",
+      "data_handling": "A network relay reads the firewall's active decryption rules and the public certificates they name, with an API key held in the secret store. It changes nothing and never reads a private key.",
+      "tool": "Discover",
+      "route": "/discovery?tab=sources\u0026kind=tls_inspection",
+      "setup_surface": "source_wizard",
+      "permission": "discovery:write",
+      "edition": "core",
+      "execution": "network-role relay",
+      "configuration": [
+        {
+          "path": "endpoint",
+          "label": "Firewall management address",
+          "type": "url",
+          "required": true,
+          "description": "HTTPS address of the firewall's XML API."
+        },
+        {
+          "path": "api_key_ref",
+          "label": "API key reference",
+          "type": "credential_ref",
+          "required": true,
+          "secret_ref": true,
+          "description": "Vault secret:// reference to a read-only API key. The value never enters source configuration."
+        },
+        {
+          "path": "relay_agent_id",
+          "label": "Network relay",
+          "type": "agent_ref",
+          "required": true,
+          "description": "One enrolled network-role agent that reaches the management address."
+        },
+        {
+          "path": "expiry_warning_days",
+          "label": "Days before the end to warn",
+          "type": "integer",
+          "required": false,
+          "advanced": true,
+          "description": "30 unless set."
+        }
+      ],
+      "lifecycle": [
+        "not_configured",
+        "available",
+        "queued",
+        "planning",
+        "running",
+        "succeeded",
+        "succeeded_with_warnings",
+        "failed",
+        "blocked"
+      ],
+      "console_stages": [
+        "configure",
+        "preview",
+        "execute",
+        "observe",
+        "recover",
+        "prove"
+      ],
+      "documentation_ref": "docs/features/discovery-and-inventory.md#firewall-tls-inspection"
+    },
+    {
       "kind": "ssh_trust",
       "label": "Agentless SSH trust",
       "purpose": "Read effective SSH trust posture through an explicitly selected network relay and a restricted remote account.",

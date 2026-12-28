@@ -313,6 +313,8 @@ var providerWorkOutlives = map[string]string{ // #nosec G101 -- names of operati
 	"enableCMDBSyncInstance":         "a continuous ServiceNow write and its credential",
 	"enrollPolicySite":               "a center that other installations accept",
 	"acceptPolicyCenter":             "a center whose offers this installation takes",
+	"createOrderedRollout":           "an order that gives copies of a private key to named agents at every renewal",
+	"updateOrderedRollout":           "an order that gives copies of a private key to named agents at every renewal",
 }
 
 // providerWorkRefusalFor is what a work session is told when it calls this operation, or ""

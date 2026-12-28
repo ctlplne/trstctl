@@ -249,6 +249,13 @@ func ShippedJobKinds() []ShippedJobKind {
 			Roles: []string{mtls.AgentRoleNetwork},
 		},
 		{
+			// Which decryption rules of a firewall inspect which certificates. It
+			// reads the firewall's configuration with the API key it redeems.
+			Kind:  KindInspectionDiscover,
+			Flags: []string{"--relay-claim"},
+			Roles: []string{mtls.AgentRoleNetwork},
+		},
+		{
 			Kind:  KindADCSEndpointProbe,
 			Flags: []string{"--relay-claim"},
 			Roles: []string{mtls.AgentRoleNetwork},

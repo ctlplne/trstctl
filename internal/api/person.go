@@ -138,6 +138,8 @@ var decisionRoutes = map[string]bool{
 	"acceptPolicyCenter":   true,
 	"applyPolicyRelease":   true,
 	"refusePolicyRelease":  true,
+	// Whoever retires a certificate authority says that nothing needs it any more.
+	"retireADCSAuthority": true,
 	// A disagreement of two sources, and an address that trstctl suggests.
 	"resolveOwnershipConflict":   true,
 	"confirmVerificationAddress": true,

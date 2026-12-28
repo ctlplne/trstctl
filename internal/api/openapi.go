@@ -2598,7 +2598,7 @@ func componentSchemas() map[string]*Schema {
 		}, "connector", "target", "at", "verified", "now")},
 		"places_not_shown": {Type: "integer", Description: "How many more places hold this certificate than places lists (detail reads only)."},
 		"places": {Type: "array", Description: "The places that hold this certificate now, newest first (detail reads only, for a caller with discovery:read): discovery findings that the last scan of their place still showed, and endpoints where trstctl saw it served. A place that nothing has read since stays, with the time it was last seen.", Items: object(map[string]*Schema{
-			"source":  {Type: "string", Enum: []string{"discovery", "verified"}, Description: "discovery: a finding with this fingerprint. verified: an endpoint where trstctl saw it served."},
+			"source":  {Type: "string", Enum: []string{"discovery", "verified", "firewall"}, Description: "discovery: a finding with this fingerprint. verified: an endpoint where trstctl saw it served. firewall: a firewall that also holds the certificate for SSL Inbound Inspection, as the newest run of its inspection source found it; server then names the firewall and the rule."},
 			"address": str(), "server": {Type: "string", Description: "The discovery source or deployment target that names the place."}, "seen_at": timestamp(),
 			"managed": {Type: "boolean", Description: "Whether trstctl manages the place: a verified endpoint, or a finding that was claimed."},
 		}, "source", "address", "seen_at", "managed")},

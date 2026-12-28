@@ -19489,6 +19489,7 @@
                 "policy try-past",
                 "policy versions create",
                 "policy versions list",
+                "policy versions get",
                 "policy versions activate",
                 "policy versions rollback",
                 "nhi policy compliance",

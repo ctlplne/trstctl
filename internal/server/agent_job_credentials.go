@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/store"
@@ -102,6 +103,15 @@ func (a *agentService) RedeemJobCredential(ctx context.Context, req *transport.R
 			return nil, a.refuseRedemption(ctx, info.TenantID, info.CommonName, agentID, req, now)
 		}
 		command, err := a.orch.BoundADCSNestedCommand(ctx, info.TenantID, job.IdempotencyKey, job.Payload)
+		if err != nil || command.RequiredAgentID != agentID {
+			return nil, a.refuseRedemption(ctx, info.TenantID, info.CommonName, agentID, req, now)
+		}
+	}
+	if job.Destination == inspectiondiscovery.Destination {
+		if a.orch == nil || job.RequiredAgentID != agentID || !agentHasRole(info.Roles, "network") {
+			return nil, a.refuseRedemption(ctx, info.TenantID, info.CommonName, agentID, req, now)
+		}
+		command, err := a.orch.BoundInspectionCommand(ctx, info.TenantID, job.IdempotencyKey, job.Payload)
 		if err != nil || command.RequiredAgentID != agentID {
 			return nil, a.refuseRedemption(ctx, info.TenantID, info.CommonName, agentID, req, now)
 		}

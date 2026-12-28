@@ -92,6 +92,8 @@ func (d *serverDestination) served(ctx context.Context) (string, error) {
 type presentedLeaf struct {
 	der         []byte
 	fingerprint string
+	// from is the local address of the connection that got it.
+	from string
 }
 
 func servedLeaf(ctx context.Context, address, serverName string, negotiate tlsprobe.PreHandshake, executable string) (presentedLeaf, error) {
@@ -112,7 +114,7 @@ func servedLeaf(ctx context.Context, address, serverName string, negotiate tlspr
 	if err != nil {
 		return presentedLeaf{}, errors.New("the listener presented an unreadable certificate")
 	}
-	return presentedLeaf{der: observed.PeerCertificates[0], fingerprint: info.SHA256Fingerprint}, nil
+	return presentedLeaf{der: observed.PeerCertificates[0], fingerprint: info.SHA256Fingerprint, from: observed.LocalAddress}, nil
 }
 
 func (d *serverDestination) check(ctx context.Context, request orderedrollout.Request, unit *orderedrollout.Unit) error {

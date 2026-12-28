@@ -18,6 +18,7 @@ import (
 // to the predecessor that is still on the firewall and commits again.
 func TestRollbackRebindsTheSSLTLSProfileToThePredecessor(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 	c := paloalto.New(srv.URL(), testAPIKey, paloalto.WithSSLTLSProfile("web-profile", "trstctl"))
 	t.Cleanup(c.Close)

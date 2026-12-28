@@ -2008,6 +2008,16 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 			}
 			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
 		}
+		if ev.Type == projections.EventInspectionDiscoveryQueued {
+			inserted, err := o.reconcileInspectionRun(ctx, ev)
+			if err != nil {
+				return err
+			}
+			if inserted {
+				healed++
+			}
+			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
+		}
 		if ev.Type == projections.EventSSHTrustCollectionQueued {
 			if err := projections.ValidateSchemaVersion(ev); err != nil {
 				return err

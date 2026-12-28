@@ -10,6 +10,7 @@ import (
 	adcsdiscovery "trstctl.com/trstctl/internal/discovery/adcs"
 	ephemerallib "trstctl.com/trstctl/internal/ephemeral"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/revocationhealth"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/store"
@@ -1459,6 +1460,8 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventProfileUpdated, ProfileEventSchemaVersion}: profileV2,
 		{EventDiscoverySegmentUpserted, 1}:               discoverySegment,
 		{EventDiscoverySourceUpserted, 1}:                discoverySource,
+		{EventInspectionDiscoveryQueued, 1}: privacyRules(
+			privacyRule("/id", opaque), privacyRule("/source_id", opaque), privacyRule("/job_kind", opaque), privacyRule("/schedule_id", opaque), privacyRule("/retry_of_run_id", opaque), privacyRule("/requested_by", exact), privacyRule("/execution", opaque), privacyRule("/required_agent_role", opaque), privacyRule("/required_agent_id", opaque), privacyRule("/endpoint", opaque), privacyRule("/api_key_ref", token), privacyRule("/expiry_warning_days", opaque)),
 		{EventSSHTrustCollectionQueued, 1}: privacyRules(
 			privacyRule("/id", opaque), privacyRule("/source_id", opaque), privacyRule("/job_kind", opaque), privacyRule("/schedule_id", opaque), privacyRule("/retry_of_run_id", opaque), privacyRule("/requested_by", exact), privacyRule("/execution", opaque), privacyRule("/required_agent_role", opaque), privacyRule("/required_agent_id", opaque), privacyRule("/segment", opaque), privacyRule("/allow_rfc1918", opaque), privacyRule("/allow_loopback", opaque), privacyRule("/hosts", opaque)),
 		{EventDiscoveryRunQueued, 1}: discoveryRunQueued,
@@ -2186,6 +2189,7 @@ func exactProjectorPrivacyPayloadShapes() map[privacyEventPolicyKey]events.Priva
 		{EventProfileUpdated, ProfileEventSchemaVersion}:                                     privacyPayloadShape[ProfileVersioned](),
 		{EventDiscoverySegmentUpserted, 1}:                                                   privacyPayloadShape[DiscoverySegmentUpserted](),
 		{EventDiscoverySourceUpserted, 1}:                                                    privacyPayloadShape[DiscoverySourceUpserted](),
+		{EventInspectionDiscoveryQueued, 1}:                                                  privacyPayloadShape[inspectiondiscovery.Command](),
 		{EventSSHTrustCollectionQueued, 1}:                                                   privacyPayloadShape[sshcollection.Command](),
 		{EventDiscoveryRunQueued, 1}:                                                         privacyPayloadShape[privacyDiscoveryRunQueued](),
 		{EventDiscoveryRunQueued, DiscoveryEnrollmentGroupsQueuedSchemaVersion}:              privacyPayloadShape[privacyDiscoveryEnrollmentGroupsQueued](),

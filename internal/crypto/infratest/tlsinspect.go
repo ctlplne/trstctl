@@ -31,9 +31,11 @@ type InspectionPair struct {
 
 // InspectedSession is what the device would write about one connection.
 type InspectedSession struct {
-	At         time.Time
-	Source     string
-	ServerName string
+	At     time.Time
+	Source string
+	// Destination is the address that the client connected to.
+	Destination string
+	ServerName  string
 	// Rule is empty when no rule matched and the bytes passed untouched.
 	Rule        string
 	Fingerprint string // SHA-256 of the server's certificate, hex
@@ -104,7 +106,7 @@ func (p *InspectingProxy) serve(conn net.Conn) {
 		return
 	}
 	var upstream *tls.Conn
-	session := InspectedSession{At: time.Now(), Source: conn.RemoteAddr().String(), Rule: rule}
+	session := InspectedSession{At: time.Now(), Source: conn.RemoteAddr().String(), Destination: conn.LocalAddr().String(), Rule: rule}
 	client := tls.Server(conn, &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
@@ -264,8 +266,9 @@ func (s *EchoServer) Addr() string { return s.listener.Addr().String() }
 func (s *EchoServer) Close() { _ = s.listener.Close() }
 
 // EchoThrough connects as a client that trusts rootsPEM, sends a line and reads
-// it back. It returns the SHA-256 fingerprint of the certificate it was shown.
-func EchoThrough(address, serverName string, rootsPEM []byte) (string, error) {
+// it back. It returns the SHA-256 fingerprint of the certificate it was shown and
+// the address it connected from.
+func EchoThrough(address, serverName string, rootsPEM []byte) (fingerprint, from string, err error) {
 	roots := x509.NewCertPool()
 	for rest := rootsPEM; ; {
 		var block *pem.Block
@@ -274,7 +277,7 @@ func EchoThrough(address, serverName string, rootsPEM []byte) (string, error) {
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		roots.AddCert(cert)
 	}
@@ -282,21 +285,21 @@ func EchoThrough(address, serverName string, rootsPEM []byte) (string, error) {
 		&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: serverName})
 	dialed, err := dialer.DialContext(context.Background(), "tcp", address)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	conn, ok := dialed.(*tls.Conn)
 	if !ok {
 		_ = dialed.Close()
-		return "", errors.New("not a TLS connection")
+		return "", "", errors.New("not a TLS connection")
 	}
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	if _, err := conn.Write([]byte("hello\n")); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if line, err := bufio.NewReader(conn).ReadString('\n'); err != nil || line != "hello\n" {
-		return "", errors.New("the line did not come back")
+		return "", "", errors.New("the line did not come back")
 	}
 	sum := sha256.Sum256(conn.ConnectionState().PeerCertificates[0].Raw)
-	return hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(sum[:]), conn.LocalAddr().String(), nil
 }

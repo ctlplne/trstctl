@@ -994,5 +994,7 @@ func probeTLS13(ctx context.Context, dialer *net.Dialer, remote, host string, al
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	return readTLS13(conn, tls13Params{host: host, alpn: alpn})
+	res, err := readTLS13(conn, tls13Params{host: host, alpn: alpn})
+	res.LocalAddress = conn.LocalAddr().String()
+	return res, err
 }

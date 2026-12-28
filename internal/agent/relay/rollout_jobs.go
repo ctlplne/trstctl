@@ -359,7 +359,7 @@ func runRolloutObserve(ctx context.Context, ch Channel, job Job) bool {
 		return failRollout(ctx, ch, job, payload.Ref, payload.Address+" presents a certificate that is not for "+payload.ServerName)
 	}
 	return reportRollout(ctx, ch, job, orderedrollout.Report{Ref: payload.Ref, Probe: &orderedrollout.Probe{
-		From: from, To: payload.Address, ServerName: payload.ServerName, Fingerprint: leaf.fingerprint, At: time.Now().UTC()}})
+		From: from, FromAddress: leaf.from, To: payload.Address, ServerName: payload.ServerName, Fingerprint: leaf.fingerprint, At: time.Now().UTC()}})
 }
 
 // stepFiles names the destination of a step as the record of managed files

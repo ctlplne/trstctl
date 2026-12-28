@@ -546,7 +546,8 @@ func (r *Run) answer(p Plan, in Input, now time.Time) bool {
 			return true
 		}
 		probe := *rep.Probe
-		probe.From, probe.To, probe.ServerName = text(probe.From), text(probe.To), text(probe.ServerName)
+		probe.From, probe.FromAddress = text(probe.From), text(probe.FromAddress)
+		probe.To, probe.ServerName = text(probe.To), text(probe.ServerName)
 		r.Probe, j.State = &probe, JobDone
 	default:
 		r.units(p, j, rep.Answer, now)

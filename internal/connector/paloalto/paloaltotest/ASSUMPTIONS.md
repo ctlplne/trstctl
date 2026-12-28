@@ -15,6 +15,7 @@ Pages, all under https://docs.paloaltonetworks.com (read December 2026):
 - [commit] /ngfw/api/pan-os-xml-api-request-types-and-actions/commit
 - [config] /ngfw/api/pan-os-xml-api-request-types-and-actions/configuration-api
 - [logs] /ngfw/api/pan-os-xml-api-request-types-and-actions/retrieve-logs
+- [dlog] /pan-os/10-2/pan-os-admin/monitoring/view-and-manage-logs/log-types-and-severity-levels/decryption-log
 - [fields] /pan-os/10-1/pan-os-admin/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/decryption-log-fields
 
 Vendor tools: pango and pan-os-codegen (Go), pan-os-python, pan-os-ansible, all at github.com/PaloAltoNetworks.
@@ -36,10 +37,16 @@ Vendor tools: pango and pan-os-codegen (Go), pan-os-python, pan-os-ansible, all 
 | 13 | A partial commit of one administrator takes only that administrator's changes, also in the same rule. | commit | Another administrator's edit of the rule would be committed. trstctl refuses such a rule before and after each write. | Two administrators edit one rule; commit one. |
 | 14 | `<commit><description>` is taken, and `show jobs` returns `type`, `user`, `status`, `result`, `description`; a commit job's `type` is `Commit`. | commit | A failed commit is not attributed to its run and is simply tried again. | Commit with a description and list the jobs. |
 | 15 | A failed commit leaves the candidate configuration as it was. | commit | The take-back after a failure finds nothing to do. | Force a commit to fail. |
-| 16 | The decryption log query `(policy_name eq 'RULE')` is accepted, and entries carry `policy_name`, `proxy_type` `Inbound`, `cert_serial` (hex or decimal), `fingerprint` (SHA-256), `sni`, `error`. | logs, fields | The observe step stays waiting although sessions are inspected. | Query the log after one inspected session. |
+| 16 | The log query `(policy_name eq 'RULE') and (addr.src in IP)` is accepted, and entries carry `policy_name`, `proxy_type` `Inbound`, `src`, `sport`, `dst`, `dport`, `time_generated`, `sessionid`, `cert_serial` (hex or decimal), `fingerprint` (SHA-256), `sni`, `error`. | logs, fields (the XML element names are taken from the syslog field names) | The observe step stays waiting although sessions are inspected. | Query the log after one inspected session and read the XML. |
 | 17 | The entry of a successful handshake appears when the rule has `log-success` yes. | fields | The observe step stays waiting. | As in 16. |
 | 18 | `request certificate generate` with `signed-by external` and ECDSA 256, and `type=export&category=certificate&include-key=no`, work as the connector sends them (key made on the firewall). | certs | Keys made on the firewall cannot be used. | Run a renewal with the key made on the firewall. |
 | 19 | SSL Inbound Inspection works with ECDSA P-256 server certificates with the server's key exchange. | inbound | Sessions are not inspected for such certificates. | Inspect a server with an ECDSA certificate. |
+
+| 20 | A certificate entry's `public-key` and `private-key-on-hsm` can be read by themselves, and `.../certificate/entry/@name` lists names only, as the vendor's Go library asks for them. | config | The check finds no certificates and stops. | `get` those three paths and see that no `private-key` is in any answer. |
+| 21 | `<show><clock></clock></show>` answers like `Mon Dec 28 11:00:00 PST 2026`, and log times are written in the same local time. | logs | The observe step stays waiting. | Compare the command's answer with a fresh log entry. |
+| 22 | From 12.1.2 the certificate fields of the two sides of a session are named `server_...` and `client_...`. The page says only that the two sides are apart. | decryption-log page | The observe step stays waiting on 12.1.2 and later. | Read one entry's XML on 12.1.2. |
+| 23 | Before 10.0 there is no decryption log, and a traffic entry's `flags` carries `0x01000000` for a decrypted session. | fields (traffic log) | A renewal on such a version is never confirmed. | Query the traffic log after one inspected session. |
+| 24 | The firewall sees the agent's connection with the agent's own source address, or with the one set as `client_source_address`. | none; it depends on the network | The observe step stays waiting. | Look at the source address of one session in the log. |
 
 Not modeled yet: Panorama, device groups, templates, high-availability pairs, PKCS #12, traffic rules other than
 destination address matching, decryption profiles.

@@ -1604,6 +1604,35 @@ resolved, the commit status turns to success under the same context, and the ima
 referrer is deleted, and a code scanning analysis is uploaded again with no result, which
 closes its alert. The finding shows the settlement under `provider_actions.resolve_annotation`.
 
+### Firewall TLS inspection
+
+A firewall that does SSL Inbound Inspection holds a copy of a server's
+certificate and key. A `tls_inspection` source asks a Palo Alto firewall, through
+a network relay, which decryption rules hold which certificates. It changes
+nothing, and it reads names and public certificates only, never a private key.
+
+| Setting | Meaning |
+|---|---|
+| `endpoint` | the management address of the firewall, `https://` |
+| `api_key_ref` | a `secret://` reference to an API key of a read-only administrator |
+| `relay_agent_id` | the network relay that reaches the management address |
+| `expiry_warning_days` | how long before its end a certificate is reported as ending soon, 30 unless set |
+
+Each result is one certificate of one rule, with the server that it belongs to:
+the address at which a scan or an endpoint check saw that certificate, or else a
+server at an address of the rule whose certificate carries one of its names. A
+result also says what does not fit: a certificate that no server presents, a
+server whose certificate is not in the rule, a certificate that ends soon, and a
+rule that does not log successful handshakes. A certificate's page then lists the
+firewall among the places that hold it, such as `firewall fw-1, rule
+inbound-web`, as the newest successful run found it.
+
+Without a scan or endpoint check of the servers, no server is named: run a
+[network scan](#network-discovery-f2--scanning-from-an-enrolled-network-relay)
+of their addresses first. Panorama is not read yet. No real firewall has
+confirmed this; it is proven against a stand-in
+([what it assumes](../../internal/connector/paloalto/paloaltotest/ASSUMPTIONS.md)).
+
 ### Cloud certificate services
 
 To read certificates from Sectigo Certificate Manager, open **Discovery**, create

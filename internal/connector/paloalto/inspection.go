@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/pluginhost"
 )
@@ -55,6 +56,9 @@ type InspectionSettings struct {
 	// CertificateName starts the name of each certificate object, "trstctl"
 	// unless set.
 	CertificateName string `json:"certificate_name,omitempty"`
+	// ClientSourceAddress is the address that the firewall sees for the agent
+	// that connects as a client, when something translates it on the way.
+	ClientSourceAddress string `json:"client_source_address,omitempty"`
 }
 
 // ParseInspectionSettings reads and checks the settings of a destination.
@@ -80,6 +84,8 @@ func ParseInspectionSettings(config []byte) (InspectionSettings, error) {
 	switch {
 	case s.Endpoint == "" || s.APIKeyRef == "":
 		return s, errors.New("paloalto: an inspection destination needs endpoint and api_key_ref")
+	case s.ClientSourceAddress != "" && net.ParseIP(s.ClientSourceAddress) == nil:
+		return s, errors.New("paloalto: client_source_address must be an IP address")
 	case !managementAddress(s.Endpoint):
 		return s, errors.New("paloalto: endpoint must use https: the API key and the private key go to it")
 	case !panObjectName.MatchString(s.CommitAdmin):
@@ -103,12 +109,16 @@ type Inspection struct {
 	// Wait is how long one call waits for a commit job before it answers that
 	// the unit is working.
 	Wait time.Duration
+	// Resolve looks up the addresses of the name that clients connect to.
+	Resolve func(ctx context.Context, host string) ([]string, error)
 }
 
 var _ orderedrollout.Destination = (*Inspection)(nil)
 
 // NewInspection returns the destination for the firewall that c reaches.
-func NewInspection(c *Connector) *Inspection { return &Inspection{c: c, Wait: defaultJobWait} }
+func NewInspection(c *Connector) *Inspection {
+	return &Inspection{c: c, Wait: defaultJobWait, Resolve: net.DefaultResolver.LookupHost}
+}
 
 // Capabilities is the grant of the destination: the firewall and nothing else.
 func (d *Inspection) Capabilities() pluginhost.Grant { return d.c.Capabilities() }
@@ -150,6 +160,9 @@ type phaseRun struct {
 	info     systemInfo
 	active   []string
 	proof    map[string]string
+	// adds and removes are the certificates that this phase puts into the rule
+	// and takes out of it: what a failed commit takes back.
+	adds, removes []string
 }
 
 // Run does one phase. It looks first at what is there, so that any call may be
@@ -373,10 +386,15 @@ func (r *phaseRun) read(ctx context.Context) (ruleState, error) {
 	if s.active, s.candidate, err = r.rule(ctx); err != nil {
 		return s, err
 	}
-	if s.running, err = r.d.c.certificateObjects(ctx, r.sb, "show", r.settings.Vsys); err != nil {
+	// The certificates of the rule, and the objects with trstctl's own names.
+	needed := func(name string) bool {
+		return slices.Contains(s.active.certificates, name) || slices.Contains(s.candidate.certificates, name) ||
+			strings.HasPrefix(name, r.settings.CertificateName+"-")
+	}
+	if s.running, err = r.d.c.certificateObjects(ctx, r.sb, "show", r.settings.Vsys, needed); err != nil {
 		return s, err
 	}
-	if s.staged, err = r.d.c.certificateObjects(ctx, r.sb, "get", r.settings.Vsys); err != nil {
+	if s.staged, err = r.d.c.certificateObjects(ctx, r.sb, "get", r.settings.Vsys, needed); err != nil {
 		return s, err
 	}
 	r.active = fingerprintsOf(s.running, s.active.certificates)
@@ -427,7 +445,7 @@ func (r *phaseRun) check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !s.active.logSuccess {
+	if r.info.hasDecryptionLog() && !s.active.logSuccess {
 		return refused("The rule does not log successful TLS handshakes, so nothing would show that a session was inspected.",
 			"Turn on Log Successful TLS Handshakes in the rule's options, commit, then try again.")
 	}
@@ -466,7 +484,8 @@ func (r *phaseRun) add(ctx context.Context) error {
 	if err := r.room(s); err != nil {
 		return err
 	}
-	if err := r.lastCommit(ctx, s, name); err != nil {
+	r.adds, r.proof["object"] = []string{name}, name
+	if err := r.lastCommit(ctx); err != nil {
 		return err
 	}
 	if err := r.idle(ctx, []string{name}); err != nil {
@@ -523,7 +542,7 @@ func (r *phaseRun) importNew(ctx context.Context, s ruleState, name, fingerprint
 		to.Vsys = r.settings.Vsys
 	}
 	if err := r.d.c.importCertificate(ctx, r.sb, to, r.request.New.ChainPEM, r.request.Key); err != nil {
-		return fmt.Errorf("import the certificate and key: %w", err)
+		return r.lockedOr(ctx, fmt.Errorf("import the certificate and key: %w", err))
 	}
 	return nil
 }
@@ -536,7 +555,7 @@ func (r *phaseRun) write(ctx context.Context, before ruleView, target []string) 
 		return nil
 	}
 	if err := r.setCertificates(ctx, before.certificates, target); err != nil {
-		return err
+		return r.lockedOr(ctx, err)
 	}
 	entry, err := r.d.c.configEntry(ctx, r.sb, "get", r.rulePath())
 	if err != nil {
@@ -550,6 +569,17 @@ func (r *phaseRun) write(ctx context.Context, before ruleView, target []string) 
 		return errors.Join(r.foreign(), undo)
 	}
 	return r.foreign()
+}
+
+// lockedOr explains a refused request by another administrator's lock, when one
+// was taken since the last look.
+func (r *phaseRun) lockedOr(ctx context.Context, err error) error {
+	holders, lockErr := r.d.c.otherLockHolders(ctx, r.sb, r.settings.CommitAdmin)
+	if lockErr != nil || len(holders) == 0 {
+		return err
+	}
+	return waiting("Another administrator holds a lock on the firewall: "+strings.Join(holders, ", ")+".",
+		"trstctl goes on when the lock is released.")
 }
 
 func (r *phaseRun) setCertificates(ctx context.Context, have, want []string) error {
@@ -590,7 +620,7 @@ func (r *phaseRun) ourJob(j deviceJob) bool {
 // still runs is waited for. A commit of this run that failed leaves its changes
 // pending: they are taken back, so that the firewall holds what it held before
 // and no other administrator is left with trstctl's half step.
-func (r *phaseRun) lastCommit(ctx context.Context, s ruleState, name string) error {
+func (r *phaseRun) lastCommit(ctx context.Context) error {
 	jobs, err := r.d.c.jobs(ctx, r.sb, "")
 	if err != nil {
 		return err
@@ -605,26 +635,71 @@ func (r *phaseRun) lastCommit(ctx context.Context, s ruleState, name string) err
 			last = j
 		}
 	}
-	_, activeHasObject := s.running[name]
-	_, stagedHasObject := s.staged[name]
-	pendingRule := !sameSet(s.active.certificates, s.candidate.certificates)
-	if last.result != "FAIL" || !pendingRule && (activeHasObject || !stagedHasObject) {
+	if last.result != "FAIL" {
+		return nil
+	}
+	pending, err := r.takeBack(ctx)
+	if err != nil {
+		return err
+	}
+	if !pending {
 		return nil
 	}
 	r.proof["job"] = fmt.Sprint(last.id)
-	if pendingRule {
-		if err := r.setCertificates(ctx, s.candidate.certificates, s.active.certificates); err != nil {
-			return failed("The commit failed, and the change could not be taken back.", "Revert the uncommitted changes of "+r.settings.CommitAdmin+" on the firewall.")
-		}
-	}
-	if stagedHasObject && !activeHasObject {
-		if err := r.deleteObject(ctx, s.staged[name]); err != nil {
-			return failed("The commit failed. The rule is as before; the imported certificate "+name+" stays uncommitted.",
-				"Look at the job on the firewall, then try again.")
-		}
-	}
 	return failed(fmt.Sprintf("Commit job %d failed. The firewall inspects with the certificates it had before.", last.id),
 		"Look at the job on the firewall, clear the cause, then try again.")
+}
+
+// takeBack undoes what this phase left uncommitted in the rule, and only that:
+// another administrator's uncommitted change stays. It reports whether there was
+// anything to take back.
+func (r *phaseRun) takeBack(ctx context.Context) (bool, error) {
+	read := func(action string) (ruleView, error) {
+		entry, err := r.d.c.configEntry(ctx, r.sb, action, r.rulePath())
+		if err != nil {
+			return ruleView{}, err
+		}
+		return viewRule(entry)
+	}
+	active, err := read("show")
+	if err != nil {
+		return false, err
+	}
+	candidate, err := read("get")
+	if err != nil {
+		return false, err
+	}
+	want := slices.DeleteFunc(slices.Clone(candidate.certificates), func(name string) bool {
+		return slices.Contains(r.adds, name) && !slices.Contains(active.certificates, name)
+	})
+	for _, name := range r.removes {
+		if slices.Contains(active.certificates, name) && !slices.Contains(want, name) {
+			want = append(want, name)
+		}
+	}
+	if sameSet(want, candidate.certificates) {
+		return false, nil
+	}
+	if !r.info.holdsSeveral() {
+		want = active.certificates
+	}
+	if err := r.setCertificates(ctx, candidate.certificates, want); err != nil {
+		return false, failed("The commit failed, and the change could not be taken back.",
+			"Revert the uncommitted changes of "+r.settings.CommitAdmin+" on the firewall.")
+	}
+	// The certificate that was imported for this step and never committed.
+	for _, name := range r.adds {
+		if slices.Contains(active.certificates, name) || name != r.proof["object"] {
+			continue
+		}
+		running, err := r.d.c.entryNames(ctx, r.sb, "show", "/config/shared/certificate")
+		if err == nil && !slices.Contains(running, name) && r.settings.CertificateLocation == "shared" {
+			if err := r.deleteObject(ctx, certificateObject{xpath: "/config/shared/certificate/entry[@name='" + name + "']"}); err != nil {
+				r.proof["kept"] = name
+			}
+		}
+	}
+	return true, nil
 }
 
 // commit commits the changes of trstctl's account and waits a short while.
@@ -641,12 +716,24 @@ func (r *phaseRun) commit(ctx context.Context) error {
 	b.WriteString("<partial><admin>")
 	writeXMLElement(&b, "member", r.settings.CommitAdmin)
 	b.WriteString("</admin></partial></commit>")
-	q := map[string]string{"type": "commit", "action": "partial", "cmd": b.String()}
-	body, err := r.d.c.commitRequest(ctx, r.sb, q)
+	body, err := r.d.c.commitRequest(ctx, r.sb, map[string]string{"type": "commit", "action": "partial", "cmd": b.String()})
 	if err != nil {
-		return fmt.Errorf("commit: %w", err)
+		// The firewall refused to start a job, or did not answer. A job that
+		// did start is found by the next call; a refusal leaves the change
+		// pending, which must not wait there for somebody else's commit.
+		if held := r.lockedOr(ctx, err); held != err {
+			return held
+		}
+		if jobs, jobsErr := r.d.c.jobs(ctx, r.sb, ""); jobsErr != nil || slices.ContainsFunc(jobs, func(j deviceJob) bool { return r.ourJob(j) && j.running() }) {
+			return fmt.Errorf("commit: %w", err)
+		}
+		if _, err := r.takeBack(ctx); err != nil {
+			return err
+		}
+		return failed("The firewall did not take the commit. The change is taken back.", "Look at the firewall's system log, then try again.")
 	}
 	id, err := commitJobID(body)
+	secret.Wipe(body)
 	if err != nil || id == "" {
 		return err
 	}
@@ -665,15 +752,11 @@ func (r *phaseRun) commit(ctx context.Context) error {
 			if job.result == "OK" {
 				return nil
 			}
-			s, err := r.read(ctx)
-			if err != nil {
+			if _, err := r.takeBack(ctx); err != nil {
 				return err
 			}
-			name := r.proof["object"]
-			if err := r.lastCommit(ctx, s, name); err != nil {
-				return err
-			}
-			return failed("Commit job "+id+" failed.", "Look at the job on the firewall, clear the cause, then try again.")
+			return failed("Commit job "+id+" failed. The firewall inspects with the certificates it had before.",
+				"Look at the job on the firewall, clear the cause, then try again.")
 		}
 		if time.Now().After(deadline) {
 			return working("Commit job " + id + " runs on the firewall.")
@@ -686,13 +769,25 @@ func (r *phaseRun) commit(ctx context.Context) error {
 	}
 }
 
-// verify reads the active configuration after a commit.
+// verify reads the active configuration after a commit. What somebody else left
+// uncommitted in the meantime is not in it.
 func (r *phaseRun) verify(ctx context.Context, want []string) error {
-	s, err := r.read(ctx)
+	entry, err := r.d.c.configEntry(ctx, r.sb, "show", r.rulePath())
 	if err != nil {
 		return err
 	}
-	if !sameSet(s.active.certificates, want) {
+	view, err := viewRule(entry)
+	if err != nil {
+		return err
+	}
+	running, err := r.d.c.certificateObjects(ctx, r.sb, "show", r.settings.Vsys, func(name string) bool {
+		return slices.Contains(view.certificates, name)
+	})
+	if err != nil {
+		return err
+	}
+	r.active = fingerprintsOf(running, view.certificates)
+	if !sameSet(view.certificates, want) {
 		return failed("The active configuration does not hold the certificates that were committed.",
 			"Look at the rule on the firewall, then try again.")
 	}
@@ -754,7 +849,8 @@ func (r *phaseRun) remove(ctx context.Context) error {
 	}
 	gone := namesOf(s.running, old.Fingerprint)
 	name := r.objectName(old.Fingerprint)
-	if err := r.lastCommit(ctx, s, ""); err != nil {
+	r.removes = gone
+	if err := r.lastCommit(ctx); err != nil {
 		return err
 	}
 	if err := r.idle(ctx, gone); err != nil {
@@ -800,10 +896,19 @@ func (r *phaseRun) undo(ctx context.Context) error {
 	added := namesOf(s.staged, fingerprint)
 	oldNames := namesOf(s.staged, old.Fingerprint)
 	if len(oldNames) == 0 {
+		// Taken out of the rule already, under a name that somebody else chose:
+		// look at the certificate of each remaining object.
+		if s.staged, err = r.d.c.certificateObjects(ctx, r.sb, "get", r.settings.Vsys, nil); err != nil {
+			return err
+		}
+		oldNames = namesOf(s.staged, old.Fingerprint)
+	}
+	if len(oldNames) == 0 {
 		return refused("The firewall no longer has the old certificate, so it cannot be put back.",
 			"Import the old certificate and key on the firewall by hand, or keep the new one.")
 	}
-	if err := r.lastCommit(ctx, s, ""); err != nil {
+	r.adds, r.removes = oldNames, []string{name}
+	if err := r.lastCommit(ctx); err != nil {
 		return err
 	}
 	if err := r.idle(ctx, append([]string{name}, oldNames...)); err != nil {

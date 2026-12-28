@@ -13,11 +13,11 @@ func TestCatalogIsCompleteAndTyped(t *testing.T) {
 		t.Fatalf("validate source capability catalog: %v", err)
 	}
 	// A264 serves AWS, GCP and Azure native workload inventory separately;
-	// A274 adds privileged account sign-ins.
-	if len(catalog.Items) != 26 {
-		t.Fatalf("catalog source kinds=%d, want 26 served OpenAPI kinds", len(catalog.Items))
+	// A274 adds privileged account sign-ins; firewall TLS inspection is one more.
+	if len(catalog.Items) != 27 {
+		t.Fatalf("catalog source kinds=%d, want 27 served OpenAPI kinds", len(catalog.Items))
 	}
-	for _, kind := range []string{"network", "ssh", "ssh_trust", "adcs", "cloud_certificate", "cloud_network_path", "cloud_access_key", "cloud_machine_entitlement", "cloud_kms_key", "load_balancer_tls", "cloud_secret", "secret_store"} {
+	for _, kind := range []string{"network", "ssh", "ssh_trust", "tls_inspection", "adcs", "cloud_certificate", "cloud_network_path", "cloud_access_key", "cloud_machine_entitlement", "cloud_kms_key", "load_balancer_tls", "cloud_secret", "secret_store"} {
 		item, ok := Find(kind)
 		if !ok || item.SetupSurface != SetupSourceWizard || len(item.Configuration) == 0 {
 			t.Errorf("primary source %q has no typed source-wizard contract", kind)

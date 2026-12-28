@@ -139,6 +139,12 @@ func (c *Connector) systemInfo(ctx context.Context, sb connector.Sandbox) (syste
 	return info, nil
 }
 
+// hasDecryptionLog reports whether this version keeps one, from 10.0 on.
+func (i systemInfo) hasDecryptionLog() bool {
+	major, err := strconv.Atoi(strings.SplitN(i.version, ".", 2)[0])
+	return err == nil && major >= 10
+}
+
 // holdsSeveral reports whether this version takes several certificates in one
 // decryption rule, which began with PAN-OS 10.2.
 func (i systemInfo) holdsSeveral() bool {
@@ -233,40 +239,77 @@ func leafOf(bundle string) []byte {
 }
 
 // certificateObject is a certificate object of the firewall as an inspection
-// rule can name it.
+// rule can name it. Only its public part is ever read.
 type certificateObject struct {
 	name        string
 	xpath       string
+	read        bool // the public part was asked for
 	fingerprint string
 	certPEM     []byte
 	onHSM       bool
 }
 
-// certificateObjects reads the certificate objects of the candidate (get) or the
-// active (show) configuration, shared and of the virtual system. A name in the
-// virtual system hides the same name in shared.
-func (c *Connector) certificateObjects(ctx context.Context, sb connector.Sandbox, action, vsys string) (map[string]certificateObject, error) {
-	out := map[string]certificateObject{}
-	for _, holder := range []string{"/config/shared", deviceEntryPath + "/vsys/entry[@name='" + vsys + "']"} {
-		list, err := c.configEntry(ctx, sb, action, holder+"/certificate")
-		if err != nil {
-			return nil, fmt.Errorf("read certificates: %w", err)
-		}
-		if list == nil {
-			continue
-		}
-		for i := range list.Nodes {
-			entry := &list.Nodes[i]
-			object := certificateObject{name: entry.name(), onHSM: entry.value("private-key-on-hsm") == "yes"}
-			object.xpath = holder + "/certificate/entry[@name='" + object.name + "']"
-			if leaf := leafOf(entry.value("public-key")); leaf != nil {
-				object.certPEM = leaf
-				object.fingerprint = connector.CertificateFingerprint(leaf)
-			}
-			out[object.name] = object
+// entryNames lists the names of the entries below xpath without reading what
+// they hold.
+func (c *Connector) entryNames(ctx context.Context, sb connector.Sandbox, action, xpath string) ([]string, error) {
+	result, err := c.call(ctx, sb, maxConfigBytes, "type", "config", "action", action, "xpath", xpath+"/entry/@name")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for i := range result.Nodes {
+		if name := result.Nodes[i].name(); name != "" && !strings.ContainsAny(name, "'[]/") {
+			out = append(out, name)
 		}
 	}
 	return out, nil
+}
+
+// certificateObjects lists the certificate objects of the candidate (get) or the
+// active (show) configuration, shared and of the virtual system, and reads the
+// public part of those that want names. A name in the virtual system hides the
+// same name in shared.
+//
+// A certificate entry holds the site's private key, sealed with the firewall's
+// master key, which many firewalls never changed. So no entry is read as a
+// whole, only its certificate and its hardware security module mark.
+func (c *Connector) certificateObjects(ctx context.Context, sb connector.Sandbox, action, vsys string, want func(string) bool) (map[string]certificateObject, error) {
+	out := map[string]certificateObject{}
+	for _, holder := range []string{"/config/shared", deviceEntryPath + "/vsys/entry[@name='" + vsys + "']"} {
+		names, err := c.entryNames(ctx, sb, action, holder+"/certificate")
+		if err != nil {
+			return nil, fmt.Errorf("list certificates: %w", err)
+		}
+		for _, name := range names {
+			object := certificateObject{name: name, xpath: holder + "/certificate/entry[@name='" + name + "']"}
+			if want == nil || want(name) {
+				if err := c.readPublic(ctx, sb, action, &object); err != nil {
+					return nil, fmt.Errorf("read certificate %q: %w", name, err)
+				}
+			}
+			out[name] = object
+		}
+	}
+	return out, nil
+}
+
+// readPublic reads the certificate of an object and whether its key lies in a
+// hardware security module.
+func (c *Connector) readPublic(ctx context.Context, sb connector.Sandbox, action string, object *certificateObject) error {
+	public, err := c.configEntry(ctx, sb, action, object.xpath+"/public-key")
+	if err != nil {
+		return err
+	}
+	hsm, err := c.configEntry(ctx, sb, action, object.xpath+"/private-key-on-hsm")
+	if err != nil {
+		return err
+	}
+	object.read, object.onHSM = true, hsm.value() == "yes"
+	if leaf := leafOf(public.value()); leaf != nil {
+		object.certPEM = leaf
+		object.fingerprint = connector.CertificateFingerprint(leaf)
+	}
+	return nil
 }
 
 // commitRequest sends a commit and returns the whole answer, which says either

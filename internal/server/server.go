@@ -3402,6 +3402,7 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		recordADCSDatabase:                      s.recordADCSDatabase,
 		adcsForestPages:                         d.ADCSForestPages,
 		recordSSHCollection:                     s.recordSSHCollection,
+		recordInspectionDiscovery:               s.recordInspectionDiscovery,
 		recordDiscoveryScan:                     s.recordDiscoveryScan,
 		recordTicketSync:                        s.recordTicketSync,
 		recordTicketSyncFailure:                 s.recordTicketSyncFailure,

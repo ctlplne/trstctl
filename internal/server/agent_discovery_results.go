@@ -7,6 +7,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -20,6 +21,14 @@ func (a *agentService) ingestDiscoveryJobReport(ctx context.Context, info mtls.P
 			return errors.New("discovery result receiver is not configured")
 		}
 		return a.recordDiscoveryScan(ctx, info.TenantID, info.CommonName, claim.IdempotencyKey, claim.Payload, req.Detail)
+	case inspectiondiscovery.Destination:
+		if req.Outcome != transport.JobOutcomeExecuted {
+			return errors.New("inspection discovery requires a terminal executed report")
+		}
+		if a.recordInspectionDiscovery == nil {
+			return errors.New("inspection discovery receiver is unavailable")
+		}
+		return a.recordInspectionDiscovery(ctx, info.TenantID, info.CommonName, claim.IdempotencyKey, claim.Payload, req.Detail, req.EvidenceDigest)
 	case sshcollection.Destination:
 		if req.Outcome != transport.JobOutcomeExecuted {
 			return errors.New("SSH collection requires a terminal executed readback report")

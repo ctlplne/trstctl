@@ -61,6 +61,7 @@ var projectionEventConstants = map[string]string{
 	projections.EventDiscoverySchedulePaused:                  "EventDiscoverySchedulePaused",
 	projections.EventDiscoveryScheduleResumed:                 "EventDiscoveryScheduleResumed",
 	projections.EventDiscoveryScheduleRetired:                 "EventDiscoveryScheduleRetired",
+	projections.EventInspectionDiscoveryQueued:                "EventInspectionDiscoveryQueued",
 	projections.EventSSHTrustCollectionQueued:                 "EventSSHTrustCollectionQueued",
 	projections.EventDiscoveryRunQueued:                       "EventDiscoveryRunQueued",
 	projections.EventRevocationProbeQueued:                    "EventRevocationProbeQueued",

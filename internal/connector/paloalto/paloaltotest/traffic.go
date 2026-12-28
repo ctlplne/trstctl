@@ -4,13 +4,13 @@ package paloaltotest
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"trstctl.com/trstctl/internal/crypto/infratest"
 )
@@ -19,6 +19,7 @@ import (
 type LogEntry struct {
 	infratest.InspectedSession
 	Vsys string
+	ID   int
 }
 
 const logTime = "2006/01/02 15:04:05"
@@ -81,10 +82,11 @@ func (s *Server) record(vsys string, session infratest.InspectedSession) {
 		return
 	}
 	rule := s.active.find(path)
-	if rule == nil || session.Error == "" && rule.value("log-success") != "yes" || session.Error != "" && rule.value("log-fail") == "no" {
+	if rule == nil || s.hasDecryptionLog() && (session.Error == "" && rule.value("log-success") != "yes" || session.Error != "" && rule.value("log-fail") == "no") {
 		return
 	}
-	s.logs = append(s.logs, LogEntry{InspectedSession: session, Vsys: vsys})
+	session.At = session.At.Add(s.skew).In(s.zone)
+	s.logs = append(s.logs, LogEntry{InspectedSession: session, Vsys: vsys, ID: len(s.logs) + 1})
 }
 
 // Logs returns the decryption log, oldest first.
@@ -96,41 +98,33 @@ func (s *Server) Logs() []LogEntry {
 
 var (
 	queryPolicy = regexp.MustCompile(`^\(policy_name eq '([^']*)'\)$`)
-	querySince  = regexp.MustCompile(`^\(receive_time geq '([^']*)'\)$`)
+	queryRule   = regexp.MustCompile(`^\(rule eq '([^']*)'\)$`)
+	querySource = regexp.MustCompile(`^\(addr\.src in ([0-9a-fA-F.:]+)\)$`)
 )
 
 // handleLog serves the log retrieval of the XML API: a query starts a job, and
-// the job is read once.
+// the job is read once. Versions before 10.0 have no decryption log, only the
+// traffic log with its mark for decrypted sessions.
 func (s *Server) handleLog(w http.ResponseWriter, q url.Values) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch q.Get("action") {
 	case "get":
 		id, _ := strconv.Atoi(q.Get("job-id"))
-		entries, ok := s.logJobs[id]
+		body, ok := s.logJobs[id]
 		if !ok {
 			writeError(w, http.StatusOK, 7, "job not found")
 			return
 		}
 		delete(s.logJobs, id)
-		var b strings.Builder
-		b.WriteString("<job><status>FIN</status><id>" + q.Get("job-id") + "</id></job><log><logs count=\"" +
-			strconv.Itoa(len(entries)) + "\" progress=\"100\">")
-		for _, e := range entries {
-			b.WriteString("<entry><receive_time>" + e.At.Format(logTime) + "</receive_time><serial>" + escape(s.serial) +
-				"</serial><vsys>" + escape(e.Vsys) + "</vsys><policy_name>" + escape(e.Rule) + "</policy_name>" +
-				"<proxy_type>Inbound</proxy_type><sni>" + escape(e.ServerName) + "</sni><cert_serial>" + escape(e.Serial) +
-				"</cert_serial><fingerprint>" + escape(e.Fingerprint) + "</fingerprint><error>" + escape(e.Error) +
-				"</error></entry>")
-		}
-		b.WriteString("</logs></log>")
-		writeResult(w, b.String())
+		writeResult(w, "<job><status>FIN</status><id>"+q.Get("job-id")+"</id></job><log>"+body+"</log>")
 	case "":
-		if q.Get("log-type") != "decryption" {
-			writeError(w, http.StatusBadRequest, 17, "only the decryption log is here")
+		kind := q.Get("log-type")
+		if kind != "decryption" && kind != "traffic" || kind == "decryption" && !s.hasDecryptionLog() {
+			writeError(w, http.StatusBadRequest, 17, "this log is not here")
 			return
 		}
-		entries, err := s.query(q.Get("query"))
+		entries, err := s.query(kind, q.Get("query"))
 		if err != nil {
 			writeError(w, http.StatusOK, 17, err.Error())
 			return
@@ -145,33 +139,87 @@ func (s *Server) handleLog(w http.ResponseWriter, q url.Values) {
 		if len(entries) > limit {
 			entries = entries[:limit]
 		}
-		id := len(s.logJobs) + 1
-		for s.logJobs[id] != nil {
+		var b strings.Builder
+		b.WriteString("<logs count=\"" + strconv.Itoa(len(entries)) + "\" progress=\"100\">")
+		for _, e := range entries {
+			b.WriteString(s.entryXML(kind, e))
+		}
+		b.WriteString("</logs>")
+		id := 1
+		for {
+			if _, taken := s.logJobs[id]; !taken {
+				break
+			}
 			id++
 		}
-		s.logJobs[id] = append([]LogEntry{}, entries...)
+		s.logJobs[id] = b.String()
 		writeResult(w, "<msg><line>query job enqueued with jobid "+strconv.Itoa(id)+"</line></msg><job>"+strconv.Itoa(id)+"</job>")
 	default:
 		writeError(w, http.StatusBadRequest, 17, "unsupported log action")
 	}
 }
 
-func (s *Server) query(query string) ([]LogEntry, error) {
+// hasDecryptionLog reports whether this version keeps one, from 10.0 on.
+func (s *Server) hasDecryptionLog() bool {
+	major, _ := strconv.Atoi(strings.SplitN(s.version, ".", 2)[0])
+	return major >= 10
+}
+
+// splitsSides reports whether this version writes the two sides of a session
+// into fields of their own, from 12.1.2 on.
+func (s *Server) splitsSides() bool {
+	var major, minor, patch int
+	parts := strings.SplitN(s.version, ".", 3)
+	if len(parts) == 3 {
+		major, _ = strconv.Atoi(parts[0])
+		minor, _ = strconv.Atoi(parts[1])
+		patch, _ = strconv.Atoi(parts[2])
+	}
+	return major > 12 || major == 12 && (minor > 1 || minor == 1 && patch >= 2)
+}
+
+func (s *Server) entryXML(kind string, e LogEntry) string {
+	field := func(tag, value string) string { return "<" + tag + ">" + escape(value) + "</" + tag + ">" }
+	src, sport, _ := net.SplitHostPort(e.Source)
+	dst, dport, _ := net.SplitHostPort(e.Destination)
+	at := e.At.Format(logTime)
+	out := "<entry logid=\"" + strconv.Itoa(e.ID) + "\">" + field("receive_time", at) + field("time_generated", at) +
+		field("serial", s.serial) + field("vsys", e.Vsys) + field("sessionid", strconv.Itoa(1000+e.ID)) +
+		field("src", src) + field("sport", sport) + field("dst", dst) + field("dport", dport)
+	if kind == "traffic" {
+		flags := "0x0"
+		if e.Error == "" {
+			flags = "0x1000000"
+		}
+		return out + field("rule", "allow-web") + field("flags", flags) + "</entry>"
+	}
+	prefix := ""
+	if s.splitsSides() {
+		prefix = "server_"
+	}
+	return out + field("policy_name", e.Rule) + field("proxy_type", "Inbound") + field("sni", e.ServerName) +
+		field(prefix+"cert_serial", e.Serial) + field(prefix+"fingerprint", e.Fingerprint) + field("error", e.Error) + "</entry>"
+}
+
+func (s *Server) query(kind, query string) ([]LogEntry, error) {
 	entries := append([]LogEntry(nil), s.logs...)
 	if query == "" {
 		return entries, nil
 	}
 	for _, clause := range strings.Split(query, " and ") {
-		if m := queryPolicy.FindStringSubmatch(clause); m != nil {
+		if m := queryPolicy.FindStringSubmatch(clause); m != nil && kind == "decryption" {
 			entries = slices.DeleteFunc(entries, func(e LogEntry) bool { return e.Rule != m[1] })
 			continue
 		}
-		if m := querySince.FindStringSubmatch(clause); m != nil {
-			since, err := time.ParseInLocation(logTime, m[1], time.Local)
-			if err == nil {
-				entries = slices.DeleteFunc(entries, func(e LogEntry) bool { return e.At.Before(since.Truncate(time.Second)) })
-				continue
-			}
+		if m := querySource.FindStringSubmatch(clause); m != nil {
+			entries = slices.DeleteFunc(entries, func(e LogEntry) bool {
+				src, _, _ := net.SplitHostPort(e.Source)
+				return src != m[1]
+			})
+			continue
+		}
+		if queryRule.MatchString(clause) && kind == "traffic" {
+			continue
 		}
 		return nil, errors.New("query not understood")
 	}

@@ -36,6 +36,7 @@ import (
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/hostaccounts"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/projections"
@@ -81,6 +82,7 @@ var agentJobKindAllowlist = map[string]bool{
 	relay.KindWindowsLocalAccountRestore:    true,
 	relay.KindWindowsDependentRotation:      true,
 	sshcollection.Destination:               true,
+	inspectiondiscovery.Destination:         true,
 	sshtrustrollout.Destination:             true,
 	"connector.deploy":                      true,
 	"connector.rollback":                    true,
@@ -369,6 +371,11 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 				continue
 			}
 			if err := a.startSSHCollection(ctx, info.TenantID, info.CommonName, job.IdempotencyKey, payload); err != nil {
+				continue
+			}
+		}
+		if job.Destination == inspectiondiscovery.Destination {
+			if !agentHasRole(info.Roles, "network") || a.startInspectionDiscovery(ctx, info.TenantID, info.CommonName, job.IdempotencyKey, payload) != nil {
 				continue
 			}
 		}
@@ -1347,7 +1354,7 @@ func (a *agentService) ingestExecutedReport(
 			return nil
 		}
 		return a.endGatewaySession(ctx, info.TenantID, claim.Payload, req.Detail, req.Attempt)
-	case relay.KindDiscoveryRun, sshcollection.Destination, relay.KindADCSInventory, relay.KindADCSNestedGroups, relay.KindADCSEndpointProbe:
+	case relay.KindDiscoveryRun, sshcollection.Destination, inspectiondiscovery.Destination, relay.KindADCSInventory, relay.KindADCSNestedGroups, relay.KindADCSEndpointProbe:
 		return a.ingestDiscoveryJobReport(ctx, info, claim, req)
 	case relay.KindRevocationProbe:
 		if a.recordRevocationHealth == nil {
@@ -1649,6 +1656,14 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 			return false, "", fmt.Errorf("record failed host-managed lifecycle: %w", err)
 		}
 	}
+	if claim.Destination == inspectiondiscovery.Destination {
+		if a.recordInspectionDiscovery == nil {
+			return false, "", errors.New("inspection discovery failure receiver is unavailable")
+		}
+		if err := a.recordInspectionDiscovery(ctx, info.TenantID, info.CommonName, claim.IdempotencyKey, claim.Payload, "", ""); err != nil {
+			return false, "", err
+		}
+	}
 	if claim.Destination == sshcollection.Destination {
 		if a.recordSSHCollection == nil {
 			return false, "", errors.New("SSH collection failure receiver is unavailable")
@@ -1720,7 +1735,8 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	// A failed containment report may follow an attempted stop whose after
 	// probes could not complete. Re-executing it without an operator review
 	// would repeat an ambiguous emergency action indefinitely.
-	permanent := migrationHandled || isRolloutJob(claim.Destination) || claim.Destination == sshcollection.Destination || claim.Destination == relay.KindEndpointContain ||
+	permanent := migrationHandled || isRolloutJob(claim.Destination) || claim.Destination == sshcollection.Destination ||
+		claim.Destination == inspectiondiscovery.Destination || claim.Destination == relay.KindEndpointContain ||
 		claim.Destination == relay.KindEndpointPurge || claim.Destination == relay.KindConnectorTakedown ||
 		claim.Destination == relay.KindPQCPosture || claim.Destination == relay.KindPQCPostureRollback
 	terminalReason := detail
@@ -2472,6 +2488,16 @@ func (a *agentService) projectClaimedJobPayloadContext(ctx context.Context, job 
 		return json.Marshal(command)
 	}
 
+	if job.Destination == inspectiondiscovery.Destination {
+		if a.orch == nil {
+			return nil, errors.New("inspection discovery source verifier is unavailable")
+		}
+		command, err := a.orch.BoundInspectionCommand(ctx, job.TenantID, job.IdempotencyKey, job.Payload)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(command)
+	}
 	if job.Destination == sshcollection.Destination {
 		if a.orch == nil {
 			return nil, errors.New("SSH collection source verifier is unavailable")

@@ -82,6 +82,7 @@ const (
 	EventDiscoveryScheduleResumed                 = "discovery.schedule.resumed"
 	EventDiscoveryScheduleRetired                 = "discovery.schedule.retired"
 	EventSSHTrustCollectionQueued                 = "ssh.trust_collection.queued"
+	EventInspectionDiscoveryQueued                = "discovery.inspection.queued"
 	EventDiscoveryRunQueued                       = "discovery.run.queued"
 	EventRevocationProbeQueued                    = "revocation.probe.queued"
 	EventRevocationProbeRequested                 = "revocation.probe.requested"
@@ -296,7 +297,7 @@ var ledger = []FeatureEvent{
 	{"F2", "Network discovery", "pause_schedule", "pauseDiscoverySchedule", []string{EventDiscoverySchedulePaused}},
 	{"F2", "Network discovery", "resume_schedule", "resumeDiscoverySchedule", []string{EventDiscoveryScheduleResumed}},
 	{"F2", "Network discovery", "retire_schedule", "retireDiscoverySchedule", []string{EventDiscoveryScheduleRetired}},
-	{"F2", "Network discovery", "start_run", "startDiscoveryRun", []string{EventDiscoveryRunQueued, EventSSHTrustCollectionQueued}},
+	{"F2", "Network discovery", "start_run", "startDiscoveryRun", []string{EventDiscoveryRunQueued, EventSSHTrustCollectionQueued, EventInspectionDiscoveryQueued}},
 	{"R1", "Revocation monitoring", "queue_probe", "listRevocationHealth", []string{EventRevocationProbeQueued}},
 	{"R1", "Revocation monitoring", "observe_health", "listRevocationHealth", []string{EventRevocationHealthObserved}},
 	{"R1", "Revocation monitoring", "request_probe", "probeRevocationHealth", []string{EventRevocationProbeRequested, EventRevocationProbeQueued}},

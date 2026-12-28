@@ -457,8 +457,9 @@ type agentService struct {
 	recordTicketSyncFailure func(ctx context.Context, tenantID, idempotencyKey string, payload []byte, attempt int, failedAt time.Time, detail string) error
 	// recordDiscoveryScan validates and projects a network relay's signed scan
 	// report before the exact job claim is closed (AUD-28/C2).
-	recordSSHCollection func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report, digest string) error
-	recordDiscoveryScan func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error
+	recordInspectionDiscovery func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report, digest string) error
+	recordSSHCollection       func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report, digest string) error
+	recordDiscoveryScan       func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error
 	// recordADCSInventory validates and projects a signed AD CS result before
 	// the exact job claim closes (AUD-35/F1).
 	recordADCSInventory func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error

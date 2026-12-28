@@ -21942,10 +21942,11 @@
                   "type": "string"
                 },
                 "source": {
-                  "description": "discovery: a finding with this fingerprint. verified: an endpoint where trstctl saw it served.",
+                  "description": "discovery: a finding with this fingerprint. verified: an endpoint where trstctl saw it served. firewall: a firewall that also holds the certificate for SSL Inbound Inspection, as the newest run of its inspection source found it; server then names the firewall and the rule.",
                   "enum": [
                     "discovery",
-                    "verified"
+                    "verified",
+                    "firewall"
                   ],
                   "type": "string"
                 }
@@ -30786,7 +30787,8 @@
               "secret_store",
               "service_account",
               "ssh",
-              "ssh_trust"
+              "ssh_trust",
+              "tls_inspection"
             ],
             "type": "string"
           },
@@ -31487,6 +31489,7 @@
               "service_account",
               "ssh",
               "ssh_trust",
+              "tls_inspection",
               "weak_key_audit"
             ],
             "type": "string"
@@ -31669,7 +31672,8 @@
               "secret_store",
               "service_account",
               "ssh",
-              "ssh_trust"
+              "ssh_trust",
+              "tls_inspection"
             ],
             "type": "string"
           },
@@ -32272,6 +32276,7 @@
               "service_account",
               "ssh",
               "ssh_trust",
+              "tls_inspection",
               "weak_key_audit"
             ],
             "type": "string"
@@ -32355,7 +32360,8 @@
               "secret_store",
               "service_account",
               "ssh",
-              "ssh_trust"
+              "ssh_trust",
+              "tls_inspection"
             ],
             "type": "string"
           },

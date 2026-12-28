@@ -44,6 +44,7 @@ func certificate(chain []byte) *orderedrollout.Certificate {
 func newSite(t *testing.T, options paloaltotest.Options) *site {
 	t.Helper()
 	s := &site{t: t, fw: paloaltotest.NewWith(testAPIKey, options)}
+	noKeyReads(t, s.fw)
 	t.Cleanup(s.fw.Close)
 	chain, key := serverCertificate(siteName)
 	s.current, s.key = certificate(chain), key
@@ -137,18 +138,18 @@ func (r renewal) request(phase orderedrollout.Phase) orderedrollout.Request {
 }
 
 // connect is a client that goes through the firewall.
-func (s *site) connect() (string, error) {
+func (s *site) connect() (fingerprint, from string, err error) {
 	return infratest.EchoThrough(s.address, siteName, issuer.RootPEM)
 }
 
 func (s *site) probe(r renewal) orderedrollout.Request {
 	s.t.Helper()
-	seen, err := s.connect()
+	seen, from, err := s.connect()
 	if err != nil {
 		s.t.Fatalf("connect through the firewall: %v", err)
 	}
 	request := r.request(orderedrollout.PhaseObserve)
-	request.Probes = []orderedrollout.Probe{{From: "agent", To: s.address, ServerName: siteName, Fingerprint: seen, At: time.Now()}}
+	request.Probes = []orderedrollout.Probe{{From: "agent", FromAddress: from, To: s.address, ServerName: siteName, Fingerprint: seen, At: time.Now()}}
 	return request
 }
 
@@ -176,7 +177,7 @@ func (s *site) clients() (stop func() (int, []error)) {
 				return
 			case <-time.After(2 * time.Millisecond):
 			}
-			_, err := s.connect()
+			_, _, err := s.connect()
 			mu.Lock()
 			if err != nil {
 				failures = append(failures, err)
@@ -260,7 +261,7 @@ func TestInspectionRenewsThreeTimesWithoutAFailedConnection(t *testing.T) {
 func TestAServerChangedByHandBeforeTheFirewallLosesItsSessions(t *testing.T) {
 	s := newSite(t, paloaltotest.Options{})
 	s.switchServer(s.next())
-	if _, err := s.connect(); err == nil {
+	if _, _, err := s.connect(); err == nil {
 		t.Fatal("a certificate that the rule does not hold was inspected")
 	}
 	logs := s.fw.Logs()
@@ -492,7 +493,7 @@ func TestInspectionBeforePANOS102NeedsAWindow(t *testing.T) {
 		t.Fatalf("active = %v", added.Active)
 	}
 	// The announced gap: until the server follows, sessions end.
-	if _, err := s.connect(); err == nil {
+	if _, _, err := s.connect(); err == nil {
 		t.Fatal("no gap on a version that holds one certificate")
 	}
 	s.switchServer(r)
@@ -586,7 +587,21 @@ type discoveryRun struct {
 func (r *discoveryRun) Name() string                   { return "paloalto" }
 func (r *discoveryRun) Capabilities() pluginhost.Grant { return r.c.Capabilities() }
 func (r *discoveryRun) Deploy(ctx context.Context, sb connector.Sandbox, _ connector.Deployment) error {
-	rules, err := r.c.DiscoverInspection(ctx, sb)
+	_, rules, err := r.c.DiscoverInspection(ctx, sb)
 	*r.found = rules
 	return err
+}
+
+// tryOnce asks without expecting anything: the call may be cut off.
+func (s *site) tryOnce(request orderedrollout.Request) {
+	request.Config = s.config
+	c := paloalto.New(s.fw.URL(), testAPIKey)
+	defer c.Close()
+	d := paloalto.NewInspection(c)
+	d.Wait = 50 * time.Millisecond
+	_, _ = connector.Run(context.Background(), &destinationRun{d: d, request: request}, connector.NewHTTPOps(s.fw.Client()), connector.Deployment{})
+}
+
+func deploymentOf(name string, chain, key []byte) connector.Deployment {
+	return connector.NewDeployment(name, chain, key)
 }

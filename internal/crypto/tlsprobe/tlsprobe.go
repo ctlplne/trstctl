@@ -61,6 +61,10 @@ type Result struct {
 	// extension (RFC 8737), or nil when absent. TLS-ALPN-01 validation compares it to
 	// SHA-256 of the key authorization.
 	ACMEIdentifier []byte
+	// LocalAddress is the address and port that the connection came from, by
+	// which a device on the way can be asked about it. Empty when the native
+	// probe answered.
+	LocalAddress string
 }
 
 type config struct {
@@ -255,7 +259,8 @@ func Probe(ctx context.Context, addr string, opts ...Option) (Result, error) {
 
 	// Deliberately send no application data — the probe is non-invasive.
 	state := tlsConn.ConnectionState()
-	res := Result{TLSVersion: state.Version, CipherSuite: state.CipherSuite, NegotiatedProtocol: state.NegotiatedProtocol}
+	res := Result{TLSVersion: state.Version, CipherSuite: state.CipherSuite, NegotiatedProtocol: state.NegotiatedProtocol,
+		LocalAddress: conn.LocalAddr().String()}
 	if state.CurveID == tls.X25519MLKEM768 {
 		res.KeyExchangeGroup = "X25519MLKEM768"
 	}

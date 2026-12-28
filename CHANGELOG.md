@@ -47,6 +47,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The documented NGINX block no longer answers 502 during a rolling restart.
 - The page of people counts those who sign in through an identity provider; `audit export` names the command that
   fetches the verification keys.
+- A new discovery source, `tls_inspection`, reads which decryption rules of a Palo Alto firewall hold which
+  certificates and which server each belongs to; a certificate's page lists the firewalls that hold it too.
 - Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
   [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
   license it needs and what stays when a license ends. The support status now says what is offered,

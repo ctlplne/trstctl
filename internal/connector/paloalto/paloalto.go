@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -239,17 +240,12 @@ func (c *Connector) certificateEntryExists(ctx context.Context, sb connector.San
 	if !panObjectName.MatchString(name) {
 		return false, errors.New("paloalto: certificate object name must be 1-63 letters, digits, spaces, '.', '_' or '-'")
 	}
-	q := url.Values{}
-	q.Set("type", "config")
-	q.Set("action", "get")
-	q.Set("xpath", "/config/shared/certificate/entry[@name='"+name+"']")
-	body, err := c.api(ctx, sb, q)
+	// Names only: the entry itself holds the sealed private key.
+	names, err := c.entryNames(ctx, sb, "get", "/config/shared/certificate")
 	if err != nil {
 		return false, err
 	}
-	present := containsASCIIFold(body, []byte(`<entry name="`+name+`"`)) || containsASCIIFold(body, []byte(`<entry name='`+name+`'`))
-	secret.Wipe(body)
-	return present, nil
+	return slices.Contains(names, name), nil
 }
 
 // bindAndCommit sets the shared SSL/TLS service profile's certificate and

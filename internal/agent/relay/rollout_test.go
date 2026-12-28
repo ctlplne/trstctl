@@ -496,7 +496,8 @@ func TestAnOrderedRolloutFromConsentToUndo(t *testing.T) {
 	}
 	observed := web2.answer(orderedrollout.JobObserve, orderedrollout.ObservePayload{Ref: run.refAt("", ""),
 		Address: web2.address, ServerName: "localhost", Expect: issued.Fingerprint})
-	if observed.Probe == nil || observed.Probe.Fingerprint != issued.Fingerprint || observed.Probe.From != "web2" {
+	if observed.Probe == nil || observed.Probe.Fingerprint != issued.Fingerprint || observed.Probe.From != "web2" ||
+		!strings.HasPrefix(observed.Probe.FromAddress, "127.0.0.1:") {
 		t.Fatalf("observe = %+v", observed)
 	}
 

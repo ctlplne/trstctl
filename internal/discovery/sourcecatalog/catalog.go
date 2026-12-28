@@ -80,6 +80,17 @@ var items = []Capability{
 		Permission:   "discovery:write", Edition: "core", Execution: "network-role relay",
 		Configuration: networkFields(), Lifecycle: standardLifecycle, ConsoleStages: standardStages, DocumentationRef: "docs/features/discovery-and-inventory.md#network-and-ssh-scopes",
 	},
+	{Kind: "tls_inspection", Label: "Firewall TLS inspection", Tool: "Discover", Route: "/discovery?tab=sources&kind=tls_inspection", SetupSurface: SetupSourceWizard,
+		Purpose:      "Find which SSL Inbound Inspection rules of a Palo Alto firewall hold which certificates, and which server each one belongs to.",
+		DataHandling: "A network relay reads the firewall's active decryption rules and the public certificates they name, with an API key held in the secret store. It changes nothing and never reads a private key.",
+		Permission:   "discovery:write", Edition: "core", Execution: "network-role relay",
+		Configuration: []Field{
+			field("endpoint", "Firewall management address", "url", true, false, false, "HTTPS address of the firewall's XML API."),
+			field("api_key_ref", "API key reference", "credential_ref", true, true, false, "Vault secret:// reference to a read-only API key. The value never enters source configuration."),
+			field("relay_agent_id", "Network relay", "agent_ref", true, false, false, "One enrolled network-role agent that reaches the management address."),
+			field("expiry_warning_days", "Days before the end to warn", "integer", false, false, true, "30 unless set.")},
+		Lifecycle: standardLifecycle, ConsoleStages: standardStages, DocumentationRef: "docs/features/discovery-and-inventory.md#firewall-tls-inspection"},
+
 	{Kind: "ssh_trust", Label: "Agentless SSH trust", Tool: "Discover", Route: "/discovery?tab=sources&kind=ssh_trust", SetupSurface: SetupSourceWizard,
 		Purpose:      "Read effective SSH trust posture through an explicitly selected network relay and a restricted remote account.",
 		DataHandling: "Authenticates only to pinned targets using vaulted PKCS#8 key references. Calls one fixed read-only helper; stores public trust evidence. No host agent is required. Match contexts and per-user keys are not assessed.",

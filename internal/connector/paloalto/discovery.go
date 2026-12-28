@@ -40,24 +40,48 @@ type InspectionCertificate struct {
 	KeyInHSM    bool      `json:"key_in_hsm,omitempty"`
 }
 
-// DiscoverInspection lists the inbound inspection rules of every virtual system
-// of the firewall's active configuration.
-func (c *Connector) DiscoverInspection(ctx context.Context, sb connector.Sandbox) ([]InspectionRule, error) {
-	systems, err := c.configEntry(ctx, sb, "show", deviceEntryPath+"/vsys")
-	if err != nil || systems == nil {
+// Device is the firewall that was read.
+type Device struct {
+	Serial, Hostname, Version string
+}
+
+// DiscoverInspection names the firewall and lists the inbound inspection rules
+// of every virtual system of its active configuration.
+func (c *Connector) DiscoverInspection(ctx context.Context, sb connector.Sandbox) (Device, []InspectionRule, error) {
+	info, err := c.systemInfo(ctx, sb)
+	if err != nil {
+		return Device{}, nil, err
+	}
+	rules, err := c.inspectionRules(ctx, sb)
+	return Device{Serial: info.serial, Hostname: info.hostname, Version: info.version}, rules, err
+}
+
+func (c *Connector) inspectionRules(ctx context.Context, sb connector.Sandbox) ([]InspectionRule, error) {
+	// Names first: a virtual system's subtree holds its certificates and their
+	// sealed private keys.
+	systems, err := c.entryNames(ctx, sb, "show", deviceEntryPath+"/vsys")
+	if err != nil {
 		return nil, err
 	}
 	var out []InspectionRule
-	for i := range systems.Nodes {
-		vsys := systems.Nodes[i].name()
+	for _, vsys := range systems {
 		if !vsysName.MatchString(vsys) {
 			continue
 		}
-		rules := systems.Nodes[i].at("rulebase", "decryption", "rules")
+		rules, err := c.configEntry(ctx, sb, "show", deviceEntryPath+"/vsys/entry[@name='"+vsys+"']/rulebase/decryption/rules")
+		if err != nil {
+			return nil, err
+		}
 		if rules == nil {
 			continue
 		}
-		objects, err := c.certificateObjects(ctx, sb, "show", vsys)
+		var used []string
+		for j := range rules.Nodes {
+			if view, err := viewRule(&rules.Nodes[j]); err == nil {
+				used = append(used, view.certificates...)
+			}
+		}
+		objects, err := c.certificateObjects(ctx, sb, "show", vsys, func(name string) bool { return slices.Contains(used, name) })
 		if err != nil {
 			return nil, err
 		}
@@ -118,7 +142,8 @@ func (c *Connector) addressObjects(ctx context.Context, sb connector.Sandbox, vs
 // ServerCertificate is a certificate that the inventory saw at a server.
 type ServerCertificate struct {
 	Address     string // an IP address, with or without a port
-	Name        string
+	Name        string // what a person calls the server
+	Names       []string
 	Fingerprint string
 }
 
@@ -163,7 +188,9 @@ func AssociateServers(rules []InspectionRule, seen []ServerCertificate, now time
 			if len(entry.Servers) == 0 {
 				entry.Findings = append(entry.Findings, FindingCertificateUnused)
 				for _, s := range atRule {
-					if slices.ContainsFunc(certificate.Names, func(n string) bool { return strings.EqualFold(n, s.Name) }) {
+					if slices.ContainsFunc(certificate.Names, func(n string) bool {
+						return strings.EqualFold(n, s.Name) || slices.ContainsFunc(s.Names, func(o string) bool { return strings.EqualFold(n, o) })
+					}) {
 						entry.Servers, entry.MatchedBy = append(entry.Servers, s.Name), "address"
 					}
 				}
