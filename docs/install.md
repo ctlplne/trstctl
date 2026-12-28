@@ -44,13 +44,10 @@ It reuses the same signed file and database settings. If access is denied or
 a certificate check fails, resolve the registry or TLS error before retrying.
 
 The stack needs three free loopback ports, 8443, 19443 and 19444. If another
-service uses the agent port 19443, leave that service running and choose a free
-port such as 39443. The installer needs Docker Compose with `!override` support
-for this.
-
-```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/56b9dc55069c99dc61b2f980765e85de39ca27ee/scripts/install-standalone.sh) && bash -c "$installer" -- --compose --agent-port=39443 v0.7.6
-```
+service uses the agent port 19443, leave that service running, choose a free
+port such as 39443, and replace the final `--compose` with
+`--compose --agent-port=39443`. The installer needs Docker Compose with
+`!override` support for this.
 
 This maps `127.0.0.1:39443` to container port 9443 and tells local agents to
 connect to `localhost:39443`. The installer saves the mapping in

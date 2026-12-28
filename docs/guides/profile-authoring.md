@@ -90,13 +90,15 @@ person again.
 **Certificates for several names.** A Kubernetes Secret serves one certificate for every host of its TLS block, and an
 identity that took over the renewal of an imported certificate keeps all of its names. A renewal and a move to another
 CA ask again for every name on the certificate that they replace. The rules judge every one of these names, however the
-list spells them, and the second person reads each of them in the request. In a move, further names that a certificate
-issued here already has were judged then. The rules are asked again when the host sends its certificate request.
+list spells them, and the second person reads each of them in the request. In a move, further names on a certificate
+that was issued for the same identity were judged then. The rules are asked again when the host sends its certificate
+request.
 
 **A certificate that was only found.** One that a host had on its disk, that a scan saw or that somebody imported proves
 nothing about who may have its names: whoever runs the host can have made it. Its names count as asked for the first
-time, also when you go back to it and then renew. A renewal at its set time cannot ask anybody, so it stops with the name
-of the rule. Renew it by hand, and the second person is asked.
+time, also when you go back to it and then renew. The same holds for a certificate that was issued for another identity,
+even one with the same owner and name. A renewal at its set time cannot ask anybody, so it stops with the name of the
+rule. Renew it by hand, and the second person is asked.
 
 **Exceptions.** Write one into the protecting rule. Changing it is a change to the rule, so a second person decides it.
 `by` is the requester as a refusal names them: an ACME account as `acme:<account URL>`, else the signed-in subject or
