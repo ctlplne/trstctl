@@ -5583,7 +5583,7 @@ Active Directory bind login + sessions are served by the running binary
 OIDC remains in the Free core; tenant SAML and LDAP require Enterprise SSO,
 included in Enterprise and inherited by Provider. An enabled tenant SAML, LDAP
 or SCIM configuration without that implementation refuses startup with
-`SAML, LDAP and SCIM login require an Enterprise licence.` Core-only builds
+`SAML, LDAP and SCIM login require an Enterprise license.` Core-only builds
 cannot attach it. The separate Provider operator authentication plane is unchanged.
 OIDC mounts `/auth/login` and `/auth/callback`; SAML mounts
 `/auth/saml/login`, `/auth/saml/acs`, and `/auth/saml/metadata`; LDAP mounts

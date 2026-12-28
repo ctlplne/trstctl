@@ -3,6 +3,10 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
+  [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
+  license it needs and what stays when a license ends. The support status now says what is offered,
+  contracted, evidenced and unavailable (a new `coverage` field), and states no response times.
 - An outage of a CA (no connection, too many requests, refused sign-in) is told as that, with the CA, the error,
   until when the certificate in service lasts and when the next attempt is, instead of as a fault of the host.
   The connection can be tested from there.

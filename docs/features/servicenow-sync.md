@@ -1,5 +1,10 @@
 # Keep ServiceNow's configuration database right (Enterprise)
 
+<!-- edition-ledger:begin paid-cmdb_sync -->
+> **Needs an Enterprise license:** continuous ServiceNow configuration database sync (`cmdb_sync`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, nothing more is written to ServiceNow. You can still read every record, keep a value, and switch instances off or remove them.
+<!-- edition-ledger:end paid-cmdb_sync -->
+
 With an Enterprise license, trstctl keeps the certificate records in ServiceNow up to date by
 itself. After a renewal, a revocation, a retirement or a rollback, the configuration item says
 what is true now.

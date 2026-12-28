@@ -723,9 +723,19 @@ trstctl enables the controls below; you operate them:
   auditor requires.
 
 Unlicensed exports report `anchor.kind=""` with detail
-`anchoring requires an Enterprise licence`. A licensed export whose configured
+`anchoring requires an Enterprise license`. A licensed export whose configured
 TSA fails instead reports that the timestamp authority did not answer. Both keep
 the ordinary signed history export available and visibly unanchored.
+
+## Anchoring, retention and signed schedules
+
+<!-- edition-ledger:begin paid-audit_compliance -->
+> **Needs an Enterprise license:** audit anchoring, retention and compliance packaging (`audit_compliance`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, schedules that are running, anchoring, retention and legal holds go on, but no schedule is added or resumed and no run is queued again.
+<!-- edition-ledger:end paid-audit_compliance -->
+
+The audit log, its signed export, offline verification, the on-demand reports and legal holds are
+free. The sections below say which part needs the license.
 
 ## Audit retention and archive lifecycle
 

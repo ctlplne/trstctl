@@ -32,13 +32,19 @@ func TestEditionLedgerIsGeneratedAndCurrent(t *testing.T) {
 	if got := read(t, "editions-ledger.md"); got != l.Markdown() {
 		t.Errorf("docs/editions-ledger.md is out of date; run go run ./tools/editionledger")
 	}
-	for page, blocks := range map[string][]string{"../README.md": {"readme-editions"}, "editions.md": {"editions-rights", "editions-buyer-matrix"}} {
-		content := read(t, page)
+	for page, blocks := range map[string][]string{"../README.md": {"readme-editions"}, "editions.md": {"editions-rights", "editions-buyer-matrix", "editions-free"}} {
 		for _, block := range blocks {
-			if !strings.Contains(content, "<!-- edition-ledger:begin "+block+" -->") {
+			if !strings.Contains(read(t, page), "<!-- edition-ledger:begin "+block+" -->") {
 				t.Errorf("%s lost its generated %s block", page, block)
 			}
 		}
+	}
+	pages, err := editionledger.Pages("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, page := range pages {
+		content := read(t, filepath.Join("..", page))
 		rendered, err := editionledger.ReplaceBlocks([]byte(content), l.Blocks())
 		if err != nil || string(rendered) != content {
 			t.Errorf("%s: a generated edition block drifted (%v); run go run ./tools/editionledger", page, err)

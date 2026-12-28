@@ -59,7 +59,7 @@ func (s *Service) now() time.Time {
 
 func (s *Service) licensed() bool { return s.Mode == nil || s.Mode() == license.ModeEnabled }
 
-const lapsed = "The Enterprise license has ended. You can read, export, finish what was started, take a release back and end taking part; renew the license to start something new."
+const lapsed = "The Enterprise license is not in force now. You can read, export, finish what was started, take a release back and end taking part; renew the license to start something new."
 
 // writable refuses anything new once the license lapsed.
 func (s *Service) writable() error {

@@ -364,7 +364,7 @@ func writeAuditResultTooLarge(a *API, w http.ResponseWriter) {
 
 func (a *API) anchorAuditExport(r *http.Request, head string) (auditanchor.Anchor, error) {
 	if a.auditAnchor == nil {
-		return auditanchor.Anchor{Kind: auditanchor.KindNone, ChainHead: head, Detail: "anchoring requires an Enterprise licence"}, nil
+		return auditanchor.Anchor{Kind: auditanchor.KindNone, ChainHead: head, Detail: "anchoring requires an Enterprise license"}, nil
 	}
 	return a.auditAnchor(r.Context(), head)
 }

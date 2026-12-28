@@ -314,9 +314,9 @@ func (s *Service) startApply(ctx context.Context, tenantID, id string, sequence 
 		if c.Offer == nil || c.Offer.Sequence != sequence || c.EndedAt != nil {
 			return nil, refuseAs(http.StatusConflict, "The offer changed after the preview. Preview again, then apply.")
 		}
-		var todo []pending
+		var made []pending
 		for _, e := range exemptions {
-			todo = append(todo, event(EventExemptionMade, e))
+			made = append(made, event(EventExemptionMade, e))
 		}
 		if c.Offer.Action == ActionFollow {
 			if top := c.applied(); top == nil || top.ReleaseID != p.release.ID {
@@ -341,7 +341,7 @@ func (s *Service) startApply(ctx context.Context, tenantID, id string, sequence 
 			}
 		}
 		c.State, c.Why, c.Items = StateApplying, "", nil
-		return append(todo, event(EventApplyStarted, c)), nil
+		return append(made, event(EventApplyStarted, c)), nil
 	})
 	return out, err
 }

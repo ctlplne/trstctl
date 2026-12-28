@@ -1,5 +1,7 @@
 # Backup, restore & disaster recovery
 
+[Supported releases](supported-releases.md) says which versions get fixes.
+
 **Check storage first.** The operator commands `--backup`,
 `--full-backup-dir` and `--full-restore-dir` require external PostgreSQL and
 external NATS. A standalone evaluation with bundled PostgreSQL or embedded NATS

@@ -2090,6 +2090,10 @@ func componentSchemas() map[string]*Schema {
 		"engagement_model": str(),
 		"deliverables":     {Type: "array", Items: str()},
 	}, "id", "name", "engagement_model", "deliverables")
+	enterpriseSupportCoverage := object(map[string]*Schema{
+		"status": {Type: "string", Enum: []string{SupportOffered, SupportContracted, SupportEvidenced, SupportUnavailable}},
+		"item":   str(),
+	}, "status", "item")
 	enterpriseSupportStatus := object(map[string]*Schema{
 		"served":                {Type: "boolean"},
 		"capability":            str(),
@@ -2098,11 +2102,12 @@ func componentSchemas() map[string]*Schema {
 		"support_mode":          {Type: "string", Enum: featureModes},
 		"license_feature":       str(),
 		"contract_boundary":     str(),
+		"coverage":              {Type: "array", Items: ref("EnterpriseSupportCoverage")},
 		"support_tiers":         {Type: "array", Items: ref("EnterpriseSupportTier")},
 		"sla_targets":           {Type: "array", Items: ref("EnterpriseSupportSLATarget")},
 		"professional_services": {Type: "array", Items: ref("EnterpriseProfessionalService")},
 		"evidence_refs":         {Type: "array", Items: str()},
-	}, "served", "capability", "tier", "license_state", "support_mode", "license_feature", "contract_boundary", "support_tiers", "sla_targets", "professional_services", "evidence_refs")
+	}, "served", "capability", "tier", "license_state", "support_mode", "license_feature", "contract_boundary", "coverage", "support_tiers", "sla_targets", "professional_services", "evidence_refs")
 	scaleBand := object(map[string]*Schema{
 		"id":                 str(),
 		"managed_credential": str(),
@@ -10086,6 +10091,7 @@ func componentSchemas() map[string]*Schema {
 		"CapabilityViewActions":                 capabilityViewActions,
 		"CapabilityViewItem":                    capabilityViewItem,
 		"CapabilityView":                        capabilityView,
+		"EnterpriseSupportCoverage":             enterpriseSupportCoverage,
 		"EnterpriseSupportStatus":               enterpriseSupportStatus,
 		"EnterpriseSupportTier":                 enterpriseSupportTier,
 		"EnterpriseSupportSLATarget":            enterpriseSupportSLATarget,

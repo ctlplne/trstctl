@@ -16,14 +16,14 @@ import (
 // license. A comment that calls one of them paid makes a reader believe that a
 // free feature needs a license.
 var freeFamilyDirs = []string{
-	"agentid", "decommission", "pqc", "pqcmigration", "pqcruntime",
+	"agentid", "decommission", "kmip", "pqc", "pqcmigration", "pqcruntime",
 	"reconcile", "rpverify", "succession", "translog",
 }
 
 var (
 	// paidFamilyWords match anywhere in a comment of a free family.
 	paidFamilyWords = regexp.MustCompile(`(?i)proprietary|enterprise/provider|\bee/? fence|` +
-		`\b(paid|commercial|licensed|enterprise) (package|feature|gate)\b|` +
+		`\b(paid|commercial|licensed|enterprise) (package|feature|gate)\b|\blicensed (KMIP|runtime|factory)\b|` +
 		`Feature(PCAS|AgentDelegation|Reconcile|PQC|Decommission)\b`)
 	// paidPackageWords match in a package comment, which describes the package itself.
 	paidPackageWords = regexp.MustCompile(`(?i)\b(paid|commercial|enterprise)\b`)

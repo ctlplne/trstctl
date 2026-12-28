@@ -249,7 +249,7 @@ func TestMakeTestBoundsMainGraphAndSerializesRealPerformancePackages(t *testing.
 	runner := read(t, "../scripts/ci/go-test-units.py")
 	for _, want := range []string{
 		`base = [args.go, "test", "-race", "-count=1", f"-timeout={args.timeout}", "-covermode=atomic", f"-coverpkg={args.coverpkg}"]`,
-		`base + [f"-p={args.parallelism}", f"-coverprofile={profile}"] + plain`,
+		`base + [f"-p={args.parallelism}", f"-toolexec={ONE_LINK}", f"-coverprofile={profile}"] + plain`,
 	} {
 		if !strings.Contains(runner, want) {
 			t.Errorf("package lane runner lost %q", want)

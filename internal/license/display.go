@@ -69,3 +69,50 @@ func RightDisplay(r Right) string {
 func CoreFamilies() []string {
 	return []string{"PCAS", "AGID", "XREC", "VDEC", "PQC"}
 }
+
+// ArtifactOnly reports a feature that is a property of the build. No license
+// switches it, so it is neither refused without one nor changed when one ends.
+func ArtifactOnly(f Feature) bool { return f == FeatureFIPS }
+
+// featureLapse says what stays when a license ends. Each entry completes the
+// sentence "after the grace period, …" and is printed on the feature's page.
+var featureLapse = map[Feature]string{
+	FeatureHASupport:          "federation goes on replicating and the support catalog is shown read-only.",
+	FeatureBYOK:               "keys that are already in an HSM or a KMS keep signing, renewing and revoking, and no new one is made there.",
+	FeatureGovernance:         "misuse detection goes on and its findings stay readable.",
+	FeatureEnterpriseSSO:      "SAML and LDAP sign-in keep working, so that nobody is locked out, and SCIM changes are refused.",
+	FeatureAuditCompliance:    "schedules that are running, anchoring, retention and legal holds go on, but no schedule is added or resumed and no run is queued again.",
+	FeaturePAMRecordingSearch: "search keeps working, because it only reads.",
+	FeatureEstateCBOM:         "you can still read, export and verify what was collected, and end and remove it, but nothing new is collected or imported.",
+	FeatureCMDBSync:           "nothing more is written to ServiceNow. You can still read every record, keep a value, and switch instances off or remove them.",
+	FeaturePAMCases:           "cases that exist can be read, finished and exported, but no case is opened and no session, person or hold is added through a case.",
+	FeatureAccessCampaigns:    "open rounds are finished, read and exported, but no new round, delegation or exception starts.",
+	FeaturePolicyFleet:        "a rollout that is running can be finished, stopped or taken back, and a site can still leave its center, but no release is published, no site is added and no rollout starts.",
+	FeatureProviderPlane:      "the Provider console only reads. Each customer's own sign-in and its control over provider access keep working.",
+	FeatureMetering:           "usage is still counted and its evidence stays readable.",
+	FeatureWhiteLabel:         "brands that are set stay in use and cannot be changed.",
+	FeatureSiloedIsolation:    "customers that are isolated stay isolated.",
+}
+
+// FeatureLapse is what stays of a feature when its license ends.
+func FeatureLapse(f Feature) string { return featureLapse[f] }
+
+// FreeCommitments is what needs no license, in the words that the editions page
+// and the editions API print. Nothing here may be called licensed anywhere.
+func FreeCommitments() []string {
+	return []string{
+		"certificate issuance, renewal, revocation and every enrollment protocol",
+		"the KMIP server",
+		"OIDC sign-in for people and workloads",
+		"all reporting about the cryptography of one installation, the CBOM included",
+		"AD CS discovery, template modernization and migration inside one forest",
+		"every connector for an organization's own systems",
+		"opening, replaying, verifying, exporting and holding session recordings",
+		"upgrading a fleet of agents",
+		"custom roles, invited accounts and passkeys",
+		"audit export and the audit feeds to Splunk and Sentinel",
+		"incident remediation",
+		"backup and restore",
+		"tenant isolation and the offline license verifier",
+	}
+}

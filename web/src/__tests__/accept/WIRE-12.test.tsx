@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "@/auth/AuthProvider";
@@ -145,6 +145,10 @@ describe("WIRE-12 Platform served admin surface", () => {
       support_mode: "enabled",
       license_feature: "ha_support",
       contract_boundary: "Commercial support terms control legal SLA credits and named contacts.",
+      coverage: [
+        { status: "offered", item: "Fixes in the newest release" },
+        { status: "unavailable", item: "Fixes for older releases" },
+      ],
       support_tiers: [
         {
           id: "24x7-production",
@@ -393,6 +397,10 @@ describe("WIRE-12 Platform served admin surface", () => {
     expect(screen.getByRole("heading", { name: "Enterprise support" })).toBeInTheDocument();
     expect(screen.getByText("support enabled")).toBeInTheDocument();
     expect(screen.getByText("Enterprise 24x7 production support")).toBeInTheDocument();
+    // What support covers, in the four words of the supported releases page.
+    const coverage = screen.getByRole("table", { name: "What support covers" });
+    expect(within(coverage).getByRole("row", { name: /Offered Fixes in the newest release/ })).toBeInTheDocument();
+    expect(within(coverage).getByRole("row", { name: /Unavailable Fixes for older releases/ })).toBeInTheDocument();
     expect(screen.getByText("Credential incident retainer")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Managed offering" })).toBeInTheDocument();
     expect(screen.getByText("managed_provider")).toBeInTheDocument();

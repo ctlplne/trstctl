@@ -3,8 +3,11 @@
 package support
 
 import (
+	"fmt"
+	"regexp"
 	"testing"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/license"
 )
 
@@ -47,5 +50,24 @@ func TestCatalogNamesEveryTierTargetAndService(t *testing.T) {
 		if !services[id] {
 			t.Errorf("professional service %s missing", id)
 		}
+	}
+}
+
+// promisedTime is a number with a unit of time, or round-the-clock cover.
+var promisedTime = regexp.MustCompile(`(?i)\d+\s*(business\s+)?(minute|hour|day|week)s?\b|\b24x7 |Monday`)
+
+// A license alone promises no hours, no recovery time and no certification.
+func TestCatalogPromisesNoTimes(t *testing.T) {
+	c := Catalog(license.ModeEnabled)
+	if found := promisedTime.FindString(fmt.Sprintf("%+v", c)); found != "" {
+		t.Errorf("the catalog promises %q; only a support contract may", found)
+	}
+	for _, line := range c.Coverage {
+		if line.Status != api.SupportContracted || line.Item == "" {
+			t.Errorf("the catalog adds only what a contract gives: %+v", line)
+		}
+	}
+	if len(c.Coverage) == 0 {
+		t.Error("the catalog names nothing that a contract gives")
 	}
 }

@@ -77,7 +77,7 @@ func (s *Service) now() time.Time {
 // writable refuses anything new once the license lapsed.
 func (s *Service) writable() error {
 	if s.Mode != nil && s.Mode() != license.ModeEnabled {
-		return forbid("The Enterprise license has ended. You can read, finish and export the cases that exist; renew the license to start something new.")
+		return forbid("The Enterprise license is not in force now. You can read, finish and export the cases that exist; renew the license to start something new.")
 	}
 	return nil
 }

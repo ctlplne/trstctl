@@ -293,6 +293,11 @@ beyond pointing them at the same datastores.
 
 ### Cross-cluster federation
 
+<!-- edition-ledger:begin paid-ha_support -->
+> **Needs an Enterprise license:** HA support (`ha_support`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, federation goes on replicating and the support catalog is shown read-only.
+<!-- edition-ledger:end paid-ha_support -->
+
 Federation is disabled by default. When enabled on a passive cluster, the leader
 worker imports a peer's event log into the local event log, advances a durable peer
 cursor, and projects the imported events locally. The passive region therefore serves
@@ -3068,7 +3073,7 @@ Browser sign-on is optional. Scoped API tokens still work when browser sign-on i
 OIDC is available in the Free core. Tenant SAML, LDAP and SCIM require the Enterprise
 SSO feature, included in Enterprise and inherited by Provider. Enabling any of
 those three methods without the licensed implementation refuses startup with
-`SAML, LDAP and SCIM login require an Enterprise licence.` A core-only binary
+`SAML, LDAP and SCIM login require an Enterprise license.` A core-only binary
 cannot load those implementations, even with a license. Provider operator-plane
 authentication uses its separate `provider.*` settings.
 When it is on, each verified OIDC, SAML, or LDAP / Active Directory user must map to
@@ -3465,7 +3470,22 @@ holders can do at once on every replica. `DELETE /api/v1/access/roles/{name}`
 roles (`custom: true`). A directory group grants a custom role through the SCIM
 token's `group_roles`, below.
 
+### SAML and LDAP sign-in
+
+<!-- edition-ledger:begin paid-enterprise_sso -->
+> **Needs an Enterprise license:** tenant SAML/LDAP/SCIM (Enterprise SSO) (`enterprise_sso`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, SAML and LDAP sign-in keep working, so that nobody is locked out, and SCIM changes are refused.
+<!-- edition-ledger:end paid-enterprise_sso -->
+
+OIDC sign-in, described above and below, is free. The SAML and LDAP / Active Directory settings in
+this section need the license; see [License](#license).
+
 ## SCIM provisioning
+
+<!-- edition-ledger:begin paid-enterprise_sso -->
+> **Needs an Enterprise license:** tenant SAML/LDAP/SCIM (Enterprise SSO) (`enterprise_sso`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, SAML and LDAP sign-in keep working, so that nobody is locked out, and SCIM changes are refused.
+<!-- edition-ledger:end paid-enterprise_sso -->
 
 SCIM 2.0 provisioning requires Enterprise SSO and is optional and separate from browser sign-on. Enable it when
 your identity provider should push users and groups into trstctl instead of an
@@ -5925,9 +5945,14 @@ object holds at most 5 GiB (no multipart upload).
 
 ## License
 
-trstctl ships as a single binary. Enterprise-tier features (managed keys, HA
-support, FIPS artifact posture, and governance — the full Enterprise row
-in [Editions](editions.md)) unlock through an offline, no-phone-home license check: the
+trstctl ships as a single binary. [Install, renew and move a license](license-lifecycle.md)
+says what to do, step by step.
+
+<!-- edition-ledger:begin enterprise-features -->
+Enterprise features are FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews and central policy for several installations.
+<!-- edition-ledger:end enterprise-features -->
+
+Paid features unlock through an offline, no-phone-home license check: the
 file is verified locally against public keys baked into the binary at release time.
 No configured file means the Free edition; a corrupt or untrusted file fails startup
 loudly; an expired file still loads and walks a grace ladder so licensed read paths
@@ -5964,6 +5989,11 @@ runbook shows queued commands, signer-confirmed readback, and how to handle
 older unconfirmed rows.
 
 ## Conditional managed-key adapters (six served providers)
+
+<!-- edition-ledger:begin paid-byok -->
+> **Needs an Enterprise license:** BYOK (`byok`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, keys that are already in an HSM or a KMS keep signing, renewing and revoking, and no new one is made there.
+<!-- edition-ledger:end paid-byok -->
 
 The managed-key lifecycle is off by default and requires an Enterprise license plus
 startup configuration. AWS KMS, Azure Key Vault / Managed HSM, GCP Cloud KMS,

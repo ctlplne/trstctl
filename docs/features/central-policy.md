@@ -1,8 +1,13 @@
 # Central policy for several installations
 
-**Served** in the console, the API and the command line. Enterprise feature `policy_fleet`. Write the rules once, approve them once, and bring them to
-several installations step by step. You can see at any time which installation follows which
-release, and why one does not.
+<!-- edition-ledger:begin paid-policy_fleet -->
+> **Needs an Enterprise license:** central policy for several installations (`policy_fleet`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, a rollout that is running can be finished, stopped or taken back, and a site can still leave its center, but no release is published, no site is added and no rollout starts.
+<!-- edition-ledger:end paid-policy_fleet -->
+
+**Served** in the console, the API and the command line. Write the rules once, approve them once,
+and bring them to several installations step by step. You can see at any time which installation
+follows which release, and why one does not.
 
 Change sets, their preview and their approval inside one installation are free and do not need
 this feature. See [Policy and governance](policy-and-governance.md).

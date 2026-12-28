@@ -288,7 +288,7 @@ func newPlainAuditVerifyFixture(t *testing.T) plainAuditVerifyFixture {
 	}
 	return plainAuditVerifyFixture{signer: signer, keysPath: path,
 		bundle: audit.Bundle{TenantID: "plain-customer", GeneratedAt: at.Add(time.Minute), Query: audit.Query{TenantID: "plain-customer"}, Records: records, Count: len(records), ChainHead: head},
-		anchor: auditanchor.Anchor{Kind: auditanchor.KindNone, ChainHead: head, Detail: "anchoring requires an Enterprise licence"}}
+		anchor: auditanchor.Anchor{Kind: auditanchor.KindNone, ChainHead: head, Detail: "anchoring requires an Enterprise license"}}
 }
 
 func (f plainAuditVerifyFixture) envelope(t *testing.T, bundle audit.Bundle, anchor auditanchor.Anchor) []byte {

@@ -62,7 +62,7 @@ func (s *Service) licensed() bool { return s.Mode == nil || s.Mode() == license.
 // writable refuses anything new once the license lapsed.
 func (s *Service) writable() error {
 	if !s.licensed() {
-		return refuseAs(http.StatusForbidden, "The Enterprise license has ended, so trstctl writes nothing to ServiceNow. You can read the records, switch instances off and remove them; renew the license to start again.")
+		return refuseAs(http.StatusForbidden, "The Enterprise license is not in force now, so trstctl writes nothing to ServiceNow. You can read the records, switch instances off and remove them; renew the license to start again.")
 	}
 	return nil
 }

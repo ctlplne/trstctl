@@ -205,8 +205,8 @@ func (s *Service) decide(ctx context.Context, tenantID, id, eventType string, ch
 		if err != nil || !changed {
 			return nil, err
 		}
-		todo := append([]pending{event(eventType, r)}, b.reask()...)
-		return append(todo, b.completed(r)...), nil
+		made := append([]pending{event(eventType, r)}, b.reask()...)
+		return append(made, b.completed(r)...), nil
 	})
 	return out, err
 }

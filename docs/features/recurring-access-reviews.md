@@ -1,5 +1,10 @@
 # Recurring access reviews
 
+<!-- edition-ledger:begin paid-access_campaigns -->
+> **Needs an Enterprise license:** recurring access reviews (`access_campaigns`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, open rounds are finished, read and exported, but no new round, delegation or exception starts.
+<!-- edition-ledger:end paid-access_campaigns -->
+
 Served. Edition: Enterprise (`access_campaigns`). A review that you start yourself, its decisions, its
 signed result and the check of that result stay free; see
 [Access reviews](policy-and-governance.md).

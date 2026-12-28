@@ -37,9 +37,10 @@ we'll triage accordingly), and theoretical issues without a practical impact.
 
 ## Supported versions
 
-trstctl is pre-1.0 and under active development. Security fixes target the
-**latest `main`**; there are no long-term support branches yet. Once releases are
-tagged, this section will list the supported versions and their support windows.
+trstctl is pre-1.0 and under active development. Security fixes land on `main`
+and reach you in the **newest release**; older releases get no fixes, and there are
+no long-term support branches. [Supported releases](docs/supported-releases.md)
+lists what is tested.
 Notable changes — including security and hardening work — are recorded in the
 [CHANGELOG](CHANGELOG.md), so a fix can be tracked against the patch SLA below.
 

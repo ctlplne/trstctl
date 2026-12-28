@@ -13326,6 +13326,10 @@ export const messages = {
     description: "Answer during the bounded post-expiry grace period.",
   },
   "admin.editions.readOnlyAnswer": { defaultMessage: "{plan} plan is read-only", description: "Answer after the signed license grace period." },
+  "admin.editions.notYetValidAnswer": {
+    defaultMessage: "{plan} license has not started yet. Check this server's clock and the start date.",
+    description: "Answer when the signed license begins in the future.",
+  },
   "admin.editions.communityAnswer": { defaultMessage: "Free plan is active", description: "Answer when no signed license is installed (the Free edition)." },
   "admin.editions.unavailableAnswer": { defaultMessage: "License status unavailable", description: "Fail-closed answer when license truth cannot be read." },
   "admin.editions.signatureVerified": {
@@ -34991,6 +34995,19 @@ export const messages = {
     defaultMessage: "Enrollment reason",
     description: "Required operator reason for compound endpoint enrollment.",
   },
+  "platform.support.boundary": {
+    defaultMessage: "Your support contract sets response times, contacts and remedies.",
+    description: "Fallback support boundary.",
+  },
+  "platform.support.firstResponse": { defaultMessage: "First response", description: "Column of the support tier table." },
+  "platform.support.severities": { defaultMessage: "Problem severities", description: "Name of the table of problem severities." },
+  "platform.support.coverage": { defaultMessage: "What support covers", description: "Name of the support coverage table." },
+  "platform.support.status": { defaultMessage: "Status", description: "Column of the support coverage table." },
+  "platform.support.item": { defaultMessage: "What", description: "Column of the support coverage table." },
+  "platform.support.offered": { defaultMessage: "Offered", description: "Support word: everybody gets it." },
+  "platform.support.contracted": { defaultMessage: "Contracted", description: "Support word: only a contract gives it." },
+  "platform.support.evidenced": { defaultMessage: "Evidenced", description: "Support word: a test proves it." },
+  "platform.support.unavailable": { defaultMessage: "Unavailable", description: "Support word: nobody gets it." },
   "platform.editions.useRights": {
     defaultMessage: "Use rights",
     description: "Label for the license use-rights row on the editions panel.",
@@ -43918,10 +43935,6 @@ export const messages = {
     defaultMessage: "Enrollment protocol surfaces",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Protocols.tsx.",
   },
-  "source.enterprise.sla.target.table.dfd20c29f8": {
-    defaultMessage: "Enterprise SLA target table",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
-  },
   "source.enterprise.support.b31b42b62d": {
     defaultMessage: "Enterprise support",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
@@ -44277,10 +44290,6 @@ export const messages = {
   "source.ingest.certificate.6c25a63cd4": {
     defaultMessage: "Ingest certificate",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Certificates.tsx.",
-  },
-  "source.initial.sla.ee9124e35d": {
-    defaultMessage: "Initial SLA",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
   },
   "source.install.command.1ae9754205": {
     defaultMessage: "Install command",
@@ -49377,10 +49386,6 @@ export const messages = {
   "source.close.ingest.9381182077": {
     defaultMessage: "Close ingest",
     description: "I18N-ca357ca0: migrated rendered JSX expression copy from src/pages/Certificates.tsx:1039.",
-  },
-  "source.commercial.support.terms.control.legal.sla.dd90f4015f": {
-    defaultMessage: "Commercial support terms control legal SLA credits and named contacts.",
-    description: "I18N-ca357ca0: migrated rendered JSX expression copy from src/pages/Platform.tsx:447.",
   },
   "source.community.f354ee99e2": {
     defaultMessage: "community",

@@ -1,5 +1,7 @@
 # Database migrations & upgrades
 
+[Supported releases](supported-releases.md) says which versions get fixes.
+
 trstctl owns its PostgreSQL schema and applies migrations itself. This page is the
 operator runbook for upgrades: how migrations run, why concurrent instances are
 safe, the forward-only policy and its safeguard, and the step-by-step upgrade and

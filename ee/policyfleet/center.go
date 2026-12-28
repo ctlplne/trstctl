@@ -328,9 +328,9 @@ func (s *Service) ReceiveReport(ctx context.Context, tenantID, enrollment string
 		}
 		at := s.now()
 		site.Report, site.HeardAt = &report, &at
-		todo := []pending{event(EventSiteReported, site)}
+		made := []pending{event(EventSiteReported, site)}
 		more, err := s.afterReport(ctx, tx, tenantID, site)
-		return append(todo, more...), err
+		return append(made, more...), err
 	})
 	return out, err
 }

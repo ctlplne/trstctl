@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-trstctl-EE
 
-// Package support is the catalog of contracted Enterprise support: tiers,
-// response targets and professional services.
+// Package support is the catalog of what an Enterprise support contract can
+// give. It states no hours and no times: a contract does, and a license alone
+// promises none.
 package support
 
 import (
@@ -9,56 +10,31 @@ import (
 	"trstctl.com/trstctl/internal/license"
 )
 
+// asContracted stands where only a support contract can give an answer.
+const asContracted = "As your support contract states"
+
 // Catalog is attached for the ha_support feature.
 func Catalog(mode license.Mode) api.EnterpriseSupportCatalog {
 	return api.EnterpriseSupportCatalog{
+		Coverage: []api.EnterpriseSupportCoverage{
+			{Status: api.SupportContracted, Item: "Support contacts and escalation"},
+			{Status: api.SupportContracted, Item: "Response and update targets"},
+			{Status: api.SupportContracted, Item: "Deployment and migration reviews"},
+			{Status: api.SupportContracted, Item: "Assisted disaster recovery and continuity exercises"},
+		},
 		Tiers: []api.EnterpriseSupportTier{
-			{
-				ID:                 "business-hours",
-				Name:               "Enterprise business-hours support",
-				Coverage:           "Monday-Friday regional business hours, excluding published holidays",
-				InitialResponseSLA: "P1: 4 hours; P2: 1 business day; P3: 2 business days",
-				UpdateCadenceSLA:   "P1: every business day; P2/P3: on material status change",
-				Escalation:         "Named support engineer with security engineering escalation for credential-impacting incidents",
-				LicenseMode:        mode,
-				ContractBoundary:   "Requires the ha_support Enterprise feature to be enabled.",
-			},
-			{
-				ID:                 "24x7-production",
-				Name:               "Enterprise 24x7 production support",
-				Coverage:           "24x7 for production outages and credential-security incidents",
-				InitialResponseSLA: "P1: 1 hour; P2: 4 hours; P3: 1 business day",
-				UpdateCadenceSLA:   "P1: every 4 hours until mitigated; P2: every business day; P3: on material status change",
-				Escalation:         "On-call support engineer, incident commander escalation, and security engineering bridge for P1 incidents",
-				LicenseMode:        mode,
-				ContractBoundary:   "Requires the ha_support Enterprise feature to be enabled and a production-support order form.",
-			},
+			tier("business-hours", "Business-hours support",
+				"Named support engineer with security engineering escalation for credential-impacting incidents", mode),
+			tier("24x7-production", "Production support",
+				"Support engineer and incident commander escalation, with a security engineering bridge for P1 incidents", mode),
 		},
 		SLATargets: []api.EnterpriseSupportSLATarget{
-			{
-				Severity:           "P1",
-				AppliesTo:          "Production outage, signer unavailability, active credential compromise, or failed revocation path",
-				InitialResponseSLA: "1 hour for 24x7 production support; 4 business hours for business-hours support",
-				UpdateCadenceSLA:   "Every 4 hours for 24x7 P1 incidents until mitigated",
-				TargetRestore:      "Mitigation path or documented workaround; contractual restoration target is set in the support order form",
-				Escalation:         "Incident commander plus security engineering escalation",
-			},
-			{
-				Severity:           "P2",
-				AppliesTo:          "Degraded issuance, delayed rotation, connector backlog, or non-critical protocol outage",
-				InitialResponseSLA: "4 hours for 24x7 production support; 1 business day for business-hours support",
-				UpdateCadenceSLA:   "Every business day while active",
-				TargetRestore:      "Workaround, patch, or operational guidance as appropriate",
-				Escalation:         "Support engineer with product engineering escalation when reproduction is confirmed",
-			},
-			{
-				Severity:           "P3",
-				AppliesTo:          "How-to questions, non-production defects, documentation gaps, and planned upgrade guidance",
-				InitialResponseSLA: "1 business day for 24x7 production support; 2 business days for business-hours support",
-				UpdateCadenceSLA:   "On material status change",
-				TargetRestore:      "Answer, documentation patch, or backlog classification",
-				Escalation:         "Support engineer triage",
-			},
+			target("P1", "Production outage, signer unavailability, active credential compromise, or failed revocation path",
+				"Incident commander plus security engineering escalation"),
+			target("P2", "Degraded issuance, delayed rotation, connector backlog, or non-critical protocol outage",
+				"Support engineer with product engineering escalation when reproduction is confirmed"),
+			target("P3", "How-to questions, non-production defects, documentation gaps, and planned upgrade guidance",
+				"Support engineer triage"),
 		},
 		ProfessionalServices: []api.EnterpriseProfessionalService{
 			{
@@ -92,5 +68,20 @@ func Catalog(mode license.Mode) api.EnterpriseSupportCatalog {
 				},
 			},
 		},
+	}
+}
+
+func tier(id, name, escalation string, mode license.Mode) api.EnterpriseSupportTier {
+	return api.EnterpriseSupportTier{
+		ID: id, Name: name, Coverage: asContracted, InitialResponseSLA: asContracted, UpdateCadenceSLA: asContracted,
+		Escalation: escalation, LicenseMode: mode,
+		ContractBoundary: "Needs an Enterprise license and a support contract that names this tier.",
+	}
+}
+
+func target(severity, appliesTo, escalation string) api.EnterpriseSupportSLATarget {
+	return api.EnterpriseSupportSLATarget{
+		Severity: severity, AppliesTo: appliesTo, InitialResponseSLA: asContracted, UpdateCadenceSLA: asContracted,
+		TargetRestore: asContracted, Escalation: escalation,
 	}
 }

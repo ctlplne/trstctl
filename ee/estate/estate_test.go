@@ -348,7 +348,7 @@ func TestEstateRefusesWhatItCannotTrust(t *testing.T) {
 	// After the license lapses: read, export, end and remove work; nothing new starts.
 	usExport := w.export(us)
 	w.mode = license.ModeReadOnly
-	refused(us.id, usExport, "license has ended")
+	refused(us.id, usExport, "license is not in force now")
 	if _, err := w.center.Register(ctx, center, uuid.NewString(), RegisterRequest{}, false); err == nil {
 		t.Fatal("registered without a license")
 	}

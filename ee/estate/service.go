@@ -61,7 +61,7 @@ func (s *Service) record(ctx context.Context, tenantID, eventType string, payloa
 // writable refuses anything new once the license lapsed.
 func (s *Service) writable() error {
 	if s.Mode != nil && s.Mode() != license.ModeEnabled {
-		return refuseAs(http.StatusForbidden, "The Enterprise license has ended. You can read, export and end what exists; renew the license to start something new.")
+		return refuseAs(http.StatusForbidden, "The Enterprise license is not in force now. You can read, export and end what exists; renew the license to start something new.")
 	}
 	return nil
 }

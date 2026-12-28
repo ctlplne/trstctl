@@ -1,5 +1,7 @@
 # Runbook: Compose evaluation backup, upgrade and rollback
 
+[Supported releases](../supported-releases.md) says which versions get fixes.
+
 This runbook is for the evaluation that the installer's `--compose` option starts. A
 Helm installation follows the [chart runbook](upgrade-rollback.md).
 

@@ -1,5 +1,7 @@
 # Runbook: chart upgrade and rollback
 
+[Supported releases](../supported-releases.md) says which versions get fixes.
+
 This runbook upgrades the Helm chart and rolls it back when readiness, signer
 health, agent heartbeat, or inventory checks fail. It covers the control-plane
 chart in `deploy/helm/trstctl` and the fleet surfaces that chart exposes.

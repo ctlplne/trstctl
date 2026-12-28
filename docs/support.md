@@ -3,6 +3,8 @@
 Use this page when the product behaves differently from its documentation or a
 normal troubleshooting step does not recover it.
 
+[Supported releases](supported-releases.md) says which versions get fixes.
+
 ## Ordinary product defect
 
 Repository access is required because the trstctl source repository is private

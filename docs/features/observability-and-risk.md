@@ -156,7 +156,14 @@ it is still new; the console's Risk page shows it in the stale table's Usage col
 the release that adds it; a full read-model rebuild also folds earlier machine logins.
 Each token's hourly counts per network and action are kept for 30 days.
 
-**Misuse detection (Enterprise governance, M2).** With the `governance` license feature,
+#### Misuse detection (M2)
+
+<!-- edition-ledger:begin paid-governance -->
+> **Needs an Enterprise license:** governance (`governance`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, misuse detection goes on and its findings stay readable.
+<!-- edition-ledger:end paid-governance -->
+
+With the `governance` license feature,
 the leader checks the last two hours of that usage every minute and raises three kinds of
 finding: an API token requesting a dynamic-secret lease from a client network it has
 not used on three different days while it has a network it has (`new_source_lease`),

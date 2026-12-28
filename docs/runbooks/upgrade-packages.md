@@ -1,5 +1,7 @@
 # Runbook: upgrade the Linux packages
 
+[Supported releases](../supported-releases.md) says which versions get fixes.
+
 This runbook is for the control plane from the `trstctl` `.deb` or `.rpm` package with
 its bundled PostgreSQL, and for agents from the `trstctl-agent` package. With an
 external PostgreSQL or event store, or on Kubernetes, use

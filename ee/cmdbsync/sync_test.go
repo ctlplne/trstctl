@@ -576,7 +576,7 @@ func TestLapsedLicense(t *testing.T) {
 	}
 	refused := func(err error) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "license has ended") {
+		if err == nil || !strings.Contains(err.Error(), "license is not in force now") {
 			t.Fatalf("err = %v", err)
 		}
 	}

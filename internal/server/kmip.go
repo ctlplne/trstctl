@@ -43,7 +43,7 @@ type KMIPClientDirectory interface {
 	EnrollKMIPClient(ctx context.Context, clientID string, enrollmentSecret, certDER []byte) (tenantID string, err error)
 }
 
-// KMIPFactoryDeps are the core spine dependencies the licensed KMIP runtime
+// KMIPFactoryDeps are the core spine dependencies the KMIP runtime
 // consumes without importing server internals.
 type KMIPFactoryDeps struct {
 	StartupContext     context.Context
@@ -54,7 +54,7 @@ type KMIPFactoryDeps struct {
 	Log                *slog.Logger
 	EventLog           *events.Log
 	// KeyWrapper envelope-seals KMIP object material before immutable state
-	// events are appended. The licensed factory fails closed when it is absent.
+	// events are appended. The factory fails closed when it is absent.
 	KeyWrapper seal.KeyWrapper
 	// TenantCrypto gates the complete protocol request and resolves migrated
 	// managed-object state through the tenant's independent custody domain.
@@ -198,7 +198,7 @@ func (s *Server) RunKMIP(ctx context.Context) {
 	}
 }
 
-// ServeKMIP serves the licensed KMIP runtime on an already-open listener. Tests
+// ServeKMIP serves the KMIP runtime on an already-open listener. Tests
 // pass an ephemeral listener; production calls RunKMIP so the configured address is
 // used.
 func (s *Server) ServeKMIP(ctx context.Context, ln net.Listener) error {

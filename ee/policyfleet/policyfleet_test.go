@@ -383,7 +383,7 @@ func TestALapsedLicenseStartsNothingNew(t *testing.T) {
 	w.center.do("POST", "/policy-fleet/releases", DraftRequest{Name: "next", ChangeSet: api.ChangeSet{Name: "next", Profiles: []api.BaselineProfile{profile("web", "480h")}}}, &draft)
 
 	w.center.mode, site.mode = license.ModeReadOnly, license.ModeReadOnly
-	words := "The Enterprise license has ended"
+	words := "The Enterprise license is not in force now"
 	for path, body := range map[string]any{
 		"/policy-fleet/releases":                            DraftRequest{Name: "more", ChangeSet: draft.ChangeSet},
 		"/policy-fleet/releases/" + draft.ID + "/publish":   ReasonRequest{Reason: "x"},

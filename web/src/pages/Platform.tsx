@@ -764,6 +764,7 @@ export function AdminSystem() {
                 </div>
                 <span className={supportModeClass(enterpriseSupport?.support_mode)}>{supportModeLabel(enterpriseSupport?.support_mode)}</span>
               </div>
+              <SupportCoverage lines={enterpriseSupport?.coverage ?? []} />
               <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(16rem,0.45fr)_minmax(0,1fr)]">
                 <dl className="grid content-start gap-2 text-sm">
                   <div>
@@ -780,7 +781,7 @@ export function AdminSystem() {
                   </div>
                   <div>
                     <dt className="font-medium text-muted-foreground">{translateNow("source.contract.boundary.67a4070e64")}</dt>
-                    <dd>{enterpriseSupport?.contract_boundary ?? translateNow("source.commercial.support.terms.control.legal.sla.dd90f4015f")}</dd>
+                    <dd>{enterpriseSupport?.contract_boundary ?? translateNow("platform.support.boundary")}</dd>
                   </div>
                 </dl>
                 <div className="grid gap-4">
@@ -791,7 +792,7 @@ export function AdminSystem() {
                         <tr>
                           <th scope="col">{translateNow("source.tier.cb9e8664ed")}</th>
                           <th scope="col">{translateNow("source.coverage.523487a5de")}</th>
-                          <th scope="col">{translateNow("source.initial.sla.ee9124e35d")}</th>
+                          <th scope="col">{translateNow("platform.support.firstResponse")}</th>
                           <th scope="col">{translateNow("source.updates.22e2bada8f")}</th>
                         </tr>
                       </thead>
@@ -810,9 +811,9 @@ export function AdminSystem() {
                       </tbody>
                     </table>
                   </SystemTableRegion>
-                  <SystemTableRegion label={translateNow("source.enterprise.sla.target.table.dfd20c29f8")}>
+                  <SystemTableRegion label={translateNow("platform.support.severities")}>
                     <table className="ui-table min-w-176">
-                      <caption className="sr-only">{translateNow("source.enterprise.sla.target.table.dfd20c29f8")}</caption>
+                      <caption className="sr-only">{translateNow("platform.support.severities")}</caption>
                       <thead>
                         <tr>
                           <th scope="col">{translateNow("source.severity.5e9f98120d")}</th>
@@ -1392,6 +1393,8 @@ function LicenseFact({ label, value, mono = false }: { label: string; value: Rea
 function licenseAnswer(editions: EditionsInfo, planName: string, t: ReturnType<typeof useTranslation>["t"]): string {
   if (editions.state === "active") return t("admin.editions.activeAnswer", { plan: planName });
   if (editions.state === "grace") return t("admin.editions.graceAnswer", { plan: planName });
+  // Read-only for the other reason: the start date is still ahead.
+  if (editions.not_yet_valid) return t("admin.editions.notYetValidAnswer", { plan: planName });
   if (editions.state === "read_only") return t("admin.editions.readOnlyAnswer", { plan: planName });
   return t("admin.editions.communityAnswer");
 }
@@ -1547,6 +1550,40 @@ function featureStateLabel(licensed: boolean, mode: EditionsInfo["features"][num
   if (!licensed) return "Not licensed";
   if (mode === "read_only") return "Read-only";
   return "Enabled";
+}
+
+const supportWords = {
+  offered: "platform.support.offered",
+  contracted: "platform.support.contracted",
+  evidenced: "platform.support.evidenced",
+  unavailable: "platform.support.unavailable",
+} as const;
+
+/** What support covers, in the four words the supported releases page uses. */
+function SupportCoverage({ lines }: { lines: NonNullable<EnterpriseSupportStatus["coverage"]> }) {
+  const { t } = useTranslation();
+  if (lines.length === 0) return null;
+  return (
+    <SystemTableRegion label={t("platform.support.coverage")}>
+      <table className="ui-table mt-4 min-w-136">
+        <caption className="sr-only">{t("platform.support.coverage")}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{t("platform.support.status")}</th>
+            <th scope="col">{t("platform.support.item")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((line) => (
+            <tr key={`${line.status}:${line.item}`}>
+              <td className="font-medium">{t(supportWords[line.status])}</td>
+              <td>{line.item}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </SystemTableRegion>
+  );
 }
 
 function supportModeLabel(mode?: EnterpriseSupportStatus["support_mode"]): string {

@@ -12,6 +12,8 @@ down the rest: each subsystem runs in its own bounded lane and rejects fast when
 full. This page covers the resilience controls in the live path: bulkheads, the
 per-tenant rate limiter, graceful drain, and the fail-closed signer timeout.
 
+Which versions get fixes and what is tested is on [supported releases](supported-releases.md).
+
 ## What an installation needs from people
 
 Almost everything in a deployment keeps itself going: the control plane's own

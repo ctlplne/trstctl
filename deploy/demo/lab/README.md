@@ -201,7 +201,7 @@ The import must be a self-signed CA certificate. If the earlier root was never
 captured, the old listener cannot be independently trusted; reissue it under
 the current CA through the product before calling the retained journey verified.
 
-## Licensed profile (Enterprise Provider)
+## Licensed profile (Provider)
 
 The lab can run as a licensed customer deployment. Sign a license with the
 vendor helper (`trstctl-license sign --tier provider ...`, see

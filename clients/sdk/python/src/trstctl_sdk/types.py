@@ -9105,6 +9105,15 @@ EnterpriseProfessionalService = TypedDict(
     total=False,
 )
 
+EnterpriseSupportCoverage = TypedDict(
+    'EnterpriseSupportCoverage',
+    {
+        'item': str,
+        'status': str,
+    },
+    total=False,
+)
+
 EnterpriseSupportSLATarget = TypedDict(
     'EnterpriseSupportSLATarget',
     {
@@ -9123,6 +9132,7 @@ EnterpriseSupportStatus = TypedDict(
     {
         'capability': str,
         'contract_boundary': str,
+        'coverage': list[dict[str, Any]],
         'evidence_refs': list[str],
         'license_feature': str,
         'license_state': str,

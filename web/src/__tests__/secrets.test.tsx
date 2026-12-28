@@ -755,7 +755,7 @@ function primeSecretsMocks() {
       objects: ["AES-256 SymmetricKey"],
       operations: ["Create", "Get", "Locate", "Revoke", "Destroy"],
       detail: "KMIP is not configured for this tenant.",
-      recovery: "Enable the licensed KMIP listener and bind it to this tenant.",
+      recovery: "Enable the KMIP listener and bind it to this tenant.",
     },
     recovery_steps: ["Keep the original ciphertext.", "Repair the original KEK or mount.", "Retry and prove the result."],
     proof: ["Effect-free.", "No keyring read.", "No key bytes returned."],

@@ -121,7 +121,7 @@ func TestServedSAMLSignInSurvivesALapsedLicense(t *testing.T) {
 	idp.spID, idp.spMeta = cfg.Auth.SAML.EntityID, cfg.Auth.SAML.MetadataURL
 
 	if err := attachEE(ctx, cfg, slog.Default(), license.Community(), &server.Deps{}); err == nil ||
-		err.Error() != "SAML, LDAP and SCIM login require an Enterprise licence." {
+		err.Error() != "SAML, LDAP and SCIM login require an Enterprise license." {
 		t.Fatalf("no license = %v, want the one refusal", err)
 	}
 

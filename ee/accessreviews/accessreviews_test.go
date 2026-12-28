@@ -410,7 +410,7 @@ func TestWithoutAndAfterTheLicense(t *testing.T) {
 
 	w.mode = license.ModeReadOnly
 	for path, body := range map[string]any{"/api/v1/access/campaigns": def, "/api/v1/access/delegations": map[string]any{"delegate": "admin", "until": w.clock.Add(time.Hour), "reason": "x"}} {
-		if code, text := w.call("second", http.MethodPost, path, body, nil); code != http.StatusForbidden || !strings.Contains(text, "license has ended") {
+		if code, text := w.call("second", http.MethodPost, path, body, nil); code != http.StatusForbidden || !strings.Contains(text, "license is not in force now") {
 			t.Errorf("after the license ended %s: %d %s", path, code, text)
 		}
 	}

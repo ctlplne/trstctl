@@ -4,7 +4,9 @@ You want to judge trstctl as one place for machine identities: certificates,
 secrets, SSH, workload identities, a cryptographic inventory and automation
 through MCP, run by a small team. This page lists what to switch on before you
 start and how many people each control needs. Enterprise-edition capabilities
-need a signed license; see [Plan and license](../editions.md).
+need a signed license; see [Plan and license](../editions.md) and
+[Install, renew and move a license](../license-lifecycle.md). Nothing else on this
+page needs one.
 
 ## The first hour, in order
 

@@ -1,5 +1,7 @@
 # Runbook: upgrade the one-program installation
 
+[Supported releases](../supported-releases.md) says which versions get fixes.
+
 This runbook is for the evaluation that the installer runs without Docker: the four
 programs, the bundled PostgreSQL and the built-in event store. A
 [Compose stack](compose-upgrade.md) and a [Helm installation](upgrade-rollback.md) have

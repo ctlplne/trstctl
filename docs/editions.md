@@ -1,5 +1,9 @@
 # Plan and license
 
+To install, renew or move a license file, follow [Install, renew and move a
+license](license-lifecycle.md). [Supported releases](supported-releases.md) says
+which versions get fixes and what a support contract adds.
+
 trstctl is a source-available Machine Identity Security Control Plane: the core is
 BUSL-1.1, converting to MPL-2.0 four years after each release, and the commercial
 editions are proprietary. The
@@ -42,11 +46,31 @@ Which code each paid feature has is on [what a license covers](paid-features.md)
 
 ### What stays free
 
+<!-- edition-ledger:begin editions-free -->
+None of the following needs a license, in any edition:
+
+- Certificate issuance, renewal, revocation and every enrollment protocol.
+- The KMIP server.
+- OIDC sign-in for people and workloads.
+- All reporting about the cryptography of one installation, the CBOM included.
+- AD CS discovery, template modernization and migration inside one forest.
+- Every connector for an organization's own systems.
+- Opening, replaying, verifying, exporting and holding session recordings.
+- Upgrading a fleet of agents.
+- Custom roles, invited accounts and passkeys.
+- Audit export and the audit feeds to Splunk and Sentinel.
+- Incident remediation.
+- Backup and restore.
+- Tenant isolation and the offline license verifier.
+<!-- edition-ledger:end editions-free -->
+
 - **Free rights never shrink.** A published version keeps the use grant it was
   published with. That grant can be widened later, and it will not be narrowed or
   withdrawn for a version already published.
 - **OIDC sign-in is free.** Single sign-on with OIDC is part of the core in every
   edition. Enterprise adds tenant SAML, LDAP and SCIM provisioning.
+- **Approvals and policy are free.** Dual approval, the policy engine, regulated CA governance
+  mode and a review that you start yourself need no license.
 - **The pending patents do not get in the way.** The LICENSE includes a royalty-free
   patent license for the core that covers every use the license permits, including
   free production use.
@@ -227,8 +251,10 @@ Three more rules, all checked offline:
 - **Older versions are refused.** Version 1 and version 2 files do not load.
   Ask for a version 3 file bound to the installation's ID.
 - **Not before.** A license is not valid before its issue time, less a
-  24-hour allowance for clock skew. Until then licensed features stay off and
-  the Editions API reports `not_yet_valid: true` with `not_before`.
+  24-hour allowance for clock skew. Until then it behaves like an ended license:
+  its features are `read_only`, and the Editions API reports
+  `not_yet_valid: true` with `not_before`. See [the license
+  states](license-lifecycle.md#what-each-state-means).
 - **Clock floor.** The installation records the latest time it has seen,
   every ten minutes, in its database. The license clock never reads earlier
   than that record, so setting the host clock back does not revive an expired
@@ -260,6 +286,11 @@ features in `internal/license`.
 | TSA | Free | Timestamping authority surface. |
 
 ## Keys in an HSM, a cloud KMS or under your own master key
+
+<!-- edition-ledger:begin paid-byok -->
+> **Needs an Enterprise license:** BYOK (`byok`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, keys that are already in an HSM or a KMS keep signing, renewing and revoking, and no new one is made there.
+<!-- edition-ledger:end paid-byok -->
 
 Keeping one of trstctl's own keys outside the server's files is Enterprise
 (`byok`): a CA, signing or code-signing key held in an HSM or a cloud KMS,
@@ -311,16 +342,16 @@ of runtime licensed features.
 | Feature ID | Edition | Product line |
 |---|---|---|
 | `fips` | Enterprise | Assurance: FIPS-capable distribution posture and evidence. |
-| `ha_support` | Enterprise | Scale: cross-cluster federation, and the contracted support catalog (SLA targets, 24x7 production tier and professional-services packages). Without a license the support posture says so and lists nothing. |
+| `ha_support` | Enterprise | Scale: cross-cluster federation, and the list of support that a contract can give ([supported releases](supported-releases.md)). Without a license the support status says so and lists no contracted service. |
 | `byok` | Enterprise | Assurance: bring-your-own-key / external custody operations: the signer key store wrapped by a cloud KMS or HSM key (`--kms-provider`, `--kms-key-ref`, `--kms-wrap-command`; Helm `externalKMS`), managed keys and tenant KEK custody. A local KEK file (`--kek`) stays core. |
-| `governance` | Enterprise | Governance: advanced approvals, policy, and audit controls, and misuse detection over trstctl's own usage record. |
+| `governance` | Enterprise | Governance: [misuse detection](features/observability-and-risk.md) over trstctl's own usage record. Approvals, the policy engine and regulated CA governance mode are free. |
 | `enterprise_sso` | Enterprise | Tenant SAML and LDAP sign-in, plus tenant SCIM provisioning. OIDC remains core. |
 | `audit_compliance` | Enterprise | Audit timestamp anchoring, retention, and compliance packaging. Plain signed history export stays core. |
 | `pam_recording_search` | Enterprise | Search across session recordings. Opening, replaying, verifying, exporting and holding a recording stay core. |
 | `pam_cases` | Enterprise | [Cases for privileged access](features/privileged-access-cases.md). Opening, replaying, verifying, exporting and holding a recording stay core, and so does verifying a saved case export. |
 | `estate_cbom` | Enterprise | [One CBOM across several installations](features/several-installations.md). The CBOM of one installation stays core, and so does verifying a saved evidence package. |
 | `cmdb_sync` | Enterprise | [Continuous ServiceNow configuration database sync](features/servicenow-sync.md). The certificate export and the reading of owners stay core. |
-| `access_campaigns` | Enterprise | [Recurring access reviews](features/recurring-access-reviews.md). A review that somebody starts by hand stays core, and so does verifying a saved result. |
+| `access_campaigns` | Enterprise | [Recurring access reviews](features/recurring-access-reviews.md). A review that you start yourself stays core, and so does verifying a saved review result. |
 | `policy_fleet` | Enterprise | [Central policy for several installations](features/central-policy.md). Change sets, their preview and approval inside one installation stay core. |
 | `provider_plane` | Provider | Managed-provider control plane features, gated by per-customer delegation (see below). |
 | `metering` | Provider | Provider usage metering, durable per-customer, pullable as invoice evidence (see below). |
@@ -617,7 +648,34 @@ verifies the file offline with `trstctl-cli compliance report-runs verify`. In
 the Provider console, a customer's panel lists the same runs and the key's
 SHA-256, and downloads each run.
 
+### White label
+
+<!-- edition-ledger:begin paid-white_label -->
+> **Needs a Provider license:** white label (`white_label`). Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, brands that are set stay in use and cannot be changed.
+<!-- edition-ledger:end paid-white_label -->
+
+A provider sets a product name, logo, sign-in message, mail footer and custom domain for one
+customer. "Powered by trstctl" stays on every screen, email and report. Without the license every
+customer sees the standard brand.
+
+### Siloed isolation
+
+<!-- edition-ledger:begin paid-siloed_isolation -->
+> **Needs a Provider license:** siloed isolation (`siloed_isolation`). Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, customers that are isolated stay isolated.
+<!-- edition-ledger:end paid-siloed_isolation -->
+
+A provider places one customer in its own database schema, event stream and object prefix. Without
+the license every customer shares the pooled tables, which row-level security keeps apart in every
+edition.
+
 ### Usage metering and invoice evidence
+
+<!-- edition-ledger:begin paid-metering -->
+> **Needs a Provider license:** metering (`metering`). Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, usage is still counted and its evidence stays readable.
+<!-- edition-ledger:end paid-metering -->
 
 Metering is durable: usage is recorded in PostgreSQL under the same row-level
 security fence as every other tenant table, so it survives a restart and cannot

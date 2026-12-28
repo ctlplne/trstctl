@@ -508,31 +508,26 @@ regional issue/renew/revoke smoke and a multi-host failover drill before claimin
 HA or the target recovery times. If write fences degrade, issuance must fail closed
 instead of minting from two independent writers.
 
-### Enterprise support, SLAs, and professional services (CAP-MODEL-04)
+### Support status and contracted services (CAP-MODEL-04)
 
-trstctl serves an Enterprise support posture endpoint so an operator can inspect the
-standard support packages without relying on static sales copy. The
-`GET /api/v1/support/enterprise` API and `trstctl-cli support enterprise` return:
+The **System health** page, `GET /api/v1/support/enterprise` and `trstctl-cli support enterprise` say
+what support covers, in four words:
 
-- the live `ha_support` license mode (`enabled`, `read_only`, or `off`);
-- the explicit contract boundary;
+| Word | Meaning |
+| --- | --- |
+| `offered` | Everybody gets it, with or without a license. |
+| `contracted` | Only a support contract gives it. Listed only with an Enterprise license. |
+| `evidenced` | A test in the repository proves it. |
+| `unavailable` | Nobody gets it. |
 
-With an Enterprise license they also return:
+The answer also holds the live `ha_support` license mode (`enabled`, `read_only` or `off`). With
+an Enterprise license it lists the support tiers, the problem severities and the professional
+services that a contract can name. It states no hours and no times: your contract does. Without a
+license those lists are empty and the status says that contracted support needs an Enterprise
+license.
 
-- the business-hours and 24x7 production support tiers;
-- P1, P2, and P3 response/update SLA targets;
-- deployment-architecture, migration-readiness, and credential-incident-retainer
-  professional-services packages.
-
-Without a license the lists are empty and the contract boundary says that contracted support
-needs an Enterprise license. Commercial support terms control legal SLA credits, named
-contacts, and any customer-specific restoration target.
-
-The endpoint is read-only and guarded by `access:read`. It does not call an external
-support system, write an outbox row, or mint a customer secret. Its job is to expose the
-served product posture and standard Enterprise package catalog, while a signed license and
-commercial agreement decide whether support is active for the deployment. The Platform page
-renders the same data beside Editions and the managed-offering controls.
+The endpoint only reads, needs `access:read`, and calls no outside support system.
+[Supported releases](../supported-releases.md) says which versions get fixes and what is tested.
 
 ### Federation (F41)
 

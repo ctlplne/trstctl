@@ -65,6 +65,11 @@ endorses it, needs permission. The
 [trademark policy](https://github.com/ctlplne/trstctl/blob/main/TRADEMARKS.md) has the
 details.
 
+## How do we install or renew a license?
+
+[Install, renew and move a license](license-lifecycle.md) takes you through it, including what each
+license state means and what goes on after a license ends.
+
 ## The official build includes commercial code. Do we need a license to run it?
 
 No. The official binaries, packages and images include the Enterprise and Provider

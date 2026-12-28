@@ -34420,6 +34420,27 @@
         ],
         "type": "object"
       },
+      "EnterpriseSupportCoverage": {
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "offered",
+              "contracted",
+              "evidenced",
+              "unavailable"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "item"
+        ],
+        "type": "object"
+      },
       "EnterpriseSupportSLATarget": {
         "properties": {
           "applies_to": {
@@ -34458,6 +34479,12 @@
           },
           "contract_boundary": {
             "type": "string"
+          },
+          "coverage": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseSupportCoverage"
+            },
+            "type": "array"
           },
           "evidence_refs": {
             "items": {
@@ -34523,6 +34550,7 @@
           "support_mode",
           "license_feature",
           "contract_boundary",
+          "coverage",
           "support_tiers",
           "sla_targets",
           "professional_services",

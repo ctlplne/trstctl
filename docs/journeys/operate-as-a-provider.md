@@ -1,5 +1,10 @@
 # Operate as a managed-service provider
 
+<!-- edition-ledger:begin paid-provider_plane -->
+> **Needs a Provider license:** Provider plane (`provider_plane`). Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, the Provider console only reads. Each customer's own sign-in and its control over provider access keep working.
+<!-- edition-ledger:end paid-provider_plane -->
+
 <!-- trstctl:journey-census:start -->
 !!! success "Served path — wiring census 84/84"
 
@@ -156,7 +161,7 @@ After that, day by day:
 
 ## Before you start
 
-- An Enterprise Provider license from the vendor, installed the way
+- A Provider license from the vendor, installed the way
   [Plan and license](../editions.md) describes: a `0600` file supplied to both
   the control plane and the isolated signer with its bound deployment ID and
   environment. The provider plane is absent from an unlicensed build. After

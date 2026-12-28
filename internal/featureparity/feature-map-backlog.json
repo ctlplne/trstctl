@@ -14081,7 +14081,7 @@
             "priority": 72,
             "served_state": "conditional",
             "backend_status": "conditional: the Core remediation spine and connector.right_size external entitlement mutation are production-served when bound to an operator-configured tenant/connector endpoint",
-            "current_frontend_mapping": "conditional: licensed Incidents at /incidents exposes compromise execution, revoke/rotate evidence, response dispatch, owner recommendations, right-size delivered/failed receipts, and audit bundles; Discovery exposes metadata-only compromise and OAuth-grant findings",
+            "current_frontend_mapping": "conditional: Incidents at /incidents exposes compromise execution, revoke/rotate evidence, response dispatch, owner recommendations, right-size delivered/failed receipts, and audit bundles; Discovery exposes metadata-only compromise and OAuth-grant findings",
             "target_gui_mapping": "Incident workflow UI for compromised credential intake, blast-radius preview, remediation plan, reissue-before-revoke order, approvals, and evidence bundle.",
             "acceptance_test": "API tests exercise Core incident/remediation and discovery spines; the connector.right_size DoD proof enters through the served playbook route, replays idempotently, performs the external entitlement mutation, reads effective scopes back, and exposes the delivered receipt.",
             "source_docs": [
@@ -14212,7 +14212,7 @@
                 },
                 "ui": {
                     "evidence": [
-                        "current_frontend_mapping: conditional licensed Incidents workflow with served compromise evidence, response dispatch, right-size external mutation receipts, and metadata-only Discovery compromise/OAuth-grant findings",
+                        "current_frontend_mapping: conditional Incidents workflow with served compromise evidence, response dispatch, right-size external mutation receipts, and metadata-only Discovery compromise/OAuth-grant findings",
                         "target_gui_mapping: Incident workflow UI for compromised credential intake, blast-radius preview, remediation plan, reissue-before-revoke order, approvals, and evidence bundle.",
                         "Incidents at /incidents renders CAP-REM-02 owner self-remediation actions and accepts an action through the served API."
                     ],
@@ -17703,7 +17703,7 @@
             "phase": "P2",
             "priority": 78,
             "served_state": "conditional",
-            "backend_status": "conditional: the served Transit API and CLI expose tenant-bound metadata, complete key-version history, sealed startup-restore posture, create/rotate/encrypt/decrypt/rewrap/HMAC/sign/verify, and filtered immutable audit proof; the optional licensed KMIP mTLS listener truthfully reports its tenant-bound AES-256 SymmetricKey Create/Get/Locate/Revoke/Destroy appliance profile and live listener state",
+            "backend_status": "conditional: the served Transit API and CLI expose tenant-bound metadata, complete key-version history, sealed startup-restore posture, create/rotate/encrypt/decrypt/rewrap/HMAC/sign/verify, and filtered immutable audit proof; the optional KMIP mTLS listener truthfully reports its tenant-bound AES-256 SymmetricKey Create/Get/Locate/Revoke/Destroy appliance profile and live listener state",
             "current_frontend_mapping": "complete conditional journey: Secrets at /secrets/engines lists non-secret Transit key and complete version metadata; shows sealed startup-restore and tenant-bound KMIP posture; creates and rotates purpose-locked AEAD/HMAC/signing keys; encrypts, decrypts, rewraps, HMACs, signs, and verifies; renders Transit-filtered immutable audit receipts; and provides an explicit no-automatic-retry recovery proof without rendering held key material",
             "target_gui_mapping": "No GA frontend residual: the conditional console journey covers safe key setup, automatic sealed restore, effect-free runtime proof, execute, observe, failed-operation recovery, signature verification, complete version metadata, filtered audit receipts, KMIP posture, and equivalent API/CLI automation without rendering held key material.",
             "acceptance_test": "Vitest proves a blank console can create and rotate purpose-locked Transit keys, encrypt/decrypt/HMAC/sign, verify a real signature, show complete version metadata, filter immutable Transit audit receipts, render sealed-restore and KMIP posture, and recover from an uncertain operation without automatically retrying it; served tests prove tenant isolation, restart restore, metadata-only versions and posture, every Transit operation, and the corresponding KMIP wire operations.",
@@ -17770,7 +17770,7 @@
                         "served Transit API mounted at /api/v1/transit for safe key and complete version metadata, effect-free restore/KMIP posture, key create/rotate, encrypt/decrypt, rewrap, HMAC, sign, and verify",
                         "served KMIP mTLS listener handles AES-256 SymmetricKey Create/Get/Locate/Revoke/Destroy over bounded TTLV frames",
                         "served_state=conditional",
-                        "backend_status=conditional: Transit is served when configured; the licensed tenant-bound KMIP appliance listener is optional and reports its honest runtime state"
+                        "backend_status=conditional: Transit is served when configured; the tenant-bound KMIP appliance listener is optional and reports its honest runtime state"
                     ],
                     "refs": [
                         "internal/api/transit.go",
@@ -17925,7 +17925,7 @@
                 }
             },
             "ga_served_scope": "out_of_ga",
-            "ga_scope_reason": "Residual GA conditions are configured sealed persistence for restart-safe Transit use plus the licensed Enterprise implementation and mTLS trust configuration for the tenant-bound KMIP appliance listener.",
+            "ga_scope_reason": "Residual GA conditions are configured sealed persistence for restart-safe Transit use plus mTLS trust configuration for the tenant-bound KMIP appliance listener.",
             "dod_capabilities": [
                 "secrets_residuals"
             ],

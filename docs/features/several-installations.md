@@ -1,5 +1,10 @@
 # One CBOM across several installations (Enterprise)
 
+<!-- edition-ledger:begin paid-estate_cbom -->
+> **Needs an Enterprise license:** one CBOM across several installations (`estate_cbom`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, you can still read, export and verify what was collected, and end and remove it, but nothing new is collected or imported.
+<!-- edition-ledger:end paid-estate_cbom -->
+
 A company can run several independent installations of trstctl: by country, by business unit, one
 behind an air gap. With an Enterprise license, one of them, the **center**, puts their CBOMs
 together. It answers which algorithms, keys and issuers are where, who owns them, what depends on

@@ -1,5 +1,10 @@
 # Cases for privileged access (Enterprise)
 
+<!-- edition-ledger:begin paid-pam_cases -->
+> **Needs an Enterprise license:** cases for privileged access (`pam_cases`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, cases that exist can be read, finished and exported, but no case is opened and no session, person or hold is added through a case.
+<!-- edition-ledger:end paid-pam_cases -->
+
 A database goes down on Tuesday night. Three administrators worked on it through two gateways, and
 now somebody has to say what happened, with a second pair of eyes and a record that stands before
 an auditor. A case holds that work in one place: who looks into it, which sessions belong to it, what

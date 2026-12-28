@@ -1297,6 +1297,11 @@ exporting and holding one recording need neither a case nor a license.
 
 #### Search across recordings (A275)
 
+<!-- edition-ledger:begin paid-pam_recording_search -->
+> **Needs an Enterprise license:** search across session recordings (`pam_recording_search`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, search keeps working, because it only reads.
+<!-- edition-ledger:end paid-pam_recording_search -->
+
 Holders of `recordings:read` search every recorded gateway session of the tenant at once:
 SSH exec commands and terminal output, SQL statements and results, remote desktop index
 entries and other recorded requests. Recordings stay sealed per tenant in the object

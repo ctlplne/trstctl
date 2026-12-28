@@ -1,5 +1,7 @@
 # Runbook: upgrade replicas that run as host processes
 
+[Supported releases](../supported-releases.md) says which versions get fixes.
+
 This runbook upgrades two or more control-plane replicas that run as host processes or services
 (systemd, launchd, or a shell), with one external signer and external PostgreSQL and NATS. It rolls
 back when readiness, issuance or the inventory fails. Helm has [its own](upgrade-rollback.md), and a

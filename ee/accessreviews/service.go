@@ -83,7 +83,7 @@ func (s *Service) lapsed() bool { return s.Mode != nil && s.Mode() != license.Mo
 // writable refuses anything new once the license lapsed. What is open is finished.
 func (s *Service) writable() error {
 	if s.lapsed() {
-		return refuseAs(http.StatusForbidden, "The Enterprise license has ended. You can finish, read and export open rounds; renew the license to start something new.")
+		return refuseAs(http.StatusForbidden, "The Enterprise license is not in force now. You can finish, read and export open rounds; renew the license to start something new.")
 	}
 	return nil
 }

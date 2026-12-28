@@ -581,7 +581,7 @@ func TestRestartRebuildAndLapsedLicense(t *testing.T) {
 	f.want(200, lead, "POST", "/"+id+"/notes", map[string]any{"body": "note-kept", "readers": []string{"ivo"}})
 	f.want(200, lead, "POST", "/"+id+"/holds", nil)
 	f.mode = license.ModeReadOnly
-	const ended = "license has ended"
+	const ended = "license is not in force now"
 	f.want(403, lead, "POST", "", map[string]any{"title": "new", "reason": "r"}, ended)
 	f.want(403, lead, "POST", "/"+id+"/sessions", map[string]any{"session_id": s}, ended)
 	f.want(403, lead, "POST", "/"+id+"/holds", nil, ended)

@@ -351,6 +351,20 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     expect(apiMock.platformDistribution).not.toHaveBeenCalled();
   });
 
+  it("says that a license has not started yet, not only that it is read-only", async () => {
+    apiMock.editions.mockResolvedValue({
+      tier: "enterprise",
+      state: "read_only",
+      not_yet_valid: true,
+      rights: ["self_host"],
+      features: [],
+      fips: { module_active: false, required: false, self_test_passed: true },
+    });
+
+    renderAt("/admin/editions");
+    expect(await screen.findByRole("heading", { name: /^Enterprise license has not started yet\./ })).toBeInTheDocument();
+  });
+
   it.each([false, true])("separates FIPS artifact state %s from commercial license grants", async (moduleActive) => {
     apiMock.editions.mockResolvedValue({
       tier: "community",

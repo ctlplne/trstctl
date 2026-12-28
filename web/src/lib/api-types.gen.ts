@@ -6599,6 +6599,11 @@ export interface EnterpriseProfessionalService {
   name: string;
 }
 
+export interface EnterpriseSupportCoverage {
+  item: string;
+  status: "offered" | "contracted" | "evidenced" | "unavailable";
+}
+
 export interface EnterpriseSupportSLATarget {
   applies_to: string;
   escalation: string;
@@ -6611,6 +6616,7 @@ export interface EnterpriseSupportSLATarget {
 export interface EnterpriseSupportStatus {
   capability: string;
   contract_boundary: string;
+  coverage: EnterpriseSupportCoverage[];
   evidence_refs: string[];
   license_feature: string;
   license_state: "community" | "active" | "grace" | "read_only";

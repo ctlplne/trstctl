@@ -25749,6 +25749,11 @@ export interface components {
             id: string;
             name: string;
         };
+        EnterpriseSupportCoverage: {
+            item: string;
+            /** @enum {string} */
+            status: "offered" | "contracted" | "evidenced" | "unavailable";
+        };
         EnterpriseSupportSLATarget: {
             applies_to: string;
             escalation: string;
@@ -25760,6 +25765,7 @@ export interface components {
         EnterpriseSupportStatus: {
             capability: string;
             contract_boundary: string;
+            coverage: components["schemas"]["EnterpriseSupportCoverage"][];
             evidence_refs: string[];
             license_feature: string;
             /** @enum {string} */

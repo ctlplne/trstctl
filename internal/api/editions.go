@@ -130,6 +130,15 @@ func fipsPosture(status crypto.FIPSStatus) fipsPostureResponse {
 	}
 }
 
+// featureNames are the features a tier adds, as the license table names them.
+func featureNames(tier license.Tier) []string {
+	var out []string
+	for _, f := range license.TierFeatures(tier) {
+		out = append(out, license.FeatureDisplay(f))
+	}
+	return out
+}
+
 func editionPackaging() editionPackagingResponse {
 	return editionPackagingResponse{
 		CategoryLabel:                     "Machine Identity Security Control Plane",
@@ -157,7 +166,7 @@ func editionPackaging() editionPackagingResponse {
 				BuyerFit:        "single organization operating its own credential control plane",
 				LicenseBoundary: "free core; no commercial license file required",
 				Billing:         "no license meter; no per-certificate or ephemeral-identity billing",
-				Included:        []string{"core protocols", "event spine", "PostgreSQL RLS tenancy", "audit/export", "remediation", "PQC", "offline license verifier"},
+				Included:        append(license.CoreFamilies(), license.FreeCommitments()...),
 			},
 			{
 				ID:              "enterprise",
@@ -166,7 +175,7 @@ func editionPackaging() editionPackagingResponse {
 				BuyerFit:        "regulated or scaled operators that need assurance, governance, BYOK, and support",
 				LicenseBoundary: "offline signed Enterprise license",
 				Billing:         "one production control-plane deployment; three explicitly bound non-production deployments included",
-				Included:        []string{"FIPS-capable artifact posture", "BYOK", "governance", "tenant SAML/LDAP/SCIM (Enterprise SSO)", "audit anchoring, retention, and compliance packaging", "enterprise support"},
+				Included:        featureNames(license.TierEnterprise),
 			},
 			{
 				ID:              "provider",
@@ -175,7 +184,7 @@ func editionPackaging() editionPackagingResponse {
 				BuyerFit:        "MSPs operating trstctl for customers from a shared control plane or dedicated deployments",
 				LicenseBoundary: "offline signed Provider license",
 				Billing:         "managed-customer band; the MSP sets its own downstream hosting, support, and terms",
-				Included:        []string{"all Enterprise features", "provider plane", "metering", "white label", "siloed isolation", "managed-service rights", "resale rights"},
+				Included:        append(append([]string{"all Enterprise features"}, featureNames(license.TierProvider)...), "managed-service rights", "resale rights"),
 			},
 		},
 		Meters: usage.MeterDefinitions(),

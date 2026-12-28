@@ -100,7 +100,7 @@ func (s *Service) view(i Installation) InstallationView {
 		v.Why = strings.TrimSpace(v.Why + " The last collection failed: " + i.LastError)
 	}
 	if s.writable() != nil {
-		v.Why = strings.TrimSpace(v.Why + " Nothing new is collected or imported because the license has ended.")
+		v.Why = strings.TrimSpace(v.Why + " Nothing new is collected or imported because the license is not in force now.")
 	}
 	return v
 }

@@ -64,6 +64,8 @@ nav:
       - Current limitations: limitations.md
       - Editions: editions.md
       - License FAQ: license-faq.md
+      - Install, renew and move a license: license-lifecycle.md
+      - Supported releases: supported-releases.md
       - Edition and qualification ledger: editions-ledger.md
       - What a license covers: paid-features.md
       - Build the Core from source: build-from-source.md

@@ -639,6 +639,7 @@ public final class OpenApiSchemas {
       "EnrollmentToken",
       "EnrollmentTokenRequest",
       "EnterpriseProfessionalService",
+      "EnterpriseSupportCoverage",
       "EnterpriseSupportSLATarget",
       "EnterpriseSupportStatus",
       "EnterpriseSupportTier",
