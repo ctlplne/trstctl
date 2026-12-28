@@ -1527,7 +1527,8 @@ refused before anything is sent.
 
 ### PAN-OS: keep an inspected site's certificate current
 
-A firewall that does SSL Inbound Inspection holds the server's certificate and
+To set this up, follow [the guide for a firewall
+administrator](../guides/palo-alto-inbound-inspection.md). A firewall that does SSL Inbound Inspection holds the server's certificate and
 key, so it has to get the new pair before the server does. A `paloalto`
 destination with `inspection_rule` is the firewall's part of an ordered rollout:
 

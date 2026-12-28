@@ -157,6 +157,8 @@ nav:
           - SIEM content packs: guides/siem-content.md
           - Certificate profiles: guides/profile-authoring.md
           - Hand a site over: guides/hand-a-site-over.md
+          - Renew a site that a Palo Alto firewall inspects: guides/palo-alto-inbound-inspection.md
+          - Field test for Palo Alto inspection: guides/palo-alto-inbound-inspection-field-test.md
           - A CA contract ends: guides/end-of-a-ca-contract.md
           - EST enrollment: guides/est-enrollment.md
           - SCEP enrollment: guides/scep-enrollment.md

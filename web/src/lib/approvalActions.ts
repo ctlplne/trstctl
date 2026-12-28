@@ -111,6 +111,7 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
   },
   change: {
     identity_profile: ["approvals.design.action.changeIdentityProfile", "approvals.design.consequence.changeIdentityProfile"],
+    profile_edit: ["approvals.design.action.changeRule", "approvals.design.consequence.changeRule"],
     broker_agent: ["approvals.design.action.changeAgent", "approvals.design.consequence.changeAgent"],
   },
   adopt: {
@@ -156,6 +157,7 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
   },
   approve: {
     adcs_request: ["approvals.design.action.approve", "approvals.design.consequence.approve"],
+    ordered_rollout: ["approvals.design.action.approveRollout", "approvals.design.consequence.approveRollout"],
   },
   deny: {
     adcs_request: ["approvals.design.action.deny", "approvals.design.consequence.deny"],

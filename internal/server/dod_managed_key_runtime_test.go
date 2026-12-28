@@ -134,6 +134,7 @@ type dodManagedKeyRuntime struct {
 	serverPort              int
 	control                 *proof.ShippedProcess
 	token                   string
+	ownToken                string
 	approvalTokens          []string
 	approvalSubjects        []string
 	controlProviderEndpoint string
@@ -1713,6 +1714,8 @@ func (r *dodManagedKeyRuntime) bootstrapToken() {
 	for _, subject := range r.approvalSubjects {
 		r.approvalTokens = append(r.approvalTokens, seedServedAPIToken(r.t, ctx, database, tenant, subject, []string{"keys:approve"}))
 	}
+	// The person who asks holds such a key too, and may not approve what they asked for.
+	r.ownToken = seedServedAPIToken(r.t, ctx, database, tenant, "dod-hsm-operator", []string{"keys:approve"})
 }
 
 func (r *dodManagedKeyRuntime) waitControlPlane() {
@@ -1809,7 +1812,12 @@ func (r *dodManagedKeyRuntime) approveManagedKeyAction(keyID, action string) {
 		"key_id": keyID, "action": action,
 		"request_id": authority.ID, "intent_digest": authority.IntentDigest,
 	}
-	self := dodManagedKeyRequest(r, http.MethodPost, "/api/v1/managed-keys/approvals", action+"-self-approval", approval)
+	host := dodManagedKeyRequest(r, http.MethodPost, "/api/v1/managed-keys/approvals", action+"-host-approval", approval)
+	hostBody := r.readManagedKeyResponse(host)
+	if host.StatusCode != http.StatusForbidden || !bytes.Contains(hostBody, []byte("a decision comes from a person")) {
+		r.t.Fatalf("managed-key %s approval with a key of the host status=%d body=%s, want 403", action, host.StatusCode, hostBody)
+	}
+	self := dodManagedKeyRequestWithToken(r, r.ownToken, http.MethodPost, "/api/v1/managed-keys/approvals", action+"-self-approval", approval)
 	selfBody := r.readManagedKeyResponse(self)
 	if self.StatusCode != http.StatusForbidden || !bytes.Contains(selfBody, []byte("cannot approve")) {
 		r.t.Fatalf("managed-key %s self-approval status=%d body=%s, want 403", action, self.StatusCode, selfBody)

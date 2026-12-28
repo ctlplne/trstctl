@@ -58,6 +58,10 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - [Ordered rollouts](docs/features/ordered-rollouts.md): save once the order in which a renewed
   certificate reaches several destinations, such as a firewall that inspects TLS and the server behind
   it. Each renewal then follows that order, stops only where traffic works, and leaves a signed record.
+- The console sets an ordered rollout up in one guided way (**Keep an inspected site renewed**), shows each run with
+  what it waits for, and links certificates and destinations to it; Discovery can now save a firewall inspection
+  source, and an approver can approve an order in the console. See [the guide for a firewall
+  administrator](docs/guides/palo-alto-inbound-inspection.md).
 - The approval authority now comes with the product. `trstctl-authority` runs apart from the control plane and the
   signer, reads what is to be signed, decides by a rule file you write, asks a person for CA certificates and
   destroyed keys, and keeps a signed log. [Set it up](docs/approval-authority.md). The approval-token command still

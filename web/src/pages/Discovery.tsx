@@ -1,4 +1,5 @@
 import { shortPath } from "@/lib/shortPath";
+import { findingWords, inspectionFindings } from "@/lib/orderedRolloutView";
 import { useIdentityNames } from "@/components/identityNames";
 import { useAuth } from "@/auth/AuthProvider";
 import { SourceEdit, editableSource } from "./discovery/SourceEdit";
@@ -143,6 +144,7 @@ const sourceKindLabels: Record<SourceKind, string> = {
   network: "Network",
   ssh: "SSH",
   ssh_trust: translateNow("discovery.setup.sshCollection.label"),
+  tls_inspection: translateNow("discovery.sourceKind.tlsInspection"),
   adcs: translateNow("source.adcs.heading.f1adcs0001"),
   cloud_certificate: "Cloud certificates",
   cloud_network_path: translateNow("discovery.sourceKind.cloudNetworkPath"),
@@ -152,7 +154,6 @@ const sourceKindLabels: Record<SourceKind, string> = {
   gcp_machine_identity: translateNow("discovery.gcp.title"),
   cloud_kms_key: translateNow("discovery.sourceKind.cloudKmsKey"),
   load_balancer_tls: translateNow("discovery.sourceKind.loadBalancerTls"),
-  tls_inspection: translateNow("discovery.sourceKind.tlsInspection"),
   cloud_secret: "Cloud secrets",
   ct_log: "Certificate Transparency",
   drift: "Drift",
@@ -3334,6 +3335,21 @@ function FindingTable({
   );
 }
 
+// inspectionFacts is what was read in a firewall's decryption rule: where, whose
+// server it is and what does not fit.
+function inspectionFacts(finding: DiscoveryFinding): Array<{ label: string; value: string }> {
+  const [row] = inspectionFindings([{ ...finding, removed_at: undefined }]);
+  return [
+    {
+      label: translateNow("discovery.inspection.place"),
+      value: translateNow("discovery.inspection.placeValue", { firewall: row.firewall, rule: row.rule, vsys: row.vsys }),
+    },
+    { label: translateNow("rollout.rule.names"), value: row.names.join(", ") },
+    { label: translateNow("rollout.rule.server"), value: row.servers.join(", ") || translateNow("rollout.rule.noServer") },
+    { label: translateNow("rollout.rule.notes"), value: row.findings.map((f) => (f in findingWords ? translateNow(findingWords[f]) : f)).join(" ") },
+  ].filter((fact) => fact.value);
+}
+
 // observedCertificateDetails surfaces what a discovery finding actually observed
 // — the certificate's subject, issuer, validity window, SANs and key — from the
 // finding metadata, so the evidence panel answers "what is this?" and not only
@@ -3345,6 +3361,7 @@ function observedCertificateDetails(finding: DiscoveryFinding): Array<{ label: s
     const value = metadataString(metadata, keys);
     if (value) out.push({ label, value });
   };
+  if (finding.kind.startsWith("tls_inspection_certificate")) return inspectionFacts(finding);
   push(translateNow("discovery.findings.observedSubject"), ["subject", "common_name", "cn"]);
   push(translateNow("discovery.findings.observedIssuer"), ["issuer", "issuer_cn"]);
   const notBefore = metadataString(metadata, ["not_before", "valid_from"]);
@@ -3430,6 +3447,10 @@ function discoveryFindingKindLabel(t: (key: MessageKey) => string, kind: string)
       return t("discovery.kind.workloadIdentity");
     case "trust_store":
       return t("discovery.kind.trustStoreRoot");
+    case "tls_inspection_certificate":
+      return t("discovery.kind.inspectionCertificate");
+    case "tls_inspection_certificate_missing":
+      return t("discovery.kind.inspectionMissing");
     case "private_key":
       return t("discovery.kind.privateKey");
     case "weak_key":

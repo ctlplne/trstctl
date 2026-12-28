@@ -134,6 +134,7 @@ function seedDiscoveryMocks() {
       wizardCapability("cloud_machine_entitlement"),
       wizardCapability("gcp_machine_identity"),
       wizardCapability("azure_machine_identity"),
+      wizardCapability("tls_inspection"),
       wizardCapability("ssh"),
       wizardCapability("ssh_trust"),
       wizardCapability("adcs"),
@@ -918,6 +919,30 @@ describe("discovery control-plane surface", () => {
     expect(within(names).getByText("edge.example.com, 203.0.113.9")).toBeInTheDocument();
     const matched = screen.getByText("Matched watch entry").parentElement as HTMLElement;
     expect(within(matched).getByText("203.0.113.0/24")).toBeInTheDocument();
+  });
+
+  it("says what an inspection rule finding is, where it was read and what does not fit", async () => {
+    const seeded = await apiMock.discoveryFindings();
+    apiMock.discoveryFindings.mockReset().mockResolvedValue({
+      items: [
+        {
+          ...seeded.items[0],
+          id: "rule-1",
+          kind: "tls_inspection_certificate",
+          ref: "panos://0071/vsys1/inbound-web/shop",
+          metadata: { firewall: "fw-1", vsys: "vsys1", rule: "inbound-web", servers: ["web-1"], findings: ["certificate_ends_soon"] },
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderDiscovery();
+    const row = (await screen.findByText("panos://0071/vsys1/inbound-web/shop")).closest("tr") as HTMLTableRowElement;
+    expect(within(row).getByText("Certificate in an inspection rule")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Review finding" }));
+    const fact = async (label: string) => (await screen.findByText(label)).parentElement as HTMLElement;
+    expect(within(await fact("Firewall and rule")).getByText("fw-1, rule inbound-web (vsys1)")).toBeInTheDocument();
+    expect(within(await fact("Server")).getByText("web-1")).toBeInTheDocument();
+    expect(within(await fact("What does not fit")).getByText("Ends soon.")).toBeInTheDocument();
   });
 
   it("retains historical certificate evidence outside the open count and prevents claiming a missing file", async () => {

@@ -67,6 +67,9 @@ const MoveCertificates = lazyPage(() => import("@/pages/MoveCertificates"), "Mov
 const Workloads = lazyPage(() => import("@/pages/Workloads"), "Workloads");
 const SSHTrust = lazyPage(() => import("@/pages/SSHTrust"), "SSHTrust");
 const Connectors = lazyPage(() => import("@/pages/Connectors"), "Connectors");
+const OrderedRollouts = lazyPage(() => import("@/pages/ordered/OrderedRollouts"), "OrderedRollouts");
+const KeepSiteRenewed = lazyPage(() => import("@/pages/ordered/KeepSiteRenewed"), "KeepSiteRenewed");
+const OrderedRolloutPage = lazyPage(() => import("@/pages/ordered/OrderedRolloutPage"), "OrderedRolloutPage");
 const CodeSigning = lazyPage(() => import("@/pages/CodeSigning"), "CodeSigning");
 const Incidents = lazyPage(() => import("@/pages/Incidents"), "Incidents");
 const Approvals = lazyPage(() => import("@/pages/Approvals"), "Approvals");
@@ -185,6 +188,9 @@ export function AppRoutes() {
           <Route path="secrets/scanning" element={<Secrets />} />
           <Route path="secrets/sync" element={<Secrets />} />
           <Route path="connectors" element={<Connectors />} />
+          <Route path="ordered-rollouts" element={<OrderedRollouts />} />
+          <Route path="ordered-rollouts/new" element={<KeepSiteRenewed />} />
+          <Route path="ordered-rollouts/:id" element={<OrderedRolloutPage />} />
           <Route path="policy" element={<Policy />} />
           <Route path="changes" element={<ChangeSets />} />
           <Route path="risk" element={<Risk />} />

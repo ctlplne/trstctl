@@ -1420,6 +1420,10 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	583: true, // TestMigration0583KeepsRulesAndStandingApprovalsAndMarksNoneSoleOperator
 	584: true, // TestMigration0584KeepsTokensAndMarksThemApiOrigin
 	586: true, // TestMigrationDataContentBackfills/0586_ca_release_schema_admits_v4
+	736: true, // shape only: no failed attempt was counted before this release
+	738: true, // shape only: an empty object says that the time was not recorded
+	739: true, // shape only: empty says that no device was asked yet
+	740: true, // shape only: empty says that nobody allowed a software key
 }
 
 func TestMigration0184BackfillsCTWatchlistAuthorityWithoutLosingCheckpointsAUD70(t *testing.T) {

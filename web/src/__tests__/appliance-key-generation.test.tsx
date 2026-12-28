@@ -37,7 +37,9 @@ describe("appliance key generation", () => {
     await screen.findByRole("option", { name: /DMZ relay/ });
     expect(screen.queryByRole("option", { name: /Application host|Retired relay/ })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByRole("combobox", { name: "Network relay" }), relayID);
-    expect(config()).toEqual({ endpoint: "https://ns.example.com", username: "trstctl", key_generation: "appliance", required_agent_id: relayID });
+    // A NetScaler requires these three in a request, so the form asks for them.
+    const asked = { csr_country: "", csr_state: "", csr_organization: "" };
+    expect(config()).toEqual({ endpoint: "https://ns.example.com", username: "trstctl", key_generation: "appliance", required_agent_id: relayID, ...asked });
     await user.selectOptions(screen.getByRole("combobox", { name: "Key generation" }), "control_plane");
     expect(config()).toEqual({ endpoint: "https://ns.example.com", username: "trstctl", required_agent_id: relayID });
     expect(screen.queryByRole("combobox", { name: "Network relay" })).not.toBeInTheDocument();

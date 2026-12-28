@@ -185,7 +185,7 @@ func (s *site) allow(grants ...relay.KeyCopyGrant) {
 	s.t.Helper()
 	raw, err := json.Marshal(relay.HostProfile{
 		AllowedRoots: []string{filepath.Join(s.dir, "site")},
-		Actions:      []relay.HostAction{{LogicalName: "nginx", Command: "/usr/bin/true", PassArgs: true}},
+		Actions:      []relay.HostAction{{LogicalName: "nginx", Command: trueProgram, PassArgs: true}},
 		KeyCopies:    grants,
 	})
 	if err != nil {
@@ -195,6 +195,16 @@ func (s *site) allow(grants ...relay.KeyCopyGrant) {
 		s.t.Fatal(err)
 	}
 }
+
+// trueProgram is the program itself: some systems have a link there, which a
+// host profile may not name.
+var trueProgram = func() string {
+	program, err := filepath.EvalSymlinks("/usr/bin/true")
+	if err != nil {
+		return "/usr/bin/true"
+	}
+	return program
+}()
 
 func allowCopy(agent, pin string) relay.KeyCopyGrant {
 	return relay.KeyCopyGrant{CertificateNames: []string{"localhost"}, Receivers: []relay.KeyCopyReceiver{{Agent: agent, Pin: pin}}}

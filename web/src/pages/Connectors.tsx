@@ -30,6 +30,7 @@ import {
   type OutboxCircuit,
 } from "@/lib/api";
 import { Link, useSearchParams } from "react-router-dom";
+import { OrderedRolloutsFor } from "@/pages/ordered/OrderedRolloutsFor";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { endpointBindingDefaultsFromSearch } from "@/lib/endpointBindingDefaults";
 import { EndpointBindingWorkflow } from "@/pages/connectors/EndpointBindingWorkflow";
@@ -116,7 +117,9 @@ export function Connectors() {
   const [targetName, setTargetName] = useState("");
   const [connectorName, setConnectorName] = useState("nginx");
   const [targetConfig, setTargetConfig] = useState(() => defaultTargetConfig("nginx"));
-  const [selectedTarget, setSelectedTarget] = useState("");
+  const [searchParams] = useSearchParams();
+  // A link from an ordered rollout names the destination to open.
+  const [selectedTarget, setSelectedTarget] = useState(() => searchParams.get("target") ?? "");
   const [selectedIdentity, setSelectedIdentity] = useState("");
   const [reason, setReason] = useState("");
   const [targetEnabled, setTargetEnabled] = useState(false);
@@ -137,7 +140,6 @@ export function Connectors() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [destinationOpen, setDestinationOpen] = useState(false);
-  const [searchParams] = useSearchParams();
   const bindingDefaults = useMemo(() => endpointBindingDefaultsFromSearch(searchParams), [searchParams]);
   // A link carrying an application's reusable defaults (A244) opens the destination form.
   const [open, setOpen] = useState({ destinations: Boolean(bindingDefaults), health: false, capabilities: false });
@@ -583,6 +585,8 @@ export function Connectors() {
         }
       />
 
+      {/* A link from an ordered rollout lands here: the way back stands at the top. */}
+      <OrderedRolloutsFor targetId={selectedTarget} />
       <FailedInstallations />
       {error && <ErrorState title={translateNow("source.connector.workflow.failed.9b83125cd7")}>{error}</ErrorState>}
       {(!catalog || !targets) && !error ? (

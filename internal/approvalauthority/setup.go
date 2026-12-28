@@ -203,7 +203,7 @@ func Check(dir string, now time.Time) (rules Rules, warnings []string, err error
 			return rules, nil, fmt.Errorf("certificates: %w", err)
 		}
 	}
-	certificate, err := os.ReadFile(server.CertFile) // #nosec G304 -- as above
+	certificate, err := os.ReadFile(server.CertFile) // #nosec G304 -- the certificate in the operator's authority folder (CWE-22)
 	if err != nil {
 		return rules, nil, fmt.Errorf("certificates: %w", err)
 	}

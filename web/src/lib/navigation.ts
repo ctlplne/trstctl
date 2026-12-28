@@ -141,6 +141,14 @@ const coreSpaces: NavSpace[] = [
         labelKey: "nav.group.issueAutomate",
         items: [
           { to: "/request", labelKey: "nav.item.requestCredential", icon: "key", mode: "real", featureIds: ["F4", "F33"] },
+          {
+            to: "/ordered-rollouts",
+            labelKey: "nav.item.orderedRollouts",
+            searchDescriptionKey: "command.route.orderedRollouts",
+            icon: "connector",
+            mode: "real",
+            featureIds: ["F7", "F27"],
+          },
           { to: "/profiles", labelKey: "nav.item.profiles", icon: "profile", mode: "real", featureIds: ["F53"] },
           { to: "/ca-hierarchy", labelKey: "nav.item.caHierarchy", icon: "certificate", mode: "real", featureIds: ["F26", "F48"] },
           {
@@ -424,6 +432,7 @@ export const appRoutePaths = [
   "/secrets/scanning",
   "/secrets/sync",
   "/connectors",
+  "/ordered-rollouts",
   "/policy",
   "/changes",
   "/risk",
@@ -469,6 +478,7 @@ const routePermissionAny: Record<string, string[]> = {
   "/certificates": ["certs:read"],
   "/codesign": ["keys:write"],
   "/connectors": ["connectors:read"],
+  "/ordered-rollouts": ["connectors:read"],
   "/discovery": ["discovery:read"],
   "/central-policy": ["policy_fleet:read", "policy_fleet:manage", "changes:write"],
   "/cmdb-sync": ["connectors:read"],

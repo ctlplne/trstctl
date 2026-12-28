@@ -7,7 +7,7 @@ saves that order once, and every later renewal follows it.
 
 Without a rollout nothing changes: a certificate is renewed at its own destination.
 
-**Status:** served in the control plane, the API and the command line, and proved with stand-in agents.
+**Status:** served in the console, the control plane, the API and the command line, and proved with stand-in agents.
 A server with today's host agent follows the order end to end; a destination that needs a copy of the key
 needs an agent version that can seal one and run rollout jobs.
 
@@ -46,6 +46,9 @@ A run stops only where traffic works. It says what happened, where, and what you
 - **Pause** and **resume**.
 
 ## Set one up
+
+In the console, open **Inspected sites** and choose **Keep an inspected site renewed**. For a Palo Alto
+firewall, follow [the guide](../guides/palo-alto-inbound-inspection.md). From the command line:
 
 1. Bind the certificate to the server that serves it, and set that destination to make its key on the
    host ([deployment connectors](deployment-connectors.md)).

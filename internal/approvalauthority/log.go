@@ -120,7 +120,7 @@ func openLog(dir string, mirror io.Writer, replay func(Entry)) (*decisionLog, er
 		return nil, fmt.Errorf("decision log key: %w", err)
 	}
 	path := filepath.Join(dir, logName)
-	if data, err := os.ReadFile(path); err == nil && len(data) > 0 && data[len(data)-1] != '\n' { // #nosec G304 -- as above
+	if data, err := os.ReadFile(path); err == nil && len(data) > 0 && data[len(data)-1] != '\n' { // #nosec G304 -- the authority's own state directory (CWE-22)
 		if err := os.Truncate(path, int64(bytes.LastIndexByte(data, '\n')+1)); err != nil {
 			return nil, err
 		}
@@ -130,7 +130,7 @@ func openLog(dir string, mirror io.Writer, replay func(Entry)) (*decisionLog, er
 		key.Destroy()
 		return nil, err
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- as above
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- the authority's own state directory (CWE-22)
 	if err != nil {
 		key.Destroy()
 		return nil, err
@@ -311,7 +311,7 @@ func (l *decisionLog) flush(batch []byte, head Head) error {
 	if err := os.Rename(filepath.Join(l.dir, logName), old); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(filepath.Join(l.dir, logName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- as above
+	file, err := os.OpenFile(filepath.Join(l.dir, logName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- the authority's own state directory (CWE-22)
 	if err != nil {
 		return err
 	}

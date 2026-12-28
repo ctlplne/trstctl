@@ -284,8 +284,8 @@ describe("operational console surface", () => {
     await user.type(screen.getByLabelText("Rule name"), "payments");
     const flag = screen.getByRole("checkbox", { name: "Require approval" });
     expect(flag).not.toBeChecked();
-    expect(flag).toHaveAccessibleDescription(/issue.*revoke/i);
-    expect(flag).toHaveAccessibleDescription(/changes to an active rule always require review/i);
+    expect(flag).toHaveAccessibleDescription(/second person approves every certificate for the names this rule allows/i);
+    expect(flag).toHaveAccessibleDescription(/renewing a certificate with the same names needs no new approval/i);
     await user.click(flag);
     expect(JSON.parse(screen.getByTestId("profile-spec-preview").textContent!)).toMatchObject({ requires_approval: true });
     await user.click(screen.getByRole("button", { name: "Expert JSON" }));
