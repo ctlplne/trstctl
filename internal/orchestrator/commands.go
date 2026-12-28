@@ -1391,14 +1391,15 @@ func (o *Orchestrator) erasePrivacySubjectBound(
 	if err := o.log.HistoryRewriteReady(); err != nil {
 		return store.PrivacySubjectErasure{}, fmt.Errorf("orchestrator: privacy subject erasure log preflight: %w", err)
 	}
+	// The command knows the name; the events carry only its reference. The unfinished erasure
+	// that is ended first can be this one, asked for again.
+	ctx = store.WithErasedSubject(ctx, subject)
 	if _, err := o.RecoverPrivacySubjectErasurePreparations(ctx); err != nil {
 		return store.PrivacySubjectErasure{}, fmt.Errorf(
 			"orchestrator: recover unfinished privacy subject erasure before new command: %w", err,
 		)
 	}
 
-	// The command knows the name; the events carry only its reference.
-	ctx = store.WithErasedSubject(ctx, subject)
 	if authoritative, found, err := o.recoverPrivacyErasure(
 		ctx, tenantID, subject, identity, requestBinding,
 	); err != nil {

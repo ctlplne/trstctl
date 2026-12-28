@@ -35,23 +35,26 @@ const longestSubjectBytes = 1024
 const messagePage = 50
 
 // privacyMessageStatements read a page of a message column in the order of its key, after the
-// key $2, and replace one message.
+// key $2, and replace one message. The last column says that a machine reads the message: a job
+// for an agent, a connector or a certificate authority names hosts and files.
 var privacyMessageStatements = map[string]struct{ page, update string }{
 	"idempotency_keys.result": {
-		page: `SELECT key, result FROM idempotency_keys
+		page: `SELECT key, result, false FROM idempotency_keys
 			WHERE tenant_id = $1 AND result IS NOT NULL AND ($2::text IS NULL OR key > $2) ORDER BY key LIMIT $3`,
 		update: `UPDATE idempotency_keys SET result = $3 WHERE tenant_id = $1 AND key = $2`,
 	},
 	"outbox.payload": {
-		page: `SELECT id::text, payload FROM outbox
+		page: `SELECT id::text, payload, required_agent_role <> '' OR required_agent_id IS NOT NULL OR
+			split_part(destination, '.', 1) IN ('endpoint', 'connector', 'ca', 'rollout', 'trust', 'agent') FROM outbox
 			WHERE tenant_id = $1 AND ($2::text IS NULL OR id > $2::text::bigint) ORDER BY outbox.id LIMIT $3`,
 		update: `UPDATE outbox SET payload = $3 WHERE tenant_id = $1 AND id = $2::text::bigint`,
 	},
 }
 
 type storedMessage struct {
-	Key  string
-	Body []byte
+	Key        string
+	Body       []byte
+	ForMachine bool
 }
 
 // eraseMessages rewrites the readable JSON messages of the column that name the person.
@@ -84,7 +87,12 @@ func (c privacyPersonColumn) eraseMessages(ctx context.Context, tx pgx.Tx, tenan
 			if !json.Valid(message.Body) {
 				continue
 			}
-			next := redactPersonValues(tenantID, subjectRef, placeholder, redactNamedTokens(string(message.Body), name, placeholder))
+			next := string(message.Body)
+			// The host sam-dev is not the person sam. An email address is nobody's host.
+			if !message.ForMachine || strings.Contains(name, "@") {
+				next = redactNamedTokens(next, name, placeholder)
+			}
+			next = redactPersonValues(tenantID, subjectRef, placeholder, next)
 			if next == string(message.Body) {
 				continue
 			}

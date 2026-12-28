@@ -2531,7 +2531,9 @@ its worker; between two erasures the waiting requests go first.
 
 The erasure also covers stored answers of repeated requests and queued messages, such
 as a batch of an audit feed. The request knows the name and replaces it wherever it
-stands in them. When a restart or another replica finishes the erasure, only the
+stands in them. A waiting job for an agent, a connector or a certificate authority names
+hosts and files, so a short sign-in name such as `sam` is replaced there only where it is
+the whole value: `sam-dev.example.com` stays. When a restart or another replica finishes the erasure, only the
 pseudonymous reference is known: a value that is exactly the name is replaced, and a
 name inside a longer text stays until the answer or the delivered message is removed
 by its normal cleanup. A rebuild of the read model leaves stored messages as they are.
