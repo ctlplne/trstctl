@@ -522,24 +522,7 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if flags.upgradePreflightFmt != "text" && flags.upgradePreflightFmt != "json" {
 			return true, fmt.Errorf("upgrade-preflight: --upgrade-preflight-format is text or json, not %q", flags.upgradePreflightFmt)
 		}
-		if err := checkMaintenanceMode(cfg, "--upgrade-preflight"); err != nil {
-			return true, err
-		}
-		verdict, err := server.RunUpgradePreflight(ctx, cfg, extraMigrationSources(), time.Now(), attachEEProjectionOptions)
-		if err != nil {
-			return true, fmt.Errorf("upgrade-preflight: %w", err)
-		}
-		if flags.upgradePreflightFmt == "json" {
-			if err := verdict.WriteJSON(stdout); err != nil {
-				return true, fmt.Errorf("upgrade-preflight: %w", err)
-			}
-		} else {
-			verdict.WriteText(stdout)
-		}
-		if !verdict.Ready {
-			return true, fmt.Errorf("upgrade-preflight: not ready: %d blocker(s)", len(verdict.Blockers))
-		}
-		return true, nil
+		return true, printUpgradePreflight(ctx, cfg, flags.upgradePreflightFmt, stdout)
 	}
 	if flags.migrateStatus {
 		pending, err := server.MigrateStatusWithExtraMigrations(ctx, cfg, extraMigrationSources())
@@ -587,6 +570,29 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		return true, nil
 	}
 	return false, nil
+}
+
+// printUpgradePreflight checks the upgrade of an external database to this program and prints
+// the verdict. It fails when the upgrade is blocked.
+func printUpgradePreflight(ctx context.Context, cfg *config.Config, format string, stdout io.Writer) error {
+	if err := checkMaintenanceMode(cfg, "--upgrade-preflight"); err != nil {
+		return err
+	}
+	verdict, err := server.RunUpgradePreflight(ctx, cfg, extraMigrationSources(), time.Now(), attachEEProjectionOptions)
+	if err != nil {
+		return fmt.Errorf("upgrade-preflight: %w", err)
+	}
+	if format == "json" {
+		if err := verdict.WriteJSON(stdout); err != nil {
+			return fmt.Errorf("upgrade-preflight: %w", err)
+		}
+	} else {
+		verdict.WriteText(stdout)
+	}
+	if !verdict.Ready {
+		return fmt.Errorf("upgrade-preflight: not ready: %d blocker(s)", len(verdict.Blockers))
+	}
+	return nil
 }
 
 func serveControlPlane(ctx context.Context, cfg *config.Config, getenv func(string) string, flags rootFlags, stderr io.Writer) error {

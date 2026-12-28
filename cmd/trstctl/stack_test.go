@@ -26,6 +26,7 @@ func TestStackCommandRefusesWhatItCannotUse(t *testing.T) {
 		"two names":       {"backup", "--signer-kek-file=/k", "one", "two"},
 		"a path as name":  {"restore", "--signer-kek-file=/k", "../escape"},
 		"a hidden folder": {"restore", "--signer-kek-file=/k", ".hidden"},
+		"no backup yet":   {"preflight", "--signer-kek-file=/k", "--backups=" + t.TempDir()},
 	} {
 		err := runStack(context.Background(), args, getenv, strings.NewReader(strings.Repeat("k", 32)), &bytes.Buffer{}, &bytes.Buffer{})
 		if err == nil {
@@ -120,6 +121,43 @@ func TestNewestStackBackupSkipsIncompleteFolders(t *testing.T) {
 	got, err := newestStackBackup(root)
 	if err != nil || got != "stack-new" {
 		t.Fatalf("newest = %q, %v, want the newest complete one", got, err)
+	}
+}
+
+// The check before an upgrade tries to restore the newest backup with the key on standard input,
+// so it stops at the database and not at a missing backup or key.
+func TestStackPreflightChecksTheNewestBackup(t *testing.T) {
+	root := t.TempDir()
+	for i, name := range []string{"stack-old", "stack-new"} {
+		if err := os.MkdirAll(filepath.Join(root, name, stackKeysDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		manifest := filepath.Join(root, name, backup.FullManifestName)
+		if err := os.WriteFile(manifest, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		when := time.Now().Add(time.Duration(i-2) * time.Hour)
+		if err := os.Chtimes(manifest, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := map[string]string{
+		"TRSTCTL_POSTGRES_MODE": "external", "TRSTCTL_POSTGRES_DSN": "postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=2",
+		"TRSTCTL_NATS_MODE": "external", "TRSTCTL_NATS_URL": "nats://127.0.0.1:1", "TRSTCTL_NATS_ALLOW_PLAINTEXT_DEV": "true",
+		"TRSTCTL_NATS_ALLOW_SINGLE_REPLICA": "true", "TRSTCTL_POSTGRES_ALLOW_PLAINTEXT": "true", "TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER": "true",
+	}
+	var out bytes.Buffer
+	err := runStack(t.Context(), []string{"preflight", "--signer-kek-file=/k", "--backups=" + root},
+		func(k string) string { return env[k] }, strings.NewReader(strings.Repeat("k", 32)), &out, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatalf("preflight = %v, want it to reach for the database", err)
+	}
+	if !strings.Contains(out.String(), "the backup stack-new.") {
+		t.Fatalf("preflight says %q, want the newest backup named", out.String())
+	}
+	got := stackEnv(func(k string) string { return "from the stack: " + k }, "TRSTCTL_BACKUP_DIRECTORY", "/backups/stack-new")
+	if got("TRSTCTL_BACKUP_DIRECTORY") != "/backups/stack-new" || got("OTHER") != "from the stack: OTHER" {
+		t.Fatal("the command's own setting does not win, or it hides another one")
 	}
 }
 

@@ -2083,7 +2083,7 @@ func requireFullBackupEncryptionForRestore(m backup.FullManifest, enc *fullBacku
 		}
 		if a.Encryption != nil {
 			if !enc.enabled() {
-				return fmt.Errorf("restore: sensitive artifact %s is encrypted; set TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE", a.Name)
+				return fmt.Errorf("restore: sensitive artifact %s is encrypted; %w", a.Name, errBackupKeyNotNamed)
 			}
 			if a.Encryption.KeyID != enc.keyID {
 				return fmt.Errorf("restore: full-backup encryption key does not match artifact %s", a.Name)

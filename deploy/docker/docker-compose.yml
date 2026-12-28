@@ -463,6 +463,7 @@ services:
   #
   #   openssl rand -out /safe/place/backup.key 32
   #   docker compose run --rm -T backup < /safe/place/backup.key
+  #   docker compose run --rm -T preflight < /safe/place/backup.key   # can it be restored
   #   docker compose down --volumes        # the host is lost
   #   docker compose run --rm -T restore < /safe/place/backup.key
   #   docker compose up --detach --wait
@@ -493,6 +494,35 @@ services:
       - natsauth:/data/natsauth:ro
       - trstctldata:/data:ro
       - "${TRSTCTL_BACKUP_DIR:-./backups}:/backups"
+
+  # Checks an upgrade to the release of this file before it starts: what it would change in
+  # the database, and whether the newest backup can be restored, which it tries in a
+  # throwaway database. It changes nothing.
+  preflight:
+    profiles: [preflight]
+    # The image that the stack's own services run; `docker compose up --build` made it.
+    image: trstctl-eval:local
+    entrypoint: ["/usr/local/bin/trstctl", "stack", "preflight", "--signer-kek-file=/data/signer-kek/kek.bin", "--backups=/backups"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      <<: *stack-tool-environment
+      TRSTCTL_SIGNER_SOCKET: /run/trstctl/signer.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    volumes:
+      - signersock:/run/trstctl:ro
+      - signerkeys:/run/trstctl-signer-keys:ro
+      - signerkek:/data/signer-kek:ro
+      - secrets:/data/secrets:ro
+      - natsauth:/data/natsauth:ro
+      - trstctldata:/data:ro
+      - "${TRSTCTL_BACKUP_DIR:-./backups}:/backups:ro"
 
   # Puts a backup into an empty project: the keys first, then the signer's key
   # store, the event log and the database. It runs its own signer on the restored

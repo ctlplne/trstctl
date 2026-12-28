@@ -160,6 +160,7 @@ after a [backup](runbooks/compose-backup-restore.md#back-up):
 mkdir -p ../rehearsal
 cp compose.yaml .env ../rehearsal/
 cp compose.new.yaml ../rehearsal/compose.yaml   # only when you rehearse an upgrade
+cp compose.override.yaml ../rehearsal/          # and every other file that you start the stack with
 backups="$PWD/backups"
 cd ../rehearsal
 sed -i.bak "s/^COMPOSE_PROJECT_NAME=.*/&-rehearsal/" .env
@@ -175,8 +176,11 @@ services:
       - "127.0.0.1:18443:8443"
 YAML
 docker compose run --rm -T restore < /safe/place/backup.key
-docker compose -f compose.yaml -f rehearsal.yaml up --detach --wait --wait-timeout 300
+docker compose -f compose.yaml -f compose.override.yaml -f rehearsal.yaml up --detach --wait --wait-timeout 300
 ```
+
+Without the settings in your other files, the copy looks as if secrets or enrollment protocols were never switched
+on. Name each of them before `rehearsal.yaml`; leave out `compose.override.yaml` if your stack has none.
 
 Open https://localhost:18443 and sign in. When you are done, remove the copy and its
 data, from the `rehearsal` folder only:

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -63,12 +64,13 @@ func stackKeyFiles(cfg *config.Config, opts stackOptions) []stackKeyFile {
 	}
 }
 
-// runStack serves `trstctl stack backup` and `trstctl stack restore`, the
-// one-command backup and restore of the Compose stack. The key that encrypts the
+// runStack serves `trstctl stack backup`, `trstctl stack preflight` and `trstctl stack
+// restore`: the backup of the Compose stack, the check before an upgrade, which also tries
+// to restore that backup, and the restore, each in one command. The key that encrypts the
 // backup arrives on standard input, so it never has to sit in the stack's folder.
 func runStack(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) error {
-	const usage = "usage: trstctl stack backup|restore [--signer-kek-file FILE] [--backups FOLDER] [name]  (the backup key file goes in on standard input)"
-	if len(args) == 0 || (args[0] != "backup" && args[0] != "restore") {
+	const usage = "usage: trstctl stack backup|preflight|restore [--signer-kek-file FILE] [--backups FOLDER] [name]  (the backup key file goes in on standard input)"
+	if len(args) == 0 || !slices.Contains([]string{"backup", "preflight", "restore"}, args[0]) {
 		return errors.New(usage)
 	}
 	verb := args[0]
@@ -92,14 +94,22 @@ func runStack(ctx context.Context, args []string, getenv func(string) string, st
 		return err
 	}
 	defer cleanup()
-	cfg, err := config.Load(func(k string) string {
-		if k == "TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE" {
-			return keyPath
+	env := stackEnv(getenv, "TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE", keyPath)
+	if verb == "preflight" {
+		if name == "" {
+			if name, err = newestStackBackup(opts.backups); err != nil {
+				return err
+			}
 		}
-		return getenv(k)
-	})
+		env = stackEnv(env, "TRSTCTL_BACKUP_DIRECTORY", filepath.Join(opts.backups, name))
+	}
+	cfg, err := config.Load(env)
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
+	}
+	if verb == "preflight" {
+		_, _ = fmt.Fprintf(stdout, "Checking the upgrade to this release, and the backup %s. Nothing is changed.\n", name)
+		return printUpgradePreflight(ctx, cfg, "text", stdout)
 	}
 	key, err := os.ReadFile(keyPath) // #nosec G304 -- the private copy of the key that this process just wrote
 	if err != nil {
@@ -110,6 +120,16 @@ func runStack(ctx context.Context, args []string, getenv func(string) string, st
 		return runStackBackup(ctx, cfg, opts, key, name, stdout)
 	}
 	return runStackRestore(ctx, cfg, opts, key, name, stdout, stderr)
+}
+
+// stackEnv is env with one setting that the command itself decides.
+func stackEnv(env func(string) string, name, value string) func(string) string {
+	return func(k string) string {
+		if k == name {
+			return value
+		}
+		return env(k)
+	}
 }
 
 // stackKeyFromStdin copies the backup key from standard input into a private

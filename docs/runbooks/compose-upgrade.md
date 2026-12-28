@@ -73,16 +73,15 @@ Copy the folder, and your key, somewhere else before you go on. The
 
 ## Check the backup and ask what would change
 
-The new release reads the database and the backup, and changes neither:
+The new release reads the database, tries to restore the backup into a throwaway database, and changes
+neither. Your backup key goes in the same way as for the backup:
 
 ```bash
-docker compose -f compose.new.yaml run --rm -T --no-deps \
-  -e TRSTCTL_BACKUP_DIRECTORY="/backups/$backup_name" -v "$PWD/backups:/backups:ro" \
-  trstctl --upgrade-preflight
+docker compose -f compose.new.yaml run --rm -T --no-deps preflight "$backup_name" < /safe/place/backup.key
 ```
 
 Continue only when it says `upgrade preflight: ready` and `backup: verified`. A folder
-that holds no complete backup is a blocker, `backup_unusable`. Note the `rollback:`
+that holds no complete backup, or one that cannot be restored, is a blocker, `backup_unusable`. Note the `rollback:`
 line:
 
 - `redeploy_previous_binary` or `none`: you go back by starting the previous file again.

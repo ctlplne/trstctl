@@ -271,6 +271,8 @@ pipelines on a test installation first.
 - **The preflight blocks on a backup folder that holds no backup** (`backup_unusable`), also when
   no migration needs a backup.
 - **The preflight restores your backup into a throwaway database** and says when a restore would fail.
+  Name your backup key for it (`TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE`); without the key it checks signatures and
+  digests only and says so.
   It takes as long as a restore and needs the space for one. The new release also backs up the older
   database in a form that 0.7.5 can restore; that backup's history and database rows are not encrypted.
 - **`helm upgrade` checks the chart's values** and the new settings before it replaces the pod.
@@ -795,11 +797,15 @@ docker run --rm \
   -e TRSTCTL_POSTGRES_MODE=external -e TRSTCTL_POSTGRES_DSN \
   -e TRSTCTL_BACKUP_DIRECTORY=/backups/<latest backup> -v /backups:/backups:ro \
   -e TRSTCTL_SECRETS_KEK_FILE=/kek.bin -v /secure/kek.bin:/kek.bin:ro \
+  -e TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE=/backup.key -v /secure/backup.key:/backup.key:ro \
   <new image> --upgrade-preflight
 ```
 
 Name the backup's own directory. The deployment KEK shows that the backup belongs to
-this installation; without it the preflight counts no backup.
+this installation; without it the preflight counts no backup. With the backup key it also
+tries to restore the backup into a throwaway database; without it, it checks signatures
+and digests only and says so. The container's user (uid 65532) has to be able to read
+both files.
 
 Record its `rollback:` line in the change ticket. `redeploy_previous_binary`
 means the rollback below is enough; `restore_backup` means a pending migration is

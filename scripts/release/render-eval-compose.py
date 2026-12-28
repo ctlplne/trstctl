@@ -24,7 +24,7 @@ def render(image, control, postgres, nats):
     # release-runner overrides or a checkout's local .env file.
     raw = subprocess.check_output([
         "docker", "compose", "--env-file", os.devnull, "-p", "trstctl-release-template",
-        "--profile", "backup", "--profile", "restore",
+        "--profile", "backup", "--profile", "preflight", "--profile", "restore",
         "-f", "deploy/docker/docker-compose.yml", "-f", "deploy/docker/docker-compose.no-idp.yml",
         "config", "--format", "json",
     ], cwd=root, env={"HOME": os.environ["HOME"], "PATH": os.environ["PATH"]})
@@ -70,7 +70,7 @@ def render(image, control, postgres, nats):
         if any(port.get("host_ip") != "127.0.0.1" for port in svc.get("ports", [])):
             raise ValueError("evaluation ports must be bound to host loopback")
         for mount in svc.get("volumes", []):
-            if mount["type"] == "bind" and mount["target"] == "/backups" and name in ("backup", "restore"):
+            if mount["type"] == "bind" and mount["target"] == "/backups" and name in ("backup", "preflight", "restore"):
                 # The folder for backups is the one place a stack shares with its host.
                 mount["source"] = "${TRSTCTL_BACKUP_DIR:-./backups}"
                 continue

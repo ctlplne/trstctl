@@ -97,6 +97,10 @@ func databaseOutOfReach(err error) bool {
 	return store.IsUnavailable(err)
 }
 
+// errBackupKeyNotNamed stops a restore, or a rehearsal of one, of a backup whose keys are
+// encrypted. It says nothing against the backup.
+var errBackupKeyNotNamed = errors.New("set TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE")
+
 // withRestoreRehearsal adds to a verified backup what a rehearsal found. The
 // verdict never claims more than was checked.
 func withRestoreRehearsal(state UpgradeBackup, rehearse func() error) UpgradeBackup {
@@ -106,6 +110,9 @@ func withRestoreRehearsal(state UpgradeBackup, rehearse func() error) UpgradeBac
 	switch err := rehearse(); {
 	case err == nil:
 		state.Detail = "Restored into a throwaway database: the database takes every row."
+	case errors.Is(err, errBackupKeyNotNamed):
+		state.Detail = "Only signatures and digests were checked. The keys in the backup are encrypted: name your backup key in " +
+			"TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE, and this check also tries to restore it."
 	case errors.Is(err, errRehearsalUnavailable):
 		state.Detail = "Only signatures and digests were checked. " + sentence(err.Error())
 	default:

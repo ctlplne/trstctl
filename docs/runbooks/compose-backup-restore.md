@@ -56,7 +56,16 @@ database; only the list of the parts (`manifest.json`) and the CA certificate st
 exception, the backup that you take [before an upgrade](compose-upgrade.md) of a 0.7.5 stack: so that 0.7.5 can
 restore it, its event history and database rows are not encrypted, and the command says so. That is why the key
 and the folder must stay apart: **anyone who holds both can open every key of the installation.**
-Copy the folder off this computer after each backup, and test the restore before you need it.
+Copy the folder off this computer after each backup, and test the restore before you need it. One command
+restores the newest backup into a throwaway database beside the running stack and says whether it works. It
+changes nothing:
+
+```bash
+docker compose run --rm -T preflight < /safe/place/backup.key
+```
+
+It ends with `backup: verified` and what was tried. It also tells what an upgrade to the release of this
+`compose.yaml` would still change, which is nothing on a stack that runs it.
 
 ### What is not in a backup
 

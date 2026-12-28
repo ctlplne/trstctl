@@ -24,6 +24,14 @@ func TestRestoreRehearsalDecidesWhatVerifiedMeans(t *testing.T) {
 	if !got.Verified || got.unusable || !strings.HasPrefix(got.Detail, "Only signatures and digests were checked.") {
 		t.Fatalf("a rehearsal that could not run = %+v", got)
 	}
+	// The keys in a backup are encrypted. Without the key nobody can say that it does not restore.
+	got = withRestoreRehearsal(verified, func() error {
+		return fmt.Errorf("restore: sensitive artifact control-plane-keys is encrypted; %w", errBackupKeyNotNamed)
+	})
+	if !got.Verified || got.unusable || !strings.HasPrefix(got.Detail, "Only signatures and digests were checked.") ||
+		!strings.Contains(got.Detail, "TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE") {
+		t.Fatalf("a rehearsal without the backup key = %+v", got)
+	}
 	got = withRestoreRehearsal(UpgradeBackup{Configured: true}, func() error { t.Fatal("rehearsed an unverified backup"); return nil })
 	if got.Verified {
 		t.Fatalf("an unverified backup = %+v", got)

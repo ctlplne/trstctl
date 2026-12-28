@@ -45,6 +45,9 @@ issuance waits for the signer.
    TRSTCTL_BACKUP_DIRECTORY="$(dirname "$(ls -d "$PWD"/backups/*/manifest.json | tail -n 1)")" "$NEW_BIN/trstctl" --upgrade-preflight
    ```
 
+   With `TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE` naming your backup key, it also tries to restore that backup into
+   a throwaway database; without it, it checks signatures and digests only.
+
    Write its `rollback:` line in your change ticket. `redeploy_previous_binary` means that the old programs
    run against the new schema, and rolling back is [step 2 below](#roll-back). `restore_backup` means a migration is destructive: the
    backup in the next step is your rollback.

@@ -406,8 +406,8 @@ does not qualify a different binary. The live API also returns
    database, event store and folder, the same way a real restore does, and drops them
    again. `backup:` then says that the database takes every row, or why a restore fails
    (a `backup_unusable` blocker), or that only signatures and digests were checked and
-   why: for example a database user that may not create a database, or an external
-   signer with a key of its own. The restore drill makes the same test on a schedule. A
+   why: for example no backup key in `TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE`, a database
+   user that may not create a database, or an external signer with a key of its own. The restore drill makes the same test on a schedule. A
    rehearsal takes about as long as a restore; the running service is not touched.
 
    The `rollback:` word says how to go back:

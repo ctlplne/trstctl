@@ -2674,7 +2674,8 @@ in the areas below.
   one-program installation has [its own guide](docs/runbooks/upgrade-standalone.md), both with the
   way back.
 - The upgrade preflight blocks on a named backup folder that holds no verifiable backup
-  (`backup_unusable`), and every preflight and the server's log now give the same way back.
+  (`backup_unusable`), tries to restore the backup into a throwaway database when it is given the
+  backup key, and every preflight and the server's log now give the same way back.
 - **The change history, its exports and the deliveries to a collector no longer show sealed
   values**, such as the sealed login of a database lease or the sealed private key that a
   deployment carries to its connector. The field reads `sealed`. The chain hashes of a new export
@@ -2869,7 +2870,8 @@ in the areas below.
   < backup.key` saves the database, the event history, the signer's key store, the control plane's
   own keys, its HTTPS certificate and the stack's keys, encrypted with a key that you keep
   elsewhere; `docker compose run --rm -T restore < backup.key` puts them into an empty project,
-  with the right owner on every file. [The runbook](docs/runbooks/compose-backup-restore.md) says
+  with the right owner on every file, and `docker compose run --rm -T preflight < backup.key` tries
+  that in a throwaway database, before an upgrade or at any time. [The runbook](docs/runbooks/compose-backup-restore.md) says
   what a backup does not hold.
 - The signer no longer stops with "is not sealed under the source key" when its key store is
   already sealed under its own KEK, as a restored one is. `--kek-migrate-from` keeps those files,
