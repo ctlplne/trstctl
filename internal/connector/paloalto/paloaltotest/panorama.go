@@ -45,6 +45,19 @@ type pushOrder struct {
 	// admin limits the push to one administrator's committed changes; "" pushes
 	// everything.
 	admin string
+	// only limits the push to what the templates hold, or to the policy of the
+	// device groups; "" pushes both.
+	only string
+}
+
+const (
+	templatesOnly = "templates"
+	policyOnly    = "policy"
+)
+
+// ofTemplate reports whether a change is one of a template or template stack.
+func (c change) ofTemplate() bool {
+	return strings.Contains(c.xpath, "/template/") || strings.Contains(c.xpath, "/template-stack/")
 }
 
 type pushResult struct {
@@ -163,11 +176,20 @@ func (s *Server) AddPanoramaRule(group, rulebase string, rule Rule) error {
 
 // Push pushes everything that is committed to every connected firewall, as an
 // administrator does: the job list keeps it.
-func (s *Server) Push() error {
+func (s *Server) Push() error { return s.pushByHand("") }
+
+// PushTemplates pushes the templates alone, and PushPolicy the policy of the
+// device groups without them, as an administrator may.
+func (s *Server) PushTemplates() error { return s.pushByHand(templatesOnly) }
+
+// PushPolicy is documented at PushTemplates.
+func (s *Server) PushPolicy() error { return s.pushByHand(policyOnly) }
+
+func (s *Server) pushByHand(only string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settle()
-	j := &job{id: len(s.jobs) + 1, kind: "CommitAll", admin: Administrator, push: &pushOrder{serials: slices.Clone(s.panorama.order)},
+	j := &job{id: len(s.jobs) + 1, kind: "CommitAll", admin: Administrator, push: &pushOrder{serials: slices.Clone(s.panorama.order), only: only},
 		readyAt: s.clock(), done: true, finished: s.now()}
 	s.jobs = append(s.jobs, j)
 	s.runPush(j)
@@ -306,11 +328,12 @@ func (s *Server) showHierarchy(w http.ResponseWriter) {
 	writeResult(w, b.String())
 }
 
-// outOfSync reports whether a committed change has not reached the firewall.
+// outOfSync reports whether a committed change of the policy has not reached
+// the firewall: the shared policy status says nothing about templates.
 func (s *Server) outOfSync(serial string) bool {
 	device := s.panorama.devices[serial]
 	for i := range s.history {
-		if !device.applied[i] {
+		if !device.applied[i] && !s.history[i].ofTemplate() {
 			return true
 		}
 	}
@@ -397,7 +420,7 @@ func (s *Server) handlePush(w http.ResponseWriter, admin string, command *node) 
 // runPush pushes to each firewall of the job and records how it went.
 func (s *Server) runPush(j *job) {
 	for _, serial := range j.push.serials {
-		j.results = append(j.results, s.pushTo(serial, j.push.admin))
+		j.results = append(j.results, s.pushTo(serial, j.push))
 		if j.results[len(j.results)-1].result != "OK" {
 			j.failed = "push failed on " + serial
 		}
@@ -406,7 +429,7 @@ func (s *Server) runPush(j *job) {
 
 // pushTo applies the committed changes that the firewall does not have yet,
 // those of one administrator or all, and writes the result into the firewall.
-func (s *Server) pushTo(serial, admin string) pushResult {
+func (s *Server) pushTo(serial string, order *pushOrder) pushResult {
 	device := s.panorama.devices[serial]
 	out := pushResult{serial: serial, result: "FAIL"}
 	switch {
@@ -421,7 +444,8 @@ func (s *Server) pushTo(serial, admin string) pushResult {
 	view := device.view.clone()
 	var taken []int
 	for i, c := range s.history {
-		if !device.applied[i] && (admin == "" || c.admin == admin) {
+		wanted := order.only == "" || c.ofTemplate() == (order.only == templatesOnly)
+		if !device.applied[i] && wanted && (order.admin == "" || c.admin == order.admin) {
 			applyChange(view, c)
 			taken = append(taken, i)
 		}

@@ -1611,8 +1611,12 @@ firewalls; from PAN-OS 10.2 the push holds only its own account's changes. On an
 older Panorama a push sends everything that is committed, so trstctl changes
 nothing and pushes nothing while Panorama's job list shows a commit of another
 administrator after the last successful push to a firewall of the run, or no
-push to it at all. It asks before every step and again directly before each
-push; a commit made in the moment between that question and the push still goes
+push to it at all. While it has nothing of its own waiting, the firewall must
+also be in sync with the shared policy. It cannot see a held-back template change
+that stands before a push of policy alone, or, while its own change waits, a
+held-back policy change that stands before a push of templates alone; only a push
+by administrator, from 10.2, keeps those out. It asks before every step and
+again directly before each push; a commit made in the moment between that question and the push still goes
 along. Then it asks each firewall, through Panorama, whether its active
 configuration holds the certificate: a push that Panorama reports as successful
 is not enough. A firewall that is not connected waits, and the push for it is

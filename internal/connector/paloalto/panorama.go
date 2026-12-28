@@ -415,12 +415,10 @@ func (r *phaseRun) panoramaCheck(ctx context.Context, each func(func(int, member
 		all(err)
 		return
 	}
-	var jobs []deviceJob
-	if !r.pushScoped() {
-		if jobs, err = r.d.c.jobs(ctx, r.sb, ""); err != nil {
-			all(err)
-			return
-		}
+	held, err := r.heldBack(ctx)
+	if err != nil {
+		all(err)
+		return
 	}
 	each(func(_ int, m member) error {
 		if err := refuseMixed(m); err != nil {
@@ -430,7 +428,7 @@ func (r *phaseRun) panoramaCheck(ctx context.Context, each func(func(int, member
 			return refused("The template "+r.settings.Template+" does not reach this firewall, so the certificate would not arrive.",
 				"Add the template to the firewall's template stack, or name a template of that stack.")
 		}
-		if err := r.heldBack(jobs, m.serial); err != nil && !r.pushScoped() {
+		if err := held(m.serial); err != nil {
 			return err
 		}
 		if !m.connected {
@@ -506,13 +504,13 @@ func (r *phaseRun) deliver(ctx context.Context, intended []member, units []order
 	// A push from before 10.2 sends everything that is committed. Nothing is
 	// committed here while a firewall has changes of others waiting.
 	if !r.pushScoped() {
-		jobs, err := r.d.c.jobs(ctx, r.sb, "")
+		held, err := r.heldBack(ctx)
 		if err != nil {
 			all(err)
 			return
 		}
 		for i, m := range intended {
-			if err := r.heldBack(jobs, m.serial); err != nil {
+			if err := held(m.serial); err != nil {
 				blocked[i] = err
 			}
 		}
@@ -635,17 +633,17 @@ func (r *phaseRun) push(ctx context.Context, missing []member) map[string]error 
 		send := groups[group]
 		if !r.pushScoped() {
 			// Asked again directly before each push.
-			jobs, err := r.d.c.jobs(ctx, r.sb, "")
+			held, err := r.heldBack(ctx)
 			if err != nil {
 				every(send, err)
 				continue
 			}
 			send = slices.DeleteFunc(slices.Clone(send), func(m member) bool {
-				held := r.heldBack(jobs, m.serial)
-				if held != nil {
-					out[m.id()] = held
+				err := held(m.serial)
+				if err != nil {
+					out[m.id()] = err
 				}
-				return held != nil
+				return err != nil
 			})
 		}
 		if len(send) > 0 {
@@ -723,30 +721,80 @@ func cmpErr(err, fallback error) error {
 	return fallback
 }
 
-// heldBack refuses a push to the firewall from a Panorama that can only push
-// everything, while another administrator committed something after the last
-// push that reached it: the push would send that along, although its author did
-// not push it. What trstctl itself committed and did not yet push is not in the
-// way. Panorama's job list is what says so; without a push to the firewall in
-// it, nothing can be told.
-func (r *phaseRun) heldBack(jobs []deviceJob, serial string) error {
-	pushed := 0
-	for _, j := range jobs {
-		if j.kind == "CommitAll" && !j.running() && j.devices[serial] == "OK" {
-			pushed = max(pushed, j.id)
+// heldBack reads what a Panorama that can only push everything says about its
+// firewalls, and returns the question whether a push to one of them would send
+// along what another administrator committed and did not push. A Panorama from
+// 10.2 pushes one administrator's changes, and nothing is asked.
+//
+// The job list shows the commits since the last successful push to a firewall.
+// A push can carry the templates alone, and the job does not say what it
+// carried; so where trstctl has nothing of its own waiting, the firewall must
+// also be in sync with the shared policy. What trstctl itself committed and did
+// not push leaves it out of sync by trstctl's doing, and the job list decides
+// alone. No status is read for templates.
+func (r *phaseRun) heldBack(ctx context.Context) (func(serial string) error, error) {
+	if r.pushScoped() {
+		return func(string) error { return nil }, nil
+	}
+	jobs, err := r.d.c.jobs(ctx, r.sb, "")
+	if err != nil {
+		return nil, err
+	}
+	behind, err := r.behind(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func(serial string) error {
+		pushed := 0
+		for _, j := range jobs {
+			if j.kind == "CommitAll" && !j.running() && j.devices[serial] == "OK" {
+				pushed = max(pushed, j.id)
+			}
 		}
-	}
-	if pushed == 0 {
-		return refused("Panorama's job list shows no push to this firewall, so trstctl cannot tell what a push from this Panorama version would send along.",
-			"Push to the firewall once by hand, then try again.")
-	}
-	for _, j := range jobs {
-		if j.kind == "Commit" && j.id > pushed && j.result != "FAIL" && j.user != r.settings.CommitAdmin {
-			return refused("This firewall is behind Panorama: "+j.user+" committed changes that were not pushed to it, and a push from this Panorama version would send them.",
+		if pushed == 0 {
+			return refused("Panorama's job list shows no push to this firewall, so trstctl cannot tell what a push from this Panorama version would send along.",
+				"Push to the firewall once by hand, then try again.")
+		}
+		ours := false
+		for _, j := range jobs {
+			if j.kind != "Commit" || j.id <= pushed || j.result == "FAIL" {
+				continue
+			}
+			if j.user != r.settings.CommitAdmin {
+				return refused("This firewall is behind Panorama: "+j.user+" committed changes that were not pushed to it, and a push from this Panorama version would send them.",
+					"Push those changes when they may go, then try again.")
+			}
+			ours = true
+		}
+		if behind[serial] && !ours {
+			return refused("This firewall is behind Panorama: it did not get policy changes that others committed, and a push from this Panorama version would send them.",
 				"Push those changes when they may go, then try again.")
 		}
+		return nil
+	}, nil
+}
+
+// behind names the firewalls that do not have all of the shared policy.
+func (r *phaseRun) behind(ctx context.Context) (map[string]bool, error) {
+	result, err := r.d.c.op(ctx, r.sb, "<show><devicegroups></devicegroups></show>")
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	out := map[string]bool{}
+	if groups := result.child("devicegroups"); groups != nil {
+		for i := range groups.Nodes {
+			devices := groups.Nodes[i].child("devices")
+			if devices == nil {
+				continue
+			}
+			for j := range devices.Nodes {
+				if status := devices.Nodes[j].value("shared-policy-status"); status != "" && status != "In Sync" {
+					out[devices.Nodes[j].name()] = true
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 // observeFleet looks for each connection in the logs of the firewalls that the

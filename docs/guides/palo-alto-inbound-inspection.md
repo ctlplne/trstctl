@@ -235,6 +235,10 @@ waits and gets the push when it is back. Discovery reads firewalls, not Panorama
 each firewall under **Discovery**. The [destination settings](../features/deployment-connectors.md) say more,
 also about firewalls older than 10.2 beside newer ones.
 
+On a Panorama before 10.2, trstctl cannot see a template change that somebody committed and held back if a later
+push sent policy alone, nor, while its own change waits, a policy change held back before a push of templates alone;
+keeping a push to one administrator's changes needs 10.2.
+
 ## High-availability pairs
 
 For a pair that you manage directly, choose **A high-availability pair** and name both management addresses.
