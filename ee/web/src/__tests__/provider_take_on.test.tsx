@@ -58,39 +58,16 @@ describe("Take on a customer", () => {
     const user = userEvent.setup();
     render(
       <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
-        <ProviderTakeOnPanel
-          customers={tenants}
-          canGrant={false}
-          onChanged={vi.fn()}
-          onAuthError={vi.fn()}
-        />
+        <ProviderTakeOnPanel customers={tenants} canGrant={false} onChanged={vi.fn()} onAuthError={vi.fn()} />
       </IntlProvider>,
     );
-    await user.click(
-      screen.getByRole("button", { name: "Take on a customer" }),
-    );
+    await user.click(screen.getByRole("button", { name: "Take on a customer" }));
     await user.selectOptions(screen.getByLabelText("Customer"), "alpha");
-    expect(
-      await screen.findByText(
-        /publish a TXT record _trstctl-domain\.alpha\.example/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: /5\. First administrator Missing/ }),
-    ).toBeInTheDocument();
-    await user.type(
-      screen.getByLabelText("User name for the administrator"),
-      "jane.doe",
-    );
-    await user.click(
-      screen.getByRole("button", { name: "Make the one-time link" }),
-    );
-    expect(
-      await screen.findByText(/It is shown once, works once/),
-    ).toBeInTheDocument();
-    expect(providerApi.inviteAdministrator).toHaveBeenCalledWith(
-      "alpha",
-      "jane.doe",
-    );
+    expect(await screen.findByText(/publish a TXT record _trstctl-domain\.alpha\.example/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /5\. First administrator Missing/ })).toBeInTheDocument();
+    await user.type(screen.getByLabelText("User name for the administrator"), "jane.doe");
+    await user.click(screen.getByRole("button", { name: "Make the one-time link" }));
+    expect(await screen.findByText(/It is shown once, works once/)).toBeInTheDocument();
+    expect(providerApi.inviteAdministrator).toHaveBeenCalledWith("alpha", "jane.doe");
   });
 });

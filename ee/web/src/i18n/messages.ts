@@ -2004,8 +2004,7 @@ export const messages = {
     description: "Provider page to take on a customer.",
   },
   "takeOn.what": {
-    defaultMessage:
-      "Work through the five steps for a new customer, or see what a customer you already have is missing.",
+    defaultMessage: "Work through the five steps for a new customer, or see what a customer you already have is missing.",
     description: "Provider page to take on a customer.",
   },
   "takeOn.start": {
@@ -2085,8 +2084,7 @@ export const messages = {
     description: "Provider page to take on a customer.",
   },
   "takeOn.publish": {
-    defaultMessage:
-      "To prove it, publish a TXT record {record} with the value {value}",
+    defaultMessage: "To prove it, publish a TXT record {record} with the value {value}",
     description: "Provider page to take on a customer.",
   },
   "takeOn.check": {
@@ -2106,28 +2104,23 @@ export const messages = {
     description: "Provider page to take on a customer.",
   },
   "takeOn.fixedSignIn": {
-    defaultMessage:
-      "The settings file already leads some people to this customer. Change those lines in the settings file.",
+    defaultMessage: "The settings file already leads some people to this customer. Change those lines in the settings file.",
     description: "Provider page to take on a customer.",
   },
   "takeOn.signInOn": {
-    defaultMessage:
-      "Sign-in is on. Nobody has used it yet. The customer signs in at {address}",
+    defaultMessage: "Sign-in is on. Nobody has used it yet. The customer signs in at {address}",
     description: "Provider page to take on a customer.",
   },
   "takeOn.signInUsed": {
-    defaultMessage:
-      "Sign-in is on and has been used. The customer signs in at {address}",
+    defaultMessage: "Sign-in is on and has been used. The customer signs in at {address}",
     description: "Provider page to take on a customer.",
   },
   "takeOn.draftUntested": {
-    defaultMessage:
-      "A draft is saved. Sign in once through this test address as a member of the administrator group, then refresh: {address}",
+    defaultMessage: "A draft is saved. Sign in once through this test address as a member of the administrator group, then refresh: {address}",
     description: "Provider page to take on a customer.",
   },
   "takeOn.draftTested": {
-    defaultMessage:
-      "The draft passed its test. You can switch it on. The test address was {address}",
+    defaultMessage: "The draft passed its test. You can switch it on. The test address was {address}",
     description: "Provider page to take on a customer.",
   },
   "takeOn.kind": {
@@ -2175,8 +2168,7 @@ export const messages = {
     description: "Provider page to take on a customer.",
   },
   "takeOn.staffByAdministrator": {
-    defaultMessage:
-      "A provider administrator decides which of your staff may see this customer.",
+    defaultMessage: "A provider administrator decides which of your staff may see this customer.",
     description: "Provider page to take on a customer.",
   },
   "takeOn.nobody": {
@@ -2196,8 +2188,7 @@ export const messages = {
     description: "Provider page to take on a customer.",
   },
   "takeOn.hasAdministrator": {
-    defaultMessage:
-      "The customer has its administrator. They invite further people themselves.",
+    defaultMessage: "The customer has its administrator. They invite further people themselves.",
     description: "Provider page to take on a customer.",
   },
   "takeOn.username": {
@@ -2213,8 +2204,7 @@ export const messages = {
     description: "Provider page to take on a customer.",
   },
   "takeOn.linkOnce": {
-    defaultMessage:
-      "Give this link to {name} now. It is shown once, works once and ends on {date}.",
+    defaultMessage: "Give this link to {name} now. It is shown once, works once and ends on {date}.",
     description: "Provider page to take on a customer.",
   },
   "takeOn.withdraw": {

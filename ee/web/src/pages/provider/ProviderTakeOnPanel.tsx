@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-trstctl-EE
-import {
-  useCallback,
-  useEffect,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { SecretValue } from "@/components/SecretValue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -92,17 +86,10 @@ export function ProviderTakeOnPanel({
     }
   }
 
-  const watchers = staff.filter((person) =>
-    person.delegations.some((grant) => grant.customer_id === id),
-  );
-  const nameCount = state
-    ? state.names.fixed_names.length + state.names.names.length
-    : 0;
+  const watchers = staff.filter((person) => person.delegations.some((grant) => grant.customer_id === id));
+  const nameCount = state ? state.names.fixed_names.length + state.names.names.length : 0;
   return (
-    <section
-      aria-labelledby="take-on-heading"
-      className="ui-panel grid gap-3 p-comfortable"
-    >
+    <section aria-labelledby="take-on-heading" className="ui-panel grid gap-3 p-comfortable">
       <h2 id="take-on-heading" className="text-title font-semibold">
         {t("takeOn.title")}
       </h2>
@@ -115,13 +102,8 @@ export function ProviderTakeOnPanel({
         <ol className="grid gap-4">
           <Step title={t("takeOn.step.name")} done={id !== ""}>
             <label className="grid gap-1">
-              <span className="text-caption font-medium">
-                {t("takeOn.customer")}
-              </span>
-              <Select
-                value={id}
-                onChange={(event) => setId(event.target.value)}
-              >
+              <span className="text-caption font-medium">{t("takeOn.customer")}</span>
+              <Select value={id} onChange={(event) => setId(event.target.value)}>
                 <option value="">{t("takeOn.newCustomer")}</option>
                 {customers.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -149,25 +131,15 @@ export function ProviderTakeOnPanel({
                 <NameStep
                   names={state.names}
                   busy={busy}
-                  onPermit={(name, reason) =>
-                    run(() => providerApi.permitName(id, name, reason))
-                  }
+                  onPermit={(name, reason) => run(() => providerApi.permitName(id, name, reason))}
                   onCheck={(name) => run(() => providerApi.checkName(id, name))}
                 />
               </Step>
-              <Step
-                title={t("takeOn.step.signIn")}
-                done={
-                  Boolean(state.signIn.live) ||
-                  state.signIn.fixed_mappings.length > 0
-                }
-              >
+              <Step title={t("takeOn.step.signIn")} done={Boolean(state.signIn.live) || state.signIn.fixed_mappings.length > 0}>
                 <SignInStep
                   signIn={state.signIn}
                   busy={busy}
-                  onSave={(settings) =>
-                    run(() => providerApi.saveSignIn(id, settings))
-                  }
+                  onSave={(settings) => run(() => providerApi.saveSignIn(id, settings))}
                   onSwitchOn={() => run(() => providerApi.switchOnSignIn(id))}
                   onSwitchOff={() => run(() => providerApi.switchOffSignIn(id))}
                   onRefresh={() => run(async () => undefined)}
@@ -189,17 +161,8 @@ export function ProviderTakeOnPanel({
                   }
                 />
               </Step>
-              <Step
-                title={t("takeOn.step.link")}
-                done={state.administrator.has_administrator}
-              >
-                <LinkStep
-                  key={id}
-                  customer={id}
-                  administrator={state.administrator}
-                  busy={busy}
-                  run={run}
-                />
+              <Step title={t("takeOn.step.link")} done={state.administrator.has_administrator}>
+                <LinkStep key={id} customer={id} administrator={state.administrator} busy={busy} run={run} />
               </Step>
             </>
           ) : null}
@@ -210,38 +173,19 @@ export function ProviderTakeOnPanel({
   );
 }
 
-function Step({
-  title,
-  done,
-  children,
-}: {
-  title: string;
-  done: boolean;
-  children: ReactNode;
-}) {
+function Step({ title, done, children }: { title: string; done: boolean; children: ReactNode }) {
   const { t } = useTranslation();
   return (
     <li className="grid gap-2 rounded-control border border-border p-3">
       <h3 className="font-semibold">
-        {title}{" "}
-        <span className="text-caption text-muted-foreground">
-          {t(done ? "takeOn.done" : "takeOn.missing")}
-        </span>
+        {title} <span className="text-caption text-muted-foreground">{t(done ? "takeOn.done" : "takeOn.missing")}</span>
       </h3>
       {children}
     </li>
   );
 }
 
-function Field({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
+function Field({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return (
     <label className="grid gap-1">
       <span className="text-caption font-medium">{label}</span>
@@ -257,23 +201,12 @@ function submit(action: () => unknown) {
   };
 }
 
-function NewCustomer({
-  busy,
-  onCreate,
-}: {
-  busy: boolean;
-  onCreate: (input: { slug: string; name: string }) => void;
-}) {
+function NewCustomer({ busy, onCreate }: { busy: boolean; onCreate: (input: { slug: string; name: string }) => void }) {
   const { t } = useTranslation();
   const [slug, setSlug] = useState("");
   const [name, setName] = useState("");
   return (
-    <form
-      className="grid gap-2 sm:grid-cols-2"
-      onSubmit={submit(() =>
-        onCreate({ slug: slug.trim(), name: name.trim() }),
-      )}
-    >
+    <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(() => onCreate({ slug: slug.trim(), name: name.trim() }))}>
       <Field label={t("takeOn.name")} value={name} onChange={setName} />
       <Field label={t("takeOn.shortName")} value={slug} onChange={setSlug} />
       <Button type="submit" disabled={busy || !slug.trim() || !name.trim()}>
@@ -307,19 +240,9 @@ function NameStep({
           <li key={item.name} className="grid gap-1">
             <span className="flex flex-wrap gap-1">
               <strong>{item.name}</strong>
-              <span>
-                {t(item.proven ? "takeOn.proven" : "takeOn.notProven")}
-              </span>
-              {item.proof_since ? (
-                <span>
-                  {t("takeOn.since", { date: formatDate(item.proof_since) })}
-                </span>
-              ) : null}
-              {item.unproven_reason ? (
-                <span>
-                  {t("takeOn.because", { reason: item.unproven_reason })}
-                </span>
-              ) : null}
+              <span>{t(item.proven ? "takeOn.proven" : "takeOn.notProven")}</span>
+              {item.proof_since ? <span>{t("takeOn.since", { date: formatDate(item.proof_since) })}</span> : null}
+              {item.unproven_reason ? <span>{t("takeOn.because", { reason: item.unproven_reason })}</span> : null}
             </span>
             {!item.proven ? (
               <span className="break-all">
@@ -329,21 +252,13 @@ function NameStep({
                 })}
               </span>
             ) : null}
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => onCheck(item.name)}
-            >
+            <Button type="button" variant="outline" disabled={busy} onClick={() => onCheck(item.name)}>
               {t("takeOn.check")}
             </Button>
           </li>
         ))}
       </ul>
-      <form
-        className="grid gap-2 sm:grid-cols-2"
-        onSubmit={submit(() => onPermit(name.trim(), reason.trim()))}
-      >
+      <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(() => onPermit(name.trim(), reason.trim()))}>
         <Field label={t("takeOn.domain")} value={name} onChange={setName} />
         <Field label={t("takeOn.reason")} value={reason} onChange={setReason} />
         <Button type="submit" disabled={busy || !name.trim()}>
@@ -392,9 +307,7 @@ function SignInStep({
   const address = (path: string) => `${window.location.origin}${path}`;
   return (
     <>
-      {signIn.fixed_mappings.length > 0 ? (
-        <p className="text-caption">{t("takeOn.fixedSignIn")}</p>
-      ) : null}
+      {signIn.fixed_mappings.length > 0 ? <p className="text-caption">{t("takeOn.fixedSignIn")}</p> : null}
       {signIn.live ? (
         <p className="text-caption break-all">
           {t(signIn.used ? "takeOn.signInUsed" : "takeOn.signInOn", {
@@ -412,76 +325,34 @@ function SignInStep({
       <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(save)}>
         <label className="grid gap-1">
           <span className="text-caption font-medium">{t("takeOn.kind")}</span>
-          <Select
-            value={kind}
-            onChange={(event) =>
-              setKind(event.target.value === "group" ? "group" : "own")
-            }
-          >
+          <Select value={kind} onChange={(event) => setKind(event.target.value === "group" ? "group" : "own")}>
             <option value="own">{t("takeOn.kindOwn")}</option>
             <option value="group">{t("takeOn.kindGroup")}</option>
           </Select>
         </label>
-        <Field
-          label={t("takeOn.adminGroup")}
-          value={group}
-          onChange={setGroup}
-        />
+        <Field label={t("takeOn.adminGroup")} value={group} onChange={setGroup} />
         {kind === "own" ? (
           <>
-            <Field
-              label={t("takeOn.issuer")}
-              value={issuer}
-              onChange={setIssuer}
-            />
-            <Field
-              label={t("takeOn.clientID")}
-              value={clientID}
-              onChange={setClientID}
-            />
-            <Field
-              label={t("takeOn.secretRef")}
-              value={secretRef}
-              onChange={setSecretRef}
-            />
+            <Field label={t("takeOn.issuer")} value={issuer} onChange={setIssuer} />
+            <Field label={t("takeOn.clientID")} value={clientID} onChange={setClientID} />
+            <Field label={t("takeOn.secretRef")} value={secretRef} onChange={setSecretRef} />
           </>
         ) : null}
-        <Button
-          type="submit"
-          disabled={
-            busy ||
-            !group.trim() ||
-            (kind === "own" && (!issuer.trim() || !clientID.trim()))
-          }
-        >
+        <Button type="submit" disabled={busy || !group.trim() || (kind === "own" && (!issuer.trim() || !clientID.trim()))}>
           {t("takeOn.saveDraft")}
         </Button>
       </form>
       <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          disabled={busy}
-          onClick={onRefresh}
-        >
+        <Button type="button" variant="outline" disabled={busy} onClick={onRefresh}>
           {t("takeOn.refresh")}
         </Button>
         {signIn.draft ? (
-          <Button
-            type="button"
-            disabled={busy || !signIn.tested}
-            onClick={onSwitchOn}
-          >
+          <Button type="button" disabled={busy || !signIn.tested} onClick={onSwitchOn}>
             {t("takeOn.switchOn")}
           </Button>
         ) : null}
         {signIn.live ? (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={onSwitchOff}
-          >
+          <Button type="button" variant="outline" disabled={busy} onClick={onSwitchOff}>
             {t("takeOn.switchOff")}
           </Button>
         ) : null}
@@ -505,25 +376,15 @@ function StaffStep({
 }) {
   const { t } = useTranslation();
   const [operator, setOperator] = useState("");
-  if (!canGrant)
-    return <p className="text-caption">{t("takeOn.staffByAdministrator")}</p>;
-  const nameOf = (person: ProviderOperatorAccess) =>
-    person.identity.email || person.identity.user_name || person.identity.id;
+  if (!canGrant) return <p className="text-caption">{t("takeOn.staffByAdministrator")}</p>;
+  const nameOf = (person: ProviderOperatorAccess) => person.identity.email || person.identity.user_name || person.identity.id;
   return (
     <>
-      <p className="text-caption">
-        {watchers.length ? watchers.map(nameOf).join(", ") : t("takeOn.nobody")}
-      </p>
-      <form
-        className="grid gap-2 sm:grid-cols-2"
-        onSubmit={submit(() => onGrant(operator))}
-      >
+      <p className="text-caption">{watchers.length ? watchers.map(nameOf).join(", ") : t("takeOn.nobody")}</p>
+      <form className="grid gap-2 sm:grid-cols-2" onSubmit={submit(() => onGrant(operator))}>
         <label className="grid gap-1">
           <span className="text-caption font-medium">{t("takeOn.person")}</span>
-          <Select
-            value={operator}
-            onChange={(event) => setOperator(event.target.value)}
-          >
+          <Select value={operator} onChange={(event) => setOperator(event.target.value)}>
             <option value="">{t("takeOn.choose")}</option>
             {staff.map((person) => (
               <option key={person.identity.id} value={person.identity.id}>
@@ -554,12 +415,8 @@ function LinkStep({
   const { t, formatDate } = useTranslation();
   const [username, setUsername] = useState("");
   const [issued, setIssued] = useState<ProviderAdministratorLink | null>(null);
-  if (administrator.has_administrator)
-    return <p className="text-caption">{t("takeOn.hasAdministrator")}</p>;
-  const open =
-    administrator.invitation &&
-    !administrator.invitation.accepted_at &&
-    new Date(administrator.invitation.expires_at) > new Date();
+  if (administrator.has_administrator) return <p className="text-caption">{t("takeOn.hasAdministrator")}</p>;
+  const open = administrator.invitation && !administrator.invitation.accepted_at && new Date(administrator.invitation.expires_at) > new Date();
   return (
     <>
       {issued ? (
@@ -581,9 +438,7 @@ function LinkStep({
           onClick={() => {
             const invitation = administrator.invitation!.id;
             setIssued(null);
-            void run(() =>
-              providerApi.withdrawInvitation(customer, invitation),
-            );
+            void run(() => providerApi.withdrawInvitation(customer, invitation));
           }}
         >
           {t("takeOn.withdraw")}
@@ -591,19 +446,9 @@ function LinkStep({
       ) : null}
       <form
         className="grid gap-2 sm:grid-cols-2"
-        onSubmit={submit(() =>
-          run(async () =>
-            setIssued(
-              await providerApi.inviteAdministrator(customer, username.trim()),
-            ),
-          ),
-        )}
+        onSubmit={submit(() => run(async () => setIssued(await providerApi.inviteAdministrator(customer, username.trim()))))}
       >
-        <Field
-          label={t("takeOn.username")}
-          value={username}
-          onChange={setUsername}
-        />
+        <Field label={t("takeOn.username")} value={username} onChange={setUsername} />
         <Button type="submit" disabled={busy || !username.trim()}>
           {t("takeOn.makeLink")}
         </Button>
