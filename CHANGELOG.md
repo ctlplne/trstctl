@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- A hop of an agent delegation may no longer leave out the `audience` that its parent names: such a request is refused,
+  and a receiving service refuses a chain of that kind, also one issued before.
+- Stopping a code-signing key that is already off is now recorded with its reason and told to the others, and an
+  earlier approval to switch it on no longer counts.
 - NetScaler (`fipskey`, `hsmkey`), Azure Key Vault (`RSA-HSM`, `EC-HSM`), PAN-OS (`private-key-on-hsm`, also outside an
   ordered rollout), FortiGate (`certificate hsm-local`) and A10 (`hsm-type`, `template-hsm`) keys in hardware are no
   longer replaced by a software key. Give a Key Vault identity `keys/get`. Removing an installed certificate from a

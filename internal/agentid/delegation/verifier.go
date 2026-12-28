@@ -678,8 +678,8 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 }
 
 // verifyNarrowing re-checks the AGID-01 comparator monotonicity INSIDE the signer: each
-// hop's authority must be no broader than its parent's (child ⊑ parent). ANY widening in
-// ANY dimension is refused, naming the widening hop (INV-A2 enforcement half). This is
+// hop's authority must be no broader than its parent's (child ⊑ parent), and must keep an
+// audience that its parent names. ANY widening in ANY dimension is refused, naming the widening hop (INV-A2 enforcement half). This is
 // the property the card requires re-checked in the signer, not merely trusted from the
 // caller.
 func (g *Gate) verifyNarrowing(chain []RecordEnvelope) verifyResult {
@@ -689,6 +689,9 @@ func (g *Gate) verifyNarrowing(chain []RecordEnvelope) verifyResult {
 		parent := chain[i-1].Record.Authority
 		if extra := Widening(child, parent, reg); extra != "" {
 			return refusal(CheckNarrowing, i, fmt.Sprintf("it asks for %s, which hop %d does not hold", extra, i))
+		}
+		if DropsAudience(child, parent) {
+			return refusal(CheckNarrowing, i, fmt.Sprintf("it leaves out the audience that hop %d names: name one or more of the same audiences", i))
 		}
 	}
 	return verifyResult{}

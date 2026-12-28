@@ -22,7 +22,7 @@ import (
 
 // AudienceKind is the kind of the resource selector that names the services a
 // delegation is for.
-const AudienceKind = "audience"
+const AudienceKind = delegation.AudienceKind
 
 // Input is one call: what the caller presented, what the receiving service
 // pinned, and what it read from trstctl.
@@ -166,6 +166,9 @@ func walk(in Input, boundHead []byte) ([]string, delegation.Record, error) {
 			}
 			if extra := delegation.Widening(r.Authority, prev.Authority, nil); extra != "" {
 				return nil, prev, hop("it gives %s, which its parent does not hold", extra)
+			}
+			if delegation.DropsAudience(r.Authority, prev.Authority) {
+				return nil, prev, hop("it leaves out the audience that its parent names")
 			}
 		}
 		for _, window := range []delegation.Window{r.Validity, r.Authority.Validity} {

@@ -49,6 +49,12 @@ pipelines on a test installation first.
   disable` takes effect at once, also with two-person control; 0.7.5 opened an approval request.
   Whoever may sign with the key, manage keys or approve may run it, a pipeline's own token included.
   Switching on still waits for the second person.
+- **A hop of an agent delegation may not leave out the audience.** When a hop names
+  `audience` resources, every later hop has to name at least one of them. 0.7.5 let a later
+  hop name none, and a service that gives no name then honored the call. Such a request is now
+  refused, and `agent-delegation verify` and `check-call` refuse a chain that was issued before.
+  Add the audience to the later hop and ask for a new credential. See
+  [audiences](../features/agent-delegation.md#audiences).
 - **Deliveries to appliances use the requests that their vendors document.** Check every
   appliance and Key Vault destination before and after the upgrade:
   [the table by connector](#appliance-and-cloud-connectors-across-this-upgrade).

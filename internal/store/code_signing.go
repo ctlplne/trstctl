@@ -247,32 +247,21 @@ type CodeSigningOperationCounts struct {
 }
 
 // signaturesOfKey lists the completed operations that signed with one key, newest
-// first. The key is named in the stored answer, which is read one row at a time
-// because an answer that cannot be read names no key.
+// first. The database reads the key out of each stored answer as it is written.
 func signaturesOfKey(ctx context.Context, tx pgx.Tx, tenantID, keyID string) ([]string, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT operation_id, response FROM code_signing_operations
-		  WHERE tenant_id = $1 AND status = 'completed' AND mode = 'key'
-		  ORDER BY created_at DESC, operation_id`, tenantID)
+		`SELECT operation_id FROM code_signing_operations
+		  WHERE tenant_id = $1 AND key_id = $2 AND status = 'completed' AND mode = 'key'
+		  ORDER BY created_at DESC, operation_id`, tenantID, keyID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		var response []byte
-		if err := rows.Scan(&id, &response); err != nil {
-			return nil, err
-		}
-		var answer struct {
-			KeyID string `json:"key_id"`
-		}
-		if json.Unmarshal(response, &answer) == nil && answer.KeyID == keyID {
-			ids = append(ids, id)
-		}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if ids == nil {
+		// An empty list selects nothing, where a missing one would select every operation.
+		ids = []string{}
 	}
-	return ids, rows.Err()
+	return ids, err
 }
 
 // CountCodeSigningOperations counts every operation by the same transparency

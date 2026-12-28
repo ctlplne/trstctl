@@ -104,3 +104,55 @@ func TestServedCodeSigningIdentitiesOfOneKey(t *testing.T) {
 		}
 	}
 }
+
+// A stop of a key that is already off is recorded and told like the first one, so that an
+// approval which was given before counts for nothing afterwards.
+func TestServedCodeSigningSecondStopIsRecordedAndEndsAnEarlierApproval(t *testing.T) {
+	f := newCodeSigningApprovalFixture(t)
+	f.switchKey(t, "disable", "off-1", "maintenance")
+	if status, out := f.keyAdmin(t, "enable", "on-1", "maintenance is over"); status != http.StatusForbidden {
+		t.Fatalf("enable before approval: HTTP %d %s", status, out)
+	}
+	f.decide(t, "approvals", map[string]string{}) // approved, and not used yet
+
+	incident := seedScopedTokenSubject(t, f.h.store, f.h.tenant, "incident-lead", string(authz.KeysWrite))
+	status, out := doBearer(t, f.h.ts, http.MethodPost, "/api/v1/code-signing/keys/release-key/disable", incident, "stolen-1",
+		map[string]string{"reason": "the key was stolen"})
+	if status != http.StatusOK {
+		t.Fatalf("the second stop: HTTP %d %s", status, out)
+	}
+	if key := f.listKeys(t); key.DisabledReason != "the key was stolen" || key.DisabledBy != "incident-lead" {
+		t.Errorf("the key says: off by %s, %q", key.DisabledBy, key.DisabledReason)
+	}
+	if got := f.queuedNotices(t, "code_signing.key_stopped"); got != 2 {
+		t.Errorf("notices of a stop = %d, want one for each stop", got)
+	}
+	if status, out := f.keyAdmin(t, "enable", "on-1", "maintenance is over"); status == http.StatusOK {
+		t.Errorf("the approval from before the second stop switches the key on: %s", out)
+	}
+	if key := f.listKeys(t); key.State != "disabled" {
+		t.Errorf("listed key = %+v; want it still off", key)
+	}
+}
+
+// When the stop was recorded and its notice was not queued, the same request sent again queues
+// it, once.
+func TestCodeSigningStopSentAgainQueuesTheNoticeThatWasLost(t *testing.T) {
+	f := newCodeSigningApprovalFixture(t)
+	service := f.h.srv.codeSign
+	queue := service.outbox
+	stop := func() {
+		t.Helper()
+		if _, err := service.SetKeyDisabled(t.Context(), f.h.tenant, "release-bot", "release-key", true, "the key leaked", "stop-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service.outbox = nil // the event is recorded and the notice is not
+	stop()
+	service.outbox = queue
+	stop()
+	stop()
+	if got := f.queuedNotices(t, "code_signing.key_stopped"); got != 1 {
+		t.Fatalf("notices of the stop = %d, want 1", got)
+	}
+}

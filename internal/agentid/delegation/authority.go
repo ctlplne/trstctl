@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -368,6 +369,21 @@ func Widening(child, parent Authority, reg *ToolRegistry) string {
 		return "a validity window that starts earlier or ends later"
 	}
 	return ""
+}
+
+// AudienceKind is the kind of the resource selector that names the services a
+// delegation is for.
+const AudienceKind = "audience"
+
+// DropsAudience reports whether child names no audience although parent does.
+// Leaving out a resource gives less, except for an audience: that one limits
+// where the delegation is honored. It stands beside Widening, whose meaning
+// ComparatorVersion fixes.
+func DropsAudience(child, parent Authority) bool {
+	named := func(a Authority) bool {
+		return slices.ContainsFunc(normResources(a.Resources), func(r ResourceSelector) bool { return r.Kind == AudienceKind })
+	}
+	return named(parent) && !named(child)
 }
 
 // subset reports whether every element of a (sorted, deduped) is in b.

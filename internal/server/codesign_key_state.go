@@ -24,9 +24,10 @@ import (
 
 var _ api.CodeSigningKeyOperations = (*servedCodeSigningService)(nil)
 
-// SetKeyDisabled switches a key off or on. A key that is already in the state
-// asked for records nothing. Switching off takes effect at once, by one person,
-// and the others are told. Under two-person control switching on consumes one
+// SetKeyDisabled switches a key off or on. Switching off takes effect at once, by
+// one person, and the others are told. It is recorded also for a key that is off:
+// a new stop ends an approval to switch on that was given before it. Switching on
+// a key that is on records nothing. Under two-person control switching on consumes one
 // approval bound to the key, the action and the caller's Idempotency-Key.
 func (s *servedCodeSigningService) SetKeyDisabled(ctx context.Context, tenantID, principal, keyID string, disabled bool, reason, idempotencyKey string) (api.CodeSigningKeyStatus, error) {
 	if _, err := s.codeSigningKey(tenantID, keyID); err != nil {
@@ -39,10 +40,7 @@ func (s *servedCodeSigningService) SetKeyDisabled(ctx context.Context, tenantID,
 	if err != nil {
 		return api.CodeSigningKeyStatus{}, err
 	}
-	if found && state.Disabled == disabled {
-		return s.keyStatus(ctx, tenantID, keyID)
-	}
-	if !found && !disabled {
+	if !disabled && (!found || !state.Disabled) {
 		return s.keyStatus(ctx, tenantID, keyID)
 	}
 	if disabled {

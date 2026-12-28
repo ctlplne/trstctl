@@ -421,7 +421,8 @@ are relative to this file.
 }
 ```
 
-A hop may give less than its parent gave, never more. `lifetime` sets the window
+A hop may give less than its parent gave, never more. The exception is an
+[audience](#audiences), which a hop may not leave out. `lifetime` sets the window
 of one hop from now.
 
 ### 3. Build and submit
@@ -646,6 +647,11 @@ passes `--audience invoice-tools`. A delegation that names audiences is refused
 by every other service, and one that names none is refused by a service that
 asks for one.
 
+An audience is a limit, so it holds for every hop after the one that names it. A
+later hop may name fewer of the audiences. It may not leave them out: the
+request is refused with a sentence that names the hop, and a service refuses a
+chain that does.
+
 ### The rules, for your own implementation
 
 Honor a call only when every line holds:
@@ -665,7 +671,8 @@ Honor a call only when every line holds:
 6. Every other record has `parent_digest` equal to the SHA-256 of the previous
    record's canonical bytes, `delegator_id` equal to its `delegate_id`, and
    SHA-256(`delegator_public_der`) equal to its `delegate_key_thumbprint`, which
-   must not be empty. Its authority is within the previous one: no scope, tool,
+   must not be empty. When the previous record names `audience` resources, it
+   names at least one too. Its authority is within the previous one: no scope, tool,
    class, authority class or resource that the parent lacks (a `path` resource
    is within a parent path on a `/` boundary), the same spend currency and rate
    period with no larger amount, no larger depth, and a window inside the
@@ -684,7 +691,9 @@ Honor a call only when every line holds:
 A test vector is in
 [agent-delegation-vector.json](../examples/agent-delegation-vector.json): one
 credential with its CA, root key and chain, and cases with the answer each must
-give. Run your implementation against every case. Its lifetime is ten years so
+give. A case that has its own `chain_records`, `credential_der` or
+`status_credential_sha256` uses it instead of the one at the top. Run your
+implementation against every case. Its lifetime is ten years so
 that you can run it at any time; a real credential lives for less than an hour.
 
 A revoked delegation stops working at a relying service within the time the
