@@ -792,9 +792,14 @@ func (a *API) buildMigrationMember(
 		return migration.RunMember{}, nil, err
 	}
 	// The new certificate asks for every name of the one before, not only for the identity's.
-	// A certificate from here was judged by all of them; one that was only found was not.
-	if !predecessor.IssuedHere() {
-		names := profile.AskedFromNames(slices.Concat([]string{ident.Name, subjectCommonName}, subjectDNSNames, subjectIPAddresses, subjectEmailAddresses, subjectURIs)...)
+	// They were judged when that one was issued for this identity, and otherwise not.
+	names := profile.AskedFromNames(slices.Concat([]string{subjectCommonName}, subjectDNSNames, subjectIPAddresses, subjectEmailAddresses, subjectURIs)...)
+	held, err := orchestrator.HoldsNames(ctx, a.store, tenantID, ident.ID, names, predecessor.ID)
+	if err != nil {
+		return migration.RunMember{}, nil, err
+	}
+	if !held {
+		names.Add(ident.Name)
 		if err := a.protectNames(ctx, tenantID, &profileRequirement, names, false); err != nil {
 			return migration.RunMember{}, nil, err
 		}

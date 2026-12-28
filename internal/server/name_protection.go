@@ -78,7 +78,7 @@ type approvedNamesKey struct{}
 // withApprovedNames marks the job of a renewal whose command a second person approved with
 // every name of the certificate that it replaces.
 func withApprovedNames(ctx context.Context, approval *store.OperationApprovalUse, replaced store.Certificate) context.Context {
-	if approval == nil || !approval.ApprovesNames(profile.AskedFromNames(replaced.SANs...).All()) {
+	if approval == nil || !approval.ApprovesNames(orchestrator.CertificateNames(replaced).All()) {
 		return ctx
 	}
 	return context.WithValue(ctx, approvedNamesKey{}, true)
@@ -92,8 +92,8 @@ func namesApproved(ctx context.Context) bool {
 // protectHostRequestNames asks the rules that protect names again where the request of a
 // host's job is signed, about the names it really carries. The command that queued the job
 // judged the identity's own name; only a request with further names costs a read here. A
-// renewal of names that a certificate from here has, an approval whose approver read these
-// names and a certificate that no rule protects pass.
+// renewal of names that a certificate of this identity has, an approval whose approver read
+// these names and a certificate that no rule protects pass.
 func (d *issuanceDispatcher) protectHostRequestNames(ctx context.Context, tenantID string, ident store.Identity, intent RelayDeployIntent, csrDER []byte) error {
 	info, err := d.inspectSubjectCSR(csrDER)
 	if err != nil {
@@ -113,7 +113,7 @@ func (d *issuanceDispatcher) protectHostRequestNames(ctx context.Context, tenant
 	if intent.NamesApproved {
 		return nil
 	}
-	if held, err := d.identityHoldsNames(ctx, tenantID, ident, intent, ask.Names); err != nil || held {
+	if held, err := orchestrator.HoldsNames(ctx, d.store, tenantID, ident.ID, ask.Names, intent.PredecessorCertificateID); err != nil || held {
 		return err
 	}
 	if approved, err := d.moveApproved(ctx, tenantID, intent); err != nil || approved {
@@ -174,35 +174,6 @@ func (d *issuanceDispatcher) moveApproved(ctx context.Context, tenantID string, 
 		return false, err
 	}
 	return recorded.Run.Approval.CoversMember(intent.IdentityID, intent.PredecessorCertificateID), nil
-}
-
-// identityHoldsNames reports a renewal: every asked name is on the certificate that the job
-// replaces, or on one that the identity has, and that certificate was issued here.
-func (d *issuanceDispatcher) identityHoldsNames(ctx context.Context, tenantID string, ident store.Identity, intent RelayDeployIntent, names profile.AskedNames) (bool, error) {
-	held, err := d.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, ident.OwnerID, ident.Name)
-	if err != nil {
-		return false, err
-	}
-	if id := intent.PredecessorCertificateID; id != "" {
-		certificate, err := d.store.GetCertificate(ctx, tenantID, id)
-		if err != nil && !store.IsNotFound(err) {
-			return false, err
-		}
-		held = append(held, certificate)
-	}
-	for _, fingerprint := range []string{intent.PQCPredecessorFingerprint, intent.ReprotectPredecessorFingerprint} {
-		if fingerprint == "" {
-			continue
-		}
-		certificate, err := d.store.GetCertificateByFingerprint(ctx, tenantID, fingerprint)
-		if err != nil && !store.IsNotFound(err) {
-			return false, err
-		}
-		held = append(held, certificate)
-	}
-	return slices.ContainsFunc(held, func(c store.Certificate) bool {
-		return c.IssuedHere() && names.Within(profile.AskedFromNames(c.SANs...))
-	}), nil
 }
 
 // refuseProtectedWorkloadName refuses a workload identity that a rule protects by listing its

@@ -2138,7 +2138,7 @@ func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mt
 	}
 	notBefore, notAfter := leaf.NotBefore, leaf.NotAfter
 	if _, err := a.orch.RecordCertificate(ctx, info.TenantID, store.Certificate{
-		Subject: leaf.Subject, SANs: append([]string(nil), leaf.DNSNames...), Issuer: leaf.Issuer,
+		Subject: leaf.Subject, SANs: leaf.Names(), Issuer: leaf.Issuer,
 		Serial: leaf.SerialNumber, Fingerprint: fingerprint, KeyAlgorithm: leaf.KeyAlgorithm,
 		NotBefore: &notBefore, NotAfter: &notAfter,
 		DeploymentLocation: intent.Target, Source: store.HostAdoptedKeyPrefix + intent.Connector,

@@ -44,8 +44,8 @@ var privacyMessageStatements = map[string]struct{ page, update string }{
 		update: `UPDATE idempotency_keys SET result = $3 WHERE tenant_id = $1 AND key = $2`,
 	},
 	"outbox.payload": {
-		page: `SELECT id::text, payload, required_agent_role <> '' OR required_agent_id IS NOT NULL OR
-			split_part(destination, '.', 1) IN ('endpoint', 'connector', 'ca', 'rollout', 'trust', 'agent') FROM outbox
+		page: `SELECT id::text, payload, split_part(destination, '.', 1) IN
+			('endpoint', 'connector', 'ca', 'external-ca', 'rollout', 'trust', 'migration', 'incident', 'inspection', 'vdec') FROM outbox
 			WHERE tenant_id = $1 AND ($2::text IS NULL OR id > $2::text::bigint) ORDER BY outbox.id LIMIT $3`,
 		update: `UPDATE outbox SET payload = $3 WHERE tenant_id = $1 AND id = $2::text::bigint`,
 	},

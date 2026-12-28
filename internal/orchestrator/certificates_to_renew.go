@@ -6,15 +6,49 @@ import (
 	"context"
 	"fmt"
 
+	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
 )
+
+// CertificateNames are the names on a certificate. A job takes them from its bytes, so they
+// count here too: the record can hold what a scan or a host said about it.
+func CertificateNames(c store.Certificate) profile.AskedNames {
+	if info, err := certinfo.Inspect(c.CertificateDER); len(c.CertificateDER) > 0 && err == nil {
+		return profile.AskedFromNames(info.Names()...)
+	}
+	return profile.AskedFromNames(c.SANs...)
+}
+
+// HoldsNames reports whether the identity has every one of these names already: a certificate
+// that was issued for it, and for no other identity, carries them all. also holds the IDs of
+// certificates that count in any state, such as the one that a job replaces.
+//
+// A certificate can look as if it was issued for two identities: a request key is free again
+// after some days, and somebody can send the key of an old request for an identity of their own.
+func HoldsNames(ctx context.Context, st *store.Store, tenantID, identityID string, names profile.AskedNames, also ...string) (bool, error) {
+	issued, err := st.CertificatesIssuedForIdentity(ctx, tenantID, identityID, also...)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range issued {
+		if !names.Within(CertificateNames(c)) {
+			continue
+		}
+		if other, err := st.CertificateBoundToAnotherIdentity(ctx, tenantID, identityID, c.Fingerprint); err != nil || !other {
+			return err == nil, err
+		}
+	}
+	return false, nil
+}
 
 // CertificatesToRenew lists the certificates that the next renewal of an identity replaces.
 // The command that asks for a renewal and the worker that prepares it both read them here: a
 // renewal asks again for every name of the certificate that it replaces.
 //
 // Owner plus DNS name is a compatibility fallback, not an identity key: retained estates can
-// contain several endpoints with both.
+// contain several endpoints with both. A certificate that it finds counts only when it has no
+// name that this identity does not hold.
 func CertificatesToRenew(ctx context.Context, st *store.Store, tenantID string, ident store.Identity) ([]store.Certificate, error) {
 	one := func(what, fingerprint string) ([]store.Certificate, error) {
 		certificate, err := st.GetCertificateByFingerprint(ctx, tenantID, fingerprint)
@@ -59,5 +93,21 @@ func CertificatesToRenew(ctx context.Context, st *store.Store, tenantID string, 
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: find the issued certificates of identity %s: %w", ident.ID, err)
 	}
-	return issued, nil
+	own, held, out := profile.AskedFromNames(ident.Name), map[string]bool{}, issued[:0]
+	for _, c := range issued {
+		names := CertificateNames(c)
+		key := store.ApprovedNamesEvidence(names.All())
+		if _, asked := held[key]; !asked {
+			held[key] = names.Within(own)
+			if !held[key] {
+				if held[key], err = HoldsNames(ctx, st, tenantID, ident.ID, names, c.ID); err != nil {
+					return nil, fmt.Errorf("orchestrator: read which names identity %s holds: %w", ident.ID, err)
+				}
+			}
+		}
+		if held[key] {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }

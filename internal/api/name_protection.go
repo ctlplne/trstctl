@@ -118,8 +118,9 @@ func (a *API) nextCertificateNames(ctx context.Context, tenantID string, identit
 		return asked, nil, err
 	}
 	for _, certificate := range certificates {
-		asked.Add(certificate.SANs...)
-		replaced = append(replaced, profile.AskedFromNames(certificate.SANs...))
+		names := orchestrator.CertificateNames(certificate)
+		asked.Add(names.All()...)
+		replaced = append(replaced, names)
 	}
 	return asked, replaced, nil
 }
@@ -156,20 +157,14 @@ func (a *API) furtherNamesAsked(ctx context.Context, tenantID string, identity s
 }
 
 // renewsSameNames reports whether the next certificate of an identity is one that it has:
-// every name on a certificate in use that was issued here, under the rule its first
+// every name on a certificate in use that was issued for it, under the rule its first
 // certificate was issued under.
 func (a *API) renewsSameNames(ctx context.Context, tenantID string, identity store.Identity, rule string, asked profile.AskedNames) (bool, error) {
 	retained, err := a.orch.RetainedIdentityProfile(ctx, tenantID, identity.ID)
 	if err != nil || retained == "" || retained != rule {
 		return false, err
 	}
-	certificates, err := a.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, identity.OwnerID, identity.Name)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(certificates, func(c store.Certificate) bool {
-		return c.IssuedHere() && asked.Within(profile.AskedFromNames(c.SANs...))
-	}), nil
+	return orchestrator.HoldsNames(ctx, a.store, tenantID, identity.ID, asked)
 }
 
 // protectIdentityNames is protectNames for the next certificate of an identity.

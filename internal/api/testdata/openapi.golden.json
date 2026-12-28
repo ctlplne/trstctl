@@ -57405,6 +57405,9 @@
           "left_out": {
             "items": {
               "properties": {
+                "after_take_back": {
+                  "type": "boolean"
+                },
                 "at": {
                   "format": "date-time",
                   "type": "string"
@@ -57692,6 +57695,9 @@
                 "left_out": {
                   "items": {
                     "properties": {
+                      "after_take_back": {
+                        "type": "boolean"
+                      },
                       "at": {
                         "format": "date-time",
                         "type": "string"

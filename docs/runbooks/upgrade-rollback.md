@@ -119,7 +119,8 @@ pipelines on a test installation first.
   An agent that is enrolled keeps its connection, which the agent CA vouches for; it needs the
   new file when it enrolls again.
 - **Sites whose first installation check failed are picked up** and may be renewed at once. Pause
-  or close a site first if it must not be.
+  or close a site first if it must not be. The check is made by the agent, and one of 0.7.5 cannot
+  make it: such a site stays `issued` until you replace its agent.
 - **A certificate reads `deployed` only when its destination took it.** Scripts that waited for that
   state right after an issuance wait for the delivery now, and nobody can set it by hand where the
   site has a destination.

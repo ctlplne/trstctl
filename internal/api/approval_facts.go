@@ -11,6 +11,7 @@ import (
 
 	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 // leafAsked says what a certificate request asks a CA to sign. The approval request keeps only
@@ -99,7 +100,7 @@ func (a *API) migrationAsked(ctx context.Context, tenantID string, record Approv
 			name = identity.Name
 		}
 		if certificate, err := a.store.GetCertificate(ctx, tenantID, replaced); replaced != "" && err == nil {
-			name = withFurtherNames(name, certificate.SANs)
+			name = withFurtherNames(name, orchestrator.CertificateNames(certificate).All())
 		}
 		out = append(out, approvalAsked{Argument: "certificate " + strconv.Itoa(members), Text: mcpPlainText(name + " (profile " + profile + ")")})
 	}

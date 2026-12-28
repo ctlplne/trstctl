@@ -11278,7 +11278,7 @@ export interface OrderedRolloutRun {
   id: string;
   identity_id: string;
   key_copies: { agent_id: string; destination_id: string; fingerprint?: string; made_at?: string; offer_sha256?: string; rollout_id?: string; run_id?: string; sealed_sha256?: string }[];
-  left_out?: { at?: string; destination_id: string; name?: string; reason?: string; unit_id: string }[];
+  left_out?: { after_take_back?: boolean; at?: string; destination_id: string; name?: string; reason?: string; unit_id: string }[];
   new_fingerprint?: string;
   next?: string;
   old_fingerprint?: string;
@@ -11298,7 +11298,7 @@ export interface OrderedRolloutRun {
 }
 
 export interface OrderedRolloutRunList {
-  items: { changed_at?: string; compromise?: boolean; destinations: { mode: string; name: string; phase?: string; state?: string; target_id: string; why?: string }[]; ended_at?: string; id: string; identity_id: string; key_copies: { agent_id: string; destination_id: string; fingerprint?: string; made_at?: string; offer_sha256?: string; rollout_id?: string; run_id?: string; sealed_sha256?: string }[]; left_out?: { at?: string; destination_id: string; name?: string; reason?: string; unit_id: string }[]; new_fingerprint?: string; next?: string; old_fingerprint?: string; overlap_until?: string; probe?: { at?: string; fingerprint?: string; from?: string; server_name?: string; to?: string }; revision?: number; rollout_id: string; sequence: number; started_at?: string; status: string; step: string; traffic?: string; trigger?: string; units: { active?: string[]; destination_id: string; kind?: string; name?: string; next?: string; phase?: string; run_id?: string; seen_at?: string; state: string; unit_id: string; version?: string; why?: string }[]; waiting?: { agent?: string; agent_last_seen_at?: string; destination_id: string; look_at: string; name?: string; phase?: string; since: string; why: string }[]; why?: string }[];
+  items: { changed_at?: string; compromise?: boolean; destinations: { mode: string; name: string; phase?: string; state?: string; target_id: string; why?: string }[]; ended_at?: string; id: string; identity_id: string; key_copies: { agent_id: string; destination_id: string; fingerprint?: string; made_at?: string; offer_sha256?: string; rollout_id?: string; run_id?: string; sealed_sha256?: string }[]; left_out?: { after_take_back?: boolean; at?: string; destination_id: string; name?: string; reason?: string; unit_id: string }[]; new_fingerprint?: string; next?: string; old_fingerprint?: string; overlap_until?: string; probe?: { at?: string; fingerprint?: string; from?: string; server_name?: string; to?: string }; revision?: number; rollout_id: string; sequence: number; started_at?: string; status: string; step: string; traffic?: string; trigger?: string; units: { active?: string[]; destination_id: string; kind?: string; name?: string; next?: string; phase?: string; run_id?: string; seen_at?: string; state: string; unit_id: string; version?: string; why?: string }[]; waiting?: { agent?: string; agent_last_seen_at?: string; destination_id: string; look_at: string; name?: string; phase?: string; since: string; why: string }[]; why?: string }[];
   next_cursor?: string;
 }
 

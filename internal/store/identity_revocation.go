@@ -53,7 +53,17 @@ var identityRevocationBinding = `(
 // one certificate. Put to each certificate of a tenant it also reads the tenant's jobs each
 // time, and with ten thousand endpoints one identity's page ran into the statement timeout.
 // Here the few jobs, transitions and receipts of the identity look up their certificates.
-var identityCertificatesSQL = `WITH job AS MATERIALIZED (
+var identityCertificatesSQL = identityCertificates(ownDeliverySQL + `
+       OR (r.destination='connector.rollback' AND r.status='rolled_back' AND NOT ` + deliveredByAnotherSQL("$2::uuid") + `)`)
+
+// certificatesOfIdentitySQL is identityCertificatesSQL without what the identity only went back
+// to: that can be a certificate which a host found, or one of somebody else.
+var certificatesOfIdentitySQL = identityCertificates(ownDeliverySQL)
+
+const ownDeliverySQL = `(r.destination='connector.deploy' AND r.status IN ('delivered','verified'))`
+
+func identityCertificates(deliveries string) string {
+	return `WITH job AS MATERIALIZED (
     SELECT j.id::text AS id, j.destination, j.idempotency_key, ` + agentCSRRefsSQL("j.id::text") + ` AS ref FROM outbox j
      WHERE j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew','endpoint.renew')
       AND convert_from(j.payload,'UTF8')::jsonb->>'identity_id'=$2::uuid::text
@@ -64,8 +74,7 @@ var identityCertificatesSQL = `WITH job AS MATERIALIZED (
      WHERE r.tenant_id=$1 AND r.identity_id=$2::uuid
       AND COALESCE(c.issuance_idempotency_key,'') NOT LIKE 'host-adopted:%'
       AND COALESCE(c.source,'') NOT LIKE 'host-adopted:%'
-      AND ((r.destination='connector.deploy' AND r.status IN ('delivered','verified'))
-       OR (r.destination='connector.rollback' AND r.status='rolled_back' AND NOT ` + deliveredByAnotherSQL("$2::uuid") + `))
+      AND (` + deliveries + `)
     UNION
     SELECT c.id FROM (
        SELECT CASE t.event_type WHEN 'identity.issued' THEN 'issue:transition:' ELSE 'renew:transition:' END || t.idempotency_key AS key
@@ -82,6 +91,7 @@ var identityCertificatesSQL = `WITH job AS MATERIALIZED (
     SELECT c.id FROM job JOIN certificates c ON c.tenant_id=$1 AND split_part(c.issuance_idempotency_key,':',3)=job.ref
      WHERE job.destination='endpoint.renew' AND c.issuance_idempotency_key LIKE 'agentcsr:v2:%'
   )`
+}
 
 // CertificateBoundToAnotherIdentity checks exact issuance and delivery facts
 // before an existing certificate is named as a predecessor for a new identity.
