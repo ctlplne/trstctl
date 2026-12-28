@@ -15391,6 +15391,9 @@ export interface SSOPerson {
   has_open_session: boolean;
   last_signed_in_at: string;
   method: string;
+  provider_answer?: "yes" | "refused" | "expired" | "silent" | "not_possible";
+  provider_asked_at?: string;
+  provider_detail?: string;
   roles: string[];
   roles_from: "group_rule" | "member_record";
   subject: string;
@@ -16501,6 +16504,33 @@ export interface ShareValue {
   value: string;
 }
 
+export interface SignInCheckSetting {
+  edit_revision?: string;
+  interval_minutes: number;
+  silence_minutes: number;
+}
+
+export interface SignInCheckTest {
+  answer: string;
+  detail?: string;
+  way: string;
+}
+
+export interface SignInChecks {
+  asked_again: "works" | "not_yet_known" | "not_possible";
+  backchannel_announced: boolean;
+  backchannel_path: string;
+  detail?: string;
+  edit_revision?: string;
+  interval_minutes: number;
+  last_answer?: string;
+  last_asked_at?: string;
+  scim_members: boolean;
+  silence_minutes: number;
+  waiting_sessions: number;
+  way?: "refresh" | "userinfo" | "introspection" | "directory" | "none";
+}
+
 export interface SingleOperator {
   available: boolean;
   configured: boolean;
@@ -16744,6 +16774,7 @@ export interface SystemReadout {
   recording_notices?: string[];
   replica?: SystemReplica;
   signer_mode: "child" | "external" | "none";
+  silent_sign_ins?: { sessions: number; since: string };
   started_at: string;
   unbounded_logins?: { issuer: string; method: string }[];
   uptime_seconds: number;

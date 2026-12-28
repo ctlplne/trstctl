@@ -77,6 +77,7 @@ import { holdPAMRecording, releasePAMRecording, terminatePAMSession } from "@/li
 import { TenantSignInPanel } from "@/components/TenantSignInPanel";
 import { OwnProfileDialog } from "@/pages/access/OwnProfileDialog";
 import { PersonalKeyRule } from "@/pages/access/PersonalKeyRule";
+import { SignInChecksPanel } from "@/pages/access/SignInChecksPanel";
 import { SSOPeoplePanel } from "@/pages/access/SSOPeoplePanel";
 import { listSSOPeople } from "@/lib/ssoPeopleApi";
 import type { StatusTone } from "@/lib/statusVocab";
@@ -1301,6 +1302,7 @@ function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
           ) : null}
 
           {rosterShown ? <TenantSignInPanel roles={roleRows.map((role) => role.name)} /> : null}
+          {rosterShown ? <SignInChecksPanel canManage={hasPermission(user, "access:write")} formatPolicy={formatPolicy} /> : null}
 
           <section aria-labelledby="role-catalog-heading" className="grid gap-2">
             <div className="flex flex-wrap items-center justify-between gap-3">

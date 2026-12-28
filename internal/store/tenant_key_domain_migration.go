@@ -43,6 +43,8 @@ var tenantKeyDomainCiphertextStages = []string{
 	"transit_keyrings.sealed",
 	// The copies of a key that an open ordered rollout keeps for its destinations.
 	"ordered_rollout_sealed_copies.sealed",
+	// What an open session keeps to ask its identity provider again.
+	"sign_in_tokens.sealed",
 }
 
 // TenantKeyDomainCiphertextMigrationStages returns a copy of the ordered
@@ -228,6 +230,9 @@ func tenantKeyDomainCiphertextStageSQL(stage string) (selectSQL, updateSQL strin
 	case "ordered_rollout_sealed_copies.sealed":
 		return `SELECT ctid::text, sealed FROM ordered_rollout_sealed_copies WHERE tenant_id = $1 AND octet_length(sealed) > 0 FOR UPDATE`,
 			`UPDATE ordered_rollout_sealed_copies SET sealed = $1 WHERE tenant_id = $2 AND ctid = $3::tid AND sealed = $4`, true
+	case "sign_in_tokens.sealed":
+		return `SELECT ctid::text, sealed FROM sign_in_tokens WHERE tenant_id = $1 AND octet_length(sealed) > 0 FOR UPDATE`,
+			`UPDATE sign_in_tokens SET sealed = $1 WHERE tenant_id = $2 AND ctid = $3::tid AND sealed = $4`, true
 	default:
 		return "", "", false
 	}

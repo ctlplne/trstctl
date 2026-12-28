@@ -4535,6 +4535,87 @@ export const messages = {
   "auth.invite.newAction": { defaultMessage: "Create my local account", description: "Local role invitation." },
   "auth.invite.newDone": { defaultMessage: "Your local account is ready. Sign in with your new passphrase.", description: "Local role invitation." },
   "auth.invite.title": { defaultMessage: "Invite a local user", description: "Administrator invitation workflow." },
+  "admin.access.sso.providerAsked": {
+    defaultMessage: "Last asked",
+    description: "Column heading: when the identity provider or directory was last asked about the person, and what it said.",
+  },
+  "admin.access.sso.notAsked": { defaultMessage: "Not asked", description: "The identity provider has never been asked about this person." },
+  "signin.leave.heading": {
+    defaultMessage: "When somebody leaves",
+    description: "Heading of the panel about what happens when a person leaves the organization.",
+  },
+  "signin.leave.loading": { defaultMessage: "Reading how leaving is handled…", description: "Loading the leaving panel." },
+  "signin.leave.failed": { defaultMessage: "The sign-in checks could not be read or changed. Try again.", description: "Failure of the leaving panel." },
+  "signin.leave.saved": {
+    defaultMessage: "Saved. It applies from the next time each session is asked about.",
+    description: "The two sign-in check settings were saved.",
+  },
+  "signin.leave.askedTitle": { defaultMessage: "Asked again", description: "Leaving panel: whether the identity provider is asked again." },
+  "signin.leave.asked.works": {
+    defaultMessage:
+      "Yes. While a person is signed in, their identity provider is asked before a change, and otherwise at an interval of {minutes} min. When it says no, their sessions end and their own access keys rest until they sign in again. A person with no open session cannot be asked: their keys rest after the time set for personal keys.",
+    description: "The provider can be asked again.",
+  },
+  "signin.leave.asked.notPossible": {
+    defaultMessage:
+      "No. This provider gave nothing to ask it again with. A session goes on until it ends by itself, unless back-channel logout or SCIM tells this server. To fix it, allow refresh tokens for this application at the provider; some providers give one only when offline_access is one of the scopes.",
+    description: "The provider cannot be asked again.",
+  },
+  "signin.leave.asked.unknown": {
+    defaultMessage: "Not known yet. It shows after the next sign-in through the identity provider.",
+    description: "Nobody has signed in yet, so it is not known whether the provider can be asked.",
+  },
+  "signin.leave.last": { defaultMessage: "Last asked {when}: {answer}.", description: "When the provider was last asked and what it said." },
+  "signin.leave.waiting": {
+    defaultMessage: "Sessions waiting for an answer: {count}. The provider or directory is not answering.",
+    description: "Warning: sessions wait for the identity provider.",
+  },
+  "signin.leave.backchannelTitle": {
+    defaultMessage: "Back-channel logout",
+    description: "Leaving panel: the provider tells this server that a session ended.",
+  },
+  "signin.leave.backchannelAnnounced": {
+    defaultMessage: "This provider can tell this server at once when it ends a session. Give it this address: {address}",
+    description: "The provider announces back-channel logout.",
+  },
+  "signin.leave.backchannelUnknown": {
+    defaultMessage: "This provider does not announce it. If it can send back-channel logouts, give it this address: {address}",
+    description: "The provider does not announce back-channel logout.",
+  },
+  "signin.leave.scimTitle": { defaultMessage: "SCIM", description: "Leaving panel: provisioning by SCIM." },
+  "signin.leave.scimUsed": {
+    defaultMessage: "In use. When the provider removes or switches off a person through SCIM, their access here ends at once.",
+    description: "SCIM has created members.",
+  },
+  "signin.leave.scimUnused": {
+    defaultMessage: "Not in use. SCIM lets the provider remove a person here the moment it removes them there.",
+    description: "SCIM has created no member.",
+  },
+  "signin.leave.interval": { defaultMessage: "Ask again every (minutes)", description: "Setting: how often the provider is asked." },
+  "signin.leave.silence": {
+    defaultMessage: "Without an answer, go on for (minutes)",
+    description: "Setting: how long a session goes on when the provider does not answer.",
+  },
+  "signin.leave.save": { defaultMessage: "Save", description: "Save the two sign-in check settings." },
+  "signin.leave.test": {
+    defaultMessage: "Ask now about my session",
+    description: "Button that asks the provider about the signed-in administrator's own session.",
+  },
+  "signin.leave.testHelp": {
+    defaultMessage: "Asks the provider or directory once about your own session. Sign in through it first.",
+    description: "Help under the test button.",
+  },
+  "signin.leave.tested": { defaultMessage: "Asked: {answer}.", description: "Result of the test." },
+  "signin.leave.answer.yes": { defaultMessage: "Still allowed", description: "The provider said the person may still come in." },
+  "signin.leave.answer.refused": { defaultMessage: "Access ended", description: "The provider said no." },
+  "signin.leave.answer.expired": { defaultMessage: "Sign-in ran out", description: "The sign-in at the provider reached its own end." },
+  "signin.leave.answer.silent": { defaultMessage: "No answer", description: "The provider gave no answer." },
+  "signin.leave.answer.notPossible": { defaultMessage: "Cannot be asked", description: "The provider cannot be asked about the session." },
+  "admin.system.silentSignIns": {
+    defaultMessage:
+      "Sessions waiting for the identity provider or directory: {count}, since {since}. They go on when it answers. Check that this server can reach it.",
+    description: "Warning on the system page.",
+  },
   "auth.login.accessRemovedTitle": {
     defaultMessage: "Your access was removed",
     description: "Login page: the person's membership was ended here or by their directory.",

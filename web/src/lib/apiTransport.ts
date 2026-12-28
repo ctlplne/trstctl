@@ -6,9 +6,21 @@ import { editConflictReviewer, readConflict, rememberedRecord, rememberRevisions
 import { forgetUnsavedInput, savesInput } from "@/lib/leaveGuard";
 
 export class UnauthorizedError extends Error {
-  constructor() {
+  /** why is the server's sentence when the identity provider ended the sign-in. */
+  why?: string;
+  constructor(why?: string) {
     super(translateNow("session.ended.notSent"));
     this.name = "UnauthorizedError";
+    this.why = why;
+  }
+}
+
+function providerEnded(body: string): string | undefined {
+  try {
+    const problem = JSON.parse(body) as { error?: string; detail?: string };
+    return problem.error === "provider_ended_sign_in" ? problem.detail : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -281,7 +293,7 @@ export async function req<T>(path: string, init?: RequestInit, keepReceived = fa
     if (challenge) throw new ReauthenticationRequiredError(await res.text(), challenge.maxAgeSeconds);
     // The auth layer asks the person to sign in again over the page, which keeps its input.
     if (!path.startsWith("/auth/") && typeof window !== "undefined") window.dispatchEvent(new Event(sessionEndedEventName));
-    throw new UnauthorizedError();
+    throw new UnauthorizedError(path === "/auth/me" ? providerEnded(await res.text()) : undefined);
   }
   if (res.status === 429) {
     // Rate limited: surface Retry-After so the UI can show a concrete retry hint

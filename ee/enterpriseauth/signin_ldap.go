@@ -30,10 +30,15 @@ type ldapSignIn struct {
 	// wrong current password is any other error. Nil leaves the route unmounted.
 	changePassword func(ctx context.Context, username string, current, next []byte) error
 	accounts       *ldapAccountThrottle
+	// ask reads a signed-in person's entry again; nil asks nobody.
+	ask func(context.Context, *auth.ProviderHold) auth.ProviderAnswer
 }
 
 func (l *ldapSignIn) way() api.SignInWay {
-	return api.SignInWay{Name: "ldap", Base: l.base, PasswordChange: l.changePassword != nil, Routes: l.routes}
+	// The directory also answers for people whom SAML or Windows signed in,
+	// where it finds them by their name.
+	return api.SignInWay{Name: "ldap", Base: l.base, PasswordChange: l.changePassword != nil, Routes: l.routes,
+		Ask: l.ask, Resolve: l.resolveTenant, AsksFor: []string{"saml", "kerberos", "ntlm"}}
 }
 
 func (l *ldapSignIn) routes(h api.SignInHost) map[string]http.HandlerFunc {
@@ -135,6 +140,9 @@ func (l *ldapSignIn) login(h api.SignInHost, w http.ResponseWriter, r *http.Requ
 	// A277: the directory just verified the password the person typed, so
 	// this sign-in is fresh as of now.
 	claims.AuthTime = time.Now().Unix()
+	if l.ask != nil {
+		claims.Hold = &auth.ProviderHold{Way: auth.WayDirectory, Account: strings.TrimSpace(req.Username)}
+	}
 	h.IssueSession(w, r, api.BrowserSignIn{Claims: claims, TenantID: tenantID, Roles: roles})
 }
 

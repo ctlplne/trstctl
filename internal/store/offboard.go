@@ -424,6 +424,8 @@ var TenantScopedTables = []string{
 	"tenant_control_plane_keygen",
 	// The organization's rule for personal access keys.
 	"tenant_personal_keys",
+	// How often the source of a sign-in is asked again, and what it said.
+	"tenant_sign_in_checks", "sign_in_answers", "sign_in_tokens",
 	// M0084: the tenant's CAA issuer setting.
 	"tenant_acme_caa_policy",
 	// The tenant's single-operator setting.

@@ -5095,6 +5095,8 @@ func componentSchemas() map[string]*Schema {
 		"unbounded_logins": {Type: "array", Description: "Machine login methods that accept every subject of their issuer. Set bound_subjects or bound_claims on them.",
 			Items: object(map[string]*Schema{"method": str(), "issuer": str()}, "method", "issuer")},
 		"approver_gaps": {Type: "array", Items: str(), Description: "Where a second person decides: the requests for which the organization has too few people, one sentence each."},
+		"silent_sign_ins": {Type: "object", Description: "Open sessions whose identity provider or directory gives no answer, and since when. Absent while every source answers.",
+			Properties: map[string]*Schema{"sessions": {Type: "integer"}, "since": timestamp()}, Required: []string{"sessions", "since"}},
 	}, "version", "commit", "build_date", "go_version", "started_at", "uptime_seconds", "signer_mode", "fips_module_active", "dependencies", "idempotency_results")
 	systemConnection := object(map[string]*Schema{
 		"name":                   {Type: "string", Enum: []string{ConnectionAPI, ConnectionAgents, ConnectionSigner}},
@@ -5679,8 +5681,11 @@ func componentSchemas() map[string]*Schema {
 		"roles":              {Type: "array", Items: str(), Description: "The roles of the last sign-in."},
 		"roles_from":         {Type: "string", Enum: []string{"group_rule", "member_record"}, Description: "Whether the roles came from a group rule or from a member record."},
 		"first_signed_in_at": timestamp(), "last_signed_in_at": timestamp(),
-		"has_open_session": {Type: "boolean", Description: "Whether the person has a browser session that is still open."},
-		"access_removed":   {Type: "boolean", Description: "Whether an administrator removed the person's access; they then hold no roles when they sign in again."},
+		"has_open_session":  {Type: "boolean", Description: "Whether the person has a browser session that is still open."},
+		"access_removed":    {Type: "boolean", Description: "Whether an administrator removed the person's access; they then hold no roles when they sign in again."},
+		"provider_asked_at": {Type: "string", Format: "date-time", Description: "When the identity provider or directory was last asked about the person. Absent for somebody nobody has asked about."},
+		"provider_answer":   {Type: "string", Enum: []string{"yes", "refused", "expired", "silent", "not_possible"}, Description: "What it said: yes; refused (deleted, switched off, session ended or no access); expired (the sign-in there reached its own end); silent (no answer, which is not a no); not_possible (it cannot be asked)."},
+		"provider_detail":   {Type: "string", Description: "A sentence about an answer that is not yes."},
 	}, "subject", "display_name", "email", "method", "roles", "roles_from", "first_signed_in_at", "last_signed_in_at", "has_open_session", "access_removed")
 	ssoSessionsEnded := object(map[string]*Schema{"subject": str()}, "subject")
 	offboardMemberReq := object(map[string]*Schema{"reason": str()})
@@ -10680,6 +10685,19 @@ func componentSchemas() map[string]*Schema {
 			"name":      {Type: "string", Description: "What the records call your assistant; \"assistant\" when left out."}}),
 		"PersonalKeySetting": object(map[string]*Schema{"enabled": {Type: "boolean"}, "max_lifetime_days": {Type: "integer", Description: "Longest life of a personal key, 1 to 366 days; 30 unless the organization says otherwise."}, "sign_in_days": {Type: "integer", Description: "For a person without a member record: their own keys rest when the last sign-in is older than this, 1 to 366 days; 30 unless the organization says otherwise."},
 			"assistant_keys": {Type: "string", Enum: []string{"off", "read", "propose"}, Description: "Which keys people make for their own assistants: none, keys that only read (the default), or also keys that propose changes. A change that leaves it out keeps it."}}, "enabled"),
+		"SignInCheckSetting": object(map[string]*Schema{"interval_minutes": {Type: "integer", Description: "How often the source of an open session is asked again, 1 to 720 minutes; 15 unless the organization says otherwise."},
+			"silence_minutes": {Type: "integer", Description: "How long a session goes on when its source gives no answer, 0 to 720 minutes; 60 unless the organization says otherwise."}}, "interval_minutes", "silence_minutes"),
+		"SignInChecks": object(map[string]*Schema{
+			"interval_minutes": {Type: "integer"}, "silence_minutes": {Type: "integer"},
+			"asked_again": {Type: "string", Enum: []string{"works", "not_yet_known", "not_possible"}, Description: "Whether the OpenID Connect provider could be asked again at the last sign-in."},
+			"way":         {Type: "string", Enum: []string{"refresh", "userinfo", "introspection", "directory", "none"}},
+			"detail":      {Type: "string"}, "last_asked_at": timestamp(), "last_answer": {Type: "string"},
+			"waiting_sessions":      {Type: "integer", Description: "Open sessions whose source gives no answer now."},
+			"backchannel_announced": {Type: "boolean", Description: "Whether the provider announces back-channel logout. It still has to be given the address of this server."},
+			"backchannel_path":      {Type: "string"},
+			"scim_members":          {Type: "boolean", Description: "Whether at least one member was created through SCIM."},
+		}, "interval_minutes", "silence_minutes", "asked_again", "waiting_sessions", "backchannel_announced", "backchannel_path", "scim_members"),
+		"SignInCheckTest":                object(map[string]*Schema{"way": {Type: "string"}, "answer": {Type: "string"}, "detail": {Type: "string"}}, "way", "answer"),
 		"APITokenCreateResponse":         apiTokenCreateResp,
 		"APITokenRevokeRequest":          apiTokenRevokeReq,
 		"HoneyToken":                     honeyToken,

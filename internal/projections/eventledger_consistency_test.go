@@ -256,6 +256,7 @@ var projectionEventConstants = map[string]string{
 	projections.EventMCPToolAuthorized:                        "EventMCPToolAuthorized",
 	projections.EventPKIEngineRequestAuthorized:               "EventPKIEngineRequestAuthorized",
 	projections.EventPersonalKeysSet:                          "EventPersonalKeysSet",
+	projections.EventSignInChecksSet:                          "EventSignInChecksSet",
 	projections.EventGovernanceChangeAuthorized:               "EventGovernanceChangeAuthorized",
 	projections.EventApprovalRequested:                        "EventApprovalRequested",
 	projections.EventApprovalDecisionRecorded:                 "EventApprovalDecisionRecorded",

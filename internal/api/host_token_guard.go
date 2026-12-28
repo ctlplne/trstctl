@@ -33,6 +33,8 @@ var hostTokenRouteRefusals = map[string]string{ // #nosec G101 -- names of opera
 	"executeADCSDecision":               "a decision on a certificate request",
 	"decideDriftRemediation":            "a decision on a drift repair",
 	"setTenantLocalSignin":              "how people sign in",
+	"setSignInChecks":                   "how people sign in",
+	"testSignInCheck":                   "how people sign in",
 	"createAPIToken":                    "another access key",
 	"issueEphemeralAPIKey":              "another access key",
 	"createOwnAPIKey":                   "another access key",

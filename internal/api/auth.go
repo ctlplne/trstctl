@@ -88,6 +88,13 @@ type AuthConfig struct {
 	// Exchange swaps an authorization code and matching PKCE verifier for an
 	// id_token at the provider.
 	Exchange func(ctx context.Context, code, pkceVerifier string) (idToken string, err error)
+	// ExchangeHold is Exchange that also keeps what the provider gave to ask it
+	// again with. Nil asks nobody.
+	ExchangeHold func(ctx context.Context, code, pkceVerifier string) (idToken string, hold *auth.ProviderHold, err error)
+	// AskProvider asks the provider again about one session.
+	AskProvider func(context.Context, *auth.ProviderHold) auth.ProviderAnswer
+	// ProviderBackchannel reports whether the provider announces back-channel logout.
+	ProviderBackchannel func(context.Context) bool
 	// VerifyIDToken validates an id_token against the expected nonce and returns
 	// its claims (production: auth.OIDCVerifier.Verify).
 	VerifyIDToken func(idToken, nonce string) (auth.Claims, error)
@@ -370,7 +377,14 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "invalid OIDC PKCE verifier", nil)
 		return
 	}
-	idToken, err := cfg.Exchange(r.Context(), code, pkceCookie.Value)
+	var idToken string
+	var hold *auth.ProviderHold
+	if cfg.ExchangeHold != nil {
+		idToken, hold, err = cfg.ExchangeHold(r.Context(), code, pkceCookie.Value)
+	} else {
+		idToken, err = cfg.Exchange(r.Context(), code, pkceCookie.Value)
+	}
+	defer hold.Wipe()
 	if err != nil {
 		refuse(http.StatusBadGateway, "token exchange failed", err)
 		return
@@ -437,6 +451,10 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 			"tenant_access_not_configured", preLogin.ReturnTo,
 			preLoginCookieName, stateCookieName, nonceCookieName, pkceCookieName)
 		return
+	}
+	if hold != nil {
+		hold.Organization = org.cfg != nil && org.tenantID == tenantID && org.cfg != a.auth
+		claims.Hold = hold
 	}
 	a.issueLoginSessionWithReturn(w, r, claims, tenantID, roles, preLogin.ReturnTo,
 		&auth.OIDCSessionBinding{Issuer: claims.Issuer, ClientID: claims.Audience, SID: claims.SID, IssuedAt: claims.IssuedAt},
@@ -623,6 +641,9 @@ func (a *API) issueLoginSessionWithBindings(w http.ResponseWriter, r *http.Reque
 		refuse(err)
 		return
 	}
+	// Signing in is not held up by what a slow provider answers later, but the
+	// first question is asked now, so that the session is known to be askable.
+	a.trackSignIn(context.WithoutCancel(r.Context()), claims, tenantID, roles, token)
 	a.setSessionCookie(w, token)
 	// M1-L2: a browser sign-in is a use of the person's sign-in, by network.
 	a.noteBrowserSignIn(r, tenantID, claims.Subject)
@@ -675,9 +696,11 @@ func (a *API) resolveLoginTenantWith(claims auth.Claims, resolve func(auth.Claim
 
 // authMe returns the current session's principal, or 401 if unauthenticated.
 func (a *API) authMe(w http.ResponseWriter, r *http.Request) {
-	sess, ok := a.sessionFrom(r)
-	if !ok {
-		a.writeProblem(w, problemUnauthorized())
+	sess, ok, err := a.sessionLookup(r)
+	if !ok || err != nil {
+		if a.auth == nil || a.auth.Sessions == nil || !a.signInEnded(w, r, err) {
+			a.writeProblem(w, problemUnauthorized())
+		}
 		return
 	}
 	roles, permissions, err := a.sessionRoleSummary(r.Context(), sess)
@@ -992,7 +1015,14 @@ func (a *API) sessionLookup(r *http.Request) (auth.Session, bool, error) {
 			return auth.Session{}, false, datastore(err)
 		}
 	}
-	return sess, true, nil
+	sess, ok, err := a.checkedSession(r, sess)
+	if errors.Is(err, errProviderSilent) {
+		return auth.Session{}, false, err
+	}
+	if err != nil {
+		return auth.Session{}, false, datastore(err)
+	}
+	return sess, ok, nil
 }
 
 func (a *API) setTransientCookie(w http.ResponseWriter, name, value string) {

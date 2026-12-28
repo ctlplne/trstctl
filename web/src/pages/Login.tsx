@@ -28,6 +28,7 @@ export function Login() {
     localSetupAvailable,
     previewAvailable,
     startPreview,
+    signInEnded,
   } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -117,6 +118,11 @@ export function Login() {
             {accessRemoved && (
               <div className="mb-4">
                 <ErrorState title={translateNow("auth.login.accessRemovedTitle")}>{translateNow("auth.login.accessRemovedBody")}</ErrorState>
+              </div>
+            )}
+            {signInEnded && (
+              <div className="mb-4">
+                <ErrorState title={translateNow("auth.login.accessRemovedTitle")}>{signInEnded}</ErrorState>
               </div>
             )}
             {otherMethod && (

@@ -96,6 +96,15 @@ type SystemReadout struct {
 	UnboundedLogins []UnboundedLoginMethod `json:"unbounded_logins,omitempty"`
 	// ApproverGaps says for which requests the organization has too few people.
 	ApproverGaps []string `json:"approver_gaps,omitempty"`
+	// SilentSignIns are the tenant's open sessions whose sign-in source gives no
+	// answer, and since when. Absent while every source answers.
+	SilentSignIns *SilentSignIns `json:"silent_sign_ins,omitempty"`
+}
+
+// SilentSignIns counts sessions that wait for their sign-in source.
+type SilentSignIns struct {
+	Sessions int       `json:"sessions"`
+	Since    time.Time `json:"since"`
 }
 
 // The connections of the control plane and how each is protected.
@@ -217,6 +226,11 @@ func (a *API) getPlatformSystem(w http.ResponseWriter, r *http.Request) {
 	}
 	if readout.Dependencies == nil {
 		readout.Dependencies = []SystemDependency{}
+	}
+	if a.store != nil && tenantID != "" {
+		if n, since, err := a.store.SilentSignInSessions(r.Context(), tenantID); err == nil && n > 0 && since != nil {
+			readout.SilentSignIns = &SilentSignIns{Sessions: n, Since: since.UTC()}
+		}
 	}
 	// D3: the estate's deployment truth, counted by what was VERIFIED rather
 	// than by what was delivered. A read failure leaves the zero value rather

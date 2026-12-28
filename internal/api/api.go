@@ -129,6 +129,7 @@ type API struct {
 	platformCA             func() []byte
 	setupStatus            func(context.Context) (string, error)
 	localSignIn            *localSignIn
+	signInChecks           *SignInCheckConfig
 
 	defaultProfileName              string
 	revocationNotices               []string
@@ -390,6 +391,7 @@ type config struct {
 	platformCA             func() []byte
 	setupStatus            func(context.Context) (string, error)
 	localSignIn            *LocalSignInConfig
+	signInChecks           *SignInCheckConfig
 
 	defaultProfileName              string
 	revocationNotices               []string
@@ -791,6 +793,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		providerPlaneAvailable:    cfg.providerPlaneAvailable,
 		setupStatus:               cfg.setupStatus,
 		localSignIn:               newLocalSignIn(cfg.localSignIn),
+		signInChecks:              cfg.signInChecks,
 		scim:                      cfg.scim,
 
 		agentTokens:                 cfg.agentTokens,
@@ -1917,6 +1920,9 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/access/own-api-keys", opID: "listOwnAPIKeys", summary: "List the access keys that you made for yourself or that act as you", handler: a.listOwnAPIKeys, query: apiTokenQuery, resSchema: "APITokenList", successCode: "200", perm: authz.OwnKeys},
 		{method: "POST", path: "/api/v1/access/own-api-keys", opID: "createOwnAPIKey", summary: "Make an access key for yourself, with no more than your own rights", handler: a.createOwnAPIKey, reqSchema: "OwnAPIKeyRequest", resSchema: "APITokenCreateResponse", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.OwnKeys},
 		{method: "DELETE", path: "/api/v1/access/own-api-keys/{id}", opID: "revokeOwnAPIKey", summary: "Revoke one of your own access keys", handler: a.revokeOwnAPIKey, pathParams: idPath, successCode: "204", mutation: true, perm: authz.OwnKeys},
+		{method: "GET", path: "/api/v1/access/sign-in-checks", opID: "getSignInChecks", summary: "Read how the source of a sign-in is asked again, what happens when somebody leaves and after how long", handler: a.getSignInChecks, resSchema: "SignInChecks", successCode: "200", perm: authz.AccessRead},
+		{method: "PUT", path: "/api/v1/access/sign-in-checks", opID: "setSignInChecks", summary: "Set how often the source of a sign-in is asked again, and how long a session goes on without an answer", handler: a.setSignInChecks, reqSchema: "SignInCheckSetting", resSchema: "SignInChecks", successCode: "200", mutation: true, perm: authz.AccessWrite},
+		{method: "POST", path: "/api/v1/access/sign-in-checks/test", opID: "testSignInCheck", summary: "Ask the source of your own session once now and show what it said", handler: a.testSignInCheck, resSchema: "SignInCheckTest", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "GET", path: "/api/v1/access/personal-keys", opID: "getPersonalAccessKeys", summary: "Read whether people make their own access keys, and for how long", handler: a.getPersonalKeySetting, resSchema: "PersonalKeySetting", successCode: "200", perm: authz.AccessRead},
 		{method: "PUT", path: "/api/v1/access/personal-keys", opID: "setPersonalAccessKeys", summary: "Switch personal access keys on or off and limit how long they last", handler: a.setPersonalKeySetting, reqSchema: "PersonalKeySetting", resSchema: "PersonalKeySetting", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "DELETE", path: "/api/v1/access/api-tokens/{id}", opID: "revokeAPIToken", summary: "Revoke an API token", handler: a.revokeAPIToken, pathParams: idPath, successCode: "204", mutation: true, perm: authz.AccessWrite},
@@ -2575,6 +2581,10 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 			}
 			// The credential could not be checked because the datastore is
 			// down or saturated: retryable, not a refused credential.
+			if errors.Is(err, errProviderSilent) {
+				a.signInEnded(w, r, err)
+				return
+			}
 			if store.IsUnavailable(err) {
 				writeDatastoreUnavailable(a, w)
 				return

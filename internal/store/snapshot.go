@@ -486,7 +486,9 @@ import (
 // installation that renews a server alone although a firewall has to hold the certificate first.
 // Version 182 keeps the holds on recordings one by one; an earlier snapshot would
 // restore a held recording without saying who keeps it.
-const SnapshotFormatVersion = 182
+// Version 183 keeps how often the source of a sign-in is asked again and when it last refused
+// a person; without the second a resting key would wake.
+const SnapshotFormatVersion = 183
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -695,7 +697,9 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	"sso_people",
 	// Format 177: the organization's rule for personal access keys; same pairing
 	// with ReadModelTables.
-	"tenant_personal_keys"}
+	"tenant_personal_keys",
+	// The organization's rule for asking the source of a sign-in again; same pairing with ReadModelTables.
+	"tenant_sign_in_checks"}
 
 // joinReadModel renders the read-model table list for a TRUNCATE, matching the set
 // the rebuild path empties so a snapshot restore starts from the same clean slate.
@@ -1145,7 +1149,8 @@ SELECT jsonb_build_object(
   'ordered_rollout_runs', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_runs t),
   'ordered_rollout_units', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_units t),
   'ordered_rollout_key_copies', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_key_copies t),
-  'pam_recording_holds', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM pam_recording_holds t)
+  'pam_recording_holds', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM pam_recording_holds t),
+  'tenant_sign_in_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_sign_in_checks t)
 )`
 		var payload []byte
 		if err := tx.QueryRow(ctx, payloadSQL,

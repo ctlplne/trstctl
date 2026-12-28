@@ -84,4 +84,4 @@ See the shared [OIDC runbook index](index.md) for the common hardening model.
 
 ## When a person leaves
 
-Removing a person here does not end their trstctl session. Follow [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).
+Okta gives a refresh token only when the application has the Refresh Token grant and `offline_access` is in `auth.oidc.scopes`. Without it, trstctl can ask only while the access token lives. See [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).

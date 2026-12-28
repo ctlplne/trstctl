@@ -235,6 +235,7 @@ func buildLDAPSignIn(l config.LDAP, secure bool, newSessionIssuer func([]byte, t
 		verify:        verifier.Verify,
 		resolveTenant: mapper.ResolveTenant,
 		accounts:      newLDAPAccountThrottle(),
+		ask:           askDirectory(verifier.Lookup),
 	}
 	if l.PasswordChange.Enabled {
 		way.changePassword = verifier.ChangePassword

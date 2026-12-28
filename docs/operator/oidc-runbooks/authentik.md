@@ -80,4 +80,4 @@ See the shared [OIDC runbook index](index.md) for the common hardening model.
 
 ## When a person leaves
 
-Removing a person here does not end their trstctl session. Follow [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).
+authentik gives a refresh token only when the `offline_access` scope is mapped to the provider and listed in `auth.oidc.scopes`. Without it, trstctl asks the userinfo endpoint until the access token runs out. See [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).

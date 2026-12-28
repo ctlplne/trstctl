@@ -203,4 +203,4 @@ signs in.
 
 ## When a person leaves
 
-Removing a person at the provider does not end their trstctl session or API tokens. Follow [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves). For several replicas behind a load balancer, see [Several replicas behind a load balancer](../../features/platform-and-api.md#several-replicas-behind-a-load-balancer).
+While a person is signed in, trstctl asks their provider again where the provider gives something to ask with; most large providers need `offline_access` in `auth.oidc.scopes` for that. Without an open session nothing asks. See [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves). For several replicas behind a load balancer, see [Several replicas behind a load balancer](../../features/platform-and-api.md#several-replicas-behind-a-load-balancer).

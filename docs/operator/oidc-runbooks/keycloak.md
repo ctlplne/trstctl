@@ -85,4 +85,4 @@ See the shared [OIDC runbook index](index.md) for the common hardening model.
 
 ## When a person leaves
 
-Removing a person here does not end their trstctl session. Follow [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).
+While the person is signed in, trstctl asks Keycloak again with the refresh token: deleting or disabling the account, ending their sessions, or removing the group takes effect within 15 minutes and before any change. Keep refresh tokens enabled for the client. Without an open session nothing asks: see [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).

@@ -21323,6 +21323,9 @@ SSOPerson = TypedDict(
         'has_open_session': bool,
         'last_signed_in_at': str,
         'method': str,
+        'provider_answer': str,
+        'provider_asked_at': str,
+        'provider_detail': str,
         'roles': list[str],
         'roles_from': str,
         'subject': str,
@@ -22855,6 +22858,45 @@ ShareValue = TypedDict(
     total=False,
 )
 
+SignInCheckSetting = TypedDict(
+    'SignInCheckSetting',
+    {
+        'edit_revision': str,
+        'interval_minutes': int,
+        'silence_minutes': int,
+    },
+    total=False,
+)
+
+SignInCheckTest = TypedDict(
+    'SignInCheckTest',
+    {
+        'answer': str,
+        'detail': str,
+        'way': str,
+    },
+    total=False,
+)
+
+SignInChecks = TypedDict(
+    'SignInChecks',
+    {
+        'asked_again': str,
+        'backchannel_announced': bool,
+        'backchannel_path': str,
+        'detail': str,
+        'edit_revision': str,
+        'interval_minutes': int,
+        'last_answer': str,
+        'last_asked_at': str,
+        'scim_members': bool,
+        'silence_minutes': int,
+        'waiting_sessions': int,
+        'way': str,
+    },
+    total=False,
+)
+
 SingleOperator = TypedDict(
     'SingleOperator',
     {
@@ -23204,6 +23246,7 @@ SystemReadout = TypedDict(
         'recording_notices': list[str],
         'replica': dict[str, Any],
         'signer_mode': str,
+        'silent_sign_ins': dict[str, Any],
         'started_at': str,
         'unbounded_logins': list[dict[str, Any]],
         'uptime_seconds': int,

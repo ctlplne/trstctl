@@ -183,6 +183,7 @@ var privacyPersonNameColumns = []string{
 	"tenant_acme_caa_policy.set_by",
 	"tenant_control_plane_keygen.set_by",
 	"tenant_personal_keys.set_by",
+	"tenant_sign_in_checks.set_by",
 	"tenant_key_domains.last_transition_actor",
 	"tenant_provider_permissions.set_by",
 	"tenant_removed_deciders.removed_by",

@@ -2030,6 +2030,8 @@ func leaderRuntimeWork(srv *Server) func(context.Context) {
 			startRuntimeWorker(workCtx, srv.RunAWSHoneyTrails),
 			// Q1: access review revoke decisions finish and close on evidence.
 			startRuntimeWorker(workCtx, srv.RunNHIReviewReconcile),
+			// The sources of open sign-ins are asked again when their time comes.
+			startRuntimeWorker(workCtx, srv.RunSignInChecks),
 			// X3: migration waves that require observed traffic advance on wire evidence or pause.
 			startRuntimeWorker(workCtx, srv.RunMigrationTrafficGate),
 			startRuntimeWorker(workCtx, srv.RunCRLScheduler),

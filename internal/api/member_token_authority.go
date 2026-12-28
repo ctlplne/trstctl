@@ -18,6 +18,7 @@ const (
 	keyRestsAccessEnded   keyRests = "access_ended"
 	keyRestsChangePending keyRests = "change_pending"
 	keyRestsSignInTooOld  keyRests = "sign_in_too_old"
+	keyRestsRefused       keyRests = "provider_refused"
 )
 
 func (k keyRests) Error() string { return "api: member authority unavailable: " + string(k) }
@@ -31,6 +32,8 @@ func personRoles(member store.TokenMember) (roles []string, limited bool, err er
 		return nil, true, keyRestsChangePending
 	case member.Found && member.Status != "active":
 		return nil, true, keyRestsAccessEnded
+	case member.RefusedAt != nil:
+		return nil, true, keyRestsRefused
 	case member.Found:
 		return member.Roles, true, nil
 	case member.SignIn == nil:
@@ -41,14 +44,29 @@ func personRoles(member store.TokenMember) (roles []string, limited bool, err er
 	return member.SignIn.Roles, true, nil
 }
 
+func refusedSince(last *store.LastSignIn) *time.Time {
+	if last.RefusedAt == nil || last.RefusedAt.Before(last.At) {
+		return nil
+	}
+	return last.RefusedAt
+}
+
 // personAuthority reads what is known of a person who made a key for themselves.
 func (a *API) personAuthority(ctx context.Context, tenantID, subject string) (store.TokenMember, error) {
 	roles, status, found, pending, err := a.store.MemberSessionAuthority(ctx, tenantID, subject)
 	member := store.TokenMember{Roles: roles, Status: status, Found: found, Pending: pending}
-	if err == nil && !found {
-		member.SignIn, err = a.store.LastSignInOf(ctx, tenantID, subject)
+	if err != nil {
+		return member, err
 	}
-	return member, err
+	last, err := a.store.LastSignInOf(ctx, tenantID, subject)
+	if err != nil || last == nil {
+		return member, err
+	}
+	member.RefusedAt = refusedSince(last)
+	if !found {
+		member.SignIn = last
+	}
+	return member, nil
 }
 
 // currentMemberTokenPrincipal applies a person's current roles to their token
@@ -62,7 +80,7 @@ func (a *API) currentMemberTokenPrincipal(ctx context.Context, rec store.APIToke
 			return authz.Principal{}, err
 		}
 		if rec.MintedBy != rec.Subject {
-			current.SignIn = nil
+			current.SignIn, current.RefusedAt = nil, nil
 		}
 		member = &current
 	}

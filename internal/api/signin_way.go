@@ -31,6 +31,14 @@ type SignInWay struct {
 	// goes to finish, or "" when the session is not one of this way's. An error
 	// built with SignInError is the answer to the caller.
 	ProviderLogout func(SignInHost, http.ResponseWriter, auth.Session) (string, error)
+	// Ask, when set, asks the way's source again about a session. A sign-in that
+	// can be asked about carries Claims.Hold.
+	Ask func(context.Context, *auth.ProviderHold) auth.ProviderAnswer
+	// AsksFor are other methods whose sessions this way's source answers for,
+	// such as a directory asked about a SAML or Windows sign-in.
+	AsksFor []string
+	// Resolve places a person by the facts Ask brought back.
+	Resolve func(auth.Claims) (tenantID string, roles []string, err error)
 }
 
 // SignInError is an answer a sign-in way gives with its own HTTP status.

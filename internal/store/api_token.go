@@ -244,6 +244,8 @@ type TokenMember struct {
 	// SignIn is the last sign-in of a person who made this key for themselves,
 	// nil for another key or a subject that never signed in.
 	SignIn *LastSignIn
+	// RefusedAt is when their source refused them after their last sign-in.
+	RefusedAt *time.Time
 }
 
 // Whatever uses an API token stops when the token ends. Its users hear of that in the last
@@ -604,6 +606,7 @@ func (s *Store) LookupAPITokenByHash(ctx context.Context, hash string) (APIToken
 		roles   []string
 		at      *time.Time
 		seconds *int64
+		refused *time.Time
 	}
 	err := s.pool.QueryRow(ctx,
 		//trstctl:system-query — auth runs before any tenant is known; the lookup is keyed by the globally-unique, high-entropy token hash and returns the owning tenant. Cross-tenant by design; runs on the pool, not under RLS (AN-1 exemption).
@@ -613,9 +616,10 @@ func (s *Store) LookupAPITokenByHash(ctx context.Context, hash string) (APIToken
 		        COALESCE(t.subject_ref, ''), member.roles, member.status, EXISTS (
 		          SELECT 1 FROM tenant_member_upsert_commands AS c
 		           WHERE c.tenant_id = t.tenant_id AND c.subject_ref = t.subject_ref AND c.status = 'pending'),
-		        signin.roles, signin.last_signed_in_at, signin.max_age
+		        signin.roles, signin.last_signed_in_at, signin.max_age, signin.refused
 		   FROM api_tokens AS t
-		   LEFT JOIN LATERAL (SELECT p.roles, p.last_signed_in_at, COALESCE(k.sign_in_max_age_seconds, $2::bigint) AS max_age
+		   LEFT JOIN LATERAL (SELECT p.roles, p.last_signed_in_at, COALESCE(k.sign_in_max_age_seconds, $2::bigint) AS max_age,
+		                             p.provider_refused_at AS refused
 		                        FROM sso_people AS p LEFT JOIN tenant_personal_keys AS k ON k.tenant_id = p.tenant_id
 		                       WHERE p.tenant_id = t.tenant_id AND p.subject = t.subject AND t.minted_by = t.subject) AS signin ON true
 		   LEFT JOIN LATERAL (SELECT m.roles, m.status FROM tenant_members AS m
@@ -643,13 +647,14 @@ func (s *Store) LookupAPITokenByHash(ctx context.Context, hash string) (APIToken
 		    )`, hash, int64(DefaultPersonalKeySignInAge/time.Second)).
 		Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.Delegated, &r.MintedBy, &r.Origin,
 			&r.LimitAuthorityID, &r.LimitProfileName,
-			&subjectRef, &member.Roles, &status, &member.Pending, &signIn.roles, &signIn.at, &signIn.seconds)
+			&subjectRef, &member.Roles, &status, &member.Pending, &signIn.roles, &signIn.at, &signIn.seconds, &signIn.refused)
 	if err == nil && subjectRef == privacy.SubjectRef(r.TenantID, r.Subject) {
+		member.RefusedAt = refusedSinceSignIn(signIn.at, signIn.refused)
 		if status != nil {
 			member.Status, member.Found = *status, true
 		}
 		if signIn.at != nil && signIn.seconds != nil {
-			member.SignIn = &LastSignIn{Roles: signIn.roles, At: *signIn.at, MaxAge: time.Duration(*signIn.seconds) * time.Second}
+			member.SignIn = &LastSignIn{Roles: signIn.roles, At: *signIn.at, MaxAge: time.Duration(*signIn.seconds) * time.Second, RefusedAt: signIn.refused}
 		}
 		r.Member = &member
 	}

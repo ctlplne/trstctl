@@ -331,7 +331,8 @@ func (s *Store) RevokeBrowserSession(ctx context.Context, tenantID, sessionHash 
 		if tag.RowsAffected() == 0 {
 			return pgx.ErrNoRows
 		}
-		return nil
+		_, err = tx.Exec(ctx, `DELETE FROM sign_in_tokens WHERE tenant_id = $1 AND session_hash = $2`, tenantID, sessionHash)
+		return err
 	})
 }
 
@@ -369,6 +370,9 @@ func (s *Store) RevokeBrowserSessionsBySubjectTx(ctx context.Context, tx pgx.Tx,
 			  WHERE tenant_id = $1 AND subject_hash = $2`,
 		tenantID, subjectHash, revokedAt)
 	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sign_in_tokens WHERE tenant_id = $1 AND subject_ref = $2`, tenantID, subjectHash); err != nil {
 		return err
 	}
 	// Subject retirement and privacy erasure must also remove the bounded

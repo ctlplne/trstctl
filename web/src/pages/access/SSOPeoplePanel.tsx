@@ -14,6 +14,14 @@ import { useRetryKey } from "@/lib/useRetryKey";
 
 type Action = { kind: "end-sessions" | "remove-access"; person: SSOPerson };
 
+const answerLabels: Record<string, string> = {
+  yes: "signin.leave.answer.yes",
+  refused: "signin.leave.answer.refused",
+  expired: "signin.leave.answer.expired",
+  silent: "signin.leave.answer.silent",
+  not_possible: "signin.leave.answer.notPossible",
+};
+
 const methodLabels: Record<string, string> = {
   oidc: "admin.access.sso.method.oidc",
   saml: "admin.access.sso.method.saml",
@@ -121,6 +129,7 @@ export function SSOPeoplePanel({ canManage, formatPolicy, onChanged }: { canMana
                 <th scope="col">{t("admin.access.sso.roles")}</th>
                 <th scope="col">{t("admin.access.sso.lastSignIn")}</th>
                 <th scope="col">{t("admin.access.sso.session")}</th>
+                <th scope="col">{t("admin.access.sso.providerAsked")}</th>
                 <th scope="col">{t("admin.access.memberActions")}</th>
               </tr>
             </thead>
@@ -143,6 +152,16 @@ export function SSOPeoplePanel({ canManage, formatPolicy, onChanged }: { canMana
                   </td>
                   <td>{formatDateTime(person.last_signed_in_at, formatPolicy)}</td>
                   <td>{t(person.has_open_session ? "admin.access.sso.sessionOpen" : "admin.access.sso.sessionNone")}</td>
+                  <td>
+                    {person.provider_asked_at && person.provider_answer ? (
+                      <>
+                        {t((answerLabels[person.provider_answer] ?? "signin.leave.answer.silent") as "signin.leave.answer.silent")}
+                        <span className="mt-1 block text-xs text-muted-foreground">{formatDateTime(person.provider_asked_at, formatPolicy)}</span>
+                      </>
+                    ) : (
+                      t("admin.access.sso.notAsked")
+                    )}
+                  </td>
                   <td>
                     {canManage ? (
                       <div className="flex flex-wrap gap-2">

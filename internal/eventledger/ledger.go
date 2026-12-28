@@ -255,6 +255,7 @@ const (
 	EventMCPToolAuthorized                  = "mcp.tool.authorized"
 	EventPKIEngineRequestAuthorized         = "pki.engine.request_authorized"
 	EventPersonalKeysSet                    = "tenant.personal_keys.set"
+	EventSignInChecksSet                    = "tenant.sign_in_checks.set"
 	EventGovernanceChangeAuthorized         = "governance.change.authorized"
 	EventApprovalRequested                  = "approval.requested"
 	EventApprovalDecisionRecorded           = "approval.decision.recorded"
@@ -523,6 +524,8 @@ var ledger = []FeatureEvent{
 
 	// F8 — an organization's rule for the access keys its people make.
 	{"F8", "RBAC", "set_personal_keys", "setPersonalAccessKeys", []string{EventPersonalKeysSet}},
+	// F8 — how often the source of a sign-in is asked again.
+	{"F8", "RBAC", "set_sign_in_checks", "setSignInChecks", []string{EventSignInChecksSet}},
 
 	// F67 — a second person's approval of one certificate from the secret store.
 	{"F67", "Dynamic PKI secrets", "authorize_request", "issuePKISecret", []string{EventPKIEngineRequestAuthorized}},

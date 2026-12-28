@@ -9,6 +9,11 @@
 - Login methods can limit the audiences a token exchange grants (`exchange_audiences`). Refused logins, exchanges and proofs say what kind of refusal it was and give a reference for the audit log; their records are rate bounded.
 - A tenant administrator's access key can name the first administrator of a secrets project. Delegated credentials are in the list of all identities, workload certificates are named by their identity, and the identity pages say when that list holds more.
 - Code signing: one person stops a signing key at once, also with two-person control, and the others are told; starting it again still needs the second person. A server with code signing on starts without a signing key. Software Trust says what is left to do after a key compromise, `code-signing identities --key_id` lists what one key signed, `approval-requests withdraw` takes back a certificate rule change, and the timestamp authority's certificate list carries its CA certificate.
+- A person who is deleted or switched off at the identity provider or directory loses their session here within
+  15 minutes and their own access keys rest, while they are signed in. A changed group changes their roles. See
+  [When a person leaves](docs/features/platform-and-api.md#when-a-person-leaves) for what is asked, how often and
+  what is not reached.
+
 - Appliance connectors now send what the vendors document. Kemp uses the LoadMaster JSON API with an API key in
   `token_ref` (firmware 7.2.50 or later) and names the virtual service by index, `address:port` or nickname.
   FortiGate creates certificates with the import call. NetScaler changes a certkey with the change operation. F5

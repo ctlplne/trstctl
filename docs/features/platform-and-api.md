@@ -167,28 +167,50 @@ the server log.
 
 #### When a person leaves
 
-Removing a person only at your identity provider does not end their access to trstctl.
-Their browser session lasts until it ends (12 hours by default; set `auth.oidc.session_ttl`, or
-`TRSTCTL_AUTH_OIDC_SESSION_TTL`), and their API tokens last until they expire or you revoke them.
-Do these in this order:
+While somebody is signed in, trstctl asks their identity provider or directory again: every 15
+minutes, and before a change made with their session. A "no" (the account is deleted or switched
+off, the session there was ended, or no group gives access any more) ends every session of that
+sign-in and lets their own access keys rest until they sign in again. It is recorded as
+`auth.sso.provider_refused`, and a changed group changes their roles (`auth.sso.roles_changed`).
 
-1. **Remove their access in trstctl.** In **People and roles**, open the section **SSO groups and role bindings**,
-   which is closed until you select it. Find the person in it under
-   **People who sign in through your identity provider** and choose **Remove access**, or run
-   `trstctl-cli access members offboard <subject> --force`. Their sessions and API tokens end at once
-   on every replica, and they hold no roles. They can still sign in while your identity provider and a
-   group rule allow it, but they get no access until you add them as a member again. The same list
-   shows each person's last sign-in and whether a session is open; **End sessions**
-   (`trstctl-cli access members end-sessions <subject>`) ends only the sessions.
-   `trstctl-cli access members signed-in` lists these people.
-2. **End their provider session.** Use the provider's own sign-out of all sessions for the person.
-   If the provider sends back-channel logout to `/auth/oidc/back-channel-logout`, trstctl ends the
-   person's sessions within seconds. The provider must be able to reach that address and trust its
-   certificate. In our test, Keycloak sent it when a session was signed out by an administrator, but
-   did not send it when the person's account was deleted or disabled. Check what yours does before you rely on it.
-3. **Provision with SCIM (Enterprise).** A provider that speaks SCIM can set the person inactive,
-   which ends their sessions within seconds. See [SCIM 2.0 provisioning](#scim-20-provisioning).
-4. **Stop them signing in again.** Remove them at the provider or from the group that grants access.
+No answer is not a "no". A session goes on for one hour without an answer, then waits and goes on
+again when the answer comes. System health shows the waiting sessions, and their keys keep working
+in the meantime.
+
+Set both times in **People and roles** under **When somebody leaves**, or with
+`trstctl-cli access sign-in-checks set` (`interval_minutes` 1 to 720, `silence_minutes` 0 to 720).
+**Ask now about my session** (`trstctl-cli access sign-in-checks show` shows the last answer) tries
+your own provider.
+
+| Way of sign-in | What happens by itself | After how long | What a person still does |
+| --- | --- | --- | --- |
+| OIDC, the provider gives a refresh token | Asked again with it. Sessions end, keys rest, roles follow the groups | At most the interval (15 minutes), at once before a change | **Remove access** if the person has no open session: see below |
+| OIDC, no refresh token, a userinfo or introspection endpoint | Asked with the session's access token | The interval, while the access token lives (often one hour). After that it cannot be asked | Allow refresh tokens (often the `offline_access` scope), or **Remove access** |
+| OIDC, nothing to ask with | Nothing | The session's end (12 hours by default) | **Remove access** |
+| OIDC back-channel logout | Ends the sessions the message names; a message that names only the person also revokes their own keys | Seconds | Give the provider the address `/auth/oidc/back-channel-logout`. Some providers send it for a sign-out but not for a deleted account |
+| LDAP (Enterprise), with `bind_dn` | The entry is read again: gone, or switched off, or in no mapped group | The interval | Nothing while a session is open |
+| SAML, Kerberos, NTLM (Enterprise) with LDAP also set up | The directory is asked for the account by name: gone or switched off. Groups are not read for these | The interval, if the directory found the account at sign-in | Check the **Last asked** column shows the person as asked |
+| SAML, without a directory | Single logout ends the sessions when the provider sends it | Seconds after it is sent | **Remove access** |
+| Kerberos, NTLM, without a directory | Nothing | The session's end | **Remove access** |
+| SCIM (Enterprise) | The provider removes or switches off the person here | Seconds | Nothing |
+| Removed in trstctl | Sessions and tokens end on every replica; the person stays removed | At once | Also remove them at the provider |
+
+**What asking cannot reach.** Only an open session holds something to ask with, and it is deleted
+with the session. A person who has signed out, or whose session has ended, is not asked: their own
+access keys keep working until **sign-in days** of the personal key rule have passed (30 by
+default), or until you remove their access. Lower that number, or remove access when somebody
+leaves. Keys that an administrator made for a service do not follow anybody.
+
+To remove access: in **People and roles**, open **SSO groups and role bindings**, find the person
+under **People who sign in through your identity provider** and choose **Remove access**, or run
+`trstctl-cli access members offboard <subject> --force`. **End sessions**
+(`trstctl-cli access members end-sessions <subject>`) ends only the sessions. The list shows for
+each person when the source was asked last and what it said; `trstctl-cli access members signed-in`
+prints the same.
+
+The provider's token is sealed under the organization's key, is never written to an event, a log or
+an answer of the API, is used by one replica at a time, and is deleted with its session. Asking
+also counts as activity at providers that end idle sessions.
 
 #### Several replicas behind a load balancer
 

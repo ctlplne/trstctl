@@ -70,6 +70,7 @@ var editables = map[string]editable{
 	"savePAMGatewayPool":                     {read: "listPAMGatewayPools", schema: "PAMGatewayPool", items: "items", match: map[string]string{"name": "name"}, events: []string{"pam.gateway_pool."}},
 	"upsertMember":                           {read: "listMembers", schema: "Member", items: "items", match: map[string]string{"subject": "subject"}, fields: []string{"display_name", "email", "roles", "scim_identity", "source"}, events: []string{"tenant.member.", "access."}},
 	"updateOwnProfile":                       {read: "listMembers", schema: "Member", items: "items", match: map[string]string{"subject": "@subject"}, fields: []string{"display_name", "email", "roles", "scim_identity", "source"}, events: []string{"tenant.member."}},
+	"setSignInChecks":                        {read: "getSignInChecks", schema: "SignInChecks", events: []string{"tenant.sign_in_checks."}},
 	"setPersonalAccessKeys":                  {read: "getPersonalAccessKeys", schema: "PersonalKeySetting", events: []string{"tenant.personal_keys."}},
 	"defineTenantCustomRole":                 {read: "listAccessRoles", schema: "Role", items: "items", match: map[string]string{"name": "name"}, events: []string{"access.role."}},
 	"updatePAMTarget":                        {read: "getPAMTarget", schema: "PAMTarget", match: map[string]string{"id": "id"}, events: []string{"pam.target."}},

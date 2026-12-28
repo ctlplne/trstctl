@@ -427,7 +427,7 @@ func drainBody(resp *http.Response) []byte {
 // throwaway store + in-process event log are closed by Shutdown (mirroring the other
 // served acceptance tests). The policy gate + dual control are ON so the RED-004
 // no-self-issue assertion is exercised on the real served gate.
-func buildServer(t *testing.T, ctx context.Context, dsn string, oidc config.OIDC) *Server {
+func buildServer(t *testing.T, ctx context.Context, dsn string, oidc config.OIDC, change ...func(*Deps)) *Server {
 	t.Helper()
 	phaseStore, err := store.Open(ctx, dsn)
 	if err != nil {
@@ -450,6 +450,9 @@ func buildServer(t *testing.T, ctx context.Context, dsn string, oidc config.OIDC
 	deps.OIDC = oidc
 	deps.AuthHTTPClient = &http.Client{Timeout: 5 * time.Second}
 	deps.APIOptions = []api.Option{api.WithRoles(requesterRole)}
+	for _, apply := range change {
+		apply(&deps)
+	}
 	srv, err := Build(ctx, deps)
 	if err != nil {
 		t.Fatalf("build control plane: %v", err)

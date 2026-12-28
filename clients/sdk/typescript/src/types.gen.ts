@@ -2277,6 +2277,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access/sign-in-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read how the source of a sign-in is asked again, what happens when somebody leaves and after how long */
+        get: operations["getSignInChecks"];
+        /** Set how often the source of a sign-in is asked again, and how long a session goes on without an answer */
+        put: operations["setSignInChecks"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/sign-in-checks/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the source of your own session once now and show what it said */
+        post: operations["testSignInCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/access/signins": {
         parameters: {
             query?: never;
@@ -38239,6 +38274,18 @@ export interface components {
             last_signed_in_at: string;
             /** @description How the person signed in: oidc, saml, ldap, kerberos or ntlm. */
             method: string;
+            /**
+             * @description What it said: yes; refused (deleted, switched off, session ended or no access); expired (the sign-in there reached its own end); silent (no answer, which is not a no); not_possible (it cannot be asked).
+             * @enum {string}
+             */
+            provider_answer?: "yes" | "refused" | "expired" | "silent" | "not_possible";
+            /**
+             * Format: date-time
+             * @description When the identity provider or directory was last asked about the person. Absent for somebody nobody has asked about.
+             */
+            provider_asked_at?: string;
+            /** @description A sentence about an answer that is not yes. */
+            provider_detail?: string;
             /** @description The roles of the last sign-in. */
             roles: string[];
             /**
@@ -39741,6 +39788,43 @@ export interface components {
         ShareValue: {
             value: string;
         };
+        SignInCheckSetting: {
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
+            /** @description How often the source of an open session is asked again, 1 to 720 minutes; 15 unless the organization says otherwise. */
+            interval_minutes: number;
+            /** @description How long a session goes on when its source gives no answer, 0 to 720 minutes; 60 unless the organization says otherwise. */
+            silence_minutes: number;
+        };
+        SignInCheckTest: {
+            answer: string;
+            detail?: string;
+            way: string;
+        };
+        SignInChecks: {
+            /**
+             * @description Whether the OpenID Connect provider could be asked again at the last sign-in.
+             * @enum {string}
+             */
+            asked_again: "works" | "not_yet_known" | "not_possible";
+            /** @description Whether the provider announces back-channel logout. It still has to be given the address of this server. */
+            backchannel_announced: boolean;
+            backchannel_path: string;
+            detail?: string;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
+            interval_minutes: number;
+            last_answer?: string;
+            /** Format: date-time */
+            last_asked_at?: string;
+            /** @description Whether at least one member was created through SCIM. */
+            scim_members: boolean;
+            silence_minutes: number;
+            /** @description Open sessions whose source gives no answer now. */
+            waiting_sessions: number;
+            /** @enum {string} */
+            way?: "refresh" | "userinfo" | "introspection" | "directory" | "none";
+        };
         SingleOperator: {
             /** @description False when the deployment runs ca.governance_mode regulated, or while this tenant runs zero-trust approval mode; the setting cannot be turned on there. */
             available: boolean;
@@ -40276,6 +40360,12 @@ export interface components {
             replica?: components["schemas"]["SystemReplica"];
             /** @enum {string} */
             signer_mode: "child" | "external" | "none";
+            /** @description Open sessions whose identity provider or directory gives no answer, and since when. Absent while every source answers. */
+            silent_sign_ins?: {
+                sessions: number;
+                /** Format: date-time */
+                since: string;
+            };
             /** Format: date-time */
             started_at: string;
             /** @description Machine login methods that accept every subject of their issuer. Set bound_subjects or bound_claims on them. */
@@ -48629,6 +48719,130 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PAMSession"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getSignInChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInChecks"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setSignInChecks: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInCheckSetting"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInChecks"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    testSignInCheck: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInCheckTest"];
                 };
             };
             /** @description client error */

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/auth"
+	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/tenancy"
 )
@@ -27,6 +28,12 @@ type ssoPersonResponse struct {
 	LastSignedInAt  time.Time `json:"last_signed_in_at"`
 	HasOpenSession  bool      `json:"has_open_session"`
 	AccessRemoved   bool      `json:"access_removed"`
+	// ProviderAskedAt and ProviderAnswer say when the source of their sign-in
+	// was asked last and what it said: yes, refused, expired, silent or
+	// not_possible. Absent for somebody nobody has asked about.
+	ProviderAskedAt *time.Time `json:"provider_asked_at,omitempty"`
+	ProviderAnswer  string     `json:"provider_answer,omitempty"`
+	ProviderDetail  string     `json:"provider_detail,omitempty"`
 }
 
 type ssoPersonListResponse struct {
@@ -61,17 +68,31 @@ func (a *API) listSSOPeople(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	refs := make([]string, 0, len(people))
+	for _, p := range people {
+		refs = append(refs, privacy.SubjectRef(tenantID, p.Subject))
+	}
+	answers, err := a.store.SignInAnswers(r.Context(), tenantID, refs)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	items := make([]ssoPersonResponse, 0, len(people))
 	for _, p := range people {
 		roles := p.Roles
 		if roles == nil {
 			roles = []string{}
 		}
-		items = append(items, ssoPersonResponse{
+		item := ssoPersonResponse{
 			Subject: p.Subject, DisplayName: p.DisplayName, Email: p.Email, Method: p.Method, Roles: roles,
 			RolesFrom: p.RolesFrom, FirstSignedInAt: p.FirstSignedInAt.UTC(), LastSignedInAt: p.LastSignedInAt.UTC(),
 			HasOpenSession: p.HasOpenSession, AccessRemoved: p.AccessRemoved,
-		})
+		}
+		if answer, ok := answers[privacy.SubjectRef(tenantID, p.Subject)]; ok {
+			asked := answer.AskedAt.UTC()
+			item.ProviderAskedAt, item.ProviderAnswer, item.ProviderDetail = &asked, answer.Answer, answer.Detail
+		}
+		items = append(items, item)
 	}
 	next := ""
 	if len(people) == limit {

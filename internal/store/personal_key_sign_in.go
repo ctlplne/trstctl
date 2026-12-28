@@ -16,6 +16,8 @@ type LastSignIn struct {
 	Roles  []string
 	At     time.Time
 	MaxAge time.Duration
+	// RefusedAt is when their source last refused them, or nil.
+	RefusedAt *time.Time
 }
 
 // LastSignInOf returns the last recorded sign-in of subject, or nil for a
@@ -25,10 +27,10 @@ func (s *Store) LastSignInOf(ctx context.Context, tenantID, subject string) (*La
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var last LastSignIn
 		var seconds int64
-		err := tx.QueryRow(ctx, `SELECT p.roles, p.last_signed_in_at, COALESCE(k.sign_in_max_age_seconds, $3)
+		err := tx.QueryRow(ctx, `SELECT p.roles, p.last_signed_in_at, COALESCE(k.sign_in_max_age_seconds, $3), p.provider_refused_at
 			FROM sso_people p LEFT JOIN tenant_personal_keys k ON k.tenant_id = p.tenant_id
 			WHERE p.tenant_id = $1 AND p.subject = $2`, tenantID, subject, int64(DefaultPersonalKeySignInAge/time.Second)).
-			Scan(&last.Roles, &last.At, &seconds)
+			Scan(&last.Roles, &last.At, &seconds, &last.RefusedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -58,4 +60,12 @@ func (s *Store) KeysMadeByProviderPerson(ctx context.Context, subject, method, a
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[PersonKeyRef])
+}
+
+// refusedSinceSignIn returns the refusal that no later sign-in has answered.
+func refusedSinceSignIn(signedIn, refused *time.Time) *time.Time {
+	if signedIn == nil || refused == nil || refused.Before(*signedIn) {
+		return nil
+	}
+	return refused
 }

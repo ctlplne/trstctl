@@ -37,6 +37,10 @@ type oidcEndpoints struct {
 	authorization, token, keys string
 	// issParameter: the provider names itself in the callback (RFC 9207).
 	issParameter bool
+	// userinfo and introspection answer for a session without a refresh token.
+	userinfo, introspection string
+	// backchannel: the provider says it sends back-channel logouts.
+	backchannel bool
 }
 
 func newOIDCProvider(o config.OIDC, client *http.Client) (*oidcProvider, error) {
@@ -197,6 +201,9 @@ func discoverOIDC(ctx context.Context, client *http.Client, issuer string) (oidc
 		Token         string `json:"token_endpoint"`
 		Keys          string `json:"jwks_uri"`
 		IssParameter  bool   `json:"authorization_response_iss_parameter_supported"`
+		Userinfo      string `json:"userinfo_endpoint"`
+		Introspection string `json:"introspection_endpoint"`
+		Backchannel   bool   `json:"backchannel_logout_supported"`
 	}
 	if err := json.Unmarshal(raw, &document); err != nil {
 		return oidcEndpoints{}, fmt.Errorf("the discovery document is not valid JSON: %w", err)
@@ -207,12 +214,26 @@ func discoverOIDC(ctx context.Context, client *http.Client, issuer string) (oidc
 	for name, endpoint := range map[string]string{
 		"authorization_endpoint": document.Authorization, "token_endpoint": document.Token, "jwks_uri": document.Keys,
 	} {
-		u, err := url.Parse(endpoint)
-		if err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || !netsec.IsLoopbackHost(u.Hostname()))) {
+		if !providerAddressAllowed(endpoint) {
 			return oidcEndpoints{}, fmt.Errorf("the discovery document's %s %.200q is not an https URL", name, endpoint)
 		}
 	}
-	return oidcEndpoints{authorization: document.Authorization, token: document.Token, keys: document.Keys, issParameter: document.IssParameter}, nil
+	out := oidcEndpoints{authorization: document.Authorization, token: document.Token, keys: document.Keys,
+		issParameter: document.IssParameter, backchannel: document.Backchannel}
+	// Without these two, sign-in still works; only asking again is narrower.
+	if providerAddressAllowed(document.Userinfo) {
+		out.userinfo = document.Userinfo
+	}
+	if providerAddressAllowed(document.Introspection) {
+		out.introspection = document.Introspection
+	}
+	return out, nil
+}
+
+// providerAddressAllowed: an address of the provider uses https, or http on this host.
+func providerAddressAllowed(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && u.Host != "" && (u.Scheme == "https" || (u.Scheme == "http" && netsec.IsLoopbackHost(u.Hostname())))
 }
 
 func getProviderDocument(ctx context.Context, client *http.Client, address string) ([]byte, error) {

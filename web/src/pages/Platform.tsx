@@ -293,7 +293,8 @@ export function AdminSystem() {
   // a step after an upgrade of every node, not a fault.
   const resultProtectionNeedsWork = Boolean(systemReadout && !["complete", "ready_for_ratchet", "empty"].includes(resultProtectionState ?? ""));
   const deliveryIssues = systemReadout?.deployment?.verify_failed ?? 0;
-  const issueCount = dependencyIssues.length + (resultProtectionNeedsWork ? 1 : 0) + deliveryIssues;
+  const silentSignIns = systemReadout?.silent_sign_ins ? 1 : 0;
+  const issueCount = dependencyIssues.length + (resultProtectionNeedsWork ? 1 : 0) + deliveryIssues + silentSignIns;
   const healthTitle = protectionLoading
     ? t("admin.system.healthChecking")
     : protectionError
@@ -312,7 +313,7 @@ export function AdminSystem() {
         : t("admin.system.healthIssuesBody");
 
   function openFirstIssue() {
-    const target = dependencyIssues.length > 0 || deliveryIssues > 0 ? "dependencies" : "configuration";
+    const target = dependencyIssues.length > 0 || deliveryIssues > 0 ? "dependencies" : silentSignIns > 0 ? "checks" : "configuration";
     setOpen((current) => ({ ...current, [target]: true }));
     window.setTimeout(() => document.getElementById(`admin-system-${target}-summary`)?.focus(), 0);
   }
@@ -431,6 +432,14 @@ export function AdminSystem() {
                     issue={deliveryIssues > 0}
                   />
                 </dl>
+                {systemReadout.silent_sign_ins ? (
+                  <p className="text-sm text-status-warning">
+                    {t("admin.system.silentSignIns", {
+                      count: String(systemReadout.silent_sign_ins.sessions),
+                      since: formatDateTime(systemReadout.silent_sign_ins.since, formatPolicy),
+                    })}
+                  </p>
+                ) : null}
                 {(systemReadout.unbounded_logins ?? []).map((login) => (
                   <p key={`${login.method} ${login.issuer}`} className="text-sm text-status-warning">
                     {t("admin.system.unboundedLogin", { method: login.method, issuer: login.issuer })}

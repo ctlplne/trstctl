@@ -2048,7 +2048,10 @@
                 "createOwnAPIKey",
                 "revokeOwnAPIKey",
                 "getPersonalAccessKeys",
-                "setPersonalAccessKeys"
+                "setPersonalAccessKeys",
+                "getSignInChecks",
+                "setSignInChecks",
+                "testSignInCheck"
             ],
             "api_na": "",
             "cli_surface": [
@@ -2067,7 +2070,10 @@
                 "access my-keys create",
                 "access my-keys revoke",
                 "access my-keys rule",
-                "access my-keys set-rule"
+                "access my-keys set-rule",
+                "access sign-in-checks show",
+                "access sign-in-checks set",
+                "access sign-in-checks test"
             ],
             "cli_na": "",
             "facet_evidence": {

@@ -374,6 +374,9 @@ func addLocalSignInPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pri
 	for t, p := range ssoSignInPrivacyPolicies() {
 		policies[privacyEventPolicyKey{t, 1}] = p
 	}
+	for t, p := range signInCheckPrivacyPolicies() {
+		policies[privacyEventPolicyKey{t, 1}] = p
+	}
 	for t, p := range restoreNoticePrivacyPolicies() {
 		policies[privacyEventPolicyKey{t, 1}] = p
 	}
@@ -432,6 +435,9 @@ func addLocalSignInPrivacyShapes(shapes map[privacyEventPolicyKey]events.Privacy
 	shapes[privacyEventPolicyKey{EventLocalSignInFailuresSummary, 1}] = privacyPayloadShape[LocalSignInFailuresSummary]()
 	shapes[privacyEventPolicyKey{EventSSOSignInSucceeded, 1}] = privacyPayloadShape[SSOSignInSucceeded]()
 	shapes[privacyEventPolicyKey{EventSSOSessionsEnded, 1}] = privacyPayloadShape[SSOSessionsEnded]()
+	shapes[privacyEventPolicyKey{EventSignInChecksSet, 1}] = privacyPayloadShape[SignInChecksSet]()
+	shapes[privacyEventPolicyKey{EventSSOProviderRefused, 1}] = privacyPayloadShape[SSOProviderRefused]()
+	shapes[privacyEventPolicyKey{EventSSORolesChanged, 1}] = privacyPayloadShape[SSORolesChanged]()
 	shapes[privacyEventPolicyKey{EventRestoreNoticeAcknowledged, 1}] = privacyPayloadShape[RestoreNoticeAcknowledged]()
 	shapes[privacyEventPolicyKey{EventRestoreCompleted, 1}] = privacyPayloadShape[RestoreCompleted]()
 }

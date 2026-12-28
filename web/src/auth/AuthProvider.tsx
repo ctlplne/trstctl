@@ -49,6 +49,8 @@ interface AuthState {
   localSetupAvailable: boolean;
   preview: boolean;
   previewAvailable: boolean;
+  /** Why the identity provider ended this browser's sign-in, as the server says it. */
+  signInEnded?: string;
   startPreview: () => void;
   logout: () => Promise<void>;
   /** The server no longer knows this session; the page stays until the person signs in again. */
@@ -291,6 +293,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             localSetupAvailable: methods.local_setup ?? false,
             preview: false,
             previewAvailable: import.meta.env.DEV,
+            signInEnded: err.why,
           });
         } else {
           setState({

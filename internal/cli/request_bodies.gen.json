@@ -13633,6 +13633,28 @@
    }
   ]
  },
+ "PUT /api/v1/access/sign-in-checks": {
+  "schema": "SignInCheckSetting",
+  "fields": [
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
+    "name": "interval_minutes",
+    "type": "integer",
+    "required": true,
+    "description": "How often the source of an open session is asked again, 1 to 720 minutes; 15 unless the organization says otherwise"
+   },
+   {
+    "name": "silence_minutes",
+    "type": "integer",
+    "required": true,
+    "description": "How long a session goes on when its source gives no answer, 0 to 720 minutes; 60 unless the organization says otherwise"
+   }
+  ]
+ },
  "PUT /api/v1/access/targets/{target_type}/{id}": {
   "schema": "PAMTargetUpdateRequest",
   "fields": [

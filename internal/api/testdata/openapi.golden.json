@@ -76720,6 +76720,26 @@
             "description": "How the person signed in: oidc, saml, ldap, kerberos or ntlm.",
             "type": "string"
           },
+          "provider_answer": {
+            "description": "What it said: yes; refused (deleted, switched off, session ended or no access); expired (the sign-in there reached its own end); silent (no answer, which is not a no); not_possible (it cannot be asked).",
+            "enum": [
+              "yes",
+              "refused",
+              "expired",
+              "silent",
+              "not_possible"
+            ],
+            "type": "string"
+          },
+          "provider_asked_at": {
+            "description": "When the identity provider or directory was last asked about the person. Absent for somebody nobody has asked about.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "provider_detail": {
+            "description": "A sentence about an answer that is not yes.",
+            "type": "string"
+          },
           "roles": {
             "description": "The roles of the last sign-in.",
             "items": {
@@ -82006,6 +82026,113 @@
         ],
         "type": "object"
       },
+      "SignInCheckSetting": {
+        "properties": {
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
+          "interval_minutes": {
+            "description": "How often the source of an open session is asked again, 1 to 720 minutes; 15 unless the organization says otherwise.",
+            "type": "integer"
+          },
+          "silence_minutes": {
+            "description": "How long a session goes on when its source gives no answer, 0 to 720 minutes; 60 unless the organization says otherwise.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "interval_minutes",
+          "silence_minutes"
+        ],
+        "type": "object"
+      },
+      "SignInCheckTest": {
+        "properties": {
+          "answer": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "way": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "way",
+          "answer"
+        ],
+        "type": "object"
+      },
+      "SignInChecks": {
+        "properties": {
+          "asked_again": {
+            "description": "Whether the OpenID Connect provider could be asked again at the last sign-in.",
+            "enum": [
+              "works",
+              "not_yet_known",
+              "not_possible"
+            ],
+            "type": "string"
+          },
+          "backchannel_announced": {
+            "description": "Whether the provider announces back-channel logout. It still has to be given the address of this server.",
+            "type": "boolean"
+          },
+          "backchannel_path": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
+          "interval_minutes": {
+            "type": "integer"
+          },
+          "last_answer": {
+            "type": "string"
+          },
+          "last_asked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "scim_members": {
+            "description": "Whether at least one member was created through SCIM.",
+            "type": "boolean"
+          },
+          "silence_minutes": {
+            "type": "integer"
+          },
+          "waiting_sessions": {
+            "description": "Open sessions whose source gives no answer now.",
+            "type": "integer"
+          },
+          "way": {
+            "enum": [
+              "refresh",
+              "userinfo",
+              "introspection",
+              "directory",
+              "none"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "interval_minutes",
+          "silence_minutes",
+          "asked_again",
+          "waiting_sessions",
+          "backchannel_announced",
+          "backchannel_path",
+          "scim_members"
+        ],
+        "type": "object"
+      },
       "SingleOperator": {
         "properties": {
           "available": {
@@ -83844,6 +83971,23 @@
               "none"
             ],
             "type": "string"
+          },
+          "silent_sign_ins": {
+            "description": "Open sessions whose identity provider or directory gives no answer, and since when. Absent while every source answers.",
+            "properties": {
+              "sessions": {
+                "type": "integer"
+              },
+              "since": {
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "sessions",
+              "since"
+            ],
+            "type": "object"
           },
           "started_at": {
             "format": "date-time",
@@ -99161,6 +99305,177 @@
         "summary": "End another principal's live gateway session",
         "x-trstctl-permission": "access:terminate",
         "x-trstctl-sensitive-response": true
+      }
+    },
+    "/api/v1/access/sign-in-checks": {
+      "get": {
+        "operationId": "getSignInChecks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInChecks"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read how the source of a sign-in is asked again, what happens when somebody leaves and after how long",
+        "x-trstctl-permission": "access:read"
+      },
+      "put": {
+        "operationId": "setSignInChecks",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInCheckSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInChecks"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Set how often the source of a sign-in is asked again, and how long a session goes on without an answer",
+        "x-trstctl-permission": "access:write"
+      }
+    },
+    "/api/v1/access/sign-in-checks/test": {
+      "post": {
+        "operationId": "testSignInCheck",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInCheckTest"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Ask the source of your own session once now and show what it said",
+        "x-trstctl-permission": "access:write"
       }
     },
     "/api/v1/access/signins": {
