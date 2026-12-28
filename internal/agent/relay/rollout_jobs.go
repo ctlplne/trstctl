@@ -260,6 +260,9 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 		}
 		defer secret.Wipe(key)
 		request.Key = key
+		if err := hostRollback.KeepOneTimeKey(ref.RunID, ref.DestinationID, time.Now()); err != nil {
+			log.Printf("trstctl-agent: job %d: keep the one-time key of the run: %v", job.JobID, err)
+		}
 	}
 
 	name := payload.Target.Connector

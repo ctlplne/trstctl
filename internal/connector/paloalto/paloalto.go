@@ -57,6 +57,8 @@ type Connector struct {
 	// changes (a PAN-OS partial commit), so a deploy or rollback never pushes
 	// unrelated changes another admin staged. Required with sslTLSProfile.
 	commitAdmin string
+	// target is the serial number of a firewall that a Panorama passes requests on to.
+	target string
 }
 
 // WithSSLTLSProfile makes imports fingerprint-named and bound to the named
@@ -113,6 +115,14 @@ func New(baseURL string, apiKey []byte, opts ...Option) *Connector {
 		o(c)
 	}
 	return c
+}
+
+// via is c as it reaches the firewall with this serial number through the
+// Panorama that c is configured for. It shares c's key.
+func (c *Connector) via(serial string) *Connector {
+	through := *c
+	through.target = serial
+	return &through
 }
 
 // Close destroys the API key copy owned by this one-shot connector.
@@ -304,6 +314,9 @@ func (c *Connector) api(ctx context.Context, sb connector.Sandbox, q url.Values)
 }
 
 func (c *Connector) apiLimit(ctx context.Context, sb connector.Sandbox, q url.Values, limit int) ([]byte, error) {
+	if c.target != "" {
+		q.Set("target", c.target)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err

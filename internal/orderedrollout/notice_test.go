@@ -84,6 +84,13 @@ func TestNoticesSayWhatWhereTrafficAndWhatToDo(t *testing.T) {
 	if week.Reminder != 7 || week.Key == first.Key || week.Headline != "Ordered renewal is still stopped" {
 		t.Errorf("reminder = %+v after %+v", week, first)
 	}
+	// So does one about a run that waits; the limit that had passed was in the first notice.
+	first = Notices(p, waiting, "shop", t0)[0]
+	week = Notices(p, waiting, "shop", waiting.Old.NotAfter.Add(-6*24*time.Hour))[0]
+	if first.Reminder != 0 || week.Reminder != 7 || week.Key == first.Key || week.Headline != "Ordered renewal is still waiting" ||
+		!strings.Contains(week.Detail, "The old certificate stays in service until the run goes on.") {
+		t.Errorf("reminder = %+v after %+v", week, first)
+	}
 }
 
 // A run that once stopped remembers it, and a wait is timed from when it began.

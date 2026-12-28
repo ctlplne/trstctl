@@ -35,6 +35,7 @@ type site struct {
 	key     []byte
 	config  []byte
 	runs    int
+	retry   time.Duration // before a failed push is tried again
 }
 
 func certificate(chain []byte) *orderedrollout.Certificate {
@@ -93,18 +94,27 @@ func (r *destinationRun) Deploy(ctx context.Context, sb connector.Sandbox, _ con
 func (s *site) ask(request orderedrollout.Request) orderedrollout.Unit {
 	s.t.Helper()
 	request.Config, request.Units = s.config, []string{"007000000000001"}
-	c := paloalto.New(s.fw.URL(), testAPIKey)
-	defer c.Close()
-	d := paloalto.NewInspection(c)
-	d.Wait = 50 * time.Millisecond
+	answer := s.run(request, 0)
+	if len(answer.Units) != 1 {
+		s.t.Fatalf("%s: answer %+v", request.Phase, answer)
+	}
+	return answer.Units[0]
+}
+
+// run does one call of one phase.
+func (s *site) run(request orderedrollout.Request, retry time.Duration) orderedrollout.Answer {
+	s.t.Helper()
+	d, closeDestination, err := paloalto.OpenInspection(request.Config, testAPIKey)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer closeDestination()
+	d.Wait, d.RetryPush = 50*time.Millisecond, retry
 	run := &destinationRun{d: d, request: request}
 	if _, err := connector.Run(context.Background(), run, connector.NewHTTPOps(s.fw.Client()), connector.Deployment{}); err != nil {
 		s.t.Fatalf("%s: %v", request.Phase, err)
 	}
-	if len(run.answer.Units) != 1 {
-		s.t.Fatalf("%s: answer %+v", request.Phase, run.answer)
-	}
-	return run.answer.Units[0]
+	return run.answer
 }
 
 func (s *site) want(request orderedrollout.Request, state orderedrollout.UnitState) orderedrollout.Unit {
@@ -595,13 +605,44 @@ func (r *discoveryRun) Deploy(ctx context.Context, sb connector.Sandbox, _ conne
 // tryOnce asks without expecting anything: the call may be cut off.
 func (s *site) tryOnce(request orderedrollout.Request) {
 	request.Config = s.config
-	c := paloalto.New(s.fw.URL(), testAPIKey)
-	defer c.Close()
-	d := paloalto.NewInspection(c)
+	d, closeDestination, err := paloalto.OpenInspection(request.Config, testAPIKey)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer closeDestination()
 	d.Wait = 50 * time.Millisecond
 	_, _ = connector.Run(context.Background(), &destinationRun{d: d, request: request}, connector.NewHTTPOps(s.fw.Client()), connector.Deployment{})
 }
 
 func deploymentOf(name string, chain, key []byte) connector.Deployment {
 	return connector.NewDeployment(name, chain, key)
+}
+
+// A rule of the second virtual system, with its certificates in that system.
+func TestInspectionInASecondVirtualSystem(t *testing.T) {
+	s := newSite(t, paloaltotest.Options{Vsys: []string{"vsys1", "vsys2"}})
+	chain, key := serverCertificate(siteName)
+	if err := s.server.SetCertificate(chain, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := deploy(t, s.fw, testAPIKey, connector.NewDeployment("in-vsys2", chain, key)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.fw.AddRule(paloaltotest.Administrator, paloaltotest.Rule{Name: "second", Vsys: "vsys2", Destination: []string{"203.0.113.20"},
+		Certificates: []string{"in-vsys2"}, LogSuccess: true}); err != nil {
+		t.Fatal(err)
+	}
+	config, err := json.Marshal(map[string]string{"endpoint": s.fw.URL(), "api_key_ref": "secret://connectors/fw",
+		"commit_admin": paloaltotest.Administrator, "inspection_rule": "second", "vsys": "vsys2", "certificate_location": "vsys"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.config, s.current, s.key = config, certificate(chain), key
+	r := s.next()
+	s.want(r.request(orderedrollout.PhaseAdd), orderedrollout.UnitDone)
+	unit := s.want(r.request(orderedrollout.PhaseRemove), orderedrollout.UnitDone)
+	name := connector.DeployedObjectName("trstctl", r.new.Fingerprint)
+	if len(unit.Active) != 1 || unit.Active[0] != r.new.Fingerprint || !strings.Contains(s.fw.Active("/config/devices/entry/vsys/entry[@name='vsys2']/certificate"), name) {
+		t.Fatalf("%+v", unit)
+	}
 }

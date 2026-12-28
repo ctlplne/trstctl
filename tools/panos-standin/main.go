@@ -11,20 +11,30 @@
 // It writes api-key, root.pem and the server's certificate into -dir, and reads
 // server.pem and server-key.pem from there again whenever they change, as a web
 // server does on a renewal.
+//
+// With -panorama the XML API is a Panorama's that manages two firewalls, which
+// clients pass on two addresses (-traffic and -traffic2); each firewall also has
+// an API of its own (-firewall1 and -firewall2) for discovery. With -pair two
+// firewalls are an active/passive pair behind -traffic (-firewall1 and
+// -firewall2 are their management addresses); a line "failover" on standard
+// input moves the active role.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -49,11 +59,19 @@ func run() error {
 	serverAddr := flag.String("server", "127.0.0.1:64202", "address of the web server behind it")
 	name := flag.String("name", "web.example.test", "name of the web server")
 	version := flag.String("version", "11.1.4", "PAN-OS version to behave as")
+	panorama := flag.Bool("panorama", false, "a Panorama that manages two firewalls")
+	pair := flag.Bool("pair", false, "an active/passive pair of firewalls")
+	traffic2 := flag.String("traffic2", "127.0.0.1:64203", "address that clients connect to through the second firewall (-panorama)")
+	firewall1 := flag.String("firewall1", "127.0.0.1:64204", "API of the first firewall (-panorama, -pair)")
+	firewall2 := flag.String("firewall2", "127.0.0.1:64205", "API of the second firewall (-panorama, -pair)")
 	flag.Parse()
 	if *dir == "" {
 		return fmt.Errorf("name a folder with -dir")
 	}
-	for _, address := range []string{*apiAddr, *trafficAddr, *serverAddr} {
+	if *panorama && *pair {
+		return fmt.Errorf("choose -panorama or -pair")
+	}
+	for _, address := range []string{*apiAddr, *trafficAddr, *serverAddr, *traffic2, *firewall1, *firewall2} {
 		host, _, err := net.SplitHostPort(address)
 		if err != nil || host != "localhost" && !net.ParseIP(host).IsLoopback() {
 			return fmt.Errorf("%s: the stand-in listens on this machine only", address)
@@ -87,39 +105,35 @@ func run() error {
 		return err
 	}
 	defer server.Close()
-	firewall := paloaltotest.NewDevice(apiKey, paloaltotest.Options{Version: *version})
-	defer firewall.Close()
-	api := &http.Server{Addr: *apiAddr, Handler: firewall.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	listener, err := net.Listen("tcp", *apiAddr)
-	if err != nil {
-		return err
-	}
-	go func() { _ = api.Serve(listener) }()
-	defer func() { _ = api.Close() }()
-
-	if err := setUp(firewall, "http://"+listener.Addr().String(), apiKey, chain, key); err != nil {
-		return err
-	}
 	_, destination, err := net.SplitHostPort(*serverAddr)
 	if err != nil {
 		return err
 	}
-	proxy, traffic, err := firewall.StartTraffic(*trafficAddr, server.Addr(), "vsys1", "127.0.0.1")
+	site := site{apiKey: apiKey, chain: chain, key: key, server: server.Addr(), version: *version}
+	defer site.close()
+	switch {
+	case *panorama:
+		err = site.panorama(*apiAddr, [2]string{*firewall1, *firewall2}, [2]string{*trafficAddr, *traffic2})
+	case *pair:
+		err = site.pair([2]string{*firewall1, *firewall2}, *trafficAddr)
+	default:
+		err = site.single(*apiAddr, *trafficAddr)
+	}
 	if err != nil {
 		return err
 	}
-	defer proxy.Close()
-
-	log.Printf("firewall API  http://%s  (API key in %s, administrator %q, decryption rule \"inbound-web\" in vsys1)",
-		listener.Addr(), filepath.Join(*dir, "api-key"), paloaltotest.Administrator)
-	log.Printf("clients       %s for %s, trusting %s", traffic, *name, filepath.Join(*dir, "root.pem"))
+	log.Printf("API key       in %s, administrator %q, decryption rule \"inbound-web\"", filepath.Join(*dir, "api-key"), paloaltotest.Administrator)
+	log.Printf("clients       trust %s for %s", filepath.Join(*dir, "root.pem"), *name)
 	log.Printf("web server    port %s, certificate from %s", destination, filepath.Join(*dir, "server.pem"))
+	if *pair {
+		go site.readCommands(os.Stdin)
+	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	served, logged := chain, 0
+	served, logged := chain, [2]int{}
 	for {
 		select {
 		case <-stop:
@@ -132,26 +146,163 @@ func run() error {
 			served = next
 			log.Print("web server: new certificate loaded")
 		}
-		for entries := firewall.Logs(); logged < len(entries); logged++ {
-			e := entries[logged]
-			outcome := "inspected"
-			if e.Error != "" {
-				outcome = e.Error
+		for i, fw := range site.firewalls {
+			for entries := fw.Logs(); logged[i] < len(entries); logged[i]++ {
+				e := entries[logged[i]]
+				outcome := "inspected"
+				if e.Error != "" {
+					outcome = e.Error
+				}
+				log.Printf("decryption log %d: rule %s, %s, serial %s: %s", i+1, e.Rule, e.ServerName, e.Serial, outcome)
 			}
-			log.Printf("decryption log: rule %s, %s, serial %s: %s", e.Rule, e.ServerName, e.Serial, outcome)
 		}
 	}
 }
 
-// setUp does what the firewall's administrator did by hand before: import the
+// site is the firewalls of one stand-in and what they hold.
+type site struct {
+	apiKey, chain, key []byte
+	server, version    string
+	firewalls          []*paloaltotest.Server
+	closers            []func()
+}
+
+func (s *site) close() {
+	for i := len(s.closers) - 1; i >= 0; i-- {
+		s.closers[i]()
+	}
+}
+
+// serve puts a firewall's or Panorama's XML API on address.
+func (s *site) serve(address string, device *paloaltotest.Server) (string, error) {
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return "", err
+	}
+	api := &http.Server{Handler: device.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = api.Serve(listener) }()
+	s.closers = append(s.closers, device.Close, func() { _ = api.Close() })
+	return "http://" + listener.Addr().String(), nil
+}
+
+func (s *site) firewall(address, serial, name string) (*paloaltotest.Server, string, error) {
+	fw := paloaltotest.NewDevice(s.apiKey, paloaltotest.Options{Version: s.version, Serial: serial, Hostname: name})
+	s.firewalls = append(s.firewalls, fw)
+	url, err := s.serve(address, fw)
+	return fw, url, err
+}
+
+func (s *site) traffic(fw *paloaltotest.Server, address string) (string, error) {
+	proxy, bound, err := fw.StartTraffic(address, s.server, "vsys1", "127.0.0.1")
+	if err != nil {
+		return "", err
+	}
+	s.closers = append(s.closers, proxy.Close)
+	return bound, nil
+}
+
+// byHand does what the firewall's administrator did before: import the
 // server's certificate and key, and make the decryption rule.
-func setUp(firewall *paloaltotest.Server, url string, apiKey, chain, key []byte) error {
-	c := paloalto.New(url, apiKey)
+func (s *site) byHand(fw *paloaltotest.Server, url string) error {
+	c := paloalto.New(url, s.apiKey)
 	defer c.Close()
 	if _, err := connector.Run(context.Background(), c, connector.NewHTTPOps(netsec.InsecureLoopbackClient(30*time.Second)),
-		connector.NewDeployment("by-hand", chain, key)); err != nil {
+		connector.NewDeployment("by-hand", s.chain, s.key)); err != nil {
 		return err
 	}
-	return firewall.AddRule(paloaltotest.Administrator, paloaltotest.Rule{Name: "inbound-web", Destination: []string{"127.0.0.1"},
-		Certificates: []string{"by-hand"}, LogSuccess: true})
+	return fw.AddRule(paloaltotest.Administrator, rule("by-hand"))
+}
+
+func rule(certificate string) paloaltotest.Rule {
+	return paloaltotest.Rule{Name: "inbound-web", Destination: []string{"127.0.0.1"}, Certificates: []string{certificate}, LogSuccess: true}
+}
+
+func (s *site) single(apiAddr, trafficAddr string) error {
+	fw, url, err := s.firewall(apiAddr, "", "")
+	if err != nil {
+		return err
+	}
+	if err := s.byHand(fw, url); err != nil {
+		return err
+	}
+	traffic, err := s.traffic(fw, trafficAddr)
+	if err != nil {
+		return err
+	}
+	log.Printf("firewall API  %s", url)
+	log.Printf("through it    %s", traffic)
+	return nil
+}
+
+func (s *site) panorama(apiAddr string, firewalls, traffic [2]string) error {
+	pano := paloaltotest.NewDevicePanorama(s.apiKey, paloaltotest.Options{Version: s.version})
+	url, err := s.serve(apiAddr, pano)
+	if err != nil {
+		return err
+	}
+	serials := []string{"007000000000001", "007000000000002"}
+	steps := []func() error{
+		func() error { return pano.AddDeviceGroup("web", "") },
+		func() error { return pano.AddTemplate("tpl-web") },
+		func() error { return pano.AddTemplateStack("stack-web", []string{"tpl-web"}, serials) },
+	}
+	for i, serial := range serials {
+		steps = append(steps, func() error {
+			fw, own, err := s.firewall(firewalls[i], serial, fmt.Sprintf("fw-%d", i+1))
+			if err != nil {
+				return err
+			}
+			if err := pano.Manage(fw, "web"); err != nil {
+				return err
+			}
+			bound, err := s.traffic(fw, traffic[i])
+			log.Printf("firewall %d    API %s, clients through %s", i+1, own, bound)
+			return err
+		})
+	}
+	steps = append(steps,
+		func() error { return pano.AddTemplateCertificate("tpl-web", "by-hand", s.chain, s.key) },
+		func() error { return pano.AddPanoramaRule("web", "pre-rulebase", rule("by-hand")) },
+		pano.Push)
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	log.Printf("Panorama API  %s (manager panorama, device_group web, template tpl-web)", url)
+	return nil
+}
+
+func (s *site) pair(firewalls [2]string, trafficAddr string) error {
+	first, firstURL, err := s.firewall(firewalls[0], "007000000000001", "fw-1")
+	if err != nil {
+		return err
+	}
+	second, secondURL, err := s.firewall(firewalls[1], "007000000000002", "fw-2")
+	if err != nil {
+		return err
+	}
+	paloaltotest.PairUp(first, second, false, true)
+	if err := s.byHand(first, firstURL); err != nil {
+		return err
+	}
+	second.Settle()
+	proxy, bound, err := paloaltotest.StartPairTraffic(first, second, trafficAddr, s.server, "vsys1", "127.0.0.1")
+	if err != nil {
+		return err
+	}
+	s.closers = append(s.closers, proxy.Close)
+	log.Printf("pair          endpoint %s, peer_endpoint %s, clients through %s", firstURL, secondURL, bound)
+	log.Printf("              type failover and Enter to move the active role")
+	return nil
+}
+
+func (s *site) readCommands(in io.Reader) {
+	lines := bufio.NewScanner(in)
+	for lines.Scan() {
+		if strings.TrimSpace(lines.Text()) == "failover" {
+			s.firewalls[0].Failover()
+			log.Printf("the active member is now fw-%d", map[bool]int{true: 1, false: 2}[s.firewalls[0].IsActive()])
+		}
+	}
 }

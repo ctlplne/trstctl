@@ -82,6 +82,12 @@ type change struct {
 // privateKeyMark stands where a device keeps the sealed private key of an entry.
 const privateKeyMark = "-AQ==SEALED-BY-THE-MASTER-KEY-OF-THIS-STAND-IN"
 
+type configEntry struct {
+	seq              int
+	admin, cmd, path string
+	at               time.Time
+}
+
 type cannedAnswer struct {
 	match func(url.Values) bool
 	body  []byte
@@ -94,9 +100,13 @@ type job struct {
 	description string
 	changes     []change
 	readyAt     time.Time
-	done        bool
-	failed      string
-	fail        bool
+	// push is set for a commit-all of a Panorama.
+	push     *pushOrder
+	results  []pushResult
+	finished time.Time
+	done     bool
+	failed   string
+	fail     bool
 }
 
 // Server is a stand-in firewall.
@@ -138,12 +148,20 @@ type Server struct {
 	// commitFailures is how many of the next commit requests are refused.
 	commitFailures int
 	offline        bool
-	before         func(url.Values) bool
-	keyReads       []string
-	onKeyRead      func(xpath string)
-	answers        []cannedAnswer
-	skew           time.Duration
-	zone           *time.Location
+	// panorama is set when this is a Panorama; history holds every committed
+	// change in order.
+	panorama *panoramaState
+	history  []change
+	// ha is set for a member of a high-availability pair.
+	ha *haMember
+	// configLog holds each configuration change with who made it.
+	configLog []configEntry
+	before    func(url.Values) bool
+	keyReads  []string
+	onKeyRead func(xpath string)
+	answers   []cannedAnswer
+	skew      time.Duration
+	zone      *time.Location
 
 	// Keys that the firewall generated itself, the pending request each such
 	// object holds until a certificate is imported for it, and how often a
@@ -599,6 +617,11 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	for key, values := range form {
 		q[key] = append(q[key], values...)
 	}
+	s.serve(w, admin, q, file, mediaType == "multipart/form-data")
+}
+
+// serve answers one authenticated request, also one that a Panorama passed on.
+func (s *Server) serve(w http.ResponseWriter, admin string, q url.Values, file []byte, multipart bool) {
 	s.mu.Lock()
 	before, answers := s.before, s.answers
 	s.mu.Unlock()
@@ -612,6 +635,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if s.panorama != nil && s.servePanorama(w, admin, q, file, multipart) {
+		return
+	}
 	switch q.Get("type") {
 	case "config":
 		s.handleConfig(w, admin, q)
@@ -624,7 +650,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	case "log":
 		s.handleLog(w, q)
 	case "import":
-		if mediaType != "multipart/form-data" {
+		if !multipart {
 			writeError(w, http.StatusBadRequest, 400, "an import is a multipart form with the field file")
 			return
 		}
@@ -638,6 +664,11 @@ func (s *Server) handleImport(w http.ResponseWriter, admin string, q url.Values,
 	for key := range q {
 		switch key {
 		case "type", "category", "certificate-name", "format", "passphrase", "vsys":
+		case "target-tpl", "target-tpl-vsys":
+			if s.panorama == nil {
+				writeError(w, http.StatusBadRequest, 400, "unknown parameter "+key)
+				return
+			}
 		default:
 			writeError(w, http.StatusBadRequest, 400, "unknown parameter "+key)
 			return
@@ -683,6 +714,18 @@ func (s *Server) handleImport(w http.ResponseWriter, admin string, q url.Values,
 			return
 		}
 		holder = deviceEntry + "/vsys/entry[@name='" + vsys + "']"
+	}
+	if s.panorama != nil {
+		template := q.Get("target-tpl")
+		at, err := parseXPath(templatePath(template) + "/config/shared")
+		if err != nil || s.candidate().find(at) == nil {
+			writeError(w, http.StatusOK, 12, "an import on Panorama names a template with target-tpl")
+			return
+		}
+		holder = templatePath(template) + "/config/shared"
+		if v := q.Get("target-tpl-vsys"); v != "" {
+			holder = templatePath(template) + "/config/devices/entry[@name='localhost.localdomain']/vsys/entry[@name='" + v + "']"
+		}
 	}
 	xpath := holder + "/certificate/entry[@name='" + name + "']"
 	if deviceKey, device := s.deviceKeys[name]; device {
@@ -836,12 +879,17 @@ func (s *Server) change(admin, action, xpath, element string) error {
 		return err
 	}
 	s.pending = append(s.pending, c)
+	s.logChange(c)
 	return nil
 }
 
 // validate holds the references of a configuration: a rule or a profile names
 // certificates that exist, in the form this version of PAN-OS takes.
 func (s *Server) validate(config *node) error {
+	// A rule of a device group names certificates that templates hold.
+	if s.panorama != nil {
+		return nil
+	}
 	exists := map[string]bool{}
 	for _, entry := range s.certificateEntries(config) {
 		if entry.value("public-key") != "" {
@@ -974,11 +1022,16 @@ func (s *Server) startJob(kind, only, description string) *job {
 // settle finishes the jobs whose time has come: a commit puts its changes into
 // the active configuration, or fails and leaves them uncommitted.
 func (s *Server) settle() {
+	s.receiveSync()
 	for _, j := range s.jobs {
 		if j.done || s.clock().Before(j.readyAt) {
 			continue
 		}
-		j.done = true
+		j.done, j.finished = true, s.now()
+		if j.push != nil {
+			s.runPush(j)
+			continue
+		}
 		next := s.active.clone()
 		for _, c := range j.changes {
 			applyChange(next, c)
@@ -993,6 +1046,8 @@ func (s *Server) settle() {
 			continue
 		}
 		s.active = next
+		s.history = append(s.history, j.changes...)
+		s.syncToPeer(j.changes)
 		s.pending = slices.DeleteFunc(s.pending, func(c change) bool {
 			return slices.ContainsFunc(j.changes, func(taken change) bool { return &taken.path[0] == &c.path[0] })
 		})
@@ -1030,6 +1085,8 @@ func (s *Server) handleOp(w http.ResponseWriter, admin, cmd string) {
 	defer s.mu.Unlock()
 	s.settle()
 	switch {
+	case command.at("show", "high-availability", "state") != nil:
+		writeResult(w, s.haState())
 	case command.at("show", "clock") != nil:
 		writeResult(w, escape(s.now().Format("Mon Jan 2 15:04:05 MST 2006"))+"\n")
 	case command.at("show", "system", "info") != nil:
@@ -1078,8 +1135,22 @@ func (s *Server) jobXML(j *job) string {
 			result = "FAIL"
 		}
 	}
-	return "<job><id>" + strconv.Itoa(j.id) + "</id><type>" + j.kind + "</type><user>" + escape(j.admin) + "</user><status>" + status +
-		"</status><result>" + result + "</result><description>" + escape(j.description) + "</description><details><line>" +
+	tfin := ""
+	if j.done {
+		tfin = j.finished.Format(logTime)
+	}
+	results := ""
+	if j.push != nil {
+		var b strings.Builder
+		b.WriteString("<devices>")
+		for _, r := range j.results {
+			b.WriteString("<entry><serial-no>" + escape(r.serial) + "</serial-no><result>" + r.result + "</result><details><line>" + escape(r.detail) + "</line></details></entry>")
+		}
+		b.WriteString("</devices>")
+		results = b.String()
+	}
+	return "<job>" + results + "<id>" + strconv.Itoa(j.id) + "</id><type>" + j.kind + "</type><user>" + escape(j.admin) + "</user><status>" + status +
+		"</status><result>" + result + "</result><description>" + escape(j.description) + "</description><tfin>" + tfin + "</tfin><details><line>" +
 		escape(j.failed) + "</line></details></job>"
 }
 
@@ -1279,4 +1350,19 @@ func (s *Server) MarkKeyInHSM(name string) error {
 		return err
 	}
 	return s.Commit(Administrator)
+}
+
+// logChange records a change in the configuration log, whose path names the
+// parts of the xpath.
+func (s *Server) logChange(c change) {
+	var path []string
+	for _, part := range c.path[1:] {
+		for _, v := range []string{part.tag, part.name, part.text} {
+			if v != "" && v != "entry" {
+				path = append(path, v)
+			}
+		}
+	}
+	s.configLog = append(s.configLog, configEntry{seq: len(s.configLog) + 1, admin: c.admin, cmd: c.action,
+		path: strings.Join(path, " "), at: s.now()})
 }

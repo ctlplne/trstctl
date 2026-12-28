@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -33,9 +34,14 @@ type element struct {
 	Nodes   []element  `xml:",any"`
 }
 
-func (e *element) name() string {
+func (e *element) name() string { return e.attribute("name") }
+
+func (e *element) attribute(name string) string {
+	if e == nil {
+		return ""
+	}
 	for _, a := range e.Attrs {
-		if a.Name.Local == "name" {
+		if a.Name.Local == name {
 			return a.Value
 		}
 	}
@@ -199,6 +205,19 @@ func (c *Connector) uncommitted(ctx context.Context, sb connector.Sandbox, admin
 type deviceJob struct {
 	id                                   int
 	kind, user, status, result, describe string
+	finished                             string
+	// devices holds the result of a push for each firewall, by serial number.
+	devices map[string]string
+}
+
+// seenEnd is when the job finished, on this machine's clock; offset is the
+// device's clock against it.
+func (j deviceJob) seenEnd(offset time.Duration) time.Time {
+	at, err := time.Parse(firewallTime, j.finished)
+	if err != nil {
+		return time.Now()
+	}
+	return at.Add(-offset)
 }
 
 func (j deviceJob) running() bool {
@@ -207,8 +226,14 @@ func (j deviceJob) running() bool {
 
 func parseJob(e *element) deviceJob {
 	id, _ := strconv.Atoi(e.value("id"))
-	return deviceJob{id: id, kind: e.value("type"), user: e.value("user"), status: e.value("status"),
-		result: e.value("result"), describe: e.value("description")}
+	job := deviceJob{id: id, kind: e.value("type"), user: e.value("user"), status: e.value("status"),
+		result: e.value("result"), describe: e.value("description"), finished: e.value("tfin"), devices: map[string]string{}}
+	if devices := e.child("devices"); devices != nil {
+		for i := range devices.Nodes {
+			job.devices[devices.Nodes[i].value("serial-no")] = devices.Nodes[i].value("result")
+		}
+	}
+	return job
 }
 
 func (c *Connector) jobs(ctx context.Context, sb connector.Sandbox, which string) ([]deviceJob, error) {
@@ -265,17 +290,22 @@ func (c *Connector) entryNames(ctx context.Context, sb connector.Sandbox, action
 	return out, nil
 }
 
+// firewallHolders are the places of a firewall's certificate objects that a
+// rule of the virtual system can name.
+func firewallHolders(vsys string) []string {
+	return []string{"/config/shared", deviceEntryPath + "/vsys/entry[@name='" + vsys + "']"}
+}
+
 // certificateObjects lists the certificate objects of the candidate (get) or the
-// active (show) configuration, shared and of the virtual system, and reads the
-// public part of those that want names. A name in the virtual system hides the
-// same name in shared.
+// active (show) configuration below holders, and reads the public part of those
+// that want names. A name in a later holder hides the same name in an earlier one.
 //
 // A certificate entry holds the site's private key, sealed with the firewall's
 // master key, which many firewalls never changed. So no entry is read as a
 // whole, only its certificate and its hardware security module mark.
-func (c *Connector) certificateObjects(ctx context.Context, sb connector.Sandbox, action, vsys string, want func(string) bool) (map[string]certificateObject, error) {
+func (c *Connector) certificateObjects(ctx context.Context, sb connector.Sandbox, action string, holders []string, want func(string) bool) (map[string]certificateObject, error) {
 	out := map[string]certificateObject{}
-	for _, holder := range []string{"/config/shared", deviceEntryPath + "/vsys/entry[@name='" + vsys + "']"} {
+	for _, holder := range holders {
 		names, err := c.entryNames(ctx, sb, action, holder+"/certificate")
 		if err != nil {
 			return nil, fmt.Errorf("list certificates: %w", err)

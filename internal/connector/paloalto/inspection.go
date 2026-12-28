@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +33,9 @@ import (
 // write would undo them.
 
 const (
+	managerFirewall = "firewall"
+	managerPanorama = "panorama"
+
 	maxInspectionCertificates = 12
 	defaultJobWait            = 15 * time.Second
 	againWorking              = 10 * time.Second
@@ -46,6 +50,11 @@ type InspectionSettings struct {
 	// CommitAdmin is the administrator that the API key belongs to. Commits are
 	// limited to its changes.
 	CommitAdmin string `json:"commit_admin"`
+	// PeerEndpoint is the management address of the other member of a
+	// high-availability pair, and PeerAPIKeyRef its API key, when that is not
+	// the same as the first one's.
+	PeerEndpoint  string `json:"peer_endpoint,omitempty"`
+	PeerAPIKeyRef string `json:"peer_api_key_ref,omitempty"`
 	// Rule is the decryption rule whose certificates are replaced.
 	Rule string `json:"inspection_rule"`
 	// Vsys is the virtual system of the rule, "vsys1" unless set.
@@ -56,6 +65,19 @@ type InspectionSettings struct {
 	// CertificateName starts the name of each certificate object, "trstctl"
 	// unless set.
 	CertificateName string `json:"certificate_name,omitempty"`
+	// Manager is "firewall" (unless set), for a firewall that is managed
+	// directly, or "panorama": endpoint and commit_admin are then Panorama's.
+	Manager string `json:"manager,omitempty"`
+	// DeviceGroup is the Panorama device group whose rulebase holds the rule
+	// ("shared" for the shared one). The firewalls of the group and of the
+	// groups below it get the certificate.
+	DeviceGroup string `json:"device_group,omitempty"`
+	// Rulebase is "pre-rulebase" (unless set) or "post-rulebase".
+	Rulebase string `json:"rulebase,omitempty"`
+	// Template is the template that the certificate is imported into, and
+	// TemplateVsys its virtual system; without one the certificate is shared.
+	Template     string `json:"template,omitempty"`
+	TemplateVsys string `json:"template_vsys,omitempty"`
 	// ClientSourceAddress is the address that the firewall sees for the agent
 	// that connects as a client, when something translates it on the way.
 	ClientSourceAddress string `json:"client_source_address,omitempty"`
@@ -72,8 +94,14 @@ func ParseInspectionSettings(config []byte) (InspectionSettings, error) {
 	if set, _ := all["ssl_tls_profile"].(string); set != "" {
 		return s, errors.New("paloalto: set inspection_rule or ssl_tls_profile, not both: one destination keeps one of them current")
 	}
+	if s.Manager == "" {
+		s.Manager = managerFirewall
+	}
 	if s.Vsys == "" {
 		s.Vsys = "vsys1"
+	}
+	if s.Rulebase == "" {
+		s.Rulebase = "pre-rulebase"
 	}
 	if s.CertificateLocation == "" {
 		s.CertificateLocation = "shared"
@@ -86,6 +114,10 @@ func ParseInspectionSettings(config []byte) (InspectionSettings, error) {
 		return s, errors.New("paloalto: an inspection destination needs endpoint and api_key_ref")
 	case s.ClientSourceAddress != "" && net.ParseIP(s.ClientSourceAddress) == nil:
 		return s, errors.New("paloalto: client_source_address must be an IP address")
+	case s.PeerEndpoint != "" && (!managementAddress(s.PeerEndpoint) || s.PeerEndpoint == s.Endpoint):
+		return s, errors.New("paloalto: peer_endpoint must be the https management address of the other member")
+	case s.PeerEndpoint != "" && s.Manager == managerPanorama:
+		return s, errors.New("paloalto: a Panorama destination takes no peer_endpoint: the members of a pair are in the device group")
 	case !managementAddress(s.Endpoint):
 		return s, errors.New("paloalto: endpoint must use https: the API key and the private key go to it")
 	case !panObjectName.MatchString(s.CommitAdmin):
@@ -96,6 +128,16 @@ func ParseInspectionSettings(config []byte) (InspectionSettings, error) {
 		return s, errors.New("paloalto: vsys must be a virtual system such as vsys1")
 	case s.CertificateLocation != "shared" && s.CertificateLocation != "vsys":
 		return s, errors.New("paloalto: certificate_location must be shared or vsys")
+	case s.Manager != managerFirewall && s.Manager != managerPanorama:
+		return s, errors.New("paloalto: manager must be firewall or panorama")
+	case s.Manager == managerFirewall && (s.DeviceGroup != "" || s.Template != "" || s.TemplateVsys != ""):
+		return s, errors.New("paloalto: device_group and template belong to a destination with manager panorama")
+	case s.Manager == managerPanorama && (!ruleName.MatchString(s.DeviceGroup) || !ruleName.MatchString(s.Template)):
+		return s, errors.New("paloalto: a Panorama destination needs device_group and template")
+	case s.TemplateVsys != "" && !vsysName.MatchString(s.TemplateVsys):
+		return s, errors.New("paloalto: template_vsys must be a virtual system such as vsys1")
+	case s.Rulebase != "pre-rulebase" && s.Rulebase != "post-rulebase":
+		return s, errors.New("paloalto: rulebase must be pre-rulebase or post-rulebase")
 	case !inspectionObjectBase.MatchString(s.CertificateName):
 		return s, errors.New("paloalto: certificate_name must be 1-50 letters, digits, '_' or '-'")
 	}
@@ -106,22 +148,33 @@ func ParseInspectionSettings(config []byte) (InspectionSettings, error) {
 // into the TLS sessions of a server.
 type Inspection struct {
 	c *Connector
+	// Peer reaches the other member of a high-availability pair.
+	Peer *Connector
 	// Wait is how long one call waits for a commit job before it answers that
 	// the unit is working.
 	Wait time.Duration
 	// Resolve looks up the addresses of the name that clients connect to.
 	Resolve func(ctx context.Context, host string) ([]string, error)
+	// RetryPush is how long after a failed push the push is not tried again.
+	RetryPush time.Duration
 }
 
 var _ orderedrollout.Destination = (*Inspection)(nil)
 
 // NewInspection returns the destination for the firewall that c reaches.
 func NewInspection(c *Connector) *Inspection {
-	return &Inspection{c: c, Wait: defaultJobWait, Resolve: net.DefaultResolver.LookupHost}
+	return &Inspection{c: c, Wait: defaultJobWait, Resolve: net.DefaultResolver.LookupHost, RetryPush: defaultRetryPush}
 }
 
-// Capabilities is the grant of the destination: the firewall and nothing else.
-func (d *Inspection) Capabilities() pluginhost.Grant { return d.c.Capabilities() }
+// Capabilities is the grant of the destination: the firewall, and its peer in a
+// pair, and nothing else.
+func (d *Inspection) Capabilities() pluginhost.Grant {
+	grant := d.c.Capabilities()
+	if d.Peer != nil {
+		grant = grant.WithPathPrefix(pluginhost.CapNetDial, d.Peer.host)
+	}
+	return grant
+}
 
 // Phases lists what a firewall does. It never serves, so it has no switch.
 func (*Inspection) Phases() []orderedrollout.Phase {
@@ -163,6 +216,21 @@ type phaseRun struct {
 	// adds and removes are the certificates that this phase puts into the rule
 	// and takes out of it: what a failed commit takes back.
 	adds, removes []string
+	// ruleAt is the xpath of the rule, holders the places of certificate objects
+	// and into where a new object is imported: on a firewall or on a Panorama.
+	ruleAt  string
+	holders []string
+	into    importTarget
+	// single says that the firewalls that get the rule hold one certificate, so
+	// the new one takes the old one's place.
+	single bool
+	// oldest is the version of the oldest firewall that gets the rule.
+	oldest string
+	// clockOffset is the device's clock against this machine's.
+	clockOffset time.Duration
+	// configSeq is the newest entry of the configuration log before the rule was
+	// read, on a version that holds the rule's certificate as one value.
+	configSeq uint64
 }
 
 // Run does one phase. It looks first at what is there, so that any call may be
@@ -176,6 +244,17 @@ func (d *Inspection) Run(ctx context.Context, sb connector.Sandbox, request orde
 		return orderedrollout.Answer{}, fmt.Errorf("paloalto: a firewall has no phase %q", request.Phase)
 	}
 	r := &phaseRun{d: d, sb: sb, request: request, settings: settings, proof: map[string]string{"rule": settings.Rule}}
+	if settings.Manager == managerPanorama {
+		return r.runPanorama(ctx)
+	}
+	r.ruleAt = deviceEntryPath + "/vsys/entry[@name='" + settings.Vsys + "']/rulebase/decryption/rules/entry[@name='" + settings.Rule + "']"
+	r.holders = firewallHolders(settings.Vsys)
+	if settings.CertificateLocation == "vsys" {
+		r.into.Vsys = settings.Vsys
+	}
+	if settings.PeerEndpoint != "" {
+		return r.runPair(ctx)
+	}
 	unit := orderedrollout.Unit{Kind: "firewall", State: orderedrollout.UnitDone}
 	r.info, err = d.c.systemInfo(ctx, sb)
 	if err != nil {
@@ -190,6 +269,7 @@ func (d *Inspection) Run(ctx context.Context, sb connector.Sandbox, request orde
 		return orderedrollout.Answer{Units: []orderedrollout.Unit{unit}, Again: againWaiting}, nil
 	}
 	unit.ID, unit.Name, unit.Version = r.info.serial, r.info.hostname, r.info.version
+	r.single, r.oldest = !r.info.holdsSeveral(), r.info.version
 	if len(request.Only) > 0 && !slices.Contains(request.Only, unit.ID) {
 		return orderedrollout.Answer{}, nil
 	}
@@ -198,26 +278,37 @@ func (d *Inspection) Run(ctx context.Context, sb connector.Sandbox, request orde
 		err = refused("This firewall (serial "+unit.ID+") is not one that the approval names.",
 			"Check the management address of the destination, then approve the rollout again.")
 	default:
-		err = r.phase(ctx)
+		if request.Phase == orderedrollout.PhaseCheck || request.Phase == orderedrollout.PhaseAdd {
+			err = r.refusePairWithoutPeer(ctx)
+		}
+		if err == nil {
+			err = r.phase(ctx)
+		}
 	}
-	answer := orderedrollout.Answer{}
+	answer := orderedrollout.Answer{Again: applyOutcome(&unit, err)}
+	unit.Active, unit.Proof, unit.At = r.active, r.proof, time.Now().UTC()
+	answer.Units = []orderedrollout.Unit{unit}
+	return answer, nil
+}
+
+// applyOutcome writes what a phase came to into the unit and says when to ask
+// again.
+func applyOutcome(unit *orderedrollout.Unit, err error) time.Duration {
 	var state *outcome
 	switch {
 	case errors.As(err, &state):
 		unit.State, unit.Why, unit.Next = state.state, state.why, state.next
 		if state.state == orderedrollout.UnitWorking {
-			answer.Again = againWorking
+			return againWorking
 		}
 		if state.state == orderedrollout.UnitWaiting {
-			answer.Again = againWaiting
+			return againWaiting
 		}
 	case err != nil:
 		unit.State, unit.Why = orderedrollout.UnitFailed, "A request to the firewall did not succeed: "+err.Error()
 		unit.Next = "Try again. The relay's log says more."
 	}
-	unit.Active, unit.Proof, unit.At = r.active, r.proof, time.Now().UTC()
-	answer.Units = []orderedrollout.Unit{unit}
-	return answer, nil
+	return 0
 }
 
 func (r *phaseRun) phase(ctx context.Context) error {
@@ -236,9 +327,9 @@ func (r *phaseRun) phase(ctx context.Context) error {
 
 // ---- the rule ----
 
-func (r *phaseRun) rulePath() string {
-	return deviceEntryPath + "/vsys/entry[@name='" + r.settings.Vsys + "']/rulebase/decryption/rules/entry[@name='" + r.settings.Rule + "']"
-}
+// several reports whether the new certificate stands beside the old one in the
+// rule.
+func (r *phaseRun) several() bool { return !r.single }
 
 // ruleView is a rule without its certificates, and its certificates.
 type ruleView struct {
@@ -286,13 +377,17 @@ func writeRest(b *strings.Builder, e *element) {
 // refuses one that holds somebody's uncommitted change.
 func (r *phaseRun) rule(ctx context.Context) (active, candidate ruleView, err error) {
 	read := func(action string) (ruleView, error) {
-		entry, err := r.d.c.configEntry(ctx, r.sb, action, r.rulePath())
+		entry, err := r.d.c.configEntry(ctx, r.sb, action, r.ruleAt)
 		if err != nil {
 			return ruleView{}, err
 		}
 		if entry == nil {
+			if r.settings.Manager == managerPanorama {
+				return ruleView{}, refused("Panorama has no decryption rule "+r.settings.Rule+" in the "+r.settings.Rulebase+" of "+r.settings.DeviceGroup+".",
+					"Check the rule's name, device group and rulebase.")
+			}
 			return ruleView{}, refused("The firewall's own configuration has no decryption rule "+r.settings.Rule+" in "+r.settings.Vsys+".",
-				"Check the rule's name and virtual system. A rule that Panorama pushes is changed in Panorama.")
+				"Check the rule's name and virtual system. A rule that Panorama pushes is changed in Panorama: set manager to panorama.")
 		}
 		return viewRule(entry)
 	}
@@ -338,7 +433,7 @@ func (r *phaseRun) idle(ctx context.Context, objects []string) error {
 		return err
 	}
 	for _, xpath := range changed {
-		if !strings.HasPrefix(xpath, r.rulePath()) && !slices.ContainsFunc(objects, func(name string) bool {
+		if !strings.HasPrefix(xpath, r.ruleAt) && !slices.ContainsFunc(objects, func(name string) bool {
 			return strings.HasSuffix(xpath, "/certificate/entry[@name='"+name+"']")
 		}) {
 			return refused("The account "+r.settings.CommitAdmin+" has uncommitted changes that trstctl did not make. A commit would take them along.",
@@ -383,6 +478,11 @@ type ruleState struct {
 func (r *phaseRun) read(ctx context.Context) (ruleState, error) {
 	var s ruleState
 	var err error
+	if !r.info.holdsSeveral() {
+		if r.configSeq, err = r.newestConfigChange(ctx); err != nil {
+			return s, err
+		}
+	}
 	if s.active, s.candidate, err = r.rule(ctx); err != nil {
 		return s, err
 	}
@@ -391,10 +491,10 @@ func (r *phaseRun) read(ctx context.Context) (ruleState, error) {
 		return slices.Contains(s.active.certificates, name) || slices.Contains(s.candidate.certificates, name) ||
 			strings.HasPrefix(name, r.settings.CertificateName+"-")
 	}
-	if s.running, err = r.d.c.certificateObjects(ctx, r.sb, "show", r.settings.Vsys, needed); err != nil {
+	if s.running, err = r.d.c.certificateObjects(ctx, r.sb, "show", r.holders, needed); err != nil {
 		return s, err
 	}
-	if s.staged, err = r.d.c.certificateObjects(ctx, r.sb, "get", r.settings.Vsys, needed); err != nil {
+	if s.staged, err = r.d.c.certificateObjects(ctx, r.sb, "get", r.holders, needed); err != nil {
 		return s, err
 	}
 	r.active = fingerprintsOf(s.running, s.active.certificates)
@@ -423,11 +523,11 @@ func (r *phaseRun) room(s ruleState) error {
 	if fingerprint != "" && slices.ContainsFunc(r.active, func(f string) bool { return sameFingerprint(f, fingerprint) }) {
 		return nil
 	}
-	if !r.info.holdsSeveral() {
+	if !r.several() {
 		if r.request.WindowOpen {
 			return nil
 		}
-		return refused("PAN-OS "+r.info.version+" holds one certificate in a rule, so there is a moment in which the firewall and the server differ and sessions end.",
+		return refused("PAN-OS "+r.oldest+" holds one certificate in a rule, so there is a moment in which the firewall and the server differ and sessions end.",
 			"Choose a maintenance window for this firewall, or upgrade it to PAN-OS 10.2 or later.")
 	}
 	if len(s.candidate.certificates) >= maxInspectionCertificates && !slices.Contains(s.candidate.certificates, r.objectName(fingerprint)) {
@@ -511,7 +611,7 @@ func (r *phaseRun) add(ctx context.Context) error {
 // withNew is the list of certificates after the new one joined: beside the
 // others, or in place of them on a version that holds one.
 func (r *phaseRun) withNew(certificates []string, name string) []string {
-	if !r.info.holdsSeveral() {
+	if !r.several() {
 		return []string{name}
 	}
 	if slices.Contains(certificates, name) {
@@ -537,10 +637,8 @@ func (r *phaseRun) importNew(ctx context.Context, s ruleState, name, fingerprint
 	if len(r.request.Key) == 0 {
 		return refused("No copy of the private key came with this step.", "Start the step again from the rollout.")
 	}
-	to := importTarget{Name: name}
-	if r.settings.CertificateLocation == "vsys" {
-		to.Vsys = r.settings.Vsys
-	}
+	to := r.into
+	to.Name = name
 	if err := r.d.c.importCertificate(ctx, r.sb, to, r.request.New.ChainPEM, r.request.Key); err != nil {
 		return r.lockedOr(ctx, fmt.Errorf("import the certificate and key: %w", err))
 	}
@@ -557,7 +655,22 @@ func (r *phaseRun) write(ctx context.Context, before ruleView, target []string) 
 	if err := r.setCertificates(ctx, before.certificates, target); err != nil {
 		return r.lockedOr(ctx, err)
 	}
-	entry, err := r.d.c.configEntry(ctx, r.sb, "get", r.rulePath())
+	if !r.info.holdsSeveral() {
+		// The one certificate is written as one value, so a change that
+		// somebody made since the reading was overwritten: find it and say so.
+		who, at, err := r.foreignChange(ctx)
+		if err != nil {
+			return err
+		}
+		if who != "" {
+			if undo := r.setCertificates(ctx, target, before.certificates); undo != nil {
+				return undo
+			}
+			return refused(who+" changed the rule "+r.settings.Rule+" at "+at+" while trstctl was writing it, and that change of the certificate may be overwritten.",
+				"Look at the rule's certificate with "+who+", commit what it should be, then try again.")
+		}
+	}
+	entry, err := r.d.c.configEntry(ctx, r.sb, "get", r.ruleAt)
 	if err != nil {
 		return err
 	}
@@ -583,7 +696,7 @@ func (r *phaseRun) lockedOr(ctx context.Context, err error) error {
 }
 
 func (r *phaseRun) setCertificates(ctx context.Context, have, want []string) error {
-	path := r.rulePath() + "/type/ssl-inbound-inspection"
+	path := r.ruleAt + "/type/ssl-inbound-inspection"
 	if !r.info.holdsSeveral() {
 		if len(want) != 1 {
 			return errors.New("this version takes one certificate in a rule")
@@ -655,7 +768,7 @@ func (r *phaseRun) lastCommit(ctx context.Context) error {
 // anything to take back.
 func (r *phaseRun) takeBack(ctx context.Context) (bool, error) {
 	read := func(action string) (ruleView, error) {
-		entry, err := r.d.c.configEntry(ctx, r.sb, action, r.rulePath())
+		entry, err := r.d.c.configEntry(ctx, r.sb, action, r.ruleAt)
 		if err != nil {
 			return ruleView{}, err
 		}
@@ -688,13 +801,13 @@ func (r *phaseRun) takeBack(ctx context.Context) (bool, error) {
 			"Revert the uncommitted changes of "+r.settings.CommitAdmin+" on the firewall.")
 	}
 	// The certificate that was imported for this step and never committed.
-	for _, name := range r.adds {
-		if slices.Contains(active.certificates, name) || name != r.proof["object"] {
-			continue
-		}
-		running, err := r.d.c.entryNames(ctx, r.sb, "show", "/config/shared/certificate")
-		if err == nil && !slices.Contains(running, name) && r.settings.CertificateLocation == "shared" {
-			if err := r.deleteObject(ctx, certificateObject{xpath: "/config/shared/certificate/entry[@name='" + name + "']"}); err != nil {
+	name := r.proof["object"]
+	if slices.Contains(r.adds, name) && !slices.Contains(active.certificates, name) {
+		none := func(string) bool { return false }
+		running, errRunning := r.d.c.certificateObjects(ctx, r.sb, "show", r.holders, none)
+		staged, errStaged := r.d.c.certificateObjects(ctx, r.sb, "get", r.holders, none)
+		if _, committed := running[name]; errRunning == nil && errStaged == nil && !committed {
+			if object, ok := staged[name]; ok && r.deleteObject(ctx, object) != nil {
 				r.proof["kept"] = name
 			}
 		}
@@ -772,7 +885,7 @@ func (r *phaseRun) commit(ctx context.Context) error {
 // verify reads the active configuration after a commit. What somebody else left
 // uncommitted in the meantime is not in it.
 func (r *phaseRun) verify(ctx context.Context, want []string) error {
-	entry, err := r.d.c.configEntry(ctx, r.sb, "show", r.rulePath())
+	entry, err := r.d.c.configEntry(ctx, r.sb, "show", r.ruleAt)
 	if err != nil {
 		return err
 	}
@@ -780,7 +893,7 @@ func (r *phaseRun) verify(ctx context.Context, want []string) error {
 	if err != nil {
 		return err
 	}
-	running, err := r.d.c.certificateObjects(ctx, r.sb, "show", r.settings.Vsys, func(name string) bool {
+	running, err := r.d.c.certificateObjects(ctx, r.sb, "show", r.holders, func(name string) bool {
 		return slices.Contains(view.certificates, name)
 	})
 	if err != nil {
@@ -898,7 +1011,7 @@ func (r *phaseRun) undo(ctx context.Context) error {
 	if len(oldNames) == 0 {
 		// Taken out of the rule already, under a name that somebody else chose:
 		// look at the certificate of each remaining object.
-		if s.staged, err = r.d.c.certificateObjects(ctx, r.sb, "get", r.settings.Vsys, nil); err != nil {
+		if s.staged, err = r.d.c.certificateObjects(ctx, r.sb, "get", r.holders, nil); err != nil {
 			return err
 		}
 		oldNames = namesOf(s.staged, old.Fingerprint)
@@ -923,7 +1036,7 @@ func (r *phaseRun) undo(ctx context.Context) error {
 	}
 	target := without(s.active.certificates, added)
 	if !slices.Contains(target, keep) {
-		if !r.info.holdsSeveral() {
+		if !r.several() {
 			target = []string{keep}
 		} else {
 			target = append(target, keep)
@@ -952,14 +1065,31 @@ func (r *phaseRun) undo(ctx context.Context) error {
 }
 
 // OpenInspection builds the destination from its saved settings and the API key
-// that api_key_ref stands for. The caller runs close after the call.
-func OpenInspection(config, apiKey []byte) (d *Inspection, close func(), err error) {
+// that api_key_ref stands for; peerKey is the one of peer_api_key_ref, when the
+// destination names one. The caller runs close after the call.
+func OpenInspection(config, apiKey []byte, peerKey ...[]byte) (d *Inspection, close func(), err error) {
 	settings, err := ParseInspectionSettings(config)
 	if err != nil {
 		return nil, nil, err
 	}
 	c := New(settings.Endpoint, apiKey)
-	return NewInspection(c), c.Close, nil
+	d = NewInspection(c)
+	if settings.PeerEndpoint != "" {
+		key := apiKey
+		if len(peerKey) > 0 && len(peerKey[0]) > 0 {
+			key = peerKey[0]
+		} else if settings.PeerAPIKeyRef != "" {
+			c.Close()
+			return nil, nil, errors.New("paloalto: no API key came for peer_api_key_ref")
+		}
+		d.Peer = New(settings.PeerEndpoint, key)
+	}
+	return d, func() {
+		c.Close()
+		if d.Peer != nil {
+			d.Peer.Close()
+		}
+	}, nil
 }
 
 // IsInspectionDestination reports whether a destination's settings name an
@@ -977,4 +1107,40 @@ func managementAddress(endpoint string) bool {
 	}
 	ip := net.ParseIP(u.Hostname())
 	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || ip != nil && ip.IsLoopback())
+}
+
+// The configuration log records who set, edited or deleted which part of the
+// configuration, with a number that only grows.
+
+func (r *phaseRun) configLog(ctx context.Context, entries string) ([]element, error) {
+	return r.searchLog(ctx, "config", "(path contains '"+r.settings.Rule+"')", entries)
+}
+
+func (r *phaseRun) newestConfigChange(ctx context.Context) (uint64, error) {
+	list, err := r.configLog(ctx, "1")
+	if err != nil || len(list) == 0 {
+		return 0, err
+	}
+	seq, err := strconv.ParseUint(list[0].value("seqno"), 10, 64)
+	if err != nil {
+		return 0, errors.New("the firewall's configuration log could not be read")
+	}
+	return seq, nil
+}
+
+// foreignChange names another administrator who changed the rule since it was
+// read.
+func (r *phaseRun) foreignChange(ctx context.Context) (who, at string, err error) {
+	list, err := r.configLog(ctx, "100")
+	if err != nil {
+		return "", "", err
+	}
+	for i := range list {
+		seq, err := strconv.ParseUint(list[i].value("seqno"), 10, 64)
+		if err == nil && seq > r.configSeq && list[i].value("admin") != r.settings.CommitAdmin &&
+			strings.Contains(list[i].value("path"), "decryption") {
+			return list[i].value("admin"), list[i].value("time_generated"), nil
+		}
+	}
+	return "", "", nil
 }

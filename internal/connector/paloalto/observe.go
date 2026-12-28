@@ -95,9 +95,9 @@ func (r *phaseRun) connectionOf(ctx context.Context, probe orderedrollout.Probe,
 }
 
 // searchLog returns the newest entries of one log that a query selects.
-func (r *phaseRun) searchLog(ctx context.Context, kind, query string) ([]element, error) {
+func (r *phaseRun) searchLog(ctx context.Context, kind, query, count string) ([]element, error) {
 	result, err := r.d.c.call(ctx, r.sb, maxConfigBytes, "type", "log", "log-type", kind,
-		"query", query, "nlogs", logEntries, "dir", "backward")
+		"query", query, "nlogs", count, "dir", "backward")
 	if err != nil {
 		return nil, err
 	}
@@ -186,19 +186,19 @@ func sameSerial(logged, serial string) bool {
 }
 
 // entryFor finds the entry of one connection that no earlier one took.
-func (r *phaseRun) entryFor(ctx context.Context, c connection, serial, fingerprint string, taken map[string]bool) (string, error) {
+func (r *phaseRun) entryFor(ctx context.Context, c connection, serial, fingerprint, device string, taken map[string]bool) (string, error) {
 	kind, query := "decryption", "(policy_name eq '"+r.settings.Rule+"') and (addr.src in "+c.source+")"
 	if !r.info.hasDecryptionLog() {
 		kind, query = "traffic", "(addr.src in "+c.source+")"
 	}
-	entries, err := r.searchLog(ctx, kind, query)
+	entries, err := r.searchLog(ctx, kind, query, logEntries)
 	if err != nil {
 		return "", err
 	}
 	for i := range entries {
 		entry := &entries[i]
 		found := describeEntry(kind, entry)
-		if taken[found] || !sameConnection(entry, c) {
+		if taken[device+" "+found] || !sameConnection(entry, c) {
 			continue
 		}
 		if kind == "traffic" {
@@ -228,19 +228,73 @@ func (r *phaseRun) entryFor(ctx context.Context, c connection, serial, fingerpri
 	return "", nil
 }
 
-func (r *phaseRun) observe(ctx context.Context) error {
-	fingerprint, err := r.newFingerprint()
-	if err != nil {
-		return err
+// freshProbes are the connections of the request that got the new certificate,
+// with what a log entry has to name.
+func (r *phaseRun) freshProbes() (fresh []orderedrollout.Probe, info certinfo.Info, fingerprint string, err error) {
+	if fingerprint, err = r.newFingerprint(); err != nil {
+		return nil, info, "", err
 	}
 	leaf, err := certinfo.LeafDER(r.request.New.ChainPEM)
 	if err != nil {
-		return errors.New("paloalto: the new certificate cannot be read")
+		return nil, info, "", errors.New("paloalto: the new certificate cannot be read")
 	}
-	info, err := certinfo.Inspect(leaf)
+	if info, err = certinfo.Inspect(leaf); err != nil {
+		return nil, info, "", errors.New("paloalto: the new certificate cannot be read")
+	}
+	if len(r.request.Probes) == 0 {
+		return nil, info, "", waiting("No connection from the clients' side has been made yet.", "trstctl looks again after the next connection.")
+	}
+	for _, probe := range r.request.Probes {
+		if sameFingerprint(probe.Fingerprint, fingerprint) {
+			fresh = append(fresh, probe)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil, info, "", failed("A client that connected to "+r.request.Probes[0].ServerName+" did not get the new certificate.",
+			"Check that the server installed it and that this is the address that the clients use.")
+	}
+	return fresh, info, fingerprint, nil
+}
+
+// entries looks in one firewall's log for the connections that no firewall
+// has shown yet, marks those it finds as shown by unit, and returns how many.
+func (r *phaseRun) entries(ctx context.Context, probes []orderedrollout.Probe, shown []int, unit int, serial, fingerprint string, taken map[string]bool, device string) (int, error) {
+	now, err := r.firewallNow(ctx)
 	if err != nil {
-		return errors.New("paloalto: the new certificate cannot be read")
+		return 0, err
 	}
+	offset := now.Sub(time.Now().UTC())
+	seen := 0
+	for i, probe := range probes {
+		if shown[i] >= 0 {
+			continue
+		}
+		c, err := r.connectionOf(ctx, probe, offset)
+		if err != nil {
+			return seen, err
+		}
+		found, err := r.entryFor(ctx, c, serial, fingerprint, device, taken)
+		if err != nil {
+			return seen, err
+		}
+		if found == "" {
+			continue
+		}
+		shown[i], taken[device+" "+found] = unit, true
+		seen++
+		key := "log_entry"
+		if seen > 1 {
+			key += "_" + strconv.Itoa(seen)
+		}
+		r.proof[key] = found
+		if !r.info.hasDecryptionLog() {
+			r.proof["certificate_in_log"] = "no: PAN-OS " + r.info.version + " records none"
+		}
+	}
+	return seen, nil
+}
+
+func (r *phaseRun) observe(ctx context.Context) error {
 	s, err := r.read(ctx)
 	if err != nil {
 		return err
@@ -248,48 +302,27 @@ func (r *phaseRun) observe(ctx context.Context) error {
 	if r.info.hasDecryptionLog() && !s.active.logSuccess {
 		return refused("The rule does not log successful TLS handshakes.", "Turn that option on in the rule, commit, then try again.")
 	}
-	if len(r.request.Probes) == 0 {
-		return waiting("No connection from the clients' side has been made yet.", "trstctl looks again after the next connection.")
-	}
-	var fresh []orderedrollout.Probe
-	for _, probe := range r.request.Probes {
-		if sameFingerprint(probe.Fingerprint, fingerprint) {
-			fresh = append(fresh, probe)
-		}
-	}
-	if len(fresh) == 0 {
-		return failed("A client that connected to "+r.request.Probes[0].ServerName+" did not get the new certificate.",
-			"Check that the server installed it and that this is the address that the clients use.")
-	}
-	now, err := r.firewallNow(ctx)
+	probes, info, fingerprint, err := r.freshProbes()
 	if err != nil {
 		return err
 	}
-	offset := now.Sub(time.Now().UTC())
-	taken := map[string]bool{}
-	for i, probe := range fresh {
-		c, err := r.connectionOf(ctx, probe, offset)
-		if err != nil {
-			return err
-		}
-		found, err := r.entryFor(ctx, c, info.SerialNumber, fingerprint, taken)
-		if err != nil {
-			return err
-		}
-		if found == "" {
+	shown := make([]int, len(probes))
+	for i := range shown {
+		shown[i] = -1
+	}
+	if _, err := r.entries(ctx, probes, shown, 0, info.SerialNumber, fingerprint, map[string]bool{}, ""); err != nil {
+		return err
+	}
+	for i, probe := range probes {
+		if shown[i] < 0 {
+			source, _ := sourceOf(probe.FromAddress)
+			if r.settings.ClientSourceAddress != "" {
+				source = r.settings.ClientSourceAddress
+			}
 			return waiting("The firewall's log has no entry for the connection to "+probe.To+" yet. The connection was made, but nothing shows that it was inspected.",
 				"If this stays, check that the traffic to "+probe.ServerName+" matches the rule "+r.settings.Rule+
-					" and that the firewall sees the agent's address "+c.source+".")
+					" and that the firewall sees the agent's address "+source+".")
 		}
-		taken[found] = true
-		key := "log_entry"
-		if i > 0 {
-			key += "_" + strconv.Itoa(i+1)
-		}
-		r.proof[key] = found
-	}
-	if !r.info.hasDecryptionLog() {
-		r.proof["certificate_in_log"] = "no: PAN-OS " + r.info.version + " records none"
 	}
 	return nil
 }

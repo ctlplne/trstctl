@@ -177,6 +177,10 @@ type TargetConfig struct {
 	// InspectionRule (paloalto) makes the target keep a decryption rule's
 	// certificate current, which only an ordered rollout does.
 	InspectionRule string `json:"inspection_rule,omitempty"`
+	// Manager and DeviceGroup (paloalto) say that the rule is changed on a
+	// Panorama and pushed to the firewalls of a device group.
+	Manager     string `json:"manager,omitempty"`
+	DeviceGroup string `json:"device_group,omitempty"`
 	// NodeHostname and CertificateRoles (cisco) name the ISE node a deploy
 	// binds on and the certificate roles it binds, which makes the target
 	// rollback- and readback-capable (A122). Empty keeps the legacy import.

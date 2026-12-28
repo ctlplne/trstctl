@@ -15,11 +15,12 @@ type node struct {
 	tag      string
 	name     string // the name attribute of an entry
 	text     string
+	src      string // "tpl" for what a template of a Panorama pushed
 	children []*node
 }
 
 func (n *node) clone() *node {
-	out := &node{tag: n.tag, name: n.name, text: n.text}
+	out := &node{tag: n.tag, name: n.name, text: n.text, src: n.src}
 	for _, c := range n.children {
 		out.children = append(out.children, c.clone())
 	}
@@ -187,6 +188,9 @@ func (n *node) write(b *strings.Builder) {
 		b.WriteString(` name="`)
 		_ = xml.EscapeText(b, []byte(n.name))
 		b.WriteString(`"`)
+	}
+	if n.src != "" {
+		b.WriteString(` src="` + n.src + `"`)
 	}
 	b.WriteString(">")
 	_ = xml.EscapeText(b, []byte(n.text))

@@ -230,3 +230,32 @@ func TestInspectionSurvivesBeingStoppedAtEveryRequest(t *testing.T) {
 		})
 	}
 }
+
+// Before 10.2 the rule's one certificate is written as one value, so a change
+// made between trstctl's reading and writing is overwritten. The configuration
+// log shows it: trstctl says who and takes its own value back.
+func TestInspectionOnAnOldVersionFindsAnOverwrittenChange(t *testing.T) {
+	s := newSite(t, paloaltotest.Options{Version: "10.1.9"})
+	s.fw.AddAdministrator("alex", []byte("other-key"))
+	chain, key := serverCertificate("theirs.example.test")
+	if err := deploy(t, s.fw, testAPIKey, deploymentOf("theirs", chain, key)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.fw.Commit(paloaltotest.Administrator); err != nil {
+		t.Fatal(err)
+	}
+	r := s.next()
+	commits := s.fw.Commits()
+	once(s, func(q url.Values) bool { return q.Get("action") == "edit" }, func() {
+		if err := s.fw.Change("alex", "edit", siteRulePath+"/type/ssl-inbound-inspection",
+			"<ssl-inbound-inspection>theirs</ssl-inbound-inspection>"); err != nil {
+			t.Error(err)
+		}
+	})
+	request := r.request(orderedrollout.PhaseAdd)
+	request.WindowOpen = true
+	unit := s.want(request, orderedrollout.UnitRefused)
+	if !strings.Contains(unit.Why, "alex") || s.fw.Commits() != commits || !strings.Contains(s.fw.Candidate(siteRulePath), ">by-hand<") {
+		t.Fatalf("%s\n%s", unit.Why, s.fw.Candidate(siteRulePath))
+	}
+}

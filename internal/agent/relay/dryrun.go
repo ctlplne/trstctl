@@ -396,7 +396,24 @@ func wouldMutate(connectorName string, target TargetConfig) []string {
 		}
 		return []string{"import the certificate and key as " + object + " without changing a service binding"}
 	case "paloalto":
-		if rule := strings.TrimSpace(target.InspectionRule); rule != "" {
+		if rule := strings.TrimSpace(target.InspectionRule); rule != "" && target.Manager == "panorama" {
+			return []string{
+				"check the rule " + rule + " of device group " + target.DeviceGroup + " on Panorama and each firewall of the group, and change nothing",
+				"import the new certificate and key into the template and add the certificate to the rule beside the old one",
+				"commit only the changes of " + target.CommitAdmin + " on Panorama and push them to exactly those firewalls",
+				"ask each firewall whether its active configuration holds the certificate",
+				"after the server has the new certificate, look for it in the firewalls' decryption logs",
+				"after the overlap, take the old certificate out of the rule, commit and push again",
+			}
+		} else if rule != "" && target.PeerEndpoint != "" {
+			return []string{
+				"check the rule " + rule + " on both members of the pair and their synchronization, and change nothing",
+				"import the new certificate and key and add the certificate to the rule beside the old one, on the active member",
+				"commit only the changes of " + target.CommitAdmin + " and ask each member whether its active configuration holds the certificate",
+				"after the server has the new certificate, look for it in the decryption logs",
+				"after the overlap, take the old certificate out of the rule and commit again",
+			}
+		} else if rule != "" {
 			return []string{
 				"check the rule " + rule + ", its log settings, locks and uncommitted changes, and change nothing",
 				"import the new certificate and key and add the certificate to the rule " + rule + " beside the old one",

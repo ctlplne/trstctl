@@ -43,13 +43,8 @@ func (s *Server) match(vsys, destination string) (string, []infratest.Inspection
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settle()
-	path, err := parseXPath(deviceEntry + "/vsys/entry[@name='" + vsys + "']/rulebase/decryption/rules")
-	if err != nil {
-		return "", nil, false
-	}
-	rules := s.active.find(path)
 	entries := s.certificateEntries(s.active)
-	for _, rule := range childrenOf(rules) {
+	for _, rule := range s.effectiveRules(vsys) {
 		inbound := rule.at("type", "ssl-inbound-inspection")
 		destinations := rule.members("destination")
 		if inbound == nil || rule.value("disabled") == "yes" || rule.value("action") != "decrypt" ||
@@ -77,11 +72,13 @@ func (s *Server) match(vsys, destination string) (string, []infratest.Inspection
 func (s *Server) record(vsys string, session infratest.InspectedSession) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path, err := parseXPath(deviceEntry + "/vsys/entry[@name='" + vsys + "']/rulebase/decryption/rules/entry[@name='" + session.Rule + "']")
-	if err != nil {
-		return
+	var rule *node
+	for _, candidate := range s.effectiveRules(vsys) {
+		if candidate.name == session.Rule {
+			rule = candidate
+			break
+		}
 	}
-	rule := s.active.find(path)
 	if rule == nil || s.hasDecryptionLog() && (session.Error == "" && rule.value("log-success") != "yes" || session.Error != "" && rule.value("log-fail") == "no") {
 		return
 	}
@@ -98,6 +95,7 @@ func (s *Server) Logs() []LogEntry {
 
 var (
 	queryPolicy = regexp.MustCompile(`^\(policy_name eq '([^']*)'\)$`)
+	queryPath   = regexp.MustCompile(`^\(path contains '([^']*)'\)$`)
 	queryRule   = regexp.MustCompile(`^\(rule eq '([^']*)'\)$`)
 	querySource = regexp.MustCompile(`^\(addr\.src in ([0-9a-fA-F.:]+)\)$`)
 )
@@ -120,6 +118,10 @@ func (s *Server) handleLog(w http.ResponseWriter, q url.Values) {
 		writeResult(w, "<job><status>FIN</status><id>"+q.Get("job-id")+"</id></job><log>"+body+"</log>")
 	case "":
 		kind := q.Get("log-type")
+		if kind == "config" {
+			s.queryConfigLog(w, q)
+			return
+		}
 		if kind != "decryption" && kind != "traffic" || kind == "decryption" && !s.hasDecryptionLog() {
 			writeError(w, http.StatusBadRequest, 17, "this log is not here")
 			return
@@ -145,15 +147,7 @@ func (s *Server) handleLog(w http.ResponseWriter, q url.Values) {
 			b.WriteString(s.entryXML(kind, e))
 		}
 		b.WriteString("</logs>")
-		id := 1
-		for {
-			if _, taken := s.logJobs[id]; !taken {
-				break
-			}
-			id++
-		}
-		s.logJobs[id] = b.String()
-		writeResult(w, "<msg><line>query job enqueued with jobid "+strconv.Itoa(id)+"</line></msg><job>"+strconv.Itoa(id)+"</job>")
+		s.startLog(w, b.String())
 	default:
 		writeError(w, http.StatusBadRequest, 17, "unsupported log action")
 	}
@@ -244,6 +238,36 @@ func (s *Server) AddRule(admin string, rule Rule) error {
 	if vsys == "" {
 		vsys = "vsys1"
 	}
+	element, err := s.ruleElement(rule)
+	if err != nil {
+		return err
+	}
+	if err := s.Change(admin, "set", deviceEntry+"/vsys/entry[@name='"+vsys+"']/rulebase/decryption/rules/entry[@name='"+
+		rule.Name+"']", element); err != nil {
+		return err
+	}
+	return s.Commit(admin)
+}
+
+// effectiveRules are the decryption rules of a virtual system in the order in
+// which they are evaluated: those a Panorama puts before the local ones, the
+// local ones, and those it puts after.
+func (s *Server) effectiveRules(vsys string) []*node {
+	var out []*node
+	for _, xpath := range []string{
+		"/config/panorama/vsys/entry[@name='" + vsys + "']/pre-rulebase/decryption/rules",
+		deviceEntry + "/vsys/entry[@name='" + vsys + "']/rulebase/decryption/rules",
+		"/config/panorama/vsys/entry[@name='" + vsys + "']/post-rulebase/decryption/rules",
+	} {
+		if path, err := parseXPath(xpath); err == nil {
+			out = append(out, childrenOf(s.active.find(path))...)
+		}
+	}
+	return out
+}
+
+// ruleElement is the XML of an inbound inspection rule.
+func (s *Server) ruleElement(rule Rule) (string, error) {
 	var inbound strings.Builder
 	switch {
 	case s.holdsSeveral():
@@ -255,7 +279,7 @@ func (s *Server) AddRule(admin string, rule Rule) error {
 	case len(rule.Certificates) == 1:
 		inbound.WriteString(escape(rule.Certificates[0]))
 	default:
-		return errors.New("this version takes one certificate in a rule")
+		return "", errors.New("this version takes one certificate in a rule")
 	}
 	var element strings.Builder
 	element.WriteString("<from><member>untrust</member></from><to><member>dmz</member></to><source><member>any</member></source><destination>")
@@ -271,9 +295,44 @@ func (s *Server) AddRule(admin string, rule Rule) error {
 	if rule.Disabled {
 		element.WriteString("<disabled>yes</disabled>")
 	}
-	if err := s.Change(admin, "set", deviceEntry+"/vsys/entry[@name='"+vsys+"']/rulebase/decryption/rules/entry[@name='"+
-		rule.Name+"']", element.String()); err != nil {
-		return err
+	return element.String(), nil
+}
+
+// queryConfigLog starts the job of a configuration log query.
+func (s *Server) queryConfigLog(w http.ResponseWriter, q url.Values) {
+	m := queryPath.FindStringSubmatch(q.Get("query"))
+	if m == nil {
+		writeError(w, http.StatusOK, 17, "query not understood")
+		return
 	}
-	return s.Commit(admin)
+	limit, err := strconv.Atoi(q.Get("nlogs"))
+	if err != nil || limit < 1 {
+		limit = 20
+	}
+	var b strings.Builder
+	b.WriteString("<logs>")
+	for i := len(s.configLog) - 1; i >= 0 && limit > 0; i-- {
+		e := s.configLog[i]
+		if !strings.Contains(e.path, m[1]) {
+			continue
+		}
+		limit--
+		b.WriteString("<entry><seqno>" + strconv.Itoa(e.seq) + "</seqno><time_generated>" + e.at.Format(logTime) + "</time_generated><admin>" +
+			escape(e.admin) + "</admin><cmd>" + e.cmd + "</cmd><path>" + escape(e.path) + "</path></entry>")
+	}
+	b.WriteString("</logs>")
+	s.startLog(w, b.String())
+}
+
+// startLog keeps the answer of a log query until its job is read.
+func (s *Server) startLog(w http.ResponseWriter, body string) {
+	id := 1
+	for {
+		if _, taken := s.logJobs[id]; !taken {
+			break
+		}
+		id++
+	}
+	s.logJobs[id] = body
+	writeResult(w, "<msg><line>query job enqueued with jobid "+strconv.Itoa(id)+"</line></msg><job>"+strconv.Itoa(id)+"</job>")
 }

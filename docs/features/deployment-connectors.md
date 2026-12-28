@@ -1552,14 +1552,80 @@ trstctl made it and nothing else uses it. A plain deployment to such a
 destination is refused.
 
 A rule takes 12 certificates from PAN-OS 10.2; an older version takes one, so a
-renewal there needs a maintenance window. Keys in a hardware security module of
-the firewall are not imported. This stage covers a firewall that is managed
-directly; Panorama and high availability are not covered yet. No real firewall
-has confirmed this behavior: it is proven against a stand-in that is built from
-the vendor's documentation
-(what it assumes stands in the source, in
-`internal/connector/paloalto/paloaltotest/ASSUMPTIONS.md`),
-which you can run with `go run ./tools/panos-standin -dir DIR`. For cloud credentials, see
+renewal there needs a maintenance window. trstctl writes that one value, so it
+looks in the configuration log whether somebody else wrote it at the same moment,
+and says who. Keys in a hardware security module of the firewall are not
+imported.
+
+A firewall that Panorama manages takes `"manager": "panorama"`: `endpoint`,
+`api_key_ref` and `commit_admin` are then Panorama's, and these settings say where
+the rule and the certificate are:
+
+| Setting | Meaning |
+|---|---|
+| `device_group` | the device group whose rulebase holds the rule, or `shared` |
+| `rulebase` | `pre-rulebase` (unless set) or `post-rulebase` |
+| `template` | the template that the certificate is imported into; it must be in the template stack of every firewall of the group |
+| `template_vsys` | the template's virtual system; without it the certificate is shared |
+
+The firewalls of the group and of every group below it are the run's units, one
+for each virtual system. trstctl changes Panorama, commits only its own account's
+changes, and pushes the device group with its templates to exactly those
+firewalls; from PAN-OS 10.2 the push holds only its own account's changes. On an
+older Panorama it pushes only while no firewall is behind because of somebody
+else. Then it asks each firewall, through Panorama, whether its active
+configuration holds the certificate: a push that Panorama reports as successful
+is not enough. A firewall that is not connected waits, and the push for it is
+repeated when it is back, also weeks later; you are reminded as the old
+certificate's end comes nearer. A certificate or rule of the firewall's own that
+hides the pushed one is named. Panorama itself is not read by discovery: add a
+`tls_inspection` source for each firewall, which also sees what Panorama pushed.
+
+#### Firewalls older than PAN-OS 10.2 beside newer ones
+
+An older firewall keeps only one certificate of a rule, the first by name, so a
+device group that mixes both is refused. You have two ways out:
+
+- Move the older firewalls into a device group of their own with its own rule, and
+  give that group its own destination. This is what the vendor advises.
+- Leave them out of the run. A firewall that is left out is not changed: once the
+  server has the new certificate, sessions through it to this server end until you
+  update its rule yourself.
+
+#### High-availability pairs
+
+For a pair that you manage directly, name both members: `endpoint` and
+`peer_endpoint` (and `peer_api_key_ref` when the second member has another API
+key). A destination that names one member of a pair is refused. Both members are
+units, and each is asked itself. With configuration synchronization on, trstctl
+changes the active (or active-primary) member only, and the step stays open until
+the other member has the change. With synchronization off it changes each member,
+the active one last. A failover during a step changes which member the next call
+writes to; it does not lose the step. Sessions that are being inspected are not
+taken over by the other member in a failover, which is the firewall's own
+behavior. A pair that Panorama manages needs no `peer_endpoint`: both members are
+in the device group.
+
+#### What the decryption log proves
+
+The step that looks at traffic ties a log entry to one connection that an agent
+made: its source address and port, the destination, the server name, the
+certificate and the time on the firewall's own clock. When translation changes the
+agent's address before the firewall sees it, set `client_source_address` to the
+address that the firewall logs. With several firewalls (a device group or a pair),
+the connection goes through one of them. The others are done too, and their unit
+says `active configuration confirmed; no connection of ours went through this
+firewall`: that firewall holds the certificate, and nothing has shown that it
+inspects a session with it. A rollout names one place that connects. To have
+another firewall looked at, connect to the server through it yourself after the
+run and find the session in its decryption log (Monitor, Logs, Decryption).
+
+High availability, Panorama and pairs are proven against a stand-in only: no real
+firewall or Panorama has confirmed them
+([what it assumes](../../internal/connector/paloalto/paloaltotest/ASSUMPTIONS.md)).
+To try them, run `go run ./tools/panos-standin -dir DIR` (one firewall),
+with `-panorama` (a Panorama with two firewalls) or with `-pair` (a pair; type
+`failover` to move the active role). For cloud credentials, see
 [automatic token renewal](#renew-azure-and-google-access-automatically).
 
 A ready

@@ -46,6 +46,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   their settings; a certificate chain must be in issuing order.
 - A PAN-OS destination can keep the certificate of an SSL Inbound Inspection decryption rule current
   (`inspection_rule`), as the firewall's part of an ordered rollout.
+- Inspected firewalls behind Panorama take part too (`"manager": "panorama"`): trstctl changes the rule and
+  template, pushes to exactly the approved firewalls and asks each one whether it holds the certificate.
+- High-availability pairs of firewalls (`peer_endpoint`): both members are changed or synchronized, and each is
+  asked itself; a failover during a step does not lose it.
+- A rollout run that waits for a unit, such as a firewall that is away, now reminds the owner as the end of the old
+  certificate comes nearer.
 - Agents can take part in an ordered rollout: a key made on one host is copied to another agent only when the
   sending host's profile allows it by name (`key_copies`, `trstctl-agent key-copy`, or
   `allow-service key-copy`); see [a key that two places share](docs/custody.md#a-key-that-two-named-places-share).

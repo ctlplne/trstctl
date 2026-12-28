@@ -150,12 +150,21 @@ func Notices(p Plan, r Run, certificate string, now time.Time) []Notice {
 		return nil
 	}
 	var out []Notice
-	for _, key := range slices.Sorted(maps.Keys(r.Jobs)) {
+	due := ReminderDue(r, now)
+	for _, key := range waiting(r) {
 		j := r.Jobs[key]
-		if j.WaitingSince.IsZero() || j.State == JobDone || now.Sub(j.WaitingSince) < WaitingNoticeAfter {
+		if now.Sub(j.WaitingSince) < WaitingNoticeAfter {
 			continue
 		}
 		name := cmp.Or(destinationNames(p, []string{j.DestinationID}), "the fresh connection")
+		if due > 0 {
+			// The end of the old certificate comes nearer: people hear of it again.
+			out = append(out, Notice{Kind: NoticeWaiting, Key: fmt.Sprintf("ordered-rollout-waits:%s:%s:%d", r.ID, key, due),
+				Stuck: []string{j.DestinationID}, Headline: "Ordered renewal is still waiting", Failing: failing, Reminder: due,
+				Detail: join("The ordered renewal of "+certificate+" still waits for "+name+".", sentence(j.Why),
+					"The old certificate stays in service until the run goes on.", traffic, commands(r))})
+			continue
+		}
 		out = append(out, Notice{Kind: NoticeWaiting, Key: fmt.Sprintf("ordered-rollout-waiting:%s:%s:%d", r.ID, key, j.WaitingSince.Unix()),
 			Stuck: []string{j.DestinationID}, Headline: "Ordered renewal is waiting", Failing: failing,
 			Detail: join("The ordered renewal of "+certificate+" is waiting for "+name+".", sentence(j.Why),

@@ -30,6 +30,9 @@ const (
 type importTarget struct {
 	Name string
 	Vsys string
+	// Template and TemplateVsys name where on a Panorama the object lands.
+	Template     string
+	TemplateVsys string
 }
 
 // importCertificate sends certPEM (the leaf first, then its issuers in order) as
@@ -92,8 +95,10 @@ func (c *Connector) importFile(ctx context.Context, sb connector.Sandbox, catego
 	fields := [][2]string{
 		{"type", "import"}, {"category", category}, {"certificate-name", to.Name}, {"format", "pem"},
 	}
-	if to.Vsys != "" {
-		fields = append(fields, [2]string{"vsys", to.Vsys})
+	for _, field := range [][2]string{{"vsys", to.Vsys}, {"target-tpl", to.Template}, {"target-tpl-vsys", to.TemplateVsys}} {
+		if field[1] != "" {
+			fields = append(fields, field)
+		}
 	}
 	for _, field := range fields {
 		if err := form.WriteField(field[0], field[1]); err != nil {

@@ -68,12 +68,21 @@ func (c *Connector) inspectionRules(ctx context.Context, sb connector.Sandbox) (
 		if !vsysName.MatchString(vsys) {
 			continue
 		}
-		rules, err := c.configEntry(ctx, sb, "show", deviceEntryPath+"/vsys/entry[@name='"+vsys+"']/rulebase/decryption/rules")
-		if err != nil {
-			return nil, err
-		}
-		if rules == nil {
-			continue
+		// The firewall's own rules, and those that a Panorama pushed before and
+		// after them.
+		rules := &element{}
+		for _, at := range []string{
+			"/config/panorama/vsys/entry[@name='" + vsys + "']/pre-rulebase/decryption/rules",
+			deviceEntryPath + "/vsys/entry[@name='" + vsys + "']/rulebase/decryption/rules",
+			"/config/panorama/vsys/entry[@name='" + vsys + "']/post-rulebase/decryption/rules",
+		} {
+			part, err := c.configEntry(ctx, sb, "show", at)
+			if err != nil {
+				return nil, err
+			}
+			if part != nil {
+				rules.Nodes = append(rules.Nodes, part.Nodes...)
+			}
 		}
 		var used []string
 		for j := range rules.Nodes {
@@ -81,7 +90,7 @@ func (c *Connector) inspectionRules(ctx context.Context, sb connector.Sandbox) (
 				used = append(used, view.certificates...)
 			}
 		}
-		objects, err := c.certificateObjects(ctx, sb, "show", vsys, func(name string) bool { return slices.Contains(used, name) })
+		objects, err := c.certificateObjects(ctx, sb, "show", firewallHolders(vsys), func(name string) bool { return slices.Contains(used, name) })
 		if err != nil {
 			return nil, err
 		}

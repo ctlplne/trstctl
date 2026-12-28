@@ -103,17 +103,49 @@ func forget(p Plan, r Run) []Work {
 // owners of a stopped run hear about it again.
 var reminderDays = []int{30, 14, 7, 3, 1}
 
-// ReminderDue returns the reminder that is due for a stopped run, or 0.
+// waiting lists the jobs of a running run that wait for a unit, such as one that
+// cannot be asked now.
+func waiting(r Run) []string {
+	if r.Status != StatusRunning || r.Step.Over() {
+		return nil
+	}
+	var out []string
+	for _, key := range slices.Sorted(maps.Keys(r.Jobs)) {
+		if j := r.Jobs[key]; !j.WaitingSince.IsZero() && j.State != JobDone {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// ReminderDue returns the reminder that is due for a run that stopped or that
+// waits, or 0. A run that waits for weeks would otherwise let the old
+// certificate end without a word.
 func ReminderDue(r Run, now time.Time) int {
-	if r.Status != StatusStopped || r.Old == nil || r.Old.NotAfter.IsZero() {
+	stopped := r.Status == StatusStopped
+	told := r.StoppedAt // when people heard of it first
+	if !stopped {
+		wait := waiting(r)
+		if len(wait) == 0 {
+			return 0
+		}
+		told = r.Jobs[wait[0]].WaitingSince
+		for _, key := range wait[1:] {
+			if since := r.Jobs[key].WaitingSince; since.Before(told) {
+				told = since
+			}
+		}
+		told = told.Add(WaitingNoticeAfter)
+	}
+	if r.Old == nil || r.Old.NotAfter.IsZero() || !stopped && now.Before(told) {
 		return 0
 	}
 	left := r.Old.NotAfter.Sub(now)
 	due := 0
 	for _, days := range reminderDays {
 		limit := time.Duration(days) * 24 * time.Hour
-		// A limit that had passed when the run stopped was in the first notice.
-		if left <= limit && r.Old.NotAfter.Sub(r.StoppedAt) > limit {
+		// A limit that had passed when people heard of it was in the first notice.
+		if left <= limit && r.Old.NotAfter.Sub(told) > limit {
 			due = days
 		}
 	}

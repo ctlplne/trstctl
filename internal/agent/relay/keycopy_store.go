@@ -178,6 +178,28 @@ func (s *HostRollbackStore) LoadOneTimeKey(runID, destinationID string) (*trstcr
 	return trstcrypto.NewKeyImportKey(record.Seed)
 }
 
+// KeepOneTimeKey restarts the lifetime of a one-time key that a step just used.
+// A step that waits for weeks, such as for a device that is away, opens its
+// copy at every attempt, and another offer must not sweep the key meanwhile.
+func (s *HostRollbackStore) KeepOneTimeKey(runID, destinationID string, now time.Time) error {
+	lock := s.targetLock("", oneTimeSuffix)
+	lock.Lock()
+	defer lock.Unlock()
+	path := s.oneTimePath(runID, destinationID)
+	record, err := s.loadOneTime(path)
+	if err != nil {
+		return err
+	}
+	defer secret.Wipe(record.Seed)
+	record.Created = now.UTC()
+	plaintext, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	defer secret.Wipe(plaintext)
+	return s.writeSealed(path, s.oneTimeAAD(path), plaintext)
+}
+
 // ForgetOneTimeKeys removes the one-time keys of a run; destinationID, when
 // set, limits it to one destination.
 func (s *HostRollbackStore) ForgetOneTimeKeys(runID, destinationID string) error {
