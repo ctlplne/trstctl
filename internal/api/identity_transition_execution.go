@@ -253,10 +253,12 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 		gateCtx = contextWithCSR(ctx, []byte(csrPEM))
 	}
 	var facts []string
-	if gate.RequireApproval && issuanceBinding != nil {
-		if facts, err = a.furtherNamesAsked(ctx, tenantID, identity, profileReq.ProtectedBy); err != nil {
+	if gate.RequireApproval && (issuanceBinding != nil || state == orchestrator.StateRenewing) {
+		var names []string
+		if facts, names, err = a.furtherNamesAsked(ctx, tenantID, identity, state, profileReq.ProtectedBy); err != nil {
 			return 0, nil, err
 		}
+		evidenceRefs = append(evidenceRefs, names...)
 	}
 	authority, err := gate.checkWithApproval(gateCtx, principal, tenantID, id, state, resourceAttrs, &ApprovalIntent{
 		ResourceKind: "identity", ResourceID: id, ResourceName: identity.Name,

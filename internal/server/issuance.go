@@ -1171,6 +1171,7 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
 		return nil, err
 	}
+	ctx = withApprovedNames(ctx, p.Approval, certs[0])
 	// A certificate with an ordered rollout is renewed through it and no other way.
 	if taken, err := d.startOrderedRollout(ctx, m.TenantID, ident, certs[0], run, binding, idemKey); err != nil {
 		return nil, err
@@ -1252,59 +1253,9 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 	return []byte(fmt.Sprintf("renewed:%d", len(certs))), nil
 }
 
-// activeRenewalCertificates resolves the predecessor candidates for one
-// lifecycle identity. Owner plus DNS name is a compatibility fallback, not an
-// identity key: retained estates can contain several endpoints with both.
+// activeRenewalCertificates lists what the next renewal of an identity replaces.
 func (d *issuanceDispatcher) activeRenewalCertificates(ctx context.Context, tenantID string, ident store.Identity) ([]store.Certificate, error) {
-	// What was installed and never confirmed is what the host has, expired or not.
-	site, unconfirmed, err := unconfirmedInstallation(ctx, d.store, tenantID, ident.ID)
-	if err != nil {
-		return nil, fmt.Errorf("server: resolve installed certificate for identity %s: %w", ident.ID, err)
-	}
-	if unconfirmed {
-		installed, err := d.store.GetCertificateByFingerprint(ctx, tenantID, site.Fingerprint)
-		if err != nil {
-			return nil, fmt.Errorf("server: load installed certificate for identity %s: %w", ident.ID, err)
-		}
-		return []store.Certificate{installed}, nil
-	}
-	certs, err := d.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, ident.OwnerID, ident.Name)
-	if err != nil {
-		return nil, fmt.Errorf("server: find issued certs for identity %s: %w", ident.ID, err)
-	}
-	// A certificate that waits to be delivered is the one that the next renewal replaces.
-	waiting, isWaiting, err := d.store.IdentityWaitingDelivery(ctx, tenantID, ident.ID)
-	if err != nil {
-		return nil, fmt.Errorf("server: resolve waiting delivery for identity %s: %w", ident.ID, err)
-	}
-	if isWaiting {
-		cert, err := d.store.GetCertificateByFingerprint(ctx, tenantID, waiting.Fingerprint)
-		if err != nil {
-			return nil, fmt.Errorf("server: load waiting certificate for identity %s: %w", ident.ID, err)
-		}
-		return []store.Certificate{cert}, nil
-	}
-	deployedFingerprint, deployed, err := d.store.LatestDeployedCertificateFingerprintForIdentity(ctx, tenantID, ident.ID)
-	if err != nil {
-		return nil, fmt.Errorf("server: resolve deployed certificate for identity %s: %w", ident.ID, err)
-	}
-	if !deployed {
-		// A revoked certificate that the endpoint still serves is the one to replace:
-		// it says which host, issuer and names the next one is for.
-		revoked, found, err := d.store.RevokedButServedCertificate(ctx, tenantID, ident.ID)
-		if err != nil {
-			return nil, fmt.Errorf("server: resolve revoked certificate in service for identity %s: %w", ident.ID, err)
-		}
-		if found {
-			return []store.Certificate{revoked}, nil
-		}
-		return certs, nil
-	}
-	deployedCertificate, err := d.store.GetCertificateByFingerprint(ctx, tenantID, deployedFingerprint)
-	if err != nil {
-		return nil, fmt.Errorf("server: load deployed certificate for identity %s: %w", ident.ID, err)
-	}
-	return []store.Certificate{deployedCertificate}, nil
+	return orchestrator.CertificatesToRenew(ctx, d.store, tenantID, ident)
 }
 
 // enforceProfile applies the served-side certificate-profile model to a mint

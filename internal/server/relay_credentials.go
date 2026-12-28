@@ -795,6 +795,9 @@ type RelayDeployIntent struct {
 	//
 	// Empty on a first issuance, which genuinely replaces nothing.
 	PredecessorCertificateID string `json:"predecessor_certificate_id,omitempty"`
+	// NamesApproved says that a second person approved the command that queued this
+	// renewal and read every name of the certificate that it replaces.
+	NamesApproved bool `json:"names_approved,omitempty"`
 	// ReviewedRenewalOwners binds the application and responder at review time.
 	ReviewedRenewalOwners string `json:"reviewed_renewal_owners,omitempty"`
 	// EndedJobIDs names host renewal jobs for this target that have ended (A36

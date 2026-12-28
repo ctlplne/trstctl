@@ -101,21 +101,47 @@ func (a *API) identitySubjectNames(ctx context.Context, tenantID string, identit
 	return orchestrator.IdentitySubjectNames(identity, targetType, reviewed), nil
 }
 
+// nextCertificateNames are the names that the next certificate of an identity asks for. A
+// renewal asks again for every name of the certificate that it replaces, also for those that
+// the identity does not name; replaced holds the names of each of those certificates.
+func (a *API) nextCertificateNames(ctx context.Context, tenantID string, identity store.Identity, csrPEM string, to orchestrator.State) (asked profile.AskedNames, replaced []profile.AskedNames, err error) {
+	subject, err := a.identitySubjectNames(ctx, tenantID, identity)
+	if err != nil {
+		return asked, nil, err
+	}
+	asked = identityAskedNames(identity, csrPEM, subject)
+	if to != orchestrator.StateRenewing {
+		return asked, nil, nil
+	}
+	certificates, err := orchestrator.CertificatesToRenew(ctx, a.store, tenantID, identity)
+	if err != nil && !store.IsNotFound(err) {
+		return asked, nil, err
+	}
+	for _, certificate := range certificates {
+		asked.Add(certificate.SANs...)
+		replaced = append(replaced, profile.AskedFromNames(certificate.SANs...))
+	}
+	return asked, replaced, nil
+}
+
 // furtherNamesAsked is what the second person reads about a certificate for more names than
 // the identity's own: the request itself names only the identity. A certificate request sent
 // with the command is shown from the request. The list is cut only past the most names that a
-// host's request can carry, and then says so.
-func (a *API) furtherNamesAsked(ctx context.Context, tenantID string, identity store.Identity, why string) ([]string, error) {
+// host's request can carry, and then says so. evidence binds the approval of a renewal to the
+// names, which come from a certificate and not from the identity.
+func (a *API) furtherNamesAsked(ctx context.Context, tenantID string, identity store.Identity, to orchestrator.State, why string) (lines, evidence []string, err error) {
 	if identity.Kind != store.KindX509Certificate && identity.Kind != "x509" {
-		return nil, nil
+		return nil, nil, nil
 	}
-	subject, err := a.identitySubjectNames(ctx, tenantID, identity)
+	asked, replaced, err := a.nextCertificateNames(ctx, tenantID, identity, "", to)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	asked := identityAskedNames(identity, "", subject)
 	if asked.Within(profile.AskedFromNames(identity.Name)) {
-		return nil, nil
+		return nil, nil, nil
+	}
+	for _, certificate := range replaced {
+		evidence = append(evidence, store.ApprovedNamesEvidence(certificate.All()))
 	}
 	names := asked.All()
 	var facts approvalresource.Asked
@@ -126,11 +152,12 @@ func (a *API) furtherNamesAsked(ctx context.Context, tenantID string, identity s
 		facts.Add("certificate names not listed", fmt.Sprintf("and %d more", more))
 	}
 	facts.Add("why a second person", why)
-	return facts, nil
+	return facts, evidence, nil
 }
 
 // renewsSameNames reports whether the next certificate of an identity is one that it has:
-// every name on a certificate in use, under the rule its first certificate was issued under.
+// every name on a certificate in use that was issued here, under the rule its first
+// certificate was issued under.
 func (a *API) renewsSameNames(ctx context.Context, tenantID string, identity store.Identity, rule string, asked profile.AskedNames) (bool, error) {
 	retained, err := a.orch.RetainedIdentityProfile(ctx, tenantID, identity.ID)
 	if err != nil || retained == "" || retained != rule {
@@ -141,7 +168,7 @@ func (a *API) renewsSameNames(ctx context.Context, tenantID string, identity sto
 		return false, err
 	}
 	return slices.ContainsFunc(certificates, func(c store.Certificate) bool {
-		return asked.Within(profile.AskedFromNames(c.SANs...))
+		return c.IssuedHere() && asked.Within(profile.AskedFromNames(c.SANs...))
 	}), nil
 }
 
@@ -154,11 +181,11 @@ func (a *API) protectIdentityNames(ctx context.Context, tenantID, identityID, cs
 	if err != nil || (identity.Kind != store.KindX509Certificate && identity.Kind != "x509") {
 		return err
 	}
-	subject, err := a.identitySubjectNames(ctx, tenantID, identity)
+	asked, _, err := a.nextCertificateNames(ctx, tenantID, identity, csrPEM, to)
 	if err != nil {
 		return err
 	}
-	asked, renewal := identityAskedNames(identity, csrPEM, subject), false
+	renewal := false
 	if to == orchestrator.StateRenewing {
 		if renewal, err = a.renewsSameNames(ctx, tenantID, identity, requirement.ProfileName, asked); err != nil {
 			return err

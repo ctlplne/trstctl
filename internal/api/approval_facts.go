@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -85,7 +86,7 @@ func (a *API) migrationAsked(ctx context.Context, tenantID string, record Approv
 			}
 			continue
 		}
-		identityID, profile := migrationMember(ref)
+		identityID, profile, replaced := migrationMember(ref)
 		if identityID == "" {
 			continue
 		}
@@ -97,6 +98,9 @@ func (a *API) migrationAsked(ctx context.Context, tenantID string, record Approv
 		if identity, err := a.store.GetIdentity(ctx, tenantID, identityID); err == nil {
 			name = identity.Name
 		}
+		if certificate, err := a.store.GetCertificate(ctx, tenantID, replaced); replaced != "" && err == nil {
+			name = withFurtherNames(name, certificate.SANs)
+		}
 		out = append(out, approvalAsked{Argument: "certificate " + strconv.Itoa(members), Text: mcpPlainText(name + " (profile " + profile + ")")})
 	}
 	if members > maxFactMembers {
@@ -105,11 +109,27 @@ func (a *API) migrationAsked(ctx context.Context, tenantID string, record Approv
 	return out
 }
 
-// migrationMember reads the identity and profile of one gated member from its evidence line.
-func migrationMember(ref string) (identityID, profile string) {
+// withFurtherNames lists beside a name the others that the certificate has: the new one asks
+// for all of them.
+func withFurtherNames(name string, all []string) string {
+	further := slices.DeleteFunc(slices.Clone(all), func(other string) bool { return strings.EqualFold(other, name) })
+	if len(further) == 0 {
+		return name
+	}
+	more := ""
+	if len(further) > maxFactMembers {
+		more = fmt.Sprintf(" and %d more", len(further)-maxFactMembers)
+		further = further[:maxFactMembers]
+	}
+	return name + ", " + strings.Join(further, ", ") + more
+}
+
+// migrationMember reads the identity and profile of one gated member, and the certificate that
+// it replaces, from its evidence line.
+func migrationMember(ref string) (identityID, profile, replaced string) {
 	fields := strings.Split(ref, ":")
 	if len(fields) < 2 || (fields[0] != "member" && fields[0] != "asset") {
-		return "", ""
+		return "", "", ""
 	}
 	if fields[0] == "member" {
 		identityID = fields[1]
@@ -120,9 +140,11 @@ func migrationMember(ref string) (identityID, profile string) {
 			identityID = fields[i+1]
 		case "profile":
 			profile = fields[i+1]
+		case "predecessor":
+			replaced, _, _ = strings.Cut(fields[i+1], "/")
 		}
 	}
-	return identityID, profile
+	return identityID, profile, replaced
 }
 
 // promotionAsked names, without its value, what a promotion does to each secret. What stays as it

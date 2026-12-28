@@ -136,8 +136,10 @@ post-quantum target.
    `issuing_authority_source`, and `issuing_authority_id`; bind it to the target
    with `POST /api/v1/identities/{id}/connector-target`. The selected issuing
    authority must be the platform CA or a signer-backed managed private CA.
-   A profile requiring distinct issuance approval needs its own approved
-   operation before use; migration start will not bypass that control.
+   When this profile requires an approval, or a rule protects the name, the
+   start waits for a second person: it answers `pending_approval` with the
+   request to approve. Send the same start again, with a new
+   `Idempotency-Key`, once it is approved.
 
    Pick the observed asset ID from `GET /api/v1/cbom/assets`, then send the
    same exact target and identity binding to plan and start:

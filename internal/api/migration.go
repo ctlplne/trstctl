@@ -18,6 +18,7 @@ import (
 	guuid "github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
@@ -27,6 +28,7 @@ import (
 	"trstctl.com/trstctl/internal/graph"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -124,6 +126,8 @@ type migrationGatedMember struct {
 	PredecessorCertificateID string
 	PredecessorFingerprint   string
 	Issuance                 store.OperationApprovalIssuanceBinding
+	// ProtectedBy says which rule asks for a second person because of a name.
+	ProtectedBy string
 }
 
 // migrationStartApprovalIntent is the immutable intent reviewers approve for a
@@ -134,19 +138,26 @@ type migrationGatedMember struct {
 // they describe one binding, and a run may gate several.
 func migrationStartApprovalIntent(tenantID, principal, planID, authorityID, requestDigest string, gated []migrationGatedMember) ApprovalIntent {
 	refs := []string{"migration-intent:" + requestDigest, "authority:" + authorityID}
+	var why []string
 	for _, member := range gated {
 		b := member.Issuance
-		refs = append(refs, fmt.Sprintf("member:%s:issuer:%s/%s:target:%s:revision:%s:predecessor:%s/%s:profile:%s:profile-id:%s:profile-version:%d:profile-spec-digest:%s:ttl:%d/%d",
-			member.IdentityID, member.IssuingAuthoritySource, member.IssuingAuthorityID,
-			member.TargetID, member.TargetRevision, member.PredecessorCertificateID, member.PredecessorFingerprint,
+		refs = append(refs, fmt.Sprintf("%sissuer:%s/%s:target:%s:revision:%s%sprofile:%s:profile-id:%s:profile-version:%d:profile-spec-digest:%s:ttl:%d/%d",
+			migration.ApprovedMember(member.IdentityID), member.IssuingAuthoritySource, member.IssuingAuthorityID,
+			member.TargetID, member.TargetRevision, migration.ApprovedPredecessor(member.PredecessorCertificateID, member.PredecessorFingerprint),
 			b.ProfileName, b.ProfileID, b.ProfileVersion, b.ProfileSpecDigest, b.RequestedTTLSeconds, b.EffectiveTTLSeconds))
+		if member.ProtectedBy != "" && !slices.Contains(why, member.ProtectedBy) {
+			why = append(why, member.ProtectedBy)
+		}
 	}
 	sort.Strings(refs[2:])
+	sort.Strings(why)
+	var facts approvalresource.Asked
+	facts.Add("why a second person", strings.Join(why, " "))
 	return ApprovalIntent{
 		TenantID: tenantID, ResourceKind: "migration_run", ResourceID: planID, ResourceName: planID,
 		Action: "start", Requester: principal,
 		Reason:       "start migration plan " + planID + " whose members issue under an approval-required certificate profile",
-		EvidenceRefs: refs,
+		EvidenceRefs: refs, Facts: facts,
 	}
 }
 
@@ -433,7 +444,7 @@ func (a *API) startMigrationRun(w http.ResponseWriter, r *http.Request) {
 						Status: "pending_approval", Code: "migration_approval_required",
 						ApprovalRequestID: authority.RequestID, ApprovalStatus: string(authority.Disposition), IntentDigest: authority.IntentDigest,
 						RequiredApprovals: authority.RequiredApprovals, Disposition: string(authority.Disposition),
-						Detail: "members issue under an approval-required certificate profile; approve request " + authority.RequestID +
+						Detail: "a member needs a second person; approve request " + authority.RequestID +
 							" with its intent digest, then post this exact start again with the same Idempotency-Key",
 					}}
 				}
@@ -756,16 +767,6 @@ func (a *API) buildMigrationMember(
 		return migration.RunMember{}, nil, err
 	}
 	issuance := profileRequirement.IssuanceBinding()
-	var gated *migrationGatedMember
-	if a.gate.RequireApproval || profileRequirement.RequiresApproval {
-		// A40: not a refusal any more. The member is admitted and the start
-		// itself becomes the approved operation; the frozen issuance binding
-		// travels in the approval intent so a profile edit cannot slip in.
-		if issuance == nil {
-			return migration.RunMember{}, nil, errors.New("migration member profile requires distinct issuance approval but has no frozen issuance binding")
-		}
-		gated = &migrationGatedMember{IdentityID: identityID, Issuance: *issuance}
-	}
 	targetID := targetIDFromIdentityAttrs(ident.Attributes)
 	if targetID == "" {
 		return migration.RunMember{}, nil, errors.New("migration member has no deployment target binding")
@@ -789,6 +790,24 @@ func (a *API) buildMigrationMember(
 	subjectCommonName, subjectDNSNames, subjectIPAddresses, subjectEmailAddresses, subjectURIs, err := migrationMemberSubject(info)
 	if err != nil {
 		return migration.RunMember{}, nil, err
+	}
+	// The new certificate asks for every name of the one before, not only for the identity's.
+	// A certificate from here was judged by all of them; one that was only found was not.
+	if !predecessor.IssuedHere() {
+		names := profile.AskedFromNames(slices.Concat([]string{ident.Name, subjectCommonName}, subjectDNSNames, subjectIPAddresses, subjectEmailAddresses, subjectURIs)...)
+		if err := a.protectNames(ctx, tenantID, &profileRequirement, names, false); err != nil {
+			return migration.RunMember{}, nil, err
+		}
+	}
+	var gated *migrationGatedMember
+	if a.gate.RequireApproval || profileRequirement.RequiresApproval {
+		// A40: not a refusal any more. The member is admitted and the start
+		// itself becomes the approved operation; the frozen issuance binding
+		// travels in the approval intent so a profile edit cannot slip in.
+		if issuance == nil {
+			return migration.RunMember{}, nil, errors.New("migration member profile requires distinct issuance approval but has no frozen issuance binding")
+		}
+		gated = &migrationGatedMember{IdentityID: identityID, Issuance: *issuance, ProtectedBy: profileRequirement.ProtectedBy}
 	}
 	verifyAddress, verifyServerName := migrationVerifyTarget(target.Config)
 	if verifyAddress == "" && executionModel != migration.ExecutionCloudStore {

@@ -6,6 +6,8 @@ import (
 	"context"
 	"slices"
 	"testing"
+
+	"trstctl.com/trstctl/internal/migration"
 )
 
 // A reviewer of a promotion or a sync reads which secrets change, from which version, and never
@@ -34,13 +36,25 @@ func TestPlansNameTheirChanges(t *testing.T) {
 
 // The evidence of a migration start holds IDs; its reviewer reads the members and their profiles.
 func TestMigrationFactsReadTheMembersOfTheEvidence(t *testing.T) {
-	intent := migrationStartApprovalIntent("t", "p", "plan-1", "ca-1", "digest", []migrationGatedMember{{IdentityID: "identity-7"}})
+	intent := migrationStartApprovalIntent("t", "p", "plan-1", "ca-1", "digest", []migrationGatedMember{{IdentityID: "identity-7",
+		PredecessorCertificateID: "old-7", PredecessorFingerprint: "ab", ProtectedBy: "The rule covers it."}})
 	for _, ref := range intent.EvidenceRefs[2:] {
-		if id, _ := migrationMember(ref); id != "identity-7" {
-			t.Fatalf("member of %q = %q", ref, id)
+		if id, _, replaced := migrationMember(ref); id != "identity-7" || replaced != "old-7" {
+			t.Fatalf("member of %q = %q, replaces %q", ref, id, replaced)
 		}
 	}
-	id, profile := migrationMember("asset:a1:identity:identity-9:profile:web-server:profile-id:p:profile-version:1:profile-spec-digest:d:ttl:1/1")
+	if want := []string{"asks:why a second person: The rule covers it."}; !slices.Equal(intent.Facts, want) {
+		t.Fatalf("facts = %q, want %q", intent.Facts, want)
+	}
+	// The signature of a member's certificate finds the approval of exactly this member.
+	use := migration.ApprovalUse{EvidenceRefs: intent.EvidenceRefs}
+	if !use.CoversMember("identity-7", "old-7") || use.CoversMember("identity-7", "old-8") || use.CoversMember("identity-8", "old-7") {
+		t.Fatalf("the approval %q does not name its member alone", intent.EvidenceRefs)
+	}
+	if got := withFurtherNames("two.shop.test", []string{"two.shop.test", "pay.test"}); got != "two.shop.test, pay.test" {
+		t.Fatalf("names = %q", got)
+	}
+	id, profile, _ := migrationMember("asset:a1:identity:identity-9:profile:web-server:profile-id:p:profile-version:1:profile-spec-digest:d:ttl:1/1")
 	if id != "identity-9" || profile != "web-server" {
 		t.Fatalf("PQC member = %q %q", id, profile)
 	}

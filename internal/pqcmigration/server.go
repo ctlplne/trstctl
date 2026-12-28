@@ -50,11 +50,13 @@ type pqcMigrationService struct {
 	log            *events.Log
 	outbox         *orchestrator.Outbox
 	defaultProfile string
-	deployer       connector.TLSPostureDeployer
-	progress       *ProgressProjection
-	projector      *projections.Projector
-	integrityKey   seal.KeyWrapper
-	tenantCrypto   tenantseal.Access
+	// requiredApprovals is the number that the installation sets, or 0 for the default.
+	requiredApprovals int
+	deployer          connector.TLSPostureDeployer
+	progress          *ProgressProjection
+	projector         *projections.Projector
+	integrityKey      seal.KeyWrapper
+	tenantCrypto      tenantseal.Access
 }
 
 func (s *pqcMigrationService) eventProjector() *projections.Projector {

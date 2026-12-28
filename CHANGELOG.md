@@ -1472,7 +1472,9 @@ in the areas below.
   legal holds. See [recurring access reviews](docs/features/recurring-access-reviews.md) and
   [privileged access cases](docs/features/privileged-access-cases.md).
 - A certificate rule that needs approval now protects the names it covers, whichever rule or way asks for them; renewals
-  with the same names need no new approval. Rules from before keep what they did and say which other ways are open.
+  with the same names need no new approval. A renewal, a move to another CA and a move to a post-quantum key are asked
+  about every name on the certificate that they replace, and a certificate that was only found gives no right to a name.
+  Rules from before keep what they did and say which other ways are open.
 - Where two people are required, switching on a sign-in whose groups give a role that decides or administers
   waits for a second person, and the other administrators are told.
 - A provider's work session can no longer make a deployment or privileged access target, a DNS provider, a

@@ -12,6 +12,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -24,8 +25,10 @@ type certificateExecutionBinding struct {
 	IssuerID     string
 	Issuance     store.OperationApprovalIssuanceBinding
 	// RequiresApproval marks a reissue whose profile demands a distinct
-	// issuance approval; the start then runs under an exact approval (A40).
+	// issuance approval, or whose name a rule protects; the start then runs
+	// under an exact approval (A40). ProtectedBy says which rule and name.
 	RequiresApproval bool
+	ProtectedBy      string
 }
 
 // A CBOM observation alone is not authority to issue a certificate or mutate
@@ -127,11 +130,21 @@ func (s *pqcMigrationService) preflightPQCReissues(ctx context.Context, tenantID
 		if err := validatePQCReissueProfile(selected, reissue.Asset, identity.Name, reissue.Protocol, reissue.TargetAlgorithm); err != nil {
 			return nil, api.ErrStatus(http.StatusConflict, fmt.Sprintf("PQC reissue for asset %s cannot start under profile %s: %v", reissue.Asset.ID, rec.Name, err))
 		}
+		// A move to another key is a new certificate and no renewal of the same one.
+		requester, err := api.AuthenticatedPrincipalSubject(ctx)
+		if err != nil {
+			return nil, err
+		}
+		verdict, err := orchestrator.JudgeCertificateNames(ctx, s.store, tenantID,
+			profile.NameAsk{Names: profile.AskedFromNames(identity.Name), Rule: rec.Name, By: requester})
+		if err != nil {
+			return nil, err
+		}
 		lifetime := selected.LifetimeFor(0)
 		out[reissue.Asset.ID] = certificateExecutionBinding{
 			Identity: identity, Target: target, AgentID: agentID,
 			IssuerSource: attrs.IssuerSource, IssuerID: attrs.IssuerID,
-			RequiresApproval: selected.RequiresApproval,
+			RequiresApproval: verdict.RequiresApproval(selected.RequiresApproval), ProtectedBy: verdict.Reason(),
 			Issuance: store.OperationApprovalIssuanceBinding{
 				ProfileName: rec.Name, ProfileID: rec.ID, ProfileVersion: rec.Version,
 				ProfileSpecDigest:   store.ProfileSpecDigest(rec.Spec),

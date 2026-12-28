@@ -237,6 +237,7 @@ func (d *issuanceDispatcher) hostRenewalIntent(
 		SubjectEmailAddresses:     emailAddresses,
 		SubjectURIs:               uris,
 		PredecessorCertificateID:  predecessorCertificateID,
+		NamesApproved:             namesApproved(ctx),
 		RotationRunID:             rotationRunID,
 		IssuingAuthoritySource:    selection.Source,
 		IssuingAuthorityID:        selection.ID,

@@ -88,9 +88,15 @@ requester holds the private key, the next certificate is a new request, and a pr
 person again.
 
 **Certificates for several names.** A Kubernetes Secret serves one certificate for every host of its TLS block, and an
-identity that took over the renewal of an imported certificate keeps all of its names. The rules judge every one of
-these names, however the list spells them, and the second person reads each of them in the request. The rules are asked
-again when the host sends its certificate request.
+identity that took over the renewal of an imported certificate keeps all of its names. A renewal and a move to another
+CA ask again for every name on the certificate that they replace. The rules judge every one of these names, however the
+list spells them, and the second person reads each of them in the request. In a move, further names that a certificate
+issued here already has were judged then. The rules are asked again when the host sends its certificate request.
+
+**A certificate that was only found.** One that a host had on its disk, that a scan saw or that somebody imported proves
+nothing about who may have its names: whoever runs the host can have made it. Its names count as asked for the first
+time, also when you go back to it and then renew. A renewal at its set time cannot ask anybody, so it stops with the name
+of the rule. Renew it by hand, and the second person is asked.
 
 **Exceptions.** Write one into the protecting rule. Changing it is a change to the rule, so a second person decides it.
 `by` is the requester as a refusal names them: an ACME account as `acme:<account URL>`, else the signed-in subject or
@@ -105,7 +111,7 @@ enrollment client. An excepted requester may get and renew exactly the listed na
 | Way | What a protected name meets |
 |---|---|
 | Request page, issuance requests, identities (console, CLI, API, assistant, change sets) | Waits for a second person |
-| Endpoint enrollment, switching waves, migration to another CA | Waits for a second person |
+| Endpoint enrollment, switching waves, a move to another CA or to a post-quantum key | Waits for a second person |
 | A CA of the organization (also the Kubernetes issuer), the PKI secrets engine and Vault routes | Waits for a second person |
 | An external CA called directly | Refused: ask on the request page |
 | ACME, EST, SCEP, CMP | Refused, except a renewal or an exception |

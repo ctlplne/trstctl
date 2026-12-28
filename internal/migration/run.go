@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -377,6 +378,22 @@ type ApprovalUse struct {
 	Reason            string           `json:"reason,omitempty"`
 	EvidenceRefs      []string         `json:"evidence_refs,omitempty"`
 	Issuance          *IssuanceBinding `json:"issuance,omitempty"`
+}
+
+// ApprovedMember begins the evidence line of one member that a second person approved, and
+// ApprovedPredecessor is the part that names the certificate it replaces.
+func ApprovedMember(identityID string) string { return "member:" + identityID + ":" }
+
+func ApprovedPredecessor(certificateID, fingerprint string) string {
+	return ":predecessor:" + certificateID + "/" + fingerprint + ":"
+}
+
+// CoversMember reports whether the approval was given for this member with the certificate
+// that it replaces, and so for the names on that certificate.
+func (u *ApprovalUse) CoversMember(identityID, predecessorID string) bool {
+	return u != nil && identityID != "" && predecessorID != "" && slices.ContainsFunc(u.EvidenceRefs, func(ref string) bool {
+		return strings.HasPrefix(ref, ApprovedMember(identityID)) && strings.Contains(ref, ":predecessor:"+predecessorID+"/")
+	})
 }
 
 // StartRun validates and starts only the lowest-ordinal cohort.

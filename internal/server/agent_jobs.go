@@ -2124,9 +2124,9 @@ func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mt
 		Subject: leaf.Subject, SANs: append([]string(nil), leaf.DNSNames...), Issuer: leaf.Issuer,
 		Serial: leaf.SerialNumber, Fingerprint: fingerprint, KeyAlgorithm: leaf.KeyAlgorithm,
 		NotBefore: &notBefore, NotAfter: &notAfter,
-		DeploymentLocation: intent.Target, Source: "host-adopted:" + intent.Connector,
+		DeploymentLocation: intent.Target, Source: store.HostAdoptedKeyPrefix + intent.Connector,
 		ObservationOnly: true, CertificateDER: der, CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-		IssuanceIdempotencyKey: "host-adopted:" + intent.TargetID + ":" + fingerprint,
+		IssuanceIdempotencyKey: store.HostAdoptedKeyPrefix + intent.TargetID + ":" + fingerprint,
 	}); err != nil {
 		return "", fmt.Errorf("record adopted predecessor: %w", err)
 	}

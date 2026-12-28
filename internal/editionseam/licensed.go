@@ -51,11 +51,13 @@ type LicensedAPIOptionsFactory func(LicensedAPIOptionsDeps) ([]api.Option, error
 type LicensedOutboxFactory func(LicensedOutboxDeps) (LicensedOutboxHandler, error)
 
 type LicensedAPIOptionsDeps struct {
-	Store               *store.Store
-	Log                 *events.Log
-	Outbox              *orchestrator.Outbox
-	Projector           *projections.Projector
-	DefaultProfile      string
+	Store          *store.Store
+	Log            *events.Log
+	Outbox         *orchestrator.Outbox
+	Projector      *projections.Projector
+	DefaultProfile string
+	// RequiredApprovals is how many people the installation asks for beside the requester.
+	RequiredApprovals   int
 	TLSPostureDeployer  connector.TLSPostureDeployer
 	OutboxIntegrityKey  seal.KeyWrapper
 	TenantCrypto        tenantseal.Access

@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -57,20 +60,27 @@ func pqcMigrationApprovalIntent(tenantID, principal string, req APIRequest, bind
 	}
 	digest := crypto.SHA256Hex(raw)
 	refs := []string{"pqc-migration-intent:" + digest, "target-algorithm:" + req.TargetAlgorithm}
+	var why []string
 	for assetID, binding := range bindings {
 		if !binding.RequiresApproval {
 			continue
+		}
+		if binding.ProtectedBy != "" && !slices.Contains(why, binding.ProtectedBy) {
+			why = append(why, binding.ProtectedBy)
 		}
 		b := binding.Issuance
 		refs = append(refs, fmt.Sprintf("asset:%s:identity:%s:profile:%s:profile-id:%s:profile-version:%d:profile-spec-digest:%s:ttl:%d/%d",
 			assetID, binding.Identity.ID, b.ProfileName, b.ProfileID, b.ProfileVersion, b.ProfileSpecDigest, b.RequestedTTLSeconds, b.EffectiveTTLSeconds))
 	}
 	sort.Strings(refs[2:])
+	sort.Strings(why)
+	var facts approvalresource.Asked
+	facts.Add("why a second person", strings.Join(why, " "))
 	return orchestrator.OperationApprovalIntent{
 		ResourceKind: "pqc_migration_run", ResourceID: "pqc-migration:" + digest, ResourceName: "pqc-migration:" + digest[:16],
 		Action: "start", Requester: principal,
 		Reason:       "start a PQC certificate migration whose reissues run under an approval-required certificate profile",
-		EvidenceRefs: refs,
+		EvidenceRefs: refs, Facts: facts,
 	}, nil
 }
 
@@ -112,6 +122,7 @@ func (s *pqcMigrationService) authorizePQCMigrationStart(ctx context.Context, te
 	if err != nil {
 		return nil, nil, err
 	}
+	intent.RequiredApprovals = s.requiredApprovals
 	orch := orchestrator.NewOrchestrator(s.log, s.store, s.outbox)
 	request, err := orch.EnsureOperationApprovalRequest(ctx, tenantID, intent)
 	if err != nil {
@@ -127,7 +138,7 @@ func (s *pqcMigrationService) authorizePQCMigrationStart(ctx context.Context, te
 			Status: "pending_approval", ApprovalRequestID: request.ID, IntentDigest: request.IntentDigest,
 			RequiredApprovals: request.RequiredApprovals, ApprovalCount: request.ApprovalCount,
 			TargetAlgorithm: req.TargetAlgorithm, Protocol: req.Protocol,
-			Detail: "a selected reissue runs under an approval-required certificate profile; approve request " + request.ID +
+			Detail: "a selected reissue needs a second person; approve request " + request.ID +
 				" with its intent digest, then post this exact start again under a new Idempotency-Key",
 		}, nil
 	}
