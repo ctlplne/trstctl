@@ -105,7 +105,7 @@ func TestServedOrderedRolloutApprovalIsOfWhereEachDestinationIs(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("re-point the destination = %d %s", code, body)
 	}
-	code, body = send()
+	code, _ = send()
 	t.Logf("the same request after the approval = %d", code)
 	saved, err := lab.store.GetOrderedRollout(ctx, lab.tenant, lab.rollout)
 	if err != nil {

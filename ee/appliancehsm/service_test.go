@@ -29,14 +29,13 @@ var databases = serving.Databases{ExtraMigrations: []fs.FS{appliancehsm.Migratio
 func TestMain(m *testing.M) { os.Exit(databases.Run(m)) }
 
 type control struct {
-	t       *testing.T
-	s       *appliancehsm.Service
-	st      *store.Store
-	tenant  string
-	target  store.DeploymentTarget
-	now     time.Time
-	mode    license.Mode
-	project func()
+	t      *testing.T
+	s      *appliancehsm.Service
+	st     *store.Store
+	tenant string
+	target store.DeploymentTarget
+	now    time.Time
+	mode   license.Mode
 }
 
 func newControl(t *testing.T) *control {

@@ -62,7 +62,7 @@ const licenseEnded = "The Enterprise license has ended, so no new renewal with a
 // ValidateDestination refuses settings that F5's documents do not cover.
 func (s *Service) ValidateDestination(_ string, config []byte) error {
 	if !s.enabled() {
-		return errors.New(licenseEnded)
+		return errors.New(strings.TrimSuffix(licenseEnded, "."))
 	}
 	set, err := device.ParseSettings(config)
 	if err != nil {
