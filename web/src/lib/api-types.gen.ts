@@ -11246,6 +11246,7 @@ export interface OrderedRolloutList {
 }
 
 export interface OrderedRolloutPreview {
+  host_permissions?: { agent: string; destination_id: string; device?: string; entry?: string; why?: string }[];
   not_ready?: string[];
   order: Record<string, unknown>;
   statement: string[];

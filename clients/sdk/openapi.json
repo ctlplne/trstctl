@@ -57154,6 +57154,33 @@
       },
       "OrderedRolloutPreview": {
         "properties": {
+          "host_permissions": {
+            "items": {
+              "properties": {
+                "agent": {
+                  "type": "string"
+                },
+                "destination_id": {
+                  "type": "string"
+                },
+                "device": {
+                  "type": "string"
+                },
+                "entry": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "destination_id",
+                "agent"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "not_ready": {
             "items": {
               "type": "string"

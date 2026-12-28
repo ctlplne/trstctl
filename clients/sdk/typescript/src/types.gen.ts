@@ -32857,6 +32857,13 @@ export interface components {
             next_cursor?: string;
         };
         OrderedRolloutPreview: {
+            host_permissions?: {
+                agent: string;
+                destination_id: string;
+                device?: string;
+                entry?: string;
+                why?: string;
+            }[];
             not_ready?: string[];
             order: Record<string, never>;
             statement: string[];

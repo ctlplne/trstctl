@@ -15498,6 +15498,7 @@ OrderedRolloutList = TypedDict(
 OrderedRolloutPreview = TypedDict(
     'OrderedRolloutPreview',
     {
+        'host_permissions': list[dict[str, Any]],
         'not_ready': list[str],
         'order': dict[str, Any],
         'statement': list[str],
