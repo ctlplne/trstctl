@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // EvidencePackSummary is what an offline verifier can state about a framework
@@ -40,6 +41,9 @@ type EvidencePackSummary struct {
 // never trusted: a verifier that took the key from the file would accept a
 // forgery that ships its own key. Nothing is sent anywhere.
 func VerifyEvidencePack(pack, pinnedKeyDER []byte) (EvidencePackSummary, error) {
+	if err := inputtext.SavedFile(pack, "manifest", "custody", "adcs", "crypto_readiness"); err != nil {
+		return EvidencePackSummary{}, fmt.Errorf("compliance: read the evidence pack: %w", err)
+	}
 	var outer struct {
 		SignedExport json.RawMessage `json:"signed_export"`
 	}

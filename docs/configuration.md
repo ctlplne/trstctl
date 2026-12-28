@@ -2006,7 +2006,11 @@ trstctl-cli audit feeds compare --received siem.log --export audit.json --audit-
 ```
 
 It names what is missing, doubled or changed, and exits with status 1 if anything
-is. An erasure rewrites records of the log and with them the later hashes; the
+is. Where personal data in the log is protected, the collector holds each record in two
+forms: the signed one and a readable copy for people. The command compares the signed
+one with the export, and the number, ID, type, time and hash of the readable copy with the
+signed one. It cannot check what the copy says about people, and it tells you for how many
+records. An erasure rewrites records of the log and with them the later hashes; the
 command says so for an export that holds an erasure.
 
 ## ITSM and ServiceNow bindings

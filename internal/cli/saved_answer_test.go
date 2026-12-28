@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -50,6 +51,19 @@ func TestSavedAnswersAreCheckedAgainstWhatWasSigned(t *testing.T) {
 			apply(copied)
 			if code := check(write(name+"-changed.json", copied)); code == 0 {
 				t.Errorf("%s: a file with a changed %s is called verified", name, change)
+			}
+		}
+		// Whoever opens the file reads the first of two copies of a field, the check the last.
+		whole, err := json.Marshal(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for field := range saved {
+			for _, spelling := range []string{field, strings.ToUpper(field[:1]) + field[1:]} {
+				twice := append([]byte(`{"`+spelling+`":"forged",`), whole[1:]...)
+				if code := check(write(name+"-twice.json", twice)); code == 0 {
+					t.Errorf("%s: a file that begins with a forged %q is called verified", name, spelling)
+				}
 			}
 		}
 	}
@@ -135,6 +149,26 @@ func TestSavedAnswersAreCheckedAgainstWhatWasSigned(t *testing.T) {
 				"added field":   func(m map[string]any) { m["note"] = "approved" },
 			})
 	}
+
+	run := `{"kind":"ordered_rollout_record","tenant_id":"t","run":{"id":"run-7","step":"done"}}`
+	refused("rollout", map[string]any{"record": json.RawMessage(run), "signature": sign(jose.ArtifactOrderedRolloutRecord, run)},
+		quiet(func(a []string) int { return runOrderedRolloutRecordVerify(a, &sink, &sink) }, "--record", "--audit-jwks", keys),
+		map[string]func(map[string]any){
+			"record": func(m map[string]any) {
+				m["record"] = json.RawMessage(strings.Replace(run, "done", "stopped", 1))
+			},
+			"added field": func(m map[string]any) { m["note"] = "approved" },
+		})
+
+	table, tableDigest := pack("forest,serial\n")
+	refused("forests", map[string]any{
+		"format": "trstctl.adcs-forests-evidence/v1", "table": table,
+		"signed": sign(jose.ArtifactADCSForestsEvidence, `{"format":"trstctl.adcs-forests-evidence/v1","forests":[],"rows":0,"table_sha256":"`+tableDigest+`"}`),
+	}, quiet(func(a []string) int { return runADCSForestsVerifyEvidence(a, &sink, &sink) }, "--package", "--audit-jwks", keys),
+		map[string]func(map[string]any){
+			"format":      func(m map[string]any) { m["format"] = "trstctl.adcs-forests-evidence/v2" },
+			"added field": func(m map[string]any) { m["summary"] = "everything moved" },
+		})
 
 	bom := `{"specVersion":"1.6","serialNumber":"urn:uuid:1","components":[{"name":"a"}]}`
 	refused("cbom", map[string]any{

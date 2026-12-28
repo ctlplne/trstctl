@@ -127,8 +127,14 @@ func (a *API) ruleAsked(r *http.Request, tenantID string, item ApprovalRequestRe
 	if proposed != nil && proposed.Description != "" {
 		asked = append(asked, approvalAsked{Argument: "described as", Text: mcpPlainText(proposed.Description)})
 	}
-	added, removed := changedLines(current, next), changedLines(next, current)
-	for i, line := range append(prefixed("adds: ", added), prefixed("removes: ", removed)...) {
+	changes, compared := changedLines(current, next)
+	switch {
+	case !compared:
+		asked = append(asked, approvalAsked{Argument: "changed lines", Text: "too many to compare here: read both versions whole"})
+	case len(changes) == 0:
+		asked = append(asked, approvalAsked{Argument: "changed lines", Text: "none: the two versions hold the same lines in the same order"})
+	}
+	for i, line := range changes {
 		if i == ruleLinesAsked {
 			asked = append(asked, approvalAsked{Argument: "more changed lines", Text: "read both versions whole"})
 			break
@@ -142,30 +148,75 @@ func (a *API) ruleAsked(r *http.Request, tenantID string, item ApprovalRequestRe
 	return asked
 }
 
-// changedLines are the lines of next that current does not have.
-func changedLines(current, next string) []string {
-	have := map[string]int{}
-	for _, line := range strings.Split(current, "\n") {
-		have[strings.TrimSpace(line)]++
+// ruleLinesCompared bounds the lines of each version between the first and the last difference.
+const ruleLinesCompared = 2000
+
+// changedLines says line by line what next adds to current and removes from it. The order of the
+// lines counts: a condition that moves from one body into another is taken out of the first and
+// added to the second, and the line before it says where. Indentation and empty lines do not count.
+// It reports false for versions that differ over more lines than it compares.
+func changedLines(current, next string) ([]string, bool) {
+	lines := func(module string) []string {
+		var out []string
+		for _, line := range strings.Split(module, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	old, updated := lines(current), lines(next)
+	before := ""
+	for len(old) > 0 && len(updated) > 0 && old[0] == updated[0] {
+		before, old, updated = old[0], old[1:], updated[1:]
+	}
+	for len(old) > 0 && len(updated) > 0 && old[len(old)-1] == updated[len(updated)-1] {
+		old, updated = old[:len(old)-1], updated[:len(updated)-1]
+	}
+	if len(old) > ruleLinesCompared || len(updated) > ruleLinesCompared {
+		return nil, false
+	}
+	// common[i][j] is the length of the longest run of lines, in order, that old from i on and
+	// updated from j on share.
+	common := make([][]uint16, len(old)+1)
+	for i := range common {
+		common[i] = make([]uint16, len(updated)+1)
+	}
+	for i := len(old) - 1; i >= 0; i-- {
+		for j := len(updated) - 1; j >= 0; j-- {
+			if old[i] == updated[j] {
+				common[i][j] = common[i+1][j+1] + 1
+			} else {
+				common[i][j] = max(common[i+1][j], common[i][j+1])
+			}
+		}
 	}
 	var out []string
-	for _, line := range strings.Split(next, "\n") {
-		if line = strings.TrimSpace(line); line == "" {
-			continue
+	oldBefore, updatedBefore := before, before
+	continues := "" // the kind of change that the line before was
+	add := func(kind, line, after string) {
+		text := kind + line
+		if continues != kind {
+			if after == "" {
+				text += " (at the start)"
+			} else {
+				text += " (after: " + after + ")"
+			}
 		}
-		if have[line] > 0 {
-			have[line]--
-			continue
+		out, continues = append(out, text), kind
+	}
+	for i, j := 0, 0; i < len(old) || j < len(updated); {
+		switch {
+		case i < len(old) && j < len(updated) && old[i] == updated[j]:
+			oldBefore, updatedBefore, continues = old[i], updated[j], ""
+			i, j = i+1, j+1
+		case j == len(updated) || (i < len(old) && common[i+1][j] >= common[i][j+1]):
+			add("removes: ", old[i], oldBefore)
+			oldBefore, i = old[i], i+1
+		default:
+			add("adds: ", updated[j], updatedBefore)
+			updatedBefore, j = updated[j], j+1
 		}
-		out = append(out, line)
 	}
-	return out
-}
-
-func prefixed(prefix string, lines []string) []string {
-	out := make([]string, len(lines))
-	for i, line := range lines {
-		out[i] = prefix + line
-	}
-	return out
+	return out, true
 }

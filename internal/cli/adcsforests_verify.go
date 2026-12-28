@@ -25,6 +25,7 @@ import (
 const adcsForestsTableLimit = 512 << 20
 
 type adcsForestsEvidence struct {
+	Format  string `json:"format"`
 	MadeAt  string `json:"made_at"`
 	MadeBy  string `json:"made_by"`
 	Program string `json:"program"`
@@ -125,10 +126,14 @@ func verifyADCSForestsEvidence(packagePath, jwksPath string) (adcsForestsEvidenc
 		return manifest, nil, fmt.Errorf("read package: %w", err)
 	}
 	var saved struct {
+		Format string `json:"format"`
 		Signed string `json:"signed"`
 		Table  string `json:"table"`
 	}
-	if err := json.Unmarshal(raw, &saved); err != nil || saved.Signed == "" || saved.Table == "" {
+	if err := decodeSaved(raw, &saved, "format", "signed", "table"); err != nil {
+		return manifest, nil, fmt.Errorf("read package: %w", err)
+	}
+	if saved.Signed == "" || saved.Table == "" {
 		return manifest, nil, errors.New("this is not an evidence package; save the whole 'adcs-forests programs evidence' answer")
 	}
 	payload, err := keys.VerifyArtifact(saved.Signed, jose.ArtifactADCSForestsEvidence)
@@ -137,6 +142,9 @@ func verifyADCSForestsEvidence(packagePath, jwksPath string) (adcsForestsEvidenc
 	}
 	if err := json.Unmarshal(payload, &manifest); err != nil {
 		return manifest, nil, fmt.Errorf("read the signed manifest: %w", err)
+	}
+	if saved.Format != "" && saved.Format != manifest.Format {
+		return manifest, nil, changedCopy("format")
 	}
 	packed, err := base64.StdEncoding.DecodeString(saved.Table)
 	if err != nil || crypto.SHA256Hex(packed) != manifest.TableSHA256 {

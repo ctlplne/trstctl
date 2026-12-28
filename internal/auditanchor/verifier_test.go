@@ -98,9 +98,11 @@ func TestOfflineVerifierFailsClosedOnStreamTamperTruncationDuplicateAndWrongTrus
 			if _, err := auditanchor.VerifyArtifact(truncated, opts); err == nil {
 				t.Fatal("artifact without trailer verified")
 			}
-			duplicate := bytes.Replace(artifact.Bytes(), []byte(`"count":2`), []byte(`"count":2,"count":2`), 1)
-			if _, err := auditanchor.VerifyArtifact(duplicate, opts); err == nil {
-				t.Fatal("duplicate trailer authority verified")
+			for _, first := range []string{`"count":2`, `"Count":9`} {
+				duplicate := bytes.Replace(artifact.Bytes(), []byte(`"count":2`), []byte(first+`,"count":2`), 1)
+				if _, err := auditanchor.VerifyArtifact(duplicate, opts); err == nil {
+					t.Fatalf("a trailer with %s before the true count verified", first)
+				}
 			}
 			trailing := append(append([]byte(nil), artifact.Bytes()...), []byte("{}\n")...)
 			if _, err := auditanchor.VerifyArtifact(trailing, opts); err == nil {

@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 const EvidenceEnvelopeSchemaVersion = 1
@@ -133,7 +134,8 @@ func verifyEvidenceAnchor(bundle audit.Bundle, anchor Anchor, tsaRootDER []byte,
 }
 
 func decodeExactJSON(raw []byte, out any) error {
-	if err := rejectDuplicateJSONKeys(raw); err != nil {
+	// The names inside a record's data are those of the event.
+	if err := inputtext.SavedFile(raw, "data"); err != nil {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -147,70 +149,6 @@ func decodeExactJSON(raw []byte, out any) error {
 			return errors.New("multiple JSON values")
 		}
 		return err
-	}
-	return nil
-}
-
-func rejectDuplicateJSONKeys(raw []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := scanJSONValue(dec); err != nil {
-		return err
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		if err == nil {
-			return errors.New("multiple JSON values")
-		}
-		return err
-	}
-	return nil
-}
-
-func scanJSONValue(dec *json.Decoder) error {
-	token, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	delim, ok := token.(json.Delim)
-	if !ok {
-		return nil
-	}
-	switch delim {
-	case '{':
-		seen := map[string]struct{}{}
-		for dec.More() {
-			keyToken, err := dec.Token()
-			if err != nil {
-				return err
-			}
-			key, ok := keyToken.(string)
-			if !ok {
-				return errors.New("object key is not a string")
-			}
-			if _, duplicate := seen[key]; duplicate {
-				return fmt.Errorf("duplicate object key %q", key)
-			}
-			seen[key] = struct{}{}
-			if err := scanJSONValue(dec); err != nil {
-				return err
-			}
-		}
-		closeToken, err := dec.Token()
-		if err != nil || closeToken != json.Delim('}') {
-			return errors.New("unterminated JSON object")
-		}
-	case '[':
-		for dec.More() {
-			if err := scanJSONValue(dec); err != nil {
-				return err
-			}
-		}
-		closeToken, err := dec.Token()
-		if err != nil || closeToken != json.Delim(']') {
-			return errors.New("unterminated JSON array")
-		}
-	default:
-		return fmt.Errorf("unexpected JSON delimiter %q", delim)
 	}
 	return nil
 }

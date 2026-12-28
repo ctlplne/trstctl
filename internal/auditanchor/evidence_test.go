@@ -62,9 +62,11 @@ func TestSavedEvidenceEnvelopeVerifiesOfflineAndRejectsTamperTruncationAndBackda
 	if _, err := auditanchor.VerifyEvidenceEnvelope(raw[:len(raw)-2], signer.JWKS(), h.rootDER, time.Hour); err == nil {
 		t.Fatal("truncated evidence envelope verified")
 	}
-	duplicate := bytes.Replace(raw, []byte(`"format":"jws"`), []byte(`"format":"jws","format":"jws"`), 1)
-	if _, err := auditanchor.VerifyEvidenceEnvelope(duplicate, signer.JWKS(), h.rootDER, time.Hour); err == nil {
-		t.Fatal("evidence envelope with a duplicate authority field verified")
+	for _, first := range []string{`"format":"jws"`, `"Format":"csv"`} {
+		duplicate := bytes.Replace(raw, []byte(`"format":"jws"`), []byte(first+`,"format":"jws"`), 1)
+		if _, err := auditanchor.VerifyEvidenceEnvelope(duplicate, signer.JWKS(), h.rootDER, time.Hour); err == nil {
+			t.Fatalf("evidence envelope with %s before the authority field verified", first)
+		}
 	}
 
 	late := newHarness(t, recs[len(recs)-1].Time.Add(90*24*time.Hour))

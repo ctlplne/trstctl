@@ -123,8 +123,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - One organization's slow addresses or many exports no longer hold up the estate and policy rounds of the others.
 - Erasing a person now also reaches request justifications, approval records and their facts, who used a key, review names, stored answers and queued messages, and the reason of the erasure itself. Erase again if the name is written again.
 - A mail that asks to approve an erasure no longer names the person. The first administrator can give a mail address when the installation is claimed. The history names who read a secret.
-- An audit feed that failed now tries again by itself, with a longer pause each time, says why, and starts anew when you save it. Records carry the same hash as in a signed export, batches are chained, and `audit feeds compare` checks a collector's copy against an export.
-- The offline checks of evidence packs, reports, case, estate, review and CBOM exports now also find a change in the readable copy beside the signature. New: `access sessions verify-recording` checks a saved recording, and a case export names each recording by its digest.
+- An audit feed that failed now tries again by itself, with a longer pause each time, says why, and starts anew when you save it. Records carry the same hash as in a signed export, batches are chained, and `audit feeds compare` checks a collector's copy, also a saved Elastic search answer, against an export.
+- The offline checks of evidence packs, reports, case, estate, review and CBOM exports now also find a change in the readable copy beside the signature, and refuse a file in which a field stands twice, as the check of an audit export does for another letter case. New: `access sessions verify-recording` checks a saved recording, and a case export names each recording by its digest.
 
   A run says which agent it waits for and what to look at, and names an agent that needs another version or
   setting.

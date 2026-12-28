@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/tsa"
 )
 
@@ -300,7 +301,7 @@ func detectArtifactFormat(raw []byte) (Format, error) {
 	if err := dec.Decode(&first); err != nil {
 		return "", fmt.Errorf("auditanchor: artifact is neither the pinned CSV nor a JSON export: %w", err)
 	}
-	if err := rejectDuplicateJSONKeys(first); err != nil {
+	if err := inputtext.SavedFile(first); err != nil {
 		return "", fmt.Errorf("auditanchor: inspect first JSON value: %w", err)
 	}
 	var fields map[string]json.RawMessage
@@ -335,7 +336,7 @@ func decodeRecordStream(raw []byte, format Format) ([]auditchain.Record, trailer
 		if err != nil {
 			return nil, trailer{}, fmt.Errorf("auditanchor: decode JSON stream value %d: %w", len(records)+1, err)
 		}
-		if err := rejectDuplicateJSONKeys(value); err != nil {
+		if err := inputtext.SavedFile(value, "data"); err != nil {
 			return nil, trailer{}, fmt.Errorf("auditanchor: JSON stream value %d: %w", len(records)+1, err)
 		}
 		var marker struct {

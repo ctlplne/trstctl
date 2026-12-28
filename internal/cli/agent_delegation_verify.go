@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/agentid/receiver"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // "agent-delegation verify" is the check of a service that receives a delegated
@@ -92,7 +93,7 @@ func readCallFiles(in *receiver.Input, credential, chain, issuingCA, roots, stat
 		if err != nil {
 			return err
 		}
-		if err := json.Unmarshal(raw, into); err != nil {
+		if err := errors.Join(inputtext.SavedFile(raw), json.Unmarshal(raw, into)); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		return nil
@@ -108,6 +109,9 @@ func readCallFiles(in *receiver.Input, credential, chain, issuingCA, roots, stat
 	case block != nil:
 		in.Credential = block.Bytes
 	case json.Unmarshal(raw, &got) == nil:
+		if err := inputtext.SavedFile(raw); err != nil {
+			return fmt.Errorf("%s: %w", credential, err)
+		}
 		in.Credential = got.DER
 	default:
 		in.Credential = raw

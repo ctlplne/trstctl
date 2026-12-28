@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -49,15 +50,25 @@ func runOrderedRolloutRecordVerify(args []string, stdout, stderr io.Writer) int 
 		return 1
 	}
 	var file struct {
-		Signature string `json:"signature"`
+		Record    json.RawMessage `json:"record"`
+		Signature string          `json:"signature"`
 	}
-	if err := json.Unmarshal(raw, &file); err != nil || file.Signature == "" {
+	if err := decodeSaved(raw, &file, "record", "signature"); err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: this file is not a run record with its signature: %v\n", err)
+		return 1
+	}
+	if file.Signature == "" || len(file.Record) == 0 {
 		_, _ = fmt.Fprintln(stderr, "error: this file is not a run record with its signature")
 		return 1
 	}
 	payload, err := keys.VerifyArtifact(file.Signature, jose.ArtifactOrderedRolloutRecord)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: the signature does not verify with these keys: %v\n", err)
+		return 1
+	}
+	var shown, signed bytes.Buffer
+	if json.Compact(&shown, file.Record) != nil || json.Compact(&signed, payload) != nil || !bytes.Equal(shown.Bytes(), signed.Bytes()) {
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", changedCopy("record"))
 		return 1
 	}
 	var record struct {
@@ -76,6 +87,5 @@ func runOrderedRolloutRecordVerify(args []string, stdout, stderr io.Writer) int 
 	}
 	_, _ = fmt.Fprintf(stdout, "verified: run %s of tenant %s, step %s\n", record.Run.ID, record.TenantID, record.Run.Step)
 	_, _ = fmt.Fprintf(stdout, "  old certificate %s\n  new certificate %s\n", record.Run.OldFingerprint, record.Run.NewFingerprint)
-	_, _ = fmt.Fprintln(stdout, "  Only the signed content counts; print it from the signature, not from the unsigned copy beside it.")
 	return 0
 }

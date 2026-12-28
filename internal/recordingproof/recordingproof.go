@@ -17,6 +17,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // Manifest is the signed description of a sealed recording.
@@ -112,6 +113,9 @@ func Verify(document []byte, keys *jose.JWKSet) (Verified, error) {
 		Manifest  json.RawMessage   `json:"manifest"`
 		Signature string            `json:"manifest_signature"`
 		Frames    []json.RawMessage `json:"frames"`
+	}
+	if err := inputtext.SavedFile(document); err != nil {
+		return Verified{}, fmt.Errorf("read the export: %w", err)
 	}
 	strict := json.NewDecoder(bytes.NewReader(document))
 	strict.DisallowUnknownFields()

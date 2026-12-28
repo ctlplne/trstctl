@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // ScheduledReportFormat is the manifest format every scheduled report run is
@@ -62,6 +63,9 @@ func VerifyScheduledReport(artifact, pinnedKeyDER []byte) (ScheduledReport, erro
 		Manifest     json.RawMessage `json:"manifest"`
 		Signature    []byte          `json:"signature"`
 		PublicKeyDER []byte          `json:"public_key_der"`
+	}
+	if err := inputtext.SavedFile(artifact, "manifest"); err != nil {
+		return ScheduledReport{}, fmt.Errorf("compliance: read the report: %w", err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(artifact))
 	// The signature covers the manifest. Anything else in the file is not signed, so there may

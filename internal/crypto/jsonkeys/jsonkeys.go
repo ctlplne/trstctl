@@ -47,8 +47,8 @@ func OneSpelling(raw []byte, freeKeys ...string) error {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil
 	}
-	if err := secondKey(raw, false, freeKeys); err != nil {
-		return err
+	if key, twice := secondKey(raw, false, freeKeys); twice {
+		return sendOnce(key)
 	}
 	if !json.Valid(raw) {
 		return errors.New("the document is not valid JSON")
@@ -58,7 +58,26 @@ func OneSpelling(raw []byte, freeKeys ...string) error {
 
 // OneKey refuses only a key that stands twice in the same letters. It is for a document of
 // another program whose names are its own, such as the labels of a cluster object.
-func OneKey(raw []byte) error { return secondKey(raw, true, nil) }
+func OneKey(raw []byte) error {
+	if key, twice := secondKey(raw, true, nil); twice {
+		return sendOnce(key)
+	}
+	return nil
+}
+
+func sendOnce(key string) error {
+	return fmt.Errorf("%w: %q. Send each field once", ErrSecondSpelling, key)
+}
+
+// SavedFile refuses a saved answer in which a field stands twice, by the rules of OneSpelling.
+// Whoever opens such a file reads the first of the two, and a check of its signature the last,
+// so "verified" would be said of a file that begins with something else.
+func SavedFile(raw []byte, freeKeys ...string) error {
+	if key, twice := secondKey(raw, false, freeKeys); twice {
+		return fmt.Errorf("%w: %q. The file was changed", ErrSecondSpelling, key)
+	}
+	return nil
+}
 
 // openValue is one object or array that the scan is inside.
 type openValue struct {
@@ -67,9 +86,9 @@ type openValue struct {
 	key           string // the member that is being read
 }
 
-// secondKey walks the objects and arrays of raw and reports a key that stands twice. It
+// secondKey walks the objects and arrays of raw and names the first key that stands twice. It
 // does not judge the syntax: what is not JSON is refused by whoever decodes it.
-func secondKey(raw []byte, exact bool, freeKeys []string) error {
+func secondKey(raw []byte, exact bool, freeKeys []string) (string, bool) {
 	var open []openValue
 	for i := 0; i < len(raw); i++ {
 		var top *openValue
@@ -80,19 +99,19 @@ func secondKey(raw []byte, exact bool, freeKeys []string) error {
 		case '"':
 			end := stringEnd(raw, i)
 			if end < 0 {
-				return nil
+				return "", false
 			}
 			if top != nil && top.seen != nil && top.wantKey {
 				key, ok := keyText(raw[i : end+1])
 				if !ok {
-					return nil
+					return "", false
 				}
 				folded := key
 				if !exact && !top.free {
 					folded = FoldKey(key)
 				}
 				if top.seen[folded] {
-					return fmt.Errorf("%w: %q. Send each field once", ErrSecondSpelling, key)
+					return key, true
 				}
 				top.seen[folded], top.key, top.wantKey = true, key, false
 			}
@@ -112,7 +131,7 @@ func secondKey(raw []byte, exact bool, freeKeys []string) error {
 			open = append(open, next)
 		case '}', ']':
 			if top == nil {
-				return nil
+				return "", false
 			}
 			open = open[:len(open)-1]
 		case ',':
@@ -121,7 +140,7 @@ func secondKey(raw []byte, exact bool, freeKeys []string) error {
 			}
 		}
 	}
-	return nil
+	return "", false
 }
 
 // stringEnd is the index of the quote that closes the string opened at start, or -1.

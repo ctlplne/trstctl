@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // Kind is the artifact domain the record is signed under; the isolated signer
@@ -84,6 +85,9 @@ func Verify(document []byte, keys *jose.JWKSet) (Verified, error) {
 		Signed
 		Requester       string          `json:"requester"`
 		RequesterPerson json.RawMessage `json:"requester_person"`
+	}
+	if err := inputtext.SavedFile(document); err != nil {
+		return Verified{}, fmt.Errorf("assurance: read the saved record: %w", err)
 	}
 	strict := json.NewDecoder(bytes.NewReader(document))
 	// The signature covers the record. A field of another name is not one this check compares,

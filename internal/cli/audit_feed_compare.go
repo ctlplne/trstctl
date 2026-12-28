@@ -9,14 +9,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/auditanchor"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // audit feeds compare lays what a collector received beside a signed export of the log. Both
@@ -96,6 +99,10 @@ type feedCopyRecord struct {
 	id, kind, at, actor, hash string
 	roles                     []string
 	data                      json.RawMessage
+	// readable is the copy for people beside a protected record. changed names what stands beside
+	// the record, there or in the collector's own fields, and says something else than the record.
+	readable json.RawMessage
+	changed  []string
 }
 
 type feedCopyBatch struct {
@@ -108,6 +115,8 @@ type feedCopyBatch struct {
 type feedCopy struct {
 	records []feedCopyRecord
 	batches []feedCopyBatch
+	// twice says that a value of the copy holds a field twice: its readers see different things.
+	twice []string
 }
 
 // readFeedCopy takes every record and batch trailer out of the collector's copy, whatever
@@ -127,6 +136,9 @@ func readFeedCopy(data []byte) feedCopy {
 			data = data[1:]
 			continue
 		}
+		if err := inputtext.OneKey(data[:decoder.InputOffset()]); err != nil {
+			out.twice = append(out.twice, err.Error())
+		}
 		out.take(value)
 		data = data[decoder.InputOffset():]
 	}
@@ -140,10 +152,21 @@ func (c *feedCopy) take(value any) {
 			c.take(item)
 		}
 	case map[string]any:
+		// The answer of an Elastic search holds its documents under "hits" and "_source".
+		for _, wrapper := range []string{"hits", "_source"} {
+			if inner, ok := v[wrapper]; ok {
+				c.take(inner)
+				return
+			}
+		}
 		// Elastic keeps the record under "trstctl", Splunk under "event".
 		for _, wrapper := range []string{"trstctl", "event"} {
 			if inner, ok := v[wrapper].(map[string]any); ok && inner["type"] != nil {
+				before := len(c.records)
 				c.take(inner)
+				if wrapper == "trstctl" && len(c.records) > before {
+					c.records[before].shownByElastic(v)
+				}
 				return
 			}
 		}
@@ -175,7 +198,11 @@ func (c *feedCopy) takeRecord(v map[string]any) {
 	// A protected record carries the signed form beside the readable one; the export holds
 	// the signed form.
 	if signed, ok := field("signed_record", "SignedRecord").(map[string]any); ok {
+		before := len(c.records)
 		c.takeRecord(signed)
+		if len(c.records) > before {
+			c.records[before].beside(v, field, text)
+		}
 		return
 	}
 	record := feedCopyRecord{id: text("id", "RecordId"), kind: kind, at: text("time", "TimeGenerated"),
@@ -208,6 +235,52 @@ func (c *feedCopy) takeRecord(v map[string]any) {
 		record.data, _ = json.Marshal(data)
 	}
 	c.records = append(c.records, record)
+}
+
+// beside notes the readable copy that a collector keeps next to a protected record. Its number,
+// ID, type, time and hash are open in both and must agree; what it says about people cannot be
+// compared with a record that holds it protected.
+func (r *feedCopyRecord) beside(v map[string]any, field func(...string) any, text func(...string) string) {
+	number, _ := field("sequence", "Sequence").(json.Number)
+	at, err := time.Parse(time.RFC3339Nano, text("time", "TimeGenerated"))
+	want, wantErr := time.Parse(time.RFC3339Nano, r.at)
+	for _, open := range []struct {
+		name string
+		same bool
+	}{
+		{"number", number.String() == strconv.FormatUint(r.sequence, 10)},
+		{"id", text("id", "RecordId") == r.id},
+		{"type", text("type", "EventType") == r.kind},
+		{"time", err == nil && wantErr == nil && at.Equal(want)},
+		{"hash", text("chain_hash", "ChainHash", "hash") == r.hash},
+	} {
+		if !open.same {
+			r.changed = append(r.changed, "the "+open.name+" in the readable copy")
+		}
+	}
+	shown := maps.Clone(v)
+	delete(shown, "signed_record")
+	delete(shown, "SignedRecord")
+	r.readable, _ = json.Marshal(shown)
+}
+
+// shownByElastic compares the fields that Elastic searches and lists with the record beside them.
+func (r *feedCopyRecord) shownByElastic(document map[string]any) {
+	event, _ := document["event"].(map[string]any)
+	number, _ := event["sequence"].(json.Number)
+	shown, _ := document["@timestamp"].(string)
+	at, err := time.Parse(time.RFC3339Nano, shown)
+	want, wantErr := time.Parse(time.RFC3339Nano, r.at)
+	for name, same := range map[string]bool{
+		"event.id": event["id"] == any(r.id), "event.action": event["action"] == any(r.kind),
+		"event.sequence": number.String() == strconv.FormatUint(r.sequence, 10),
+		"@timestamp":     err == nil && wantErr == nil && at.Equal(want),
+	} {
+		if !same {
+			r.changed = append(r.changed, name)
+		}
+	}
+	sort.Strings(r.changed)
 }
 
 // differs names the fields in which a received record is not the exported one.
@@ -250,8 +323,10 @@ func sameJSON(a, b []byte) bool {
 
 type feedComparison struct {
 	compared, ownRecords int
-	first, last          uint64
-	findings, notes      []string
+	// readable counts the records with a copy for people that the export cannot vouch for.
+	readable        int
+	first, last     uint64
+	findings, notes []string
 }
 
 func compareFeedCopy(exported []audit.Record, got feedCopy) feedComparison {
@@ -267,6 +342,9 @@ func compareFeedCopy(exported []audit.Record, got feedCopy) feedComparison {
 		out.last = max(out.last, record.Sequence)
 	}
 	say := func(format string, args ...any) { out.findings = append(out.findings, fmt.Sprintf(format, args...)) }
+	for _, line := range got.twice {
+		say("changed: %s", line)
+	}
 	seen := map[uint64]feedCopyRecord{}
 	doubled := map[uint64]int{}
 	var newest uint64
@@ -291,6 +369,13 @@ func compareFeedCopy(exported []audit.Record, got feedCopy) feedComparison {
 			continue
 		}
 		out.compared++
+		if record.readable != nil {
+			out.readable++
+		}
+		if len(record.changed) > 0 {
+			say("changed: record %d (%s): %s: not what the signed record beside it says",
+				record.sequence, expected.Type, strings.Join(record.changed, ", "))
+		}
 		switch fields := record.differs(expected); {
 		case len(fields) > 0:
 			say("changed: record %d (%s): %s differs from the export", record.sequence, expected.Type, strings.Join(fields, ", "))
@@ -356,13 +441,20 @@ func ownFeedRecord(kind string) bool {
 func (r feedComparison) write(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "compared %d received record(s) with the signed export of records %d to %d\n", r.compared, r.first, r.last)
 	_, _ = fmt.Fprintf(w, "  %d record(s) of the export are the feed's own delivery records, which a feed does not send\n", r.ownRecords)
+	if r.readable > 0 {
+		_, _ = fmt.Fprintf(w, "  note: %d record(s) carry a readable copy beside the protected one. Its number, ID, type, time and hash were compared; what it says about people was not, because the export holds that protected\n", r.readable)
+	}
 	for _, line := range r.notes {
 		_, _ = fmt.Fprintf(w, "  note: %s\n", line)
 	}
 	for _, line := range r.findings {
 		_, _ = fmt.Fprintf(w, "  %s\n", line)
 	}
-	if len(r.findings) == 0 {
+	switch {
+	case len(r.findings) > 0:
+	case r.readable > 0:
+		_, _ = fmt.Fprintln(w, "nothing is missing or doubled, and no signed record is changed")
+	default:
 		_, _ = fmt.Fprintln(w, "nothing is missing, doubled or changed")
 	}
 }

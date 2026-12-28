@@ -33,3 +33,25 @@ func TestCodeSigningReviewSaysWhichImage(t *testing.T) {
 		t.Error("a payload that is not the signed bytes was accepted")
 	}
 }
+
+// The approver reads the payload by the exact names that a verifier reads, and never one of two
+// copies of a field.
+func TestTheApproverReadsTheImageThatAVerifierReads(t *testing.T) {
+	facts := func(payload string) (string, error) {
+		read, err := codeSigningReviewFacts(CodeSigningRequest{ArtifactType: "oci-image", ArtifactName: "shop", Digest: crypto.SHA256Sum([]byte(payload)), Payload: []byte(payload)})
+		return strings.Join(read, "\n"), err
+	}
+	for name, payload := range map[string]string{
+		"other letter case": `{"critical":{"image":{"docker-manifest-digest":"sha256:evil","Docker-Manifest-Digest":"sha256:good"}}}`,
+		"the same name":     `{"critical":{"image":{"docker-manifest-digest":"sha256:evil","docker-manifest-digest":"sha256:good"}}}`,
+		"a second image":    `{"critical":{"image":{"docker-manifest-digest":"sha256:evil"}},"Critical":{"image":{"docker-manifest-digest":"sha256:good"}}}`,
+	} {
+		if read, err := facts(payload); err == nil {
+			t.Errorf("%s: the approver reads\n%s", name, read)
+		}
+	}
+	read, err := facts(`{"critical":{"image":{"Docker-Manifest-Digest":"sha256:good"}}}`)
+	if err != nil || strings.Contains(read, "sha256:good") || !strings.Contains(read, "names no image") {
+		t.Errorf("a name that no verifier reads: %v\n%s", err, read)
+	}
+}

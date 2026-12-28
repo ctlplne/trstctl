@@ -154,7 +154,8 @@ func TestBootstrapTokenFileNotRequiredAfterIdentityPersisted(t *testing.T) {
 
 func TestAgentK8sIdentityFlagsAreExposed(t *testing.T) {
 	cmd := exec.Command("go", "run", ".", "--help")
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly")
+	// The caller's flags stay: a copy without ee/ builds only with its tag.
+	cmd.Env = append(os.Environ(), "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=readonly"))
 	out, _ := cmd.CombinedOutput()
 	help := string(out)
 	for _, want := range []string{
