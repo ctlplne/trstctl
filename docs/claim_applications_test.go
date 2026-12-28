@@ -41,6 +41,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // claimVerificationSidecar is the repository-relative path of the one
@@ -106,6 +108,7 @@ func sidecarFixture(t *testing.T, mutate func(applications map[string]any)) stri
 // a value written into the sidecar must appear in the rendered table. A generator
 // that hard-codes the row again cannot pass this.
 func TestClaimApplicationsTableIsDataDriven(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	const (
 		subject = "fixture subject for LEGAL-002"
 		serial  = "63/000000-LEGAL-002-FIXTURE"
@@ -142,6 +145,7 @@ func TestClaimApplicationsTableIsDataDriven(t *testing.T) {
 // not render as a placeholder. Without this, a new family silently reintroduces
 // the defect for itself.
 func TestClaimGeneratorRefusesUndeclaredFamily(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	sidecar := sidecarFixture(t, func(applications map[string]any) {
 		delete(applications, "PCAS")
 	})
@@ -163,6 +167,7 @@ func TestClaimGeneratorRefusesUndeclaredFamily(t *testing.T) {
 // every filed application has an entry with a filing date, and the published page
 // shows the conversion deadline derived from it.
 func TestClaimVerificationSidecarCarriesEveryFiling(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	var doc struct {
 		Applications map[string]struct {
 			Subject       string `json:"subject"`

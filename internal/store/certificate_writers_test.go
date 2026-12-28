@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // certificateWriters are the functions that write the certificates table. A statement on that
@@ -50,7 +52,7 @@ func TestEveryWriterOfCertificatesIsKnown(t *testing.T) {
 	functions := regexp.MustCompile(`(?m)^func (?:\([^)]*\) )?([A-Za-z0-9_]+)\(|^(?:const|var) ([A-Za-z0-9_]+) =`)
 	found := map[string]bool{}
 	repository := os.DirFS("../..")
-	for _, tree := range []string{"internal", "ee", "cmd"} {
+	for _, tree := range repotree.Trees(t, "internal", "ee", "cmd") {
 		if err := fs.WalkDir(repository, tree, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
 				return err

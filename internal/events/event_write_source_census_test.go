@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // Every new event-log constructor or direct JetStream write needs an ingress
@@ -43,7 +45,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 	}
 	seenEvents := map[string]map[string]int{}
 	seenDirect := map[string]map[string]int{}
-	for _, dir := range []string{"internal", "cmd", "ee"} {
+	for _, dir := range repotree.Trees(t, "internal", "cmd", "ee") {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -109,7 +111,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	compareSourceCalls(t, "event constructor/admission", seenEvents, allowedEventsCalls)
+	compareSourceCalls(t, "event constructor/admission", seenEvents, repotree.DropPaid(t, allowedEventsCalls))
 	compareSourceCalls(t, "direct broker write", seenDirect, allowedDirectWrites)
 }
 

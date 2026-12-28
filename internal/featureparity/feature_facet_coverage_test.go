@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 var featureFacetNames = []string{
@@ -83,6 +85,10 @@ func TestFeatureFacetCoverage(t *testing.T) {
 			for _, ref := range cell.Refs {
 				if strings.TrimSpace(ref) == "" {
 					t.Errorf("%s (%s) facet %q has a blank ref", item.FeatureID, item.Feature, facet)
+					continue
+				}
+				// A copy without ee/ cannot have the files that are under it.
+				if strings.HasPrefix(ref, "ee/") && !repotree.HasPaidCode(t) {
 					continue
 				}
 				if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(ref))); err != nil {

@@ -20,6 +20,8 @@ import (
 	"text/template"
 
 	"gopkg.in/yaml.v3"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // These tests are the behavioral counterpart to the static deploy/ string-match
@@ -122,7 +124,8 @@ func binaryFlags(t *testing.T, root, pkg string) map[string]bool {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly")
+	// The tags of this run stay: a Core build has no signer without them.
+	cmd.Env = append(os.Environ(), "GOFLAGS="+os.Getenv("GOFLAGS")+" -mod=readonly")
 	_ = cmd.Run() // a non-zero exit still leaves usage in out; we assert on content
 	flags := map[string]bool{}
 	for _, m := range flagRe.FindAllStringSubmatch(out.String(), -1) {
@@ -857,6 +860,10 @@ func keys(m map[string]bool) []string {
 // as string constants it reads (ConfigEnv).
 func wrapAdapterEnvKeys(t *testing.T, root string) map[string]bool {
 	t.Helper()
+	// The chart names the adapter's one key, and the adapter is under ee/.
+	if !repotree.HasPaidCode(t) {
+		return map[string]bool{"TRSTCTL_KMS_WRAP_CONFIG": true}
+	}
 	src, err := os.ReadFile(filepath.Join(root, "ee", "kms", "wrapadapter", "adapter.go")) // #nosec G304 -- test reads its own fixture/tempdir path (CWE-22)
 	if err != nil {
 		t.Fatalf("read ee/kms/wrapadapter/adapter.go: %v", err)

@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // TestNoDeferredWipeOfAnUnpopulatedField is the regression guard for the
@@ -33,7 +35,7 @@ import (
 func TestNoDeferredWipeOfAnUnpopulatedField(t *testing.T) {
 	// The docs test package runs from docs/, so the repo root is one level up.
 	const root = ".."
-	for _, dir := range []string{"internal", "ee", "cmd"} {
+	for _, dir := range repotree.Trees(t, "internal", "ee", "cmd") {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err

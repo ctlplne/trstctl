@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 var vdecPackageDirs = []string{"internal/decommission"}
@@ -176,6 +178,7 @@ func TestConformance_FuzzSeedCorpusPresent(t *testing.T) {
 }
 
 func TestConformance_TraceabilityMatrixAllClaimsProven(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	// VDEC-TRACE-001. This assertion used to read a hand-edited manifest that said
 	// every claim was "proven" -- the artifact deciding the question was the artifact
 	// a human edited, so the test was true by construction and carried no information

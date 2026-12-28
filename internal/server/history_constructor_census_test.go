@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
@@ -174,6 +176,7 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 		"ee/provider/grantcmd.go:WithAppendAdmission":                                   1,
 		"internal/eventstest/serving/serving.go:WithRequiredAppendAdmission":            1,
 	}
+	repotree.DropPaid(t, expectedProductionOptions)
 	if len(productionOptionFound) != len(expectedProductionOptions) {
 		t.Errorf("configured production source lost its event or raw-history admission adapter: %v", productionOptionFound)
 	}
@@ -181,6 +184,9 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 		if productionOptionFound[option] != want {
 			t.Errorf("production admission %s called %d times, want %d", option, productionOptionFound[option], want)
 		}
+	}
+	if !repotree.HasPaidCode(t) {
+		return
 	}
 	providerSource, err := os.ReadFile(filepath.Join(root, "ee", "provider", "grantcmd.go"))
 	if err != nil {

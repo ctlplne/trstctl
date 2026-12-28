@@ -30,6 +30,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // readNonTestGoPackage returns one deterministic corpus for a package's shipped
@@ -1469,7 +1471,12 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 			t.Errorf("PKIGOV-104: chain.go no longer contains %q; hash-chain evidence weakened", want)
 		}
 	}
-	retention := read(t, "../ee/auditcompliance/retention.go")
+	// The licensed retention and managed-key code is under ee/.
+	paid := repotree.HasPaidCode(t)
+	var retention string
+	if paid {
+		retention = read(t, "../ee/auditcompliance/retention.go")
+	}
 	for _, want := range []string{
 		"VerifyRetentionBundle(signed",
 		"SaveAuditCheckpoint",
@@ -1477,7 +1484,7 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 		"SourceHistoryRetained",
 		"EventTypeArchived",
 	} {
-		if !strings.Contains(retention, want) {
+		if paid && !strings.Contains(retention, want) {
 			t.Errorf("PKIGOV-104: retention.go no longer contains %q; archive-then-verify checkpoint flow weakened", want)
 		}
 	}
@@ -1491,7 +1498,7 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 		}
 	}
 
-	if !anyTestDeclaresUnder(t, "../ee/auditcompliance", "TestRetentionWorkerArchivesRetiresViewAndRetainsRebuildSource") {
+	if paid && !anyTestDeclaresUnder(t, "../ee/auditcompliance", "TestRetentionWorkerArchivesRetiresViewAndRetainsRebuildSource") {
 		t.Error("PKIGOV-104: licensed retention lost its real archive/verify/checkpoint regression")
 	}
 
@@ -1535,7 +1542,10 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 			t.Errorf("PKIGOV-105: approval_gate.go no longer contains %q; exact event-sourced RA dual-control gate weakened", want)
 		}
 	}
-	managedKeyDurable := read(t, "../ee/managedkeys/durable.go")
+	var managedKeyDurable string
+	if paid {
+		managedKeyDurable = read(t, "../ee/managedkeys/durable.go")
+	}
 	for _, want := range []string{
 		"approvals     api.ExactApprovalChecker",
 		"if d.ApprovalChecker == nil",
@@ -1544,7 +1554,7 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 		"s.store.ManagedKeyApprovalTargetTx(",
 		"projections.New(s.store).ApplyTx(ctx, tx, event)",
 	} {
-		if !strings.Contains(managedKeyDurable, want) {
+		if paid && !strings.Contains(managedKeyDurable, want) {
 			t.Errorf("PKIGOV-105: ee/managedkeys/durable.go no longer contains %q; exact managed-key approval consumption may have drifted", want)
 		}
 	}
@@ -4782,7 +4792,7 @@ func TestClusterFuzzTargetsStayInBuildablePackages(t *testing.T) {
 	fuzzFunction := regexp.MustCompile(`(?m)^func\s+(Fuzz[A-Za-z0-9_]+)\s*\(`)
 	packageDecl := regexp.MustCompile(`(?m)^package\s+([A-Za-z0-9_]+)\s*$`)
 	outputs := make(map[string]string)
-	for _, root := range []string{"../internal", "../ee"} {
+	for _, root := range repotree.Trees(t, "../internal", "../ee") {
 		err := filepath.Walk(filepath.FromSlash(root), func(path string, info os.FileInfo, walkErr error) error {
 			if walkErr != nil {
 				return walkErr

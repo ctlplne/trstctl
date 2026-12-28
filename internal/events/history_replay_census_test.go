@@ -7,10 +7,13 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // replayFromStart names every function that may read the history from its
@@ -102,7 +105,7 @@ var replayFromArgument = map[string]int{
 func TestNoNewReplayFromTheStartOfHistory(t *testing.T) {
 	root := filepath.Join("..", "..")
 	found := map[string]bool{}
-	for _, dir := range []string{"internal", "ee", "cmd"} {
+	for _, dir := range repotree.Trees(t, "internal", "ee", "cmd") {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err
@@ -139,7 +142,7 @@ func TestNoNewReplayFromTheStartOfHistory(t *testing.T) {
 			added = append(added, name)
 		}
 	}
-	for name := range replayFromStart {
+	for name := range repotree.DropPaid(t, maps.Clone(replayFromStart)) {
 		if !found[name] {
 			gone = append(gone, name)
 		}

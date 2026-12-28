@@ -22,6 +22,8 @@ concurrency:
 env:
   GITLEAKS_VERSION: "v8.27.2"
   TRIVY_VERSION: "0.71.1"
+  # A check of the commercial code fails here when ee/ is missing and cannot skip.
+  TRSTCTL_REQUIRE_PAID_CODE: "1"
 
 # Every actions/setup-go step sets GOTOOLCHAIN=local for itself only: setup-go
 # installs go.mod's `go` version, and with the default GOTOOLCHAIN=auto its own

@@ -57,6 +57,8 @@ func newFirstRunLab(t *testing.T, mutate func(*FirstRunSettings), extra ...func(
 	settings := FirstRunSettingsFromConfig(cfg)
 	settings.Fingerprint = strings.Repeat("ab", 32)
 	settings.IsTerminal = func() bool { return false }
+	// The lab is no container, wherever the tests run.
+	settings.InContainer = func() bool { return false }
 	settings.Stderr = lab.stderr
 	settings.Now = lab.clock
 	if mutate != nil {

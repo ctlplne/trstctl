@@ -31,20 +31,56 @@ func startFakeDNS(t *testing.T, recursive bool, records ...string) *fakeDNS {
 	t.Helper()
 	f := &fakeDNS{records: map[string][]dns.RR{}, cuts: map[string][]dns.RR{}, recursive: recursive}
 	f.add(t, records...)
-	packet, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	packet, stream := listenOnePort(t, func(address string) (net.Listener, error) { return net.Listen("tcp", address) })
 	f.address = packet.LocalAddr().String()
-	stream, err := net.Listen("tcp", f.address)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, server := range []*dns.Server{{PacketConn: packet, Handler: f}, {Listener: stream, Handler: f}} {
 		go func() { _ = server.ActivateAndServe() }()
 		t.Cleanup(func() { _ = server.Shutdown() })
 	}
 	return f
+}
+
+// listenOnePort opens UDP and TCP on the same loopback port. The system picks a
+// port that is free for UDP, and another program may hold it for TCP, so it
+// picks again until both are open.
+func listenOnePort(t *testing.T, listenTCP func(string) (net.Listener, error)) (net.PacketConn, net.Listener) {
+	t.Helper()
+	var err error
+	for range 20 {
+		var packet net.PacketConn
+		if packet, err = net.ListenPacket("udp", "127.0.0.1:0"); err != nil {
+			break
+		}
+		var stream net.Listener
+		if stream, err = listenTCP(packet.LocalAddr().String()); err == nil {
+			return packet, stream
+		}
+		_ = packet.Close()
+	}
+	t.Fatal(err)
+	return nil, nil
+}
+
+func TestTheFakeDNSServerPicksAnotherPortWhenANeighborHasItForTCP(t *testing.T) {
+	var asked []string
+	packet, stream := listenOnePort(t, func(address string) (net.Listener, error) {
+		asked = append(asked, address)
+		if len(asked) == 1 {
+			neighbor, err := net.Listen("tcp", address)
+			if err != nil {
+				return nil, err
+			}
+			t.Cleanup(func() { _ = neighbor.Close() })
+		}
+		return net.Listen("tcp", address)
+	})
+	defer func() {
+		_ = packet.Close()
+		_ = stream.Close()
+	}()
+	if len(asked) < 2 || stream.Addr().String() != packet.LocalAddr().String() || stream.Addr().String() == asked[0] {
+		t.Fatalf("tried %v, serving UDP %s and TCP %s", asked, packet.LocalAddr(), stream.Addr())
+	}
 }
 
 func (f *fakeDNS) add(t *testing.T, records ...string) {

@@ -953,7 +953,7 @@ supply-chain: sbom sca dependency-freshness ## Full supply-chain pass: module SB
 .PHONY: connector-wasm
 connector-wasm: ## Rebuild the embedded first-party connector module (run after changing a connector family)
 	@mkdir -p $(BIN_DIR)
-	GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o $(BIN_DIR)/connector-module.wasm ./internal/connector/wasm/module
+	GOFLAGS= GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o $(BIN_DIR)/connector-module.wasm ./internal/connector/wasm/module
 	go run ./internal/connector/wasm/host/gen $(BIN_DIR)/connector-module.wasm
 
 .PHONY: generate
@@ -1083,7 +1083,7 @@ AGENT_PKCS11_BASE_IMAGE ?= debian:bookworm-slim
 
 .PHONY: agent-pkcs11-image
 agent-pkcs11-image: ## Build the cgo agent image that inventories PKCS#11 tokens (deploy/docker/Dockerfile.agent-pkcs11; set BUILD_IMAGE/BASE_IMAGE to pinned refs)
-	docker build -f deploy/docker/Dockerfile.agent-pkcs11 \
+	docker build -f deploy/docker/Dockerfile.agent-pkcs11 $(if $(wildcard ee),,--build-arg EDITION_TAGS=trstctl_core) \
 		--build-arg BUILD_IMAGE=$(AGENT_PKCS11_BUILD_IMAGE) --build-arg BASE_IMAGE=$(AGENT_PKCS11_BASE_IMAGE) \
 		--build-arg AGENT_RELEASE_PUBLIC_KEY_B64=$(AGENT_RELEASE_PUBLIC_KEY_B64) \
 		--build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \

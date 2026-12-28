@@ -534,7 +534,7 @@ type companionProductionFile struct {
 // validateCompanionFDIsolationSource is the test/default entry point. The
 // shipped build passes its already-pinned Go tool, tags, platform, and exact
 // binary roots to validateCompanionFDIsolationClosure below.
-func validateCompanionFDIsolationSource(repo string) error {
+func validateCompanionFDIsolationSource(repo string, tags ...string) error {
 	modulePath, err := sourceAuditModulePath(repo)
 	if err != nil {
 		return err
@@ -547,6 +547,7 @@ func validateCompanionFDIsolationSource(repo string) error {
 		repo: repo, modulePath: modulePath, goTool: goTool,
 		packagePaths: []string{"./cmd/trstctl", "./cmd/trstctl-signer"},
 		environment:  companionSourceAuditEnvironment(os.Environ()),
+		tags:         tags,
 	})
 }
 

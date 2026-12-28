@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // What a certificate says about revocation must fit the list that is published
@@ -208,7 +209,7 @@ func certificateIDByDER(t *testing.T, h *servedHarness, der []byte) string {
 // certificate without saying where its status is.
 func TestNoServedPathSignsAnIdentityCertificateWithoutStatusAddresses(t *testing.T) {
 	empty := regexp.MustCompile(`SignSVID(WithPreparation)?\([^\n]*RevocationPointers\{\}`)
-	for _, root := range []string{"..", "../../ee", "../../cmd"} {
+	for _, root := range repotree.Trees(t, "..", "../../ee", "../../cmd") {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err

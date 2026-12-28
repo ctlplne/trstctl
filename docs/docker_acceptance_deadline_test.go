@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // TestDockerBackedAcceptanceHarnessesHaveCommandDeadlines prevents a wedged
@@ -14,11 +16,11 @@ import (
 // results. Server acceptance harnesses share one bounded command helper.
 func TestDockerBackedAcceptanceHarnessesHaveCommandDeadlines(t *testing.T) {
 	root := filepath.Clean("..")
-	for _, rel := range []string{
+	for _, rel := range repotree.Trees(t,
 		"ee/kms/pkcs11/softhsm_container_test.go",
 		"internal/kms/tpm/swtpm_container_test.go",
 		"internal/server/docker_fixture_command_test.go",
-	} {
+	) {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) // #nosec G304 -- test reads a fixed repository path (CWE-22)
 		if err != nil {
 			t.Fatalf("read %s: %v", rel, err)

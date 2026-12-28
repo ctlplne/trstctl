@@ -10,9 +10,12 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 func TestManagedKeyManifestMatchesEnterpriseSignerAssemblyAndRuntimeBinding(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +97,10 @@ func TestArm64ManifestMirrorsTheShippedManagedKeyProof(t *testing.T) {
 		t.Fatal("manifest-arm64.json drifted from the managed-key slice of manifest.json; derive it again")
 	}
 
+	// The entries themselves are assembled from ee/.
+	if !repotree.HasPaidCode(t) {
+		return
+	}
 	groups := groupRuntimeEntries(got, "", false)
 	for _, entry := range got.Entries {
 		name, profile := resolvedProfile(got, entry)

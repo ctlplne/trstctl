@@ -28,6 +28,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	internalcrypto "trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 func TestSealDescriptorCloseOnExecClosesForeignInheritance(t *testing.T) {
@@ -690,7 +691,12 @@ func TestCompanionFDIsolationSourceRejectsInheritanceAndTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := validateCompanionFDIsolationSource(repo); err != nil {
+	// A copy without ee/ has the Core signer to audit, not the official one.
+	var tags []string
+	if !repotree.HasPaidCode(t) {
+		tags = []string{"trstctl_core"}
+	}
+	if err := validateCompanionFDIsolationSource(repo, tags...); err != nil {
 		t.Fatalf("committed signer supervisor FD isolation is red: %v", err)
 	}
 	writeFixture := func(t *testing.T, extra string) string {

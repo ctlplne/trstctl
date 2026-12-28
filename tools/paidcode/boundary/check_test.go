@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 const repoRoot = "../../.."
@@ -21,9 +22,7 @@ const repoRoot = "../../.."
 // TestRepositoryList is the check itself: it fails the build when paid code is
 // outside ee/ without an entry, a listed path is gone, or a feature is missing.
 func TestRepositoryList(t *testing.T) {
-	if _, err := os.Stat(filepath.Join(repoRoot, "ee")); os.IsNotExist(err) {
-		t.Skip("the list names files under ee/, which this copy of the source does not have")
-	}
+	repotree.NeedPaidCode(t) // the list names files under ee/
 	list, err := Load(filepath.Join(repoRoot, ListPath))
 	if err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/testutil/repotree"
 	"trstctl.com/trstctl/internal/testutil/tokentest"
 )
 
@@ -18,6 +19,8 @@ import (
 // agent is built with cgo as the HSM images build it; the inner test is
 // TestSoftHSMEdgeAttestWritesThePKCS11MintBodyA175L2.
 func TestSoftHSMContainerEdgeAttestWritesThePKCS11MintBodyA175L2(t *testing.T) {
+	// The agent keeps a CA key in an HSM only with the paid code.
+	repotree.NeedPaidCode(t)
 	if os.Getenv("TRSTCTL_SOFTHSM_INNER") == "1" {
 		t.Skip("outer SoftHSM container harness is skipped inside the container")
 	}

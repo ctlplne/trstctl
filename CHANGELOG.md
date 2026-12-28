@@ -61,6 +61,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   shown as proven by a TXT record or permitted with a recorded reason; its sign-in (its own
   OpenID Connect provider or a group of the provider's), tested before it is switched on; and one
   72-hour link for its first administrator. A permit without the TXT record now needs a reason.
+- A copy of the source without `ee/` now passes its tests, or skips a test with the reason, and
+  its agent image with token inventory builds. See [Build the Core from
+  source](docs/build-from-source.md).
 - A whole fleet of agents upgrades from the console, API or command line. Installers take the
   machine owner's consent, a build that does not work is taken back by the machine itself and
   halts the rollout, switched-off machines upgrade when they return, and releases carry signed

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/testutil/repotree"
 	"trstctl.com/trstctl/internal/testutil/tokentest"
 )
 
@@ -36,7 +37,7 @@ func TestPKCS11SoftHSMContainerAgentInventory(t *testing.T) {
 	requireDockerForAgentSoftHSM(t)
 	repoRoot := agentRepoRoot(t)
 	goModCache := agentHostGoModCache(t)
-	build := tokentest.PrepareImage(t, repoRoot, "softhsm")
+	build := tokentest.PrepareImage(t, repoRoot, tokentest.Inventory)
 	image := build.ImageID(agentSoftHSMDockerOutput(t, agentSoftHSMDockerBuildTimeout, build.Args...))
 
 	script := strings.Join([]string{
@@ -101,11 +102,16 @@ func TestAgentPKCS11ImageShipsModuleLoading(t *testing.T) {
 		t.Fatal("go.mod has no toolchain line to pick the build image from")
 	}
 	buildImage := "golang:" + string(m[1]) + "-bookworm"
+	build := []string{"build", "-f", filepath.Join(repoRoot, "deploy", "docker", "Dockerfile.agent-pkcs11"),
+		"--build-arg", "BUILD_IMAGE=" + buildImage,
+		"--build-arg", "BASE_IMAGE=debian:bookworm-slim"}
+	// Without ee/ the same Dockerfile builds the Core agent, which inventories
+	// tokens but keeps no CA key in them.
+	if !repotree.HasPaidCode(t) {
+		build = append(build, "--build-arg", "EDITION_TAGS=trstctl_core")
+	}
 	out, err := agentSoftHSMDockerOutput(t, agentSoftHSMDockerBuildTimeout,
-		"build", "-f", filepath.Join(repoRoot, "deploy", "docker", "Dockerfile.agent-pkcs11"),
-		"--build-arg", "BUILD_IMAGE="+buildImage,
-		"--build-arg", "BASE_IMAGE=debian:bookworm-slim",
-		"-t", agentPKCS11ImageTag, repoRoot)
+		append(build, "-t", agentPKCS11ImageTag, repoRoot)...)
 	if err != nil {
 		t.Fatalf("build agent-pkcs11 image: %v\n%s", err, out)
 	}

@@ -260,6 +260,9 @@ func workflowJobNames(t *testing.T, rel string) map[string]bool {
 // not block pull-request merges. Every exemption needs a reason so a new job cannot
 // silently become "runs but does not protect main" by omission.
 var branchProtectionExemptCIJobs = map[string]string{
+	"core from source / build":                          "a part of the required check core from source (without ee/), which fails unless every part passed",
+	"core from source / vet and performance":            "a part of the required check core from source (without ee/), which fails unless every part passed",
+	"core from source / console":                        "a part of the required check core from source (without ee/), which fails unless every part passed",
 	"branch protection / live policy drift":             "scheduled/manual-only drift verifier; it audits the live GitHub branch-protection settings outside the PR path",
 	"captured soak / leak gate":                         "scheduled/manual-only endurance verifier; it publishes captured soak trend evidence outside the PR path and cannot be required on pull_request",
 	"spine burst / replay-outbox gate":                  "scheduled/manual-only event-spine capacity verifier; it boots embedded datastores, publishes replay/outbox trend evidence, and cannot be required on pull_request",

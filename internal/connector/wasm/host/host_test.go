@@ -44,7 +44,9 @@ func testModule(t *testing.T) []byte {
 		out := filepath.Join(t.TempDir(), "connector-module.wasm")
 		cmd := exec.Command("go", "build", "-buildmode=c-shared", "-trimpath", "-buildvcs=false", "-ldflags=-s -w -buildid=", "-o", out, "./internal/connector/wasm/module") // #nosec G204 -- fixed toolchain and package; output confined to the temp dir (CWE-78).
 		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
+		// The module records its build flags, so it is built as `make
+		// connector-wasm` builds it, without the tags of this test run.
+		cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOFLAGS=")
 		if msg, err := cmd.CombinedOutput(); err != nil {
 			moduleErr = errors.New(string(msg))
 			return

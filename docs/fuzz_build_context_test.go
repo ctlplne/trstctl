@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // The fuzz build compiles the product from a context that holds the Go sources and a list of other
@@ -22,7 +24,7 @@ func TestFuzzBuildContextHoldsEveryEmbeddedFile(t *testing.T) {
 		}
 	}
 	var sources []string
-	for _, root := range []string{"../internal", "../ee", "../third_party"} {
+	for _, root := range repotree.Trees(t, "../internal", "../ee", "../third_party") {
 		if err := filepath.WalkDir(filepath.FromSlash(root), func(file string, entry fs.DirEntry, err error) error {
 			// build.sh puts a stand-in page where the console's build would be.
 			if err == nil && !entry.IsDir() && strings.HasSuffix(file, ".go") && !strings.HasSuffix(file, "_test.go") &&

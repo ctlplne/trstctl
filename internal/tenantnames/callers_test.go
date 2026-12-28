@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // The settings file alone does not say which names a tenant has: names are also recorded while
@@ -26,7 +28,7 @@ func TestOnlyTheBookAnswersWhichNamesATenantHas(t *testing.T) {
 	}
 	root := filepath.Join("..", "..")
 	walked := 0
-	for _, dir := range []string{"cmd", "internal", "ee"} {
+	for _, dir := range repotree.Trees(t, "cmd", "internal", "ee") {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err

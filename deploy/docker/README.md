@@ -206,7 +206,9 @@ or outbox waves.
   modules (`ghcr.io/ctlplne/trstctl-agent-pkcs11`, `make agent-pkcs11-image`)
   so one DaemonSet image swap turns on `--inventory-pkcs11-module` token
   inventory; the binary path, flags, uid 65532 and identity directory are the
-  same as the default image, and vendor modules are mounted in.
+  same as the default image, and vendor modules are mounted in. A copy of
+  the source without `ee/` builds this image with
+  `--build-arg EDITION_TAGS=trstctl_core`, which `make agent-pkcs11-image` sets there.
 
 ## Release pipeline
 

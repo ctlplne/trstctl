@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 func TestManagedKeyProviderAttachmentRequiresBYOKLicense(t *testing.T) {
@@ -69,6 +71,7 @@ func TestCoreSignerDependencyClosureExcludesEnterpriseManagedKeyProviders(t *tes
 }
 
 func TestManagedKeySignerWiringPreservesSacredDependencyClosure(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)

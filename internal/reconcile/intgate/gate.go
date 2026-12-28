@@ -341,7 +341,7 @@ func importAliasMap(f *ast.File) map[string]string {
 	return out
 }
 
-func AssertSeamOnlyRoot(root string) ([]SeamRootedResult, error) {
+func AssertSeamOnlyRoot(root string, searchRoots []string) ([]SeamRootedResult, error) {
 	ctors, err := LiveConstructors(root)
 	if err != nil {
 		return nil, err
@@ -364,7 +364,7 @@ func AssertSeamOnlyRoot(root string) ([]SeamRootedResult, error) {
 		forward[from][to] = true
 	}
 	for _, c := range ctors {
-		refs, err := NonTestCallers(root, c, defaultSearchRoots)
+		refs, err := NonTestCallers(root, c, searchRoots)
 		if err != nil {
 			return nil, err
 		}

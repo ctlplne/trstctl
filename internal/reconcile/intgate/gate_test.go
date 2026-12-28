@@ -5,6 +5,8 @@ package intgate
 import (
 	"sort"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 func TestProdCaller_EveryConstructorHasNonTestCaller(t *testing.T) {
@@ -22,7 +24,7 @@ func TestProdCaller_EveryConstructorHasNonTestCaller(t *testing.T) {
 
 	var offenders []string
 	for _, c := range ctors {
-		refs, err := NonTestCallers(root, c, defaultSearchRoots)
+		refs, err := NonTestCallers(root, c, repotree.Trees(t, defaultSearchRoots...))
 		if err != nil {
 			t.Fatalf("scan callers of %s: %v", c.Qualified(), err)
 		}
@@ -56,7 +58,7 @@ func TestProdCaller_SeamIsOnlySanctionedRoot(t *testing.T) {
 			t.Fatalf("sanctioned seam %s carries a trstctl_core build constraint; the core families must link in every build", s)
 		}
 	}
-	results, err := AssertSeamOnlyRoot(root)
+	results, err := AssertSeamOnlyRoot(root, repotree.Trees(t, defaultSearchRoots...))
 	if err != nil {
 		t.Fatalf("compute seam roots: %v", err)
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"trstctl.com/trstctl/internal/secretsync"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 type featureMapLedger struct {
@@ -251,7 +252,7 @@ func TestReadmeCapabilityInventoryCountsMatchCode(t *testing.T) {
 	// cloud KMS backends live under ee/; the TPM stays in the core.
 	notBackends := map[string]bool{"kmsconn": true, "wrapadapter": true}
 	kms := 0
-	for _, dir := range []string{"../internal/kms", "../ee/kms"} {
+	for _, dir := range repotree.Trees(t, "../internal/kms", "../ee/kms") {
 		kmsEntries, err := os.ReadDir(filepath.FromSlash(dir))
 		if err != nil {
 			t.Fatal(err)
@@ -262,7 +263,7 @@ func TestReadmeCapabilityInventoryCountsMatchCode(t *testing.T) {
 			}
 		}
 	}
-	if kms != 6 {
+	if repotree.HasPaidCode(t) && kms != 6 {
 		t.Fatalf("HSM/KMS package inventory=%d, want 6", kms)
 	}
 }

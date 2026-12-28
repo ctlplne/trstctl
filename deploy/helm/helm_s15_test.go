@@ -45,7 +45,8 @@ func signerBinaryFlags(t *testing.T) map[string]bool {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly")
+	// The tags of this run stay: a Core build has no signer without them.
+	cmd.Env = append(os.Environ(), "GOFLAGS="+os.Getenv("GOFLAGS")+" -mod=readonly")
 	_ = cmd.Run() // --help exits non-zero on some toolchains but still prints usage
 	flagRe := regexp.MustCompile(`(?m)^\s+-([A-Za-z][\w-]*)`)
 	flags := map[string]bool{}

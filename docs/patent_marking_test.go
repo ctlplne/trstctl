@@ -39,6 +39,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // patentMarkingExtensions are the file kinds under ee/ that carry prose a reader
@@ -115,6 +117,7 @@ func excerpt(body string, at int) string {
 // LEGAL-001: no tracked prose file under ee/ may assert a granted patent, and the
 // two PCAS marking sites must state the true status.
 func TestEEPatentMarkingClaimsOnlyPendingStatus(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	cmd := exec.Command("git", "ls-files", "-z", "--", "ee")
 	cmd.Dir = ".."
 	out, err := cmd.Output()
@@ -176,7 +179,7 @@ func TestEEPatentMarkingClaimsOnlyPendingStatus(t *testing.T) {
 func TestPatentStatusIsPendingNotGranted(t *testing.T) {
 	// In-tree half — always runs, in CI too. The two public license-facing
 	// documents may use "patented" only in the forward-looking form.
-	for _, f := range []string{"../README.md", "../ee/LICENSE"} {
+	for _, f := range repotree.Trees(t, "../README.md", "../ee/LICENSE") {
 		body := read(t, f)
 		for _, at := range unqualifiedPatentedOffsets(body) {
 			t.Errorf("LEGAL-001: %s uses \"patented\" outside the forward-looking \"future patented features\" form; nothing has issued: ...%s...", f, excerpt(body, at))

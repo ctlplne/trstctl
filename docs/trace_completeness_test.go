@@ -25,6 +25,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // importsAnyOnServedPath reports whether any non-test Go file under the served
@@ -226,7 +228,7 @@ func TestManagedKeyLifecycleServedAndRemainingCustodyGapIsHonest(t *testing.T) {
 			t.Fatalf("internal/api/api.go no longer registers %s; the TRACE-003 served-managed-key disclosure has no code anchor — revisit this reality test", route)
 		}
 	}
-	if _, err := os.Stat("../ee/managedkeys"); err != nil {
+	if _, err := os.Stat("../ee/managedkeys"); repotree.HasPaidCode(t) && err != nil {
 		t.Fatalf("ee/managedkeys no longer exists; revisit this TRACE-003 reality test: %v", err)
 	}
 	// Reality anchor (library side): the in-process BYOK lifecycle the residual gap

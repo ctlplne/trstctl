@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/signing"
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // TestAuditEvidenceOverRealSignerBinary is the assembled AUD-63 proof. The real
@@ -298,6 +299,7 @@ func TestSignerBinaryRequiresContentAuthorizationForCASign(t *testing.T) {
 }
 
 func TestSignerBinaryBootsWithExternalKMSWrapper(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	bin, licenseFile := buildLicensedSigner(t)
 	dir, err := os.MkdirTemp("", "kms")
 	if err != nil {

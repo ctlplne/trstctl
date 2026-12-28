@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // The writes that change who may decide or administer, and which rule decides, refuse
@@ -36,8 +38,12 @@ func TestEveryWayToAGovernedWriteIsKnown(t *testing.T) {
 		"enterpriseauth/scim_handler.go addRoleToMemberLocked",         // decideDirectoryRole
 		"enterpriseauth/scim_handler.go removeRoleFromMemberLocked",    // takes a role away
 	}
+	// The sign-in ways under ee/ are not in a copy without it.
+	if !repotree.HasPaidCode(t) {
+		known = slices.DeleteFunc(known, func(at string) bool { return strings.HasPrefix(at, "enterpriseauth/") })
+	}
 	var found []string
-	for _, root := range []string{"..", "../../ee", "../../cmd"} {
+	for _, root := range repotree.Trees(t, "..", "../../ee", "../../cmd") {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") ||
 				filepath.Base(filepath.Dir(path)) == "orchestrator" {

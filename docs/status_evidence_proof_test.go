@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 type negativeProofReference struct {
@@ -195,6 +197,10 @@ func TestHighRiskVerdictsRetainNegativeProofAndConsoleEvidence(t *testing.T) {
 			t.Errorf("high-risk verdict %s has no negative assembled proof", proof.Verdict)
 		}
 		for _, ref := range proof.NegativeTests {
+			// A copy without ee/ cannot have the proofs that are under it.
+			if strings.HasPrefix(ref.Test, "ee/") && !repotree.HasPaidCode(t) {
+				continue
+			}
 			if failure := validateNegativeTestReference(ref); failure != "" {
 				t.Errorf("high-risk verdict %s %s", proof.Verdict, failure)
 			}

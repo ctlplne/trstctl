@@ -85,6 +85,6 @@ func TestEmbeddedConsoleIsBuiltFromCheckedInSource(t *testing.T) {
 	}
 	want := strings.TrimSpace(string(stamp))
 	if have != want {
-		t.Fatalf("embedded console is stale: console source digest %s != stamped %s (OPP-C02). web/src or another console build input changed without regenerating internal/webui/dist; run `make web` and commit dist + SOURCE_DIGEST.", have, want)
+		t.Fatalf("embedded console is stale: console source digest %s != stamped %s (OPP-C02). web/src or another console build input changed without regenerating internal/webui/dist; run `make web` and commit dist + SOURCE_DIGEST. A copy without ee/ has to build its own console: (cd web && npm ci && npm run build), then scripts/ci/web-source-digest.sh --write.", have, want)
 	}
 }

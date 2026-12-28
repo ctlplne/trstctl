@@ -345,6 +345,24 @@ def main() -> int:
         os.path.join(args.root, REGISTER_PATH): render_register(waivers),
         os.path.join(args.root, COVERAGE_PATH): render_coverage(waivers),
     }
+    # A copy without ee/ cannot render the committed pages: they also list the
+    # waivers under ee/. Each of its own waivers still has to be listed.
+    if args.check and args.root == "." and not os.path.isdir("ee"):
+        if os.environ.get("TRSTCTL_REQUIRE_PAID_CODE") == "1":
+            print("cwe docs: TRSTCTL_REQUIRE_PAID_CODE=1, but there is no ee/", file=sys.stderr)
+            return 1
+        try:
+            listed = set(open(REGISTER_PATH, encoding="utf-8").read().split("\n"))
+        except OSError:
+            listed = set()
+        missing = [row for row in render_register(waivers).split("\n") if row.startswith("| `") and row not in listed]
+        if missing:
+            print(f"cwe docs: {REGISTER_PATH} does not list these waivers; regenerate it in a copy that has ee/:",
+                  file=sys.stderr)
+            print("\n".join(missing), file=sys.stderr)
+            return 1
+        print("cwe docs: every waiver of this copy without ee/ is listed")
+        return 0
     if args.check:
         for path, want in rendered.items():
             try:

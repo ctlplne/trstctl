@@ -35,10 +35,12 @@ ENV CGO_ENABLED=1 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOFLAGS=-mod=readonly
 ARG LDFLAGS="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${VERSION} -X trstctl.com/trstctl/internal/buildinfo.commit=${COMMIT} -X trstctl.com/trstctl/internal/buildinfo.date=${DATE}"
 # trstctl_agent_hsm adds the Enterprise option of keeping an offline site's CA
 # key in an HSM. This image alone sets it. The agent holds no license key: the
-# control plane checks the license.
+# control plane checks the license. A copy of the source without ee/ sets
+# EDITION_TAGS=trstctl_core and gets the Core agent with token inventory.
+ARG EDITION_TAGS=trstctl_agent_hsm
 # The public key of the official agent release publisher, as in Dockerfile.
 ARG AGENT_RELEASE_PUBLIC_KEY_B64=""
-RUN go build -trimpath -buildvcs=false -tags=trstctl_agent_hsm -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}" -o /out/trstctl-agent ./cmd/trstctl-agent
+RUN go build -trimpath -buildvcs=false -tags="${EDITION_TAGS}" -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}" -o /out/trstctl-agent ./cmd/trstctl-agent
 
 # License texts, third-party notices and the source address of the program,
 # read from its own build record.

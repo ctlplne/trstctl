@@ -10,13 +10,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // A producer that appends inside a tenant transaction must pass a context
 // bound to that transaction to the shared event admission path.
 func TestTenantTransactionEventAppendUsesScopedContext(t *testing.T) {
 	root := filepath.Clean(filepath.Join("..", ".."))
-	for _, dir := range []string{"internal", "cmd", "ee"} {
+	for _, dir := range repotree.Trees(t, "internal", "cmd", "ee") {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr

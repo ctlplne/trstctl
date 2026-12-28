@@ -9,6 +9,7 @@ import type { CapabilityView } from "@/lib/api-types.gen";
 import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import { CAHierarchy } from "@/pages/CAHierarchy";
 import { ToastProvider } from "@/components/ToastProvider";
+import { hasPaidPanel } from "@/edition/PaidPanel";
 import { AppQueryProvider } from "@/lib/query";
 
 // Operators paste PEM blocks, ceremony IDs and signatures; typing them one key
@@ -2040,6 +2041,8 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(await screen.findByText("Permission denied")).toBeInTheDocument();
     expect(screen.getByText("missing issuers:read")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start root ceremony" })).toBeInTheDocument();
+    // Key custody is a paid place: the Core console has no such tab.
+    if (!hasPaidPanel("caHierarchy.managedKeys")) return;
     await user.click(screen.getByRole("tab", { name: "Key custody" }));
     expect(await screen.findByRole("button", { name: "Review generation plan" })).toBeInTheDocument();
   });

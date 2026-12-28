@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 var updateKnownEnvNames = flag.Bool("update-known-env-names", false, "rewrite known_env_names.txt from the repository")
@@ -72,6 +74,23 @@ func TestKnownEnvNamesAreCurrent(t *testing.T) {
 	want := strings.Join(repositoryEnvNames(t), "\n") + "\n"
 	if strings.Count(want, "\n") < 500 {
 		t.Fatalf("the scan found only %d names; its paths are wrong", strings.Count(want, "\n"))
+	}
+	if !repotree.HasPaidCode(t) {
+		// Names that only ee/ reads stay in the list, so without ee/ the check
+		// is one way: nothing that this copy names is missing from it.
+		if *updateKnownEnvNames {
+			t.Fatal("regenerate known_env_names.txt in a copy that has ee/")
+		}
+		listed := map[string]bool{}
+		for _, name := range strings.Fields(knownEnvNamesFile) {
+			listed[name] = true
+		}
+		for _, name := range strings.Fields(want) {
+			if !listed[name] {
+				t.Errorf("known_env_names.txt does not have %s", name)
+			}
+		}
+		return
 	}
 	if *updateKnownEnvNames {
 		if err := os.WriteFile("known_env_names.txt", []byte(want), 0o644); err != nil { // #nosec G306 -- a tracked source file, not a secret (CWE-732)

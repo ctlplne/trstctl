@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // Every production source registration must be reviewed as either tenant-authored
@@ -35,7 +37,7 @@ func TestEveryDiscoverySourceRegistrationHasOwnerClassification(t *testing.T) {
 		"internal/orchestrator/cbom_import.go:BeginCBOMImport":                        "product-owned CycloneDX CBOM import",
 	}
 	found := make(map[string]bool)
-	for _, tree := range []string{"internal", "cmd", "ee", "deploy", "plugins", "clients"} {
+	for _, tree := range repotree.Trees(t, "internal", "cmd", "ee", "deploy", "plugins", "clients") {
 		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr

@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/license/licensetest"
 	"trstctl.com/trstctl/internal/signing"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 const gateKeyRef = "arn:aws:kms:us-east-1:111122223333:key/signer-ca"
@@ -87,6 +88,7 @@ func runGate(t *testing.T, bin string, args ...string) (string, error) {
 // from the KMS-wrapped store; and a license past its read-only date still
 // opens a store that is already wrapped.
 func TestKeystoreWrapUnderKMSRequiresBYOKLicense(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	key := licensetest.NewSignerLicenseKey(t)
 	bin := buildGateSigner(t, key, "")
 	helper := gateKMSHelper(t)

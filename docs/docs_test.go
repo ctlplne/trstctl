@@ -16,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/cli"
 	"trstctl.com/trstctl/internal/license"
 	succapi "trstctl.com/trstctl/internal/succession/api"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // requiredPages are the documentation pages S7.6 must deliver, as paths relative
@@ -2654,7 +2655,7 @@ func committedFuzzTargets(t *testing.T) []string {
 	t.Helper()
 	re := regexp.MustCompile(`(?m)^func (Fuzz[A-Za-z0-9_]+)\(`)
 	found := map[string]bool{}
-	for _, root := range []string{"../internal", "../ee"} {
+	for _, root := range repotree.Trees(t, "../internal", "../ee") {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -3617,6 +3618,9 @@ func TestSSOIncludesOIDCSAMLLDAPAndIsDisclosed(t *testing.T) {
 	if !strings.Contains(oidc, "saml xml signature verification via internal/crypto/samlsp") {
 		t.Error("internal/auth/oidc.go should state that SAML verification stays behind internal/crypto/samlsp")
 	}
+	if !repotree.HasPaidCode(t) {
+		return // the sign-in ways themselves are under ee/
+	}
 	for _, build := range []string{"buildSAMLSignIn(", "buildLDAPSignIn("} {
 		if !strings.Contains(read(t, "../ee/enterpriseauth/builders.go"), build) {
 			t.Errorf("ee/enterpriseauth/builders.go should build the sign-in way with %s", build)
@@ -3654,6 +3658,19 @@ func TestSCIMProvisioningIsServedAndDisclosed(t *testing.T) {
 		}
 	}
 
+	server := read(t, "../internal/server/server.go")
+	if !strings.Contains(server, `mux.Handle("/scim/", publicHandler)`) ||
+		!strings.Contains(server, `publicHandler := publicLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemPublicHTTP, a))`) {
+		t.Error("internal/server/server.go should forward /scim/ to the served API through its bounded public HTTP pool")
+	}
+	apiAuthorization := read(t, "../internal/api/api.go")
+	if !strings.Contains(apiAuthorization, "MemberSessionAuthority") ||
+		!strings.Contains(apiAuthorization, "mergeRoleNames(roleNames, roles)") {
+		t.Error("session RBAC should read projected tenant-member roles together with the pending role fence so SCIM group removal narrows served authorization")
+	}
+	if !repotree.HasPaidCode(t) {
+		return // the SCIM handler itself is under ee/
+	}
 	apiRoutes := read(t, "../ee/enterpriseauth/scim_handler.go")
 	for _, want := range []string{
 		`mux.HandleFunc("GET /scim/v2/ServiceProviderConfig"`,
@@ -3672,18 +3689,8 @@ func TestSCIMProvisioningIsServedAndDisclosed(t *testing.T) {
 			t.Errorf("ee/enterpriseauth/scim_handler.go should keep SCIM wired into RBAC membership via %q", want)
 		}
 	}
-	server := read(t, "../internal/server/server.go")
-	if !strings.Contains(server, `mux.Handle("/scim/", publicHandler)`) ||
-		!strings.Contains(server, `publicHandler := publicLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemPublicHTTP, a))`) {
-		t.Error("internal/server/server.go should forward /scim/ to the served API through its bounded public HTTP pool")
-	}
 	if !strings.Contains(read(t, "../ee/enterpriseauth/scim_config.go"), "buildSCIMConfig") {
 		t.Error("ee/enterpriseauth/scim_config.go should load tenant-bound SCIM token files")
-	}
-	apiAuthorization := read(t, "../internal/api/api.go")
-	if !strings.Contains(apiAuthorization, "MemberSessionAuthority") ||
-		!strings.Contains(apiAuthorization, "mergeRoleNames(roleNames, roles)") {
-		t.Error("session RBAC should read projected tenant-member roles together with the pending role fence so SCIM group removal narrows served authorization")
 	}
 }
 
@@ -3704,7 +3711,7 @@ func TestTenantEnterpriseAuthCompositionBoundary(t *testing.T) {
 		"../ee/enterpriseauth/builders.go":     {"out.Ways = append(out.Ways, saml.way())", "out.Ways = append(out.Ways, ldap.way())"},
 		"../ee/enterpriseauth/scim_handler.go": {"a.idem.DoBound(", "a.idem.LookupBound(", "a.allowRequest(w, r, tenantID, tokenKey)"},
 	}
-	for path, needles := range checks {
+	for path, needles := range repotree.DropPaid(t, checks) {
 		content := read(t, path)
 		for _, needle := range needles {
 			if !strings.Contains(content, needle) {
@@ -3932,7 +3939,7 @@ func TestSignerCAKeyDocumentedAsPersisted(t *testing.T) {
 // MPL-2.0 client libraries under clients/, and proprietary ee/ material gated
 // by the offline Ed25519-signed license model.
 func TestLicenseStatusIsConsistent(t *testing.T) {
-	for _, path := range []string{"../LICENSE", "../NOTICE", "../ee/LICENSE"} {
+	for _, path := range repotree.Trees(t, "../LICENSE", "../NOTICE", "../ee/LICENSE") {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("%s must exist for production packaging: %v", path, err)
 		}
@@ -3974,10 +3981,12 @@ func TestLicenseStatusIsConsistent(t *testing.T) {
 			t.Errorf("LICENSE missing %q", want)
 		}
 	}
-	eeLicense := flat(strings.ToLower(read(t, "../ee/LICENSE")))
-	for _, want := range []string{"licenseref-trstctl-ee", "proprietary", "offline ed25519", "not licensed under the mozilla public license 2.0", "post-quantum"} {
-		if !strings.Contains(eeLicense, want) {
-			t.Errorf("ee/LICENSE missing %q", want)
+	if repotree.HasPaidCode(t) {
+		eeLicense := flat(strings.ToLower(read(t, "../ee/LICENSE")))
+		for _, want := range []string{"licenseref-trstctl-ee", "proprietary", "offline ed25519", "not licensed under the mozilla public license 2.0", "post-quantum"} {
+			if !strings.Contains(eeLicense, want) {
+				t.Errorf("ee/LICENSE missing %q", want)
+			}
 		}
 	}
 	notice := flat(strings.ToLower(read(t, "../NOTICE")))
@@ -4037,7 +4046,7 @@ func TestLicenseStatusIsConsistent(t *testing.T) {
 	const copyrightHolder = "certctl LLC"
 	copyrightLine := regexp.MustCompile(`(?m)^Copyright \(c\) (\d{4}) ([^.]+)\.`)
 	holderLines := make(map[string]string, 2)
-	for _, path := range []string{"../NOTICE", "../ee/LICENSE"} {
+	for _, path := range repotree.Trees(t, "../NOTICE", "../ee/LICENSE") {
 		match := copyrightLine.FindStringSubmatch(read(t, path))
 		if match == nil {
 			t.Errorf("%s carries no dated copyright line; it must read %q",
