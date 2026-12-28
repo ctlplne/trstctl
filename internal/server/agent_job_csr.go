@@ -148,6 +148,12 @@ func (a *agentService) SignJobCSR(ctx context.Context, req *transport.SignJobCSR
 		a.logUnsignedRequest(info, job, req.JobID, err)
 		return nil, err
 	}
+	// The key home of an ordered rollout gets the certificate at the switch.
+	if a.keyHomeSigned != nil {
+		if err := a.keyHomeSigned(ctx, info.TenantID, job.Payload, req.KeyCopies, resp); err != nil {
+			return nil, err
+		}
+	}
 	signed := map[string]any{
 		"agent": info.CommonName, "job_id": req.JobID,
 		"names": append(append(append(append([]string(nil), permitted...), permittedIPs...), permittedEmails...), permittedURIs...), "fingerprint": resp.Fingerprint,

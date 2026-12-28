@@ -311,6 +311,8 @@ const (
 	ArtifactPAMCertificationResult = "access-certification-result"
 	// ArtifactAuditAnchorLog signs a tenant's audit anchor log tree head.
 	ArtifactAuditAnchorLog = "trstctl.audit-evidence/audit-anchor-log/v1"
+	// ArtifactOrderedRolloutRecord signs the record of one run of an ordered rollout.
+	ArtifactOrderedRolloutRecord = "trstctl.audit-evidence/ordered-rollout-record/v1"
 	// ArtifactAssuranceRecord signs one credential's lifecycle assurance
 	// record.
 	ArtifactAssuranceRecord = "trstctl.audit-evidence/credential-assurance-record/v1"

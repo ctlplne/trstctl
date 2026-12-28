@@ -2219,6 +2219,7 @@ func (a *API) routes() []route {
 	routes = append(routes, a.slackAppRoutes()...)         // see slack_app.go
 	routes = append(routes, a.codeSigningRoutes()...)
 	routes = append(routes, a.accessBundleRoutes()...)        // see access_bundles.go
+	routes = append(routes, a.orderedRolloutRoutes()...)      // see ordered_rollouts.go
 	routes = append(routes, a.pamTemplateRoutes()...)         // see pam_templates.go
 	routes = append(routes, a.pamSignInRoutes()...)           // see pam_signins.go
 	routes = append(routes, a.pamRecordingSearchRoutes()...)  // see pam_recording_search.go

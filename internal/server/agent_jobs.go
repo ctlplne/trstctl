@@ -37,6 +37,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/hostaccounts"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/servedstatus"
 	"trstctl.com/trstctl/internal/store"
@@ -119,6 +120,9 @@ var agentJobKindAllowlist = map[string]bool{
 	// deliberately and target by target rather than have it arrive with a
 	// version bump.
 	agentJobKindEndpointRenew:    true,
+	orderedrollout.JobOffer:      true,
+	orderedrollout.JobStep:       true,
+	orderedrollout.JobObserve:    true,
 	relay.KindPQCPosture:         true,
 	relay.KindPQCPostureRollback: true,
 	// A5: agent self-upgrade. Every row is narrowed to ONE agent by
@@ -196,7 +200,15 @@ const agentJobKindEndpointRenew = "endpoint.renew"
 // The claim role gate and API capability census share the executable agent's
 // role declarations. A kind omitted there is refused at claim time.
 // Connector-specific host/appliance locality remains a separate target gate.
-var agentJobKindVantage = relay.ShippedJobVantages()
+var agentJobKindVantage = withRolloutVantages(relay.ShippedJobVantages())
+
+// The rollout jobs run on a host for a server and on a relay for an appliance.
+func withRolloutVantages(shipped map[string][]string) map[string][]string {
+	for _, kind := range []string{orderedrollout.JobOffer, orderedrollout.JobStep, orderedrollout.JobObserve} {
+		shipped[kind] = []string{"host", "network"}
+	}
+	return shipped
+}
 
 // agentRolePermitsKind reports whether an agent holding roles may execute kind.
 // A kind with no declared vantage is refused rather than allowed: adding a job
@@ -615,6 +627,8 @@ func AgentClaimableJobKinds(configured []string) map[string]bool {
 	// begins. It changes nothing on the host and reports digests only.
 	if out[agentJobKindEndpointRenew] {
 		out[relay.KindEndpointInstallationCheck] = true
+		// An ordered rollout renews through the key home and these jobs.
+		out[orderedrollout.JobOffer], out[orderedrollout.JobStep], out[orderedrollout.JobObserve] = true, true, true
 	}
 	// An agent that puts a certificate on its host looks at the listener afterwards. The
 	// repeated look, for a listener that only the host can reach, asks for no more trust.
@@ -1165,6 +1179,9 @@ func (a *agentService) ingestExecutedReport(
 	if ingestErr != nil {
 		return ingestErr
 	}
+	if isRolloutJob(claim.Destination) && a.rolloutJobReport != nil {
+		return a.rolloutJobReport(ctx, info.TenantID, claim.Destination, claim.Payload, req.Detail, false)
+	}
 	switch claim.Destination {
 	case relay.KindWindowsDependentRotation:
 		return a.ingestServiceDependentRotation(ctx, info, agentID, claim, req)
@@ -1495,6 +1512,14 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	if releaseErr != nil {
 		return nil, status.Errorf(codes.Internal, "release agent job: %v", releaseErr)
 	}
+	if ok && isRolloutJob(claim.Destination) && a.rolloutJobReport != nil {
+		if err := a.rolloutJobReport(ctx, info.TenantID, claim.Destination, claim.Payload, req.Detail, true); err != nil && a.logger != nil {
+			a.logger.Warn("a failed rollout job was not taken into its run", slog.String("tenant_id", info.TenantID), slog.Int64("job_id", req.JobID), slog.String("error", err.Error()))
+		}
+	}
+	if ok && !permanent && claim.Destination == agentJobKindEndpointRenew && a.parkKeyHomeJob != nil {
+		a.parkKeyHomeJob(ctx, info.TenantID, claim.IdempotencyKey, claim.Payload)
+	}
 	if ok && permanent && claim.Destination == agentJobKindEndpointRenew {
 		// A host renewal that ended before delivering closes its run now. If
 		// this fails, the recovery worker derives the same result from history.
@@ -1695,7 +1720,7 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	// A failed containment report may follow an attempted stop whose after
 	// probes could not complete. Re-executing it without an operator review
 	// would repeat an ambiguous emergency action indefinitely.
-	permanent := migrationHandled || claim.Destination == sshcollection.Destination || claim.Destination == relay.KindEndpointContain ||
+	permanent := migrationHandled || isRolloutJob(claim.Destination) || claim.Destination == sshcollection.Destination || claim.Destination == relay.KindEndpointContain ||
 		claim.Destination == relay.KindEndpointPurge || claim.Destination == relay.KindConnectorTakedown ||
 		claim.Destination == relay.KindPQCPosture || claim.Destination == relay.KindPQCPostureRollback
 	terminalReason := detail

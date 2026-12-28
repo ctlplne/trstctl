@@ -1043,6 +1043,9 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "ownership_rol
 	"factory_batches", "factory_birth_certificates",
 	// P13: projected from incident.execution.closed.
 	"incident_closures",
+	// Projected from the ordered_rollout events. The sealed copies of keys are no
+	// projection: they are working data that is deleted.
+	"ordered_rollouts", "ordered_rollout_runs", "ordered_rollout_units", "ordered_rollout_key_copies",
 	// A255: projected from pam.session.recording_chunk_stored and
 	// pam.session.recording_sealed.
 	"pam_session_recordings", "pam_session_recording_chunks",

@@ -82,6 +82,9 @@ pipelines on a test installation first.
 - **A certificate rule with an unknown field, a field in other letter case or a repeated field is
   refused.** Fix scripts that send such fields. Rules that are already stored keep working.
 - **An audit feed is sent at least once a day,** and `interval_seconds` above 86400 is refused.
+- **Ordered rollouts do not exist in 0.7.5.** A certificate that has one is renewed by 0.7.5 at its
+  own destination only, so a firewall that inspects it would no longer match. Before you go back,
+  end every ordered rollout ([before going back](#end-ordered-rollouts-before-going-back)).
 - **A new certificate rule can wait for a second person** where two people decide and it allows more than the existing
   rules; a script that creates rules has to handle the `202` answer.
 - **A signing request that ended answers a new code** (`approval_withdrawn`, `approval_expired`, `approval_ended`) instead of
@@ -761,6 +764,16 @@ Rollback immediately when:
 - Inventory counts decrease without an explicit migration note.
 - The rendered chart opens or closes the agent channel differently from the
   `trstctl --check-config` output.
+
+## End ordered rollouts before going back
+
+1. List them: `trstctl-cli ordered-rollouts list`. Each entry with `status` `active` has to be ended.
+2. Look for an open run (`open_run_id`). Let it finish, or take it back with
+   `trstctl-cli ordered-rollouts take-back <run>`, and wait until its step is `undone`. A rollout with a
+   run that has changed a destination cannot be ended.
+3. End each one: `trstctl-cli ordered-rollouts end <rollout> -f end.json`, with `{"reason": "..."}`.
+4. Until you are on the newer release again, renew those certificates by hand in the order of the
+   rollout: the firewall first, then the servers.
 
 ## Rollback commands
 

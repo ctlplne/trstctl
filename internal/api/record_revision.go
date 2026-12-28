@@ -120,6 +120,7 @@ var unrevisedWrites = map[string]string{ // #nosec G101 -- names of operations w
 	"savePAMServiceDependentHost":         "a switch for one host that names the state it sets",
 	"setSetupGuideCompletion":             "a switch that names the state it sets",
 	"changeExpiryCoverage":                "takes previous_revision in its request",
+	"updateOrderedRollout":                "takes revision in its request",
 	"setCMDBSyncCredential":               "replaces a credential that no answer shows",
 }
 

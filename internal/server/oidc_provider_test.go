@@ -3,7 +3,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"encoding/pem"
 	"log/slog"
@@ -255,9 +254,9 @@ func TestServedOIDCReadsTheProviderItself(t *testing.T) {
 			}
 			tc.prepare(provider, &settings)
 			h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.OIDC = settings })
-			var logged bytes.Buffer
+			logged := &syncBuffer{} // the provider writes its refused handshake here too
 			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+			slog.SetDefault(slog.New(slog.NewJSONHandler(logged, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
 
 			jar, err := cookiejar.New(nil)

@@ -546,10 +546,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// the cases for privileged access, with the offline check of an export, 1139,
 	// listing and revoking what is left of a move to another CA 1141, the recurring access
 	// reviews 1158, central policy for several installations 1188, the migration
-	// across forests, with the offline check of its evidence, 1209, and reading one rule
-	// version 1210.
-	if len(out) != 1210 {
-		t.Fatalf("CLI commands = %d, want 1210", len(out))
+	// across forests, with the offline check of its evidence, 1209, reading one rule
+	// version 1210, and ordered rollouts 1225.
+	if len(out) != 1225 {
+		t.Fatalf("CLI commands = %d, want 1225", len(out))
 	}
 	return out
 }

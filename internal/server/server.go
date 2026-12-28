@@ -3413,6 +3413,9 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		signSubjectCSR:        s.signAgentSubjectCSR,
 		recoverJobCertificate: s.recoverAgentJobCertificate,
 		completeHostRenewal:   s.completeHostRenewal,
+		keyHomeSigned:         s.keyHomeSigned,
+		rolloutJobReport:      s.rolloutJobReport,
+		parkKeyHomeJob:        s.parkKeyHomeJob,
 		// B3: the Workload API moved to the hosts; this is the node API it calls.
 		issueWorkloadSVID:   s.issueWorkloadSVID,
 		syncWorkloadEntries: s.syncWorkloadEntries,
@@ -5513,6 +5516,11 @@ func (s *Server) queueLifecycleRenewal(ctx context.Context, tenant string, candi
 	// applying ARI or the fixed renewal window.
 	servedCertificate, predecessor, eligible, err := s.lifecycleServedRenewalCertificate(ctx, tenant, candidate)
 	if err != nil || !eligible {
+		return false, err
+	}
+	// A run of an ordered rollout that was taken back holds automatic renewal
+	// until a person starts one.
+	if rollout, found, err := s.store.OrderedRolloutForIdentity(ctx, tenant, ident.ID); err != nil || (found && rollout.HeldWhy != "") {
 		return false, err
 	}
 	// B4-8: an operator rollback holds automatic renewal on that target until

@@ -1174,6 +1174,12 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
 		return nil, err
 	}
+	// A certificate with an ordered rollout is renewed through it and no other way.
+	if taken, err := d.startOrderedRollout(ctx, m.TenantID, ident, certs[0], run, binding, idemKey); err != nil {
+		return nil, err
+	} else if taken {
+		return []byte("renewal handed to the ordered rollout"), nil
+	}
 	// B2: hand the whole renewal to the host, before anything is minted.
 	dispatched, hostErr := d.dispatchHostRenewal(ctx, m.TenantID, ident, certs[0], run, binding, idemKey)
 	if hostErr != nil {

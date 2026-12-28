@@ -7201,6 +7201,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if err := p.applyCompromiseIncidentTx(ctx, tx, e); err != nil {
 		return err
 	}
+	if handled, err := p.applyOrderedRolloutTx(ctx, tx, e); handled {
+		return err
+	}
 	if handled, err := p.applyIncidentDeclarationTx(ctx, tx, e); handled {
 		return err
 	}

@@ -9081,6 +9081,225 @@
    }
   ]
  },
+ "POST /api/v1/ordered-rollout-runs/{id}/leave-out": {
+  "schema": "OrderedRolloutActRequest",
+  "fields": [
+   {
+    "name": "destination_id",
+    "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "sequence",
+    "type": "integer"
+   },
+   {
+    "name": "unit_id",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/ordered-rollout-runs/{id}/pause": {
+  "schema": "OrderedRolloutActRequest",
+  "fields": [
+   {
+    "name": "destination_id",
+    "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "sequence",
+    "type": "integer"
+   },
+   {
+    "name": "unit_id",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/ordered-rollout-runs/{id}/resume": {
+  "schema": "OrderedRolloutActRequest",
+  "fields": [
+   {
+    "name": "destination_id",
+    "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "sequence",
+    "type": "integer"
+   },
+   {
+    "name": "unit_id",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/ordered-rollout-runs/{id}/retry": {
+  "schema": "OrderedRolloutActRequest",
+  "fields": [
+   {
+    "name": "destination_id",
+    "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "sequence",
+    "type": "integer"
+   },
+   {
+    "name": "unit_id",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/ordered-rollout-runs/{id}/take-back": {
+  "schema": "OrderedRolloutActRequest",
+  "fields": [
+   {
+    "name": "destination_id",
+    "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "sequence",
+    "type": "integer"
+   },
+   {
+    "name": "unit_id",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/ordered-rollouts": {
+  "schema": "OrderedRolloutRequest",
+  "fields": [
+   {
+    "name": "compromise_overlap_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "identity_id",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "key_home",
+    "type": "string"
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "observe",
+    "type": "object"
+   },
+   {
+    "name": "overlap_hours",
+    "type": "integer"
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "revision",
+    "type": "integer"
+   },
+   {
+    "name": "revoke_old",
+    "type": "boolean"
+   },
+   {
+    "name": "stages",
+    "type": "array of object",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/ordered-rollouts/preview": {
+  "schema": "OrderedRolloutRequest",
+  "fields": [
+   {
+    "name": "compromise_overlap_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "identity_id",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "key_home",
+    "type": "string"
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "observe",
+    "type": "object"
+   },
+   {
+    "name": "overlap_hours",
+    "type": "integer"
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "revision",
+    "type": "integer"
+   },
+   {
+    "name": "revoke_old",
+    "type": "boolean"
+   },
+   {
+    "name": "stages",
+    "type": "array of object",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/ordered-rollouts/{id}/end": {
+  "schema": "OrderedRolloutEndRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/ordered-rollouts/{id}/runs": {
+  "schema": "OrderedRolloutStartRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string"
+   }
+  ]
+ },
  "POST /api/v1/owners": {
   "schema": "OwnerRequest",
   "fields": [
@@ -14623,6 +14842,54 @@
     "type": "string",
     "required": true,
     "description": "letters, digits, spaces, dots, dashes or underscores; unique in the tenant"
+   }
+  ]
+ },
+ "PUT /api/v1/ordered-rollouts/{id}": {
+  "schema": "OrderedRolloutRequest",
+  "fields": [
+   {
+    "name": "compromise_overlap_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "identity_id",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "key_home",
+    "type": "string"
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "observe",
+    "type": "object"
+   },
+   {
+    "name": "overlap_hours",
+    "type": "integer"
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   },
+   {
+    "name": "revision",
+    "type": "integer"
+   },
+   {
+    "name": "revoke_old",
+    "type": "boolean"
+   },
+   {
+    "name": "stages",
+    "type": "array of object",
+    "required": true
    }
   ]
  },

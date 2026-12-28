@@ -2055,6 +2055,7 @@ func leaderRuntimeWork(srv *Server) func(context.Context) {
 			// rollout ever reaches — the exact defect class this backlog keeps
 			// finding.
 			startRuntimeWorker(workCtx, srv.RunAgentUpgradeCampaigns),
+			startRuntimeWorker(workCtx, srv.RunOrderedRollouts),
 			startRuntimeWorker(workCtx, srv.RunSnapshotWorker),
 			startRuntimeWorker(workCtx, srv.RunRestoreDrillScheduler),
 			// D2/D3: periodic endpoint re-verification. This line was missing, and

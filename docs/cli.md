@@ -823,6 +823,14 @@ for the certificate, the answer is `403` with the code `identity_approval_requir
 the ID of a second request in `approval-requests`, which two different people approve. The
 requester then sends the same command again.
 
+## Ordered rollouts
+
+`trstctl-cli ordered-rollouts` saves the [order](features/ordered-rollouts.md) in which a renewed
+certificate reaches several destinations: `preview`, `create`, `list`, `show`, `change` and `end`; `run`
+starts a renewal, `runs` and `run-show` follow it; `retry`, `leave-out`, `take-back`, `pause` and `resume`
+act on a run; `run-record` saves its signed record, and `verify-record --record file --audit-jwks keys`
+checks it offline.
+
 ## Access-change approvals
 
 `trstctl-cli access requests` opens and decides NHI entitlement changes against PR,

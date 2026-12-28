@@ -31,6 +31,12 @@ func (b *syncBuffer) Write(p []byte) (int, error) {
 	return b.out.Write(p)
 }
 
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.out.String()
+}
+
 func (b *syncBuffer) lines() *bytes.Reader {
 	b.mu.Lock()
 	defer b.mu.Unlock()

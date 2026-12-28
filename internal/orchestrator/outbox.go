@@ -799,6 +799,9 @@ func placeInQueue(ctx context.Context, tx pgx.Tx, e Entry) error {
 // durable iff the state change it accompanies commits (AN-6). It returns the new
 // entry's id.
 func (o *Outbox) Enqueue(ctx context.Context, tx pgx.Tx, e Entry) (int64, error) {
+	if err := refuseBesideOrderedRollout(ctx, tx, e); err != nil {
+		return 0, err
+	}
 	lane := effectiveOutboxLane(e.Destination, e.EffectLane)
 	var id int64
 	err := tx.QueryRow(ctx,
@@ -825,6 +828,9 @@ func (o *Outbox) Enqueue(ctx context.Context, tx pgx.Tx, e Entry) (int64, error)
 // atomic within the caller's transaction, so two concurrent reconcilers cannot both
 // insert the same key. It runs under the tenant's RLS context, like Enqueue.
 func (o *Outbox) EnqueueIfAbsent(ctx context.Context, tx pgx.Tx, e Entry) (inserted bool, err error) {
+	if err := refuseBesideOrderedRollout(ctx, tx, e); err != nil {
+		return false, err
+	}
 	lane := effectiveOutboxLane(e.Destination, e.EffectLane)
 	// READ COMMITTED does not make INSERT ... WHERE NOT EXISTS safe when two
 	// transactions start together: each snapshot can see "absent" and both can

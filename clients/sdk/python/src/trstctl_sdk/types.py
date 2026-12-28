@@ -594,6 +594,7 @@ ADCSAuthorityRetirement = TypedDict(
         'remaining': list[dict[str, Any]],
         'retired_at': str,
         'retired_by': str,
+        'retired_by_person': str,
     },
     total=False,
 )
@@ -15359,6 +15360,133 @@ OperationsDashboard = TypedDict(
         'queues': dict[str, Any],
         'restore_proof': dict[str, Any],
         'signer': dict[str, Any],
+    },
+    total=False,
+)
+
+OrderedRollout = TypedDict(
+    'OrderedRollout',
+    {
+        'created_at': str,
+        'held_why': str,
+        'id': str,
+        'identity_id': str,
+        'name': str,
+        'open_run_id': str,
+        'order': dict[str, Any],
+        'revision': int,
+        'statement': list[str],
+        'status': str,
+        'updated_at': str,
+    },
+    total=False,
+)
+
+OrderedRolloutActRequest = TypedDict(
+    'OrderedRolloutActRequest',
+    {
+        'destination_id': str,
+        'reason': str,
+        'sequence': int,
+        'unit_id': str,
+    },
+    total=False,
+)
+
+OrderedRolloutEndRequest = TypedDict(
+    'OrderedRolloutEndRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+OrderedRolloutList = TypedDict(
+    'OrderedRolloutList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+OrderedRolloutPreview = TypedDict(
+    'OrderedRolloutPreview',
+    {
+        'order': dict[str, Any],
+        'statement': list[str],
+    },
+    total=False,
+)
+
+OrderedRolloutRecord = TypedDict(
+    'OrderedRolloutRecord',
+    {
+        'record': dict[str, Any],
+        'signature': str,
+    },
+    total=False,
+)
+
+OrderedRolloutRequest = TypedDict(
+    'OrderedRolloutRequest',
+    {
+        'compromise_overlap_minutes': int,
+        'identity_id': str,
+        'key_home': str,
+        'name': str,
+        'observe': dict[str, Any],
+        'overlap_hours': int,
+        'reason': str,
+        'revision': int,
+        'revoke_old': bool,
+        'stages': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+OrderedRolloutRun = TypedDict(
+    'OrderedRolloutRun',
+    {
+        'changed_at': str,
+        'compromise': bool,
+        'destinations': list[dict[str, Any]],
+        'ended_at': str,
+        'id': str,
+        'identity_id': str,
+        'key_copies': list[dict[str, Any]],
+        'left_out': list[dict[str, Any]],
+        'new_fingerprint': str,
+        'next': str,
+        'old_fingerprint': str,
+        'overlap_until': str,
+        'probe': dict[str, Any],
+        'revision': int,
+        'rollout_id': str,
+        'sequence': int,
+        'started_at': str,
+        'status': str,
+        'step': str,
+        'trigger': str,
+        'units': list[dict[str, Any]],
+        'why': str,
+    },
+    total=False,
+)
+
+OrderedRolloutRunList = TypedDict(
+    'OrderedRolloutRunList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+OrderedRolloutStartRequest = TypedDict(
+    'OrderedRolloutStartRequest',
+    {
+        'reason': str,
     },
     total=False,
 )

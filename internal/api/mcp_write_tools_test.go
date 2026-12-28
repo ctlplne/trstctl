@@ -29,6 +29,15 @@ type writeTool struct{ check, reads string }
 // and what the approver reads about what it would do. A new tool has to be put here.
 var writeTools = map[string]writeTool{
 	"acceptADCSException":                     {insideCommand, argumentsOnly},
+	"resumeOrderedRolloutRun":                 {newRecord, argumentsOnly},
+	"pauseOrderedRolloutRun":                  {newRecord, argumentsOnly},
+	"takeBackOrderedRolloutRun":               {newRecord, argumentsOnly},
+	"leaveOutOrderedRolloutUnit":              {newRecord, argumentsOnly},
+	"retryOrderedRolloutRun":                  {newRecord, argumentsOnly},
+	"startOrderedRolloutRun":                  {newRecord, argumentsOnly},
+	"endOrderedRollout":                       {newRecord, argumentsOnly},
+	"updateOrderedRollout":                    {newRecord, argumentsOnly},
+	"createOrderedRollout":                    {"checked by preview", preview},
 	"acceptExpiryNotice":                      {insideCommand, argumentsOnly},
 	"acceptOwnerRemediationAction":            {insideCommand, argumentsOnly},
 	"acceptPolicyCenter":                      {newRecord, argumentsOnly},

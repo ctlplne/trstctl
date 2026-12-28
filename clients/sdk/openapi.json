@@ -1817,6 +1817,10 @@
           },
           "retired_by": {
             "type": "string"
+          },
+          "retired_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
           }
         },
         "required": [
@@ -12941,6 +12945,7 @@
               "release",
               "redirect",
               "enable",
+              "approve",
               "publish",
               "advance",
               "resume",
@@ -12966,7 +12971,6 @@
               "execute",
               "register",
               "withdraw",
-              "approve",
               "deny",
               "check_in",
               "start",
@@ -13051,6 +13055,7 @@
               "release",
               "redirect",
               "enable",
+              "approve",
               "publish",
               "advance",
               "resume",
@@ -13076,7 +13081,6 @@
               "execute",
               "register",
               "withdraw",
-              "approve",
               "deny",
               "check_in",
               "start",
@@ -56457,6 +56461,778 @@
         ],
         "type": "object"
       },
+      "OrderedRollout": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "held_why": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "identity_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "open_run_id": {
+            "type": "string"
+          },
+          "order": {
+            "type": "object"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "statement": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "status": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "identity_id",
+          "revision",
+          "status",
+          "order"
+        ],
+        "type": "object"
+      },
+      "OrderedRolloutActRequest": {
+        "properties": {
+          "destination_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "unit_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OrderedRolloutEndRequest": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OrderedRolloutList": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "created_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "held_why": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "identity_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "open_run_id": {
+                  "type": "string"
+                },
+                "order": {
+                  "type": "object"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "statement": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "identity_id",
+                "revision",
+                "status",
+                "order"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "OrderedRolloutPreview": {
+        "properties": {
+          "order": {
+            "type": "object"
+          },
+          "statement": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "order",
+          "statement"
+        ],
+        "type": "object"
+      },
+      "OrderedRolloutRecord": {
+        "properties": {
+          "record": {
+            "type": "object"
+          },
+          "signature": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "record",
+          "signature"
+        ],
+        "type": "object"
+      },
+      "OrderedRolloutRequest": {
+        "properties": {
+          "compromise_overlap_minutes": {
+            "type": "integer"
+          },
+          "identity_id": {
+            "type": "string"
+          },
+          "key_home": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "observe": {
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agent_id": {
+                "type": "string"
+              },
+              "server_name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "agent_id",
+              "address"
+            ],
+            "type": "object"
+          },
+          "overlap_hours": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "revoke_old": {
+            "type": "boolean"
+          },
+          "stages": {
+            "items": {
+              "properties": {
+                "destinations": {
+                  "items": {
+                    "properties": {
+                      "copy_key": {
+                        "type": "boolean"
+                      },
+                      "target_id": {
+                        "type": "string"
+                      },
+                      "window_allowed": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "target_id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "mode": {
+                  "enum": [
+                    "beside",
+                    "serve"
+                  ],
+                  "type": "string"
+                },
+                "together": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "mode",
+                "destinations"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "identity_id",
+          "stages"
+        ],
+        "type": "object"
+      },
+      "OrderedRolloutRun": {
+        "properties": {
+          "changed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "compromise": {
+            "type": "boolean"
+          },
+          "destinations": {
+            "items": {
+              "properties": {
+                "mode": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "target_id": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "target_id",
+                "name",
+                "mode"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "identity_id": {
+            "type": "string"
+          },
+          "key_copies": {
+            "items": {
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "destination_id": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "type": "string"
+                },
+                "made_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "offer_sha256": {
+                  "type": "string"
+                },
+                "rollout_id": {
+                  "type": "string"
+                },
+                "run_id": {
+                  "type": "string"
+                },
+                "sealed_sha256": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "destination_id",
+                "agent_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "left_out": {
+            "items": {
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "destination_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "unit_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "destination_id",
+                "unit_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "new_fingerprint": {
+            "type": "string"
+          },
+          "next": {
+            "type": "string"
+          },
+          "old_fingerprint": {
+            "type": "string"
+          },
+          "overlap_until": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "probe": {
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "fingerprint": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              },
+              "server_name": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "rollout_id": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string"
+          },
+          "units": {
+            "items": {
+              "properties": {
+                "active": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "destination_id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "next": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string"
+                },
+                "run_id": {
+                  "type": "string"
+                },
+                "seen_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "unit_id": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "destination_id",
+                "unit_id",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rollout_id",
+          "identity_id",
+          "step",
+          "status",
+          "sequence",
+          "destinations",
+          "units",
+          "key_copies"
+        ],
+        "type": "object"
+      },
+      "OrderedRolloutRunList": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "changed_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "compromise": {
+                  "type": "boolean"
+                },
+                "destinations": {
+                  "items": {
+                    "properties": {
+                      "mode": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "phase": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "target_id": {
+                        "type": "string"
+                      },
+                      "why": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "target_id",
+                      "name",
+                      "mode"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "ended_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "identity_id": {
+                  "type": "string"
+                },
+                "key_copies": {
+                  "items": {
+                    "properties": {
+                      "agent_id": {
+                        "type": "string"
+                      },
+                      "destination_id": {
+                        "type": "string"
+                      },
+                      "fingerprint": {
+                        "type": "string"
+                      },
+                      "made_at": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "offer_sha256": {
+                        "type": "string"
+                      },
+                      "rollout_id": {
+                        "type": "string"
+                      },
+                      "run_id": {
+                        "type": "string"
+                      },
+                      "sealed_sha256": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "destination_id",
+                      "agent_id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "left_out": {
+                  "items": {
+                    "properties": {
+                      "at": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "destination_id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "unit_id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "destination_id",
+                      "unit_id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "new_fingerprint": {
+                  "type": "string"
+                },
+                "next": {
+                  "type": "string"
+                },
+                "old_fingerprint": {
+                  "type": "string"
+                },
+                "overlap_until": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "probe": {
+                  "properties": {
+                    "at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "server_name": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "rollout_id": {
+                  "type": "string"
+                },
+                "sequence": {
+                  "type": "integer"
+                },
+                "started_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "step": {
+                  "type": "string"
+                },
+                "trigger": {
+                  "type": "string"
+                },
+                "units": {
+                  "items": {
+                    "properties": {
+                      "active": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "destination_id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "next": {
+                        "type": "string"
+                      },
+                      "phase": {
+                        "type": "string"
+                      },
+                      "run_id": {
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "unit_id": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": "string"
+                      },
+                      "why": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "destination_id",
+                      "unit_id",
+                      "state"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "rollout_id",
+                "identity_id",
+                "step",
+                "status",
+                "sequence",
+                "destinations",
+                "units",
+                "key_copies"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "OrderedRolloutStartRequest": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "OutboxCircuit": {
         "properties": {
           "destination": {
@@ -66396,6 +67172,7 @@
               "release",
               "redirect",
               "enable",
+              "approve",
               "publish",
               "advance",
               "resume",
@@ -66421,7 +67198,6 @@
               "execute",
               "register",
               "withdraw",
-              "approve",
               "deny",
               "check_in",
               "start",
@@ -66554,6 +67330,7 @@
               "legal_hold",
               "audit_feed",
               "cmdb_sync_instance",
+              "ordered_rollout",
               "policy_release",
               "policy_rollout",
               "identity",
@@ -66695,6 +67472,9 @@
           ],
           "migration_run": [
             "start"
+          ],
+          "ordered_rollout": [
+            "approve"
           ],
           "pam": [
             "activate"
@@ -136613,6 +137393,1110 @@
         ],
         "summary": "Renewal success SLO and error-budget burn over the measurement window",
         "x-trstctl-permission": "access:read"
+      }
+    },
+    "/api/v1/ordered-rollout-runs/{id}": {
+      "get": {
+        "operationId": "getOrderedRolloutRun",
+        "parameters": [
+          {
+            "description": "run id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRolloutRun"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Show one run with every destination and unit",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:read"
+      }
+    },
+    "/api/v1/ordered-rollout-runs/{id}/leave-out": {
+      "post": {
+        "operationId": "leaveOutOrderedRolloutUnit",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "run id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderedRolloutActRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRolloutRun"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Go on without one unit, with a reason",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/ordered-rollout-runs/{id}/pause": {
+      "post": {
+        "operationId": "pauseOrderedRolloutRun",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "run id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderedRolloutActRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRolloutRun"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Pause a run",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/ordered-rollout-runs/{id}/record": {
+      "get": {
+        "operationId": "getOrderedRolloutRunRecord",
+        "parameters": [
+          {
+            "description": "run id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRolloutRecord"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Download the signed record of a run",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:read"
+      }
+    },
+    "/api/v1/ordered-rollout-runs/{id}/resume": {
+      "post": {
+        "operationId": "resumeOrderedRolloutRun",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "run id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderedRolloutActRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRolloutRun"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Let a paused run go on",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/ordered-rollout-runs/{id}/retry": {
+      "post": {
+        "operationId": "retryOrderedRolloutRun",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "run id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderedRolloutActRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRolloutRun"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Try the stopped step of a run again",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/ordered-rollout-runs/{id}/take-back": {
+      "post": {
+        "operationId": "takeBackOrderedRolloutRun",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "run id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderedRolloutActRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRolloutRun"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Bring every destination back to the old certificate",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/ordered-rollouts": {
+      "get": {
+        "operationId": "listOrderedRollouts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRolloutList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List ordered rollouts",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:read"
+      },
+      "post": {
+        "operationId": "createOrderedRollout",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderedRolloutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRollout"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Save the order in which a renewed certificate reaches its destinations; where a second person decides, the save waits for that approval",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/ordered-rollouts/preview": {
+      "post": {
+        "operationId": "previewOrderedRollout",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderedRolloutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRolloutPreview"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Check an order and show what an approver reads, without saving it",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:read"
+      }
+    },
+    "/api/v1/ordered-rollouts/{id}": {
+      "get": {
+        "operationId": "getOrderedRollout",
+        "parameters": [
+          {
+            "description": "rollout id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRollout"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Show one ordered rollout",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:read"
+      },
+      "put": {
+        "operationId": "updateOrderedRollout",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "rollout id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderedRolloutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRollout"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Change an ordered rollout; an open run keeps the order it started with",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/ordered-rollouts/{id}/end": {
+      "post": {
+        "operationId": "endOrderedRollout",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "rollout id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderedRolloutEndRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRollout"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "End an ordered rollout; its certificate is renewed at its own destination again",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/ordered-rollouts/{id}/runs": {
+      "get": {
+        "operationId": "listOrderedRolloutRuns",
+        "parameters": [
+          {
+            "description": "rollout id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedRolloutRunList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the runs of an ordered rollout, newest first",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:read"
+      },
+      "post": {
+        "operationId": "startOrderedRolloutRun",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "rollout id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderedRolloutStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Identity"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Renew the certificate now, through its order",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "identities:write"
       }
     },
     "/api/v1/owners": {

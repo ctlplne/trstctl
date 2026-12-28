@@ -106,6 +106,8 @@ var approvalOperations = []ApprovalOperation{
 	{"audit_feed", []string{"redirect"}, ApprovalEvidenceControls},
 	// A standing write into another system is a change of access.
 	{"cmdb_sync_instance", []string{"enable"}, ApprovalAccessChanges},
+	// The order in which a renewed certificate and copies of its key reach destinations.
+	{"ordered_rollout", []string{"approve"}, ApprovalCertificates},
 	// Rules that other installations are asked to apply.
 	{"policy_release", []string{"publish"}, ApprovalAccessChanges},
 	{"policy_rollout", []string{"advance", "resume"}, ApprovalAccessChanges},

@@ -419,6 +419,11 @@ type agentService struct {
 	// not completed and the identity would stay in renewing forever, so this is
 	// wired unconditionally in the served assembly rather than being optional.
 	completeHostRenewal func(ctx context.Context, tenantID string, payload []byte, outcome string, attempt *store.RenewalAttempt) error
+	// The receivers of ordered rollouts: the certificate signed for a key home,
+	// the answers of the rollout jobs, and a key home job that failed.
+	keyHomeSigned    func(context.Context, string, []byte, []transport.SealedKeyCopy, *transport.SignJobCSRResponse) error
+	rolloutJobReport func(context.Context, string, string, []byte, string, bool) error
+	parkKeyHomeJob   func(context.Context, string, string, []byte)
 	// issueWorkloadSVID mints SVIDs for a workload a host agent attested (epic
 	// B3). Nil means the control plane serves no workload-identity surface and
 	// FetchWorkloadSVID fails closed, which is the honest answer for a

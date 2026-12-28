@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"trstctl.com/trstctl/internal/connector/native/fileaccess"
 )
 
 // profileAdministrator is the account that may hold a permission to copy keys:
@@ -34,12 +36,12 @@ func requireAdministratorOnlyFile(path string) error {
 				return fmt.Errorf("the owner of %s cannot be read", current)
 			}
 			if !administratorOwns(stat.Uid) {
-				return fmt.Errorf("%s belongs to user %d; give it to root (sudo chown root %s)", current, stat.Uid, current)
+				return fmt.Errorf("%s belongs to user %d; give it to root (sudo chown root %s)", current, stat.Uid, fileaccess.ShellWord(current))
 			}
 			// A link's own mode says nothing; its folder protects it.
 			sticky := !isFile && info.Mode()&os.ModeSticky != 0
 			if info.Mode()&os.ModeSymlink == 0 && info.Mode().Perm()&0o022 != 0 && !sticky {
-				return fmt.Errorf("%s may be changed by other accounts (mode %04o); run sudo chmod go-w %s", current, info.Mode().Perm(), current)
+				return fmt.Errorf("%s may be changed by other accounts (mode %04o); run sudo chmod go-w %s", current, info.Mode().Perm(), fileaccess.ShellWord(current))
 			}
 			if parent := filepath.Dir(current); parent == current {
 				break

@@ -112,7 +112,7 @@ func assertPublicCertificateOCSPFor(t *testing.T, h *servedHarness, caCertDER []
 		t.Fatalf("public OCSP request failed: HTTP %d error=%v", response.StatusCode, err)
 	}
 	status, err := crypto.ParseOCSPResponse(der, caCertDER)
-	if err != nil || status.Status != want || status.Serial != serial || status.ResponderIsIssuer || !status.ResponderHasOCSPSigningEKU {
+	if err != nil || status.Status != want || !serialListed([]string{status.Serial}, serial) || status.ResponderIsIssuer || !status.ResponderHasOCSPSigningEKU {
 		t.Fatalf("public signed OCSP result = %+v error=%v, want %s for selected serial", status, err, want)
 	}
 }

@@ -25,6 +25,9 @@ func (s *Store) UnfinishedRenewals(ctx context.Context, before time.Time, limit 
 		`SELECT i.tenant_id::text, i.id::text
 		   FROM identities i
 		  WHERE i.status = 'renewing'
+		    -- An ordered rollout takes as long as its destinations and its overlap.
+		    AND NOT EXISTS (SELECT 1 FROM ordered_rollout_runs run
+		      WHERE run.tenant_id = i.tenant_id AND run.identity_id = i.id AND run.ended_at IS NULL)
 		    AND NOT EXISTS (SELECT 1 FROM outbox job
 		      WHERE job.tenant_id = i.tenant_id AND job.status IN ('pending', 'processing')
 		        AND CASE WHEN job.destination IN ('ca.renew', 'endpoint.renew')

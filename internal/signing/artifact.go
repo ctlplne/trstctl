@@ -83,6 +83,7 @@ var auditEvidenceKinds = map[string]bool{
 	jose.ArtifactPAMRecordingManifest:   true,
 	jose.ArtifactPAMCertificationResult: true,
 	jose.ArtifactAuditAnchorLog:         true,
+	jose.ArtifactOrderedRolloutRecord:   true,
 	jose.ArtifactAssuranceRecord:        true,
 	jose.ArtifactEvaluationPack:         true,
 	jose.ArtifactCBOMCycloneDX:          true,

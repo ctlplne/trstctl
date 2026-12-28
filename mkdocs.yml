@@ -212,6 +212,7 @@ nav:
       - SSH: features/ssh.md
       - Lifecycle and PQC: features/lifecycle-and-pqc.md
       - Deployment connectors: features/deployment-connectors.md
+      - Ordered rollouts: features/ordered-rollouts.md
       - Connector support matrix: features/connector-support-matrix.md
       - Issuer capability matrix: features/issuer-capability-matrix.md
       - Code signing and timestamping: features/code-signing-and-timestamping.md

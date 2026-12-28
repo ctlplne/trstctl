@@ -300,6 +300,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runTraceApplication(rest[2:], stdout, stderr)
 	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"ordered-rollouts", "verify-record"}) {
+		if commandHelpRequested(rest[2:]) {
+			orderedRolloutVerifyUsage(stdout)
+			return 0
+		}
+		return runOrderedRolloutRecordVerify(rest[2:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"cbom", "verify-application"}) {
 		if commandHelpRequested(rest[2:]) {
 			verifyApplicationUsage(stdout)

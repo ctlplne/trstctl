@@ -290,6 +290,9 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range incidentCloseSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range orderedRolloutSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range compromiseIncidentSchemas() {
 		schemas[name] = schema
 	}

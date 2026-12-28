@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/hostaccounts"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/revocationhealth"
 	"trstctl.com/trstctl/internal/rightsize"
 	"trstctl.com/trstctl/internal/servicedependents"
@@ -89,6 +90,13 @@ func (r *relayCredentialResolver) resolveJobCredential(
 		return r.resolveServiceDependentRotation(ctx, tenantID, job)
 	case agentJobKindEndpointRenew:
 		return r.resolveHostRenewalReferences(ctx, tenantID, job)
+	case orderedrollout.JobStep:
+		var step orderedrollout.StepPayload
+		if err := json.Unmarshal(job.Payload, &step); err != nil {
+			return redeemedMaterial{}, err
+		}
+		return r.resolveTargetReferenceNames(ctx, tenantID, step.Target.TargetID, step.Target.TargetRevision,
+			step.Target.Connector, step.Target.Config, step.Target.CredentialRefs)
 	case "connector.rollback":
 		var intent RelayRollbackIntent
 		if err := json.Unmarshal(job.Payload, &intent); err != nil {
@@ -791,6 +799,8 @@ type RelayDeployIntent struct {
 	// not interpret it; the control plane re-reads this original job payload
 	// when the CSR returns and enforces the exact reviewed profile revision/TTL.
 	Issuance *store.OperationApprovalIssuanceBinding `json:"issuance,omitempty"`
+	// Rollout marks the renewal job of the key home of an ordered rollout.
+	Rollout *orderedrollout.RenewBlock `json:"rollout,omitempty"`
 }
 
 // verifyAddressKey and verifyServerNameKey are the deployment-target config

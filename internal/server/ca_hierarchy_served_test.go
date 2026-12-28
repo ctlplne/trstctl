@@ -804,7 +804,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 			t.Fatalf("initial public managed CA OCSP = HTTP %d read %v", response.StatusCode, readErr)
 		}
 		status, err := crypto.ParseOCSPResponse(der, interDER)
-		if err != nil || status.Status != crypto.OCSPGood || status.Serial != issued.Serial {
+		if err != nil || status.Status != crypto.OCSPGood || !serialListed([]string{status.Serial}, issued.Serial) {
 			t.Fatalf("initial signed managed CA OCSP did not report exact active leaf: %+v, %v", status, err)
 		}
 	}
@@ -888,7 +888,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 		t.Fatalf("public managed CA OCSP = HTTP %d type %q read %v", response.StatusCode, response.Header.Get("Content-Type"), readErr)
 	}
 	publicStatus, err := crypto.ParseOCSPResponse(publicOCSP, interDER)
-	if err != nil || publicStatus.Status != crypto.OCSPRevoked || publicStatus.Serial != issued.Serial {
+	if err != nil || publicStatus.Status != crypto.OCSPRevoked || !serialListed([]string{publicStatus.Serial}, issued.Serial) {
 		t.Fatalf("public managed CA OCSP omitted exact revoked serial: %+v, %v", publicStatus, err)
 	}
 	response, err = http.Get(h.ts.URL + "/crl/11111111-1111-4111-8111-111111111112/authorities/" + inter.ID)

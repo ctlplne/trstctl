@@ -234,6 +234,8 @@ var TenantScopedTables = []string{
 	"compromise_incidents",
 	"breakglass_offline_receipts",
 	"tenant_removed_deciders",
+	// Ordered rollouts: no foreign keys.
+	"ordered_rollout_sealed_copies", "ordered_rollout_key_copies", "ordered_rollout_units", "ordered_rollout_runs", "ordered_rollouts",
 	"ownership_readiness_exceptions",
 	"identities",
 	"ca_ceremony_approvals",

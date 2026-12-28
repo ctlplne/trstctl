@@ -380,6 +380,9 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// only, and acts on each renewal under its tenant's own RLS context. It also finds the
 		// renewals under way, to end those that nothing can carry out any more.
 		"internal/store/unfinished_renewal.go": 3,
+		// The ordered rollout worker finds which tenants have an open run. Tenant
+		// identifiers only; each run is then read under that tenant's own RLS context.
+		"internal/store/ordered_rollouts.go": 1,
 		// The lifecycle sweep's reminders: which tenants have a renewal that keeps failing,
 		// and which have an agent that went quiet. Tenant identifiers only; every row is
 		// then read under that tenant's own RLS context.

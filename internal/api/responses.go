@@ -38,6 +38,8 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, orchestrator.ErrDecisionRequired):
 		a.writeProblem(w, problem.New(http.StatusForbidden, orchestrator.ErrDecisionRequired.Error()).WithExtension("code", "approval_required"))
+	case errors.Is(err, orchestrator.ErrOrderedRolloutOnly):
+		a.writeProblem(w, problem.New(http.StatusConflict, orchestrator.ErrOrderedRolloutOnly.Error()).WithExtension("code", "ordered_rollout"))
 	case errors.As(err, &stopped):
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, stopped.Error()).
 			WithExtension("code", tenancy.StoppedProblemCode))

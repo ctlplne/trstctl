@@ -482,7 +482,9 @@ import (
 // somebody asked to revoke; an earlier snapshot has no value for any of these columns.
 // Version 180 keeps which keys people make for their own assistants; an earlier snapshot
 // has no value for that column.
-const SnapshotFormatVersion = 180
+// Version 181 keeps ordered rollouts and their runs. An earlier snapshot would restore an
+// installation that renews a server alone although a firewall has to hold the certificate first.
+const SnapshotFormatVersion = 181
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -604,6 +606,8 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "own
 	"breakglass_offline_receipts",
 	// Format 179: who took the right to decide from whom.
 	"tenant_removed_deciders",
+	// Format 181: ordered rollouts, their runs, units and copies of keys.
+	"ordered_rollouts", "ordered_rollout_runs", "ordered_rollout_units", "ordered_rollout_key_copies",
 	// Format 87: P12's factory batches and their birth certificates.
 	"factory_batches", "factory_birth_certificates",
 	// Format 88: P13's incident closures.
@@ -1132,7 +1136,11 @@ SELECT jsonb_build_object(
   'compromise_incidents', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM compromise_incidents t),
   'compromise_incident_covers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM compromise_incident_covers t),
   'breakglass_offline_receipts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM breakglass_offline_receipts t),
-  'tenant_removed_deciders', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_removed_deciders t)
+  'tenant_removed_deciders', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_removed_deciders t),
+  'ordered_rollouts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollouts t),
+  'ordered_rollout_runs', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_runs t),
+  'ordered_rollout_units', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_units t),
+  'ordered_rollout_key_copies', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_key_copies t)
 )`
 		var payload []byte
 		if err := tx.QueryRow(ctx, payloadSQL,
