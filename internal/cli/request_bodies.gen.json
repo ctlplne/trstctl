@@ -7715,6 +7715,20 @@
    }
   ]
  },
+ "POST /api/v1/lifecycle/issuer-moves/{id}/revoke-leftovers": {
+  "schema": "IssuerMoveRevokeRequest",
+  "fields": [
+   {
+    "name": "digest",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   }
+  ]
+ },
  "POST /api/v1/lifecycle/issuer-moves/{id}/rollback": {
   "schema": "IssuerMoveActionRequest",
   "fields": [

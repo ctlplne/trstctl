@@ -173,6 +173,8 @@ type externalCAEntry struct {
 	adcsRevocation   ADCSRevocationRelay
 	atlasV2          bool
 	entrustGatewayV1 bool
+	// endpoint is where the CA is asked.
+	endpoint string
 }
 
 func (e externalCAEntry) boundTo(tenantID string) bool {
@@ -309,7 +311,7 @@ func (s *Server) buildExternalCAService(d Deps, idem *orchestrator.Idempotency) 
 		}
 		reg.byID[id] = externalCAEntry{
 			meta: meta, tenantID: strings.TrimSpace(cfg.TenantID), revocationCA: implementation, vaultRecovery: cfg.vaultRecovery, probe: cfg.Probe,
-			ariFetch: cfg.ARIFetch, ariIssuerKeyIDs: issuerKeyIDs, adcsRevocation: cfg.ADCSRevocation, atlasV2: cfg.AtlasV2, entrustGatewayV1: cfg.EntrustGatewayV1,
+			ariFetch: cfg.ARIFetch, ariIssuerKeyIDs: issuerKeyIDs, endpoint: strings.TrimSpace(cfg.Endpoint), adcsRevocation: cfg.ADCSRevocation, atlasV2: cfg.AtlasV2, entrustGatewayV1: cfg.EntrustGatewayV1,
 			svc: ca.NewIssuanceService(implementation, idem, s.outbox, d.Store, options...),
 		}
 		reg.items = append(reg.items, meta)
@@ -506,7 +508,7 @@ func (r *externalCARegistry) DeliverExternalCAIssue(ctx context.Context, m orche
 	})
 	orderErr := health.judge(entry.svc.DeliverExternalIssue(ctx, m))
 	if orderErr != nil {
-		if err := r.noteAnswer(ctx, m, orderErr, look.said()); err != nil {
+		if err := r.noteAnswer(ctx, m, orderErr, look.said(), health.unanswered(entry.endpoint)); err != nil {
 			return errors.Join(orderErr, err)
 		}
 	}

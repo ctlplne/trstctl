@@ -208,12 +208,19 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 			   AND cert.status IN ('active', 'superseded')
 			   AND ((receipt.destination = 'connector.rollback' AND receipt.status = 'rolled_back')
 			     OR (receipt.destination = 'connector.deploy' AND receipt.status = 'delivered'
-			       AND receipt.reason IN ('agent_delivered', 'agent_delivered_and_verified')
-			       AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
-			         WHERE failed.tenant_id = receipt.tenant_id
-			           AND failed.identity_id = receipt.identity_id
-			           AND failed.destination = 'connector.deploy' AND failed.status = 'verify_failed'
-			           AND failed.idempotency_key = receipt.idempotency_key || ':verified')))
+			       AND (receipt.reason IN ('agent_delivered', 'agent_delivered_and_verified')
+			         AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
+			           WHERE failed.tenant_id = receipt.tenant_id
+			             AND failed.identity_id = receipt.identity_id
+			             AND failed.destination = 'connector.deploy' AND failed.status = 'verify_failed'
+			             AND failed.idempotency_key = receipt.idempotency_key || ':verified')
+			         -- A listener check that failed at first does not count once a later
+			         -- one found that certificate served.
+			         OR EXISTS (SELECT 1 FROM connector_delivery_receipts confirmed
+			           WHERE confirmed.tenant_id = receipt.tenant_id
+			             AND confirmed.identity_id = receipt.identity_id
+			             AND confirmed.fingerprint = receipt.fingerprint
+			             AND confirmed.destination = 'connector.deploy' AND confirmed.status = 'verified'))))
 			 ORDER BY prior_job.delivered_at DESC, prior_job.id DESC
 			 LIMIT 1`, tenantID, targetID, lineage, out.AgentID, deliveredAt, currentJobID).Scan(&out.PredecessorFingerprint)
 			if !errors.Is(err, pgx.ErrNoRows) {

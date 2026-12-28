@@ -17,6 +17,7 @@ import { issuerMovesApi, selectorFrom, type IssuerSelector } from "@/lib/issuerM
 import { useApiQuery } from "@/lib/query";
 import { useExternalCAChoices } from "@/lib/useExternalCAChoices";
 import { useRetryKey } from "@/lib/useRetryKey";
+import { RevokeLeftovers } from "@/pages/movecertificates/RevokeLeftovers";
 import { who } from "@/lib/people";
 
 const postQuantumKeys = ["ML-DSA-65", "ML-DSA-87"];
@@ -463,6 +464,7 @@ function MoveProgress({ id }: { id: string }) {
         ))}
       </ul>
       {error && <ErrorState title={t("move.failed")}>{error}</ErrorState>}
+      {data.sites.some((site) => site.unused_certificate) && <RevokeLeftovers id={id} onRevoked={move.refetch} />}
       {unfinished.length > 0 && data.can_continue && (
         <div>
           <Button type="button" disabled={busy} onClick={() => void run("proceed")}>

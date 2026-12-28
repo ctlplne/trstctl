@@ -40,6 +40,15 @@ func (a *API) ensureCTPolling(ctx context.Context, tenantID string, source store
 	return err
 }
 
+// pollNewCTSource gives a certificate transparency source that was saved with the other
+// discovery sources its schedule too: the logs are read without a second step.
+func (a *API) pollNewCTSource(ctx context.Context, tenantID string, source store.DiscoverySource) error {
+	if source.Kind != "ct_log" {
+		return nil
+	}
+	return a.ensureCTPolling(ctx, tenantID, source, 0)
+}
+
 func checkCTPollInterval(seconds int) error {
 	if seconds != 0 && (seconds < ctMonitoringMinPollSeconds || seconds > ctMonitoringMaxPollSeconds) {
 		return errStatus(http.StatusBadRequest, "poll_interval_seconds must be between "+strconv.Itoa(ctMonitoringMinPollSeconds)+

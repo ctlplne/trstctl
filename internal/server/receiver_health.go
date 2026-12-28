@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 	dnsrfc2136 "trstctl.com/trstctl/internal/dns/rfc2136"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // receiverHealth records what one delivery showed about the CA or DNS server it
@@ -30,6 +32,26 @@ type receiverHealth struct {
 	// keepAnswer asks for the sentence of a refusal, which answer then holds.
 	keepAnswer bool
 	answer     atomic.Pointer[string]
+	// lost is the last request that got no answer at all.
+	lost atomic.Pointer[lostRequest]
+}
+
+type lostRequest struct {
+	host string
+	err  error
+}
+
+// unanswered is why the requests to the host of endpoint got no answer at all, or "" when
+// one of them was answered or they went elsewhere, such as to a DNS provider.
+func (h *receiverHealth) unanswered(endpoint string) string {
+	lost := h.lost.Load()
+	if lost == nil {
+		return ""
+	}
+	if at, err := url.Parse(endpoint); err == nil && at.Host != "" && at.Host != lost.host {
+		return ""
+	}
+	return store.CAUnreachablePrefix + unreachableReason(lost.err)
 }
 
 type receiverHealthKey struct{}
@@ -78,6 +100,7 @@ func (t watchedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		// A canceled delivery says nothing about the receiver.
 		if !errors.Is(err, context.Canceled) {
 			health.unwell.Store(true)
+			health.lost.Store(&lostRequest{host: req.URL.Host, err: err})
 		}
 	case resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusUnauthorized:
 		health.unwell.Store(true)

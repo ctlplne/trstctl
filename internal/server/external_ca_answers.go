@@ -3,6 +3,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -111,9 +112,9 @@ func (r *externalCARegistry) noteRefused(authorityID string, canRevoke bool) ca.
 
 // noteAnswer keeps what the CA said, or is waited for, about an order that did
 // not complete, with what trstctl saw of its own DNS record. A refused
-// certificate has its own note.
-func (r *externalCARegistry) noteAnswer(ctx context.Context, m orchestrator.Message, orderErr error, seen string) error {
-	text := ca.AnswerText(orderErr)
+// certificate has its own note. When the CA answered nothing at all, lost says why.
+func (r *externalCARegistry) noteAnswer(ctx context.Context, m orchestrator.Message, orderErr error, seen, lost string) error {
+	text := cmp.Or(ca.AnswerText(orderErr), lost)
 	if seen != "" && !strings.Contains(text, seen) {
 		text = strings.TrimSpace(text + " " + seen)
 	}

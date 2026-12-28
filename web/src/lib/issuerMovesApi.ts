@@ -1,5 +1,15 @@
 import { req } from "./apiTransport";
-import type { IssuerMove, IssuerMoveActionRequest, IssuerMoveList, IssuerMovePreview, IssuerMoveRequest, IssuerSiteList } from "./api-types.gen";
+import type {
+  IssuerMove,
+  IssuerMoveActionRequest,
+  IssuerMoveLeftovers,
+  IssuerMoveList,
+  IssuerMovePreview,
+  IssuerMoveRequest,
+  IssuerMoveRevokeRequest,
+  IssuerMoveRevokeResult,
+  IssuerSiteList,
+} from "./api-types.gen";
 
 const moves = "/api/v1/lifecycle/issuer-moves";
 
@@ -36,5 +46,8 @@ export const issuerMovesApi = {
   list: () => req<IssuerMoveList>(moves),
   get: (id: string) => req<IssuerMove>(moves + "/" + encodeURIComponent(id)),
   proceed: (id: string, input: IssuerMoveActionRequest, key: string) => post<IssuerMove>(moves + "/" + encodeURIComponent(id) + "/continue", input, key),
+  leftovers: (id: string) => req<IssuerMoveLeftovers>(moves + "/" + encodeURIComponent(id) + "/leftovers"),
+  revokeLeftovers: (id: string, input: IssuerMoveRevokeRequest, key: string) =>
+    post<IssuerMoveRevokeResult>(moves + "/" + encodeURIComponent(id) + "/revoke-leftovers", input, key),
   rollback: (id: string, input: IssuerMoveActionRequest, key: string) => post<IssuerMove>(moves + "/" + encodeURIComponent(id) + "/rollback", input, key),
 };

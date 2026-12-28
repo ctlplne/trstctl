@@ -3,6 +3,17 @@
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 
+- An outage of a CA (no connection, too many requests, refused sign-in) is told as that, with the CA, the error,
+  until when the certificate in service lasts and when the next attempt is, instead of as a fault of the host.
+  The connection can be tested from there.
+- A site whose first installation passed the listener check only later can be taken back from a move; before,
+  it was told that the host keeps no earlier certificate.
+- Notices about a certificate say its names, where it is installed, the CA and the owner.
+- A move of certificates to another CA has one reviewed step that revokes everything that is left, with a result
+  for each certificate and the list of what the old CA refused (`lifecycle issuer-moves leftovers` and
+  `revoke-leftovers`).
+- A certificate transparency source saved with the other discovery sources is polled without a second step.
+- The certificate page, the identity and the identity list say when the next renewal is planned and why.
 - Approving an assistant's request now shows every argument, hides only what may hold a secret, says what the change would do, and refuses impossible changes before anybody is asked. The assistant reads why issuing, renewing, installing, delivering or notifying failed, searches the audit log newest first, and `notifications channels test` needs no request body.
 
 ### Highlights

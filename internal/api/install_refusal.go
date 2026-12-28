@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
@@ -24,13 +25,17 @@ type identityInstallRefusal struct {
 	NextAttempt *time.Time `json:"next_attempt_at,omitempty"`
 	// Question says that a person can settle it: say that the certificate is theirs.
 	Question bool `json:"question,omitempty"`
+	// NotSigned says that the host is not the cause: the control plane had no certificate
+	// to give it, and Detail says why. UnavailableCA names the CA whose outage that was.
+	NotSigned     bool   `json:"not_signed,omitempty"`
+	UnavailableCA string `json:"unavailable_ca,omitempty"`
 	// DestinationCertificate is what another try has to ask about, as at the enrollment.
 	DestinationCertificate *endpointDestinationCertificate `json:"destination_certificate,omitempty"`
 }
 
 func installRefusalOf(r store.RefusedInstallation) *identityInstallRefusal {
 	out := &identityInstallRefusal{Destination: r.Destination, Renewal: r.Renewal, Detail: r.Said, At: r.At.UTC(),
-		Ended: r.Ended, Question: r.Question}
+		Ended: r.Ended, Question: r.Question, NotSigned: r.NotSigned, UnavailableCA: r.UnavailableCA}
 	if !r.NextAttempt.IsZero() {
 		next := r.NextAttempt.UTC()
 		out.NextAttempt = &next
@@ -58,7 +63,7 @@ func sayInstallRefused(renewal *applicationRenewal, refused *identityInstallRefu
 	if refused.Renewal {
 		what = "The renewed certificate is not installed on "
 	}
-	renewal.Blockers = append(renewal.Blockers, what+refused.Destination+": "+refused.Detail+". "+installNextStep(refused))
+	renewal.Blockers = append(renewal.Blockers, strings.TrimSpace(what+refused.Destination+": "+refused.Detail+". "+installNextStep(refused)))
 }
 
 // installNextStep says what happens now with a refused installation, and what a person does.
@@ -68,6 +73,11 @@ func installNextStep(refused *identityInstallRefusal) string {
 		again = "Retry renewal"
 	}
 	switch {
+	case refused.NotSigned && refused.Ended:
+		return "Once that is repaired, choose " + again + " to try at once."
+	case refused.NotSigned:
+		// The account of an outage already says when the next attempt is.
+		return ""
 	case refused.Question:
 		return "If your team made that certificate, choose " + again + " and confirm that it is yours."
 	case refused.Ended:

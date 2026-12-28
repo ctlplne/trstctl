@@ -447,6 +447,9 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		return err
 	}
 	channels, route, err := d.effectiveChannels(ctx, alert)
+	// Every channel names the certificate the same way. The addition is made for this
+	// delivery only: the queued notice stays as it was written.
+	alert = WithCertificate(ctx, d.directory, alert)
 	// The binding authorizes delivery only. Generic webhooks serialize
 	// the alert and must never receive an internal routing identifier.
 	alert.TestChannelBinding = ""

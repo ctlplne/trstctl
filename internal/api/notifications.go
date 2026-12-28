@@ -1141,7 +1141,7 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 		if otherPersonsDeliveryFailure(r.Context(), row) {
 			continue
 		}
-		items = append(items, noticeResponse(r.Context(), row, views[row.ID]))
+		items = append(items, a.sayNoticeCertificate(r.Context(), noticeResponse(r.Context(), row, views[row.ID])))
 	}
 	if err := a.nameNoticeOwners(r.Context(), tenantID, items); err != nil {
 		a.writeError(w, err)
@@ -1200,7 +1200,7 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	response := noticeResponse(r.Context(), row, views[row.ID])
+	response := a.sayNoticeCertificate(r.Context(), noticeResponse(r.Context(), row, views[row.ID]))
 	named := []notificationResponse{response}
 	if err := a.nameNoticeOwners(r.Context(), tenantID, named); err != nil {
 		a.writeError(w, err)
@@ -1847,6 +1847,18 @@ func (a *API) nameNoticeOwners(ctx context.Context, tenantID string, items []not
 		}
 	}
 	return nil
+}
+
+// sayNoticeCertificate names the certificate of a notice as its delivery does, so the
+// console and the command line say what the mail said. An approval request keeps the view
+// that its reviewer is allowed.
+func (a *API) sayNoticeCertificate(ctx context.Context, n notificationResponse) notificationResponse {
+	if n.Kind == notify.KindApprovalRequest {
+		return n
+	}
+	n.Detail = notify.WithCertificate(ctx, a.store, notify.Alert{Kind: n.Kind, TenantID: n.TenantID, Detail: n.Detail,
+		CertificateID: n.CertificateID, CertificateFingerprint: n.CertificateFingerprint, IdentityID: n.IdentityID, OwnerName: n.OwnerName}).Detail
+	return n
 }
 
 func toNotificationResponse(row store.NotificationOutboxRecord) notificationResponse {

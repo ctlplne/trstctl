@@ -7410,7 +7410,7 @@ export interface HomeAttention {
   agents_to_replace?: { agent_name: string; agent_release: string; ends_at: string; identity_id: string; name: string }[];
   deliveries_failed?: number;
   ended_served?: HomeCount;
-  installations_refused?: { at: string; destination: string; destination_certificate?: EndpointDestinationCertificate; detail: string; ended: boolean; identity_id: string; name: string; next_attempt_at?: string; question?: boolean; renewal: boolean }[];
+  installations_refused?: { at: string; destination: string; destination_certificate?: EndpointDestinationCertificate; detail: string; ended: boolean; identity_id: string; name: string; next_attempt_at?: string; not_signed?: boolean; question?: boolean; renewal: boolean; unavailable_ca?: string }[];
   installations_unconfirmed?: number;
   lapsed_sites?: number;
   old_agents?: { count: number; ends_at: string; names: string[] };
@@ -7535,7 +7535,7 @@ export interface Identity {
   attributes?: Record<string, unknown>;
   created_at?: string;
   id: string;
-  install_refusal?: { at: string; destination: string; destination_certificate?: EndpointDestinationCertificate; detail: string; ended: boolean; next_attempt_at?: string; question?: boolean; renewal: boolean };
+  install_refusal?: { at: string; destination: string; destination_certificate?: EndpointDestinationCertificate; detail: string; ended: boolean; next_attempt_at?: string; not_signed?: boolean; question?: boolean; renewal: boolean; unavailable_ca?: string };
   installation_check?: { address?: string; checked_at?: string; destination?: string; found: "unreachable" | "another_certificate" | "not_checked"; since: string };
   installed_on?: { address?: string; destination: string; server?: string };
   inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivering" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
@@ -7548,7 +7548,7 @@ export interface Identity {
   not_before?: string;
   owner_id: string;
   renewal_blocked?: string;
-  renewal_failure?: { attempt: number; cause: string; job_id: number };
+  renewal_failure?: { attempt: number; cause: string; job_id: number; unavailable_ca?: string };
   renewal_paused?: IdentityRenewalPause[];
   replaced_by_identity_id?: string;
   status: string;
@@ -8097,6 +8097,12 @@ export interface IssuerMoveActionRequest {
   sites?: number[];
 }
 
+export interface IssuerMoveLeftovers {
+  certificates: { identity_id: string; issuer: string; not_after?: string; serial: string; site: string }[];
+  digest: string;
+  refused: { answer: string; ca: string; refused_at: string; serial: string; site: string }[];
+}
+
 export interface IssuerMoveList {
   items: { authority: string; awaiting_approval: number; cannot_move: number; created_at: string; created_by: string; created_by_person?: string; failed: number; id: string; issuer_name: string; not_started: number; requested: number; sites: number }[];
 }
@@ -8126,6 +8132,16 @@ export interface IssuerMoveRequest {
   sites?: { cert_path?: string; confirmed?: boolean; connector?: string; host_profile?: string; key: string; key_path?: string; owner_id?: string; skip?: boolean; verify_address?: string; verify_server_name?: string; wildcard_blast_radius_acknowledged?: boolean }[];
   subject_key_algorithm?: string;
   to_issuer: EndpointIssuer;
+}
+
+export interface IssuerMoveRevokeRequest {
+  digest: string;
+  reason?: string;
+}
+
+export interface IssuerMoveRevokeResult {
+  note: string;
+  results: ({ error?: string; identity_id: string; issuer: string; not_after?: string; notice?: string; serial: string; site: string; status: "revoked" | "skipped" | "failed" })[];
 }
 
 export interface IssuerRequest {

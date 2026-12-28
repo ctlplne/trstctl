@@ -886,37 +886,42 @@ func (a *API) endNeverInstalled(ctx context.Context, tenantID string, row store.
 }
 
 func (a *API) issuerSiteUnused(ctx context.Context, tenantID, identityID, state string) (*issuerMoveUnused, error) {
-	if identityID == "" || (state != issuerStateInstalled && state != issuerStateServed && state != issuerStateRolledBack) {
-		return nil, nil
-	}
-	identity, err := a.store.GetIdentity(ctx, tenantID, identityID)
-	if store.IsNotFound(err) {
-		return nil, nil
-	} else if err != nil {
+	identity, found, err := a.issuerSiteLeftBehind(ctx, tenantID, identityID, state)
+	if err != nil || !found || identity.Status == string(orchestrator.StateRevoked) {
 		return nil, err
-	}
-	// After the move it is the identity that was replaced; after going back the replacement.
-	if state != issuerStateRolledBack {
-		var attrs struct {
-			Replaces string `json:"endpoint_replaces_identity_id"`
-		}
-		if json.Unmarshal(identity.Attributes, &attrs) != nil || attrs.Replaces == "" {
-			return nil, nil
-		}
-		if identity, err = a.store.GetIdentity(ctx, tenantID, attrs.Replaces); store.IsNotFound(err) {
-			return nil, nil
-		} else if err != nil {
-			return nil, err
-		}
-	} else if !endedReplacement(identity) {
-		return nil, nil
-	}
-	if identity.Status == string(orchestrator.StateRevoked) {
-		return nil, nil
 	}
 	certificate, found, err := a.store.LatestActiveIdentityCertificate(ctx, tenantID, identity.ID)
 	if err != nil || !found {
 		return nil, err
 	}
 	return &issuerMoveUnused{IdentityID: identity.ID, Serial: certificate.Serial, Issuer: certificate.Issuer, NotAfter: certificate.NotAfter}, nil
+}
+
+// issuerSiteLeftBehind is the identity of a site that nothing renews any more: after the
+// move the one that was replaced, after going back the replacement.
+func (a *API) issuerSiteLeftBehind(ctx context.Context, tenantID, identityID, state string) (store.Identity, bool, error) {
+	var none store.Identity
+	if identityID == "" || (state != issuerStateInstalled && state != issuerStateServed && state != issuerStateRolledBack) {
+		return none, false, nil
+	}
+	identity, err := a.store.GetIdentity(ctx, tenantID, identityID)
+	if store.IsNotFound(err) {
+		return none, false, nil
+	} else if err != nil {
+		return none, false, err
+	}
+	if state == issuerStateRolledBack {
+		return identity, endedReplacement(identity), nil
+	}
+	var attrs struct {
+		Replaces string `json:"endpoint_replaces_identity_id"`
+	}
+	if json.Unmarshal(identity.Attributes, &attrs) != nil || attrs.Replaces == "" {
+		return none, false, nil
+	}
+	replaced, err := a.store.GetIdentity(ctx, tenantID, attrs.Replaces)
+	if store.IsNotFound(err) {
+		return none, false, nil
+	}
+	return replaced, err == nil, err
 }

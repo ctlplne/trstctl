@@ -75,7 +75,7 @@ func (s *Store) CompromiseActs(ctx context.Context, tenantID string, since time.
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			WITH recent AS (
-			  SELECT revocation_reason, revoked_at, subject, id,
+			  SELECT revocation_reason, revoked_at, coalesce(nullif(subject, ''), sans[1], serial) AS subject, id,
 			         revoked_at - lag(revoked_at) OVER (PARTITION BY revocation_reason ORDER BY revoked_at, id) AS gap
 			    FROM certificates
 			   WHERE tenant_id = $1 AND status = 'revoked' AND revocation_reason IN `+compromiseReasonsSQL+` AND revoked_at >= $3
@@ -147,7 +147,7 @@ func (s *Store) UntoldKeyCompromises(ctx context.Context, tenantID string, since
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			WITH recent AS (
-			  SELECT id, owner_id, subject, serial, deployment_location, revoked_at,
+			  SELECT id, owner_id, coalesce(nullif(subject, ''), sans[1], serial) AS subject, serial, deployment_location, revoked_at,
 			         revoked_at - lag(revoked_at) OVER (PARTITION BY owner_id ORDER BY revoked_at, id) AS gap
 			    FROM certificates
 			   WHERE tenant_id = $1 AND status = 'revoked' AND revocation_reason IN `+compromiseReasonsSQL+`

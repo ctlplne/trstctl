@@ -38484,11 +38484,17 @@
                   "format": "date-time",
                   "type": "string"
                 },
+                "not_signed": {
+                  "type": "boolean"
+                },
                 "question": {
                   "type": "boolean"
                 },
                 "renewal": {
                   "type": "boolean"
+                },
+                "unavailable_ca": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -39153,7 +39159,7 @@
                 "$ref": "#/components/schemas/EndpointDestinationCertificate"
               },
               "detail": {
-                "description": "What the host said.",
+                "description": "What the host said, or, when not_signed, why the control plane had no certificate for it.",
                 "type": "string"
               },
               "ended": {
@@ -39164,6 +39170,10 @@
                 "format": "date-time",
                 "type": "string"
               },
+              "not_signed": {
+                "description": "The host is not the cause: the control plane had no certificate to give it.",
+                "type": "boolean"
+              },
               "question": {
                 "description": "Say that the certificate on the destination is yours when you try again.",
                 "type": "boolean"
@@ -39171,6 +39181,10 @@
               "renewal": {
                 "description": "An earlier certificate is installed there and stays. False: nothing has been installed there yet.",
                 "type": "boolean"
+              },
+              "unavailable_ca": {
+                "description": "The CA whose outage is the cause; its connection can be tested.",
+                "type": "string"
               }
             },
             "required": [
@@ -39311,6 +39325,10 @@
               "job_id": {
                 "format": "int64",
                 "type": "integer"
+              },
+              "unavailable_ca": {
+                "description": "The CA whose outage is the cause; its connection can be tested.",
+                "type": "string"
               }
             },
             "required": [
@@ -42697,6 +42715,80 @@
         },
         "type": "object"
       },
+      "IssuerMoveLeftovers": {
+        "properties": {
+          "certificates": {
+            "items": {
+              "properties": {
+                "identity_id": {
+                  "type": "string"
+                },
+                "issuer": {
+                  "type": "string"
+                },
+                "not_after": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "site": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "site",
+                "identity_id",
+                "serial",
+                "issuer"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "refused": {
+            "items": {
+              "properties": {
+                "answer": {
+                  "type": "string"
+                },
+                "ca": {
+                  "type": "string"
+                },
+                "refused_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "site": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "site",
+                "serial",
+                "ca",
+                "answer",
+                "refused_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "certificates",
+          "refused",
+          "digest"
+        ],
+        "type": "object"
+      },
       "IssuerMoveList": {
         "properties": {
           "items": {
@@ -42991,6 +43083,77 @@
         },
         "required": [
           "to_issuer"
+        ],
+        "type": "object"
+      },
+      "IssuerMoveRevokeRequest": {
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest"
+        ],
+        "type": "object"
+      },
+      "IssuerMoveRevokeResult": {
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "properties": {
+                "error": {
+                  "type": "string"
+                },
+                "identity_id": {
+                  "type": "string"
+                },
+                "issuer": {
+                  "type": "string"
+                },
+                "not_after": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "notice": {
+                  "type": "string"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "site": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "revoked",
+                    "skipped",
+                    "failed"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "site",
+                "identity_id",
+                "serial",
+                "issuer",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "results",
+          "note"
         ],
         "type": "object"
       },
@@ -124649,6 +124812,153 @@
           }
         ],
         "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/lifecycle/issuer-moves/{id}/leftovers": {
+      "get": {
+        "operationId": "getIssuerMoveLeftovers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerMoveLeftovers"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List what is left of a move to revoke: each site's certificate that nothing renews, and those a CA refused to revoke",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "connectors:read"
+      }
+    },
+    "/api/v1/lifecycle/issuer-moves/{id}/revoke-leftovers": {
+      "post": {
+        "operationId": "revokeIssuerMoveLeftovers",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssuerMoveRevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerMoveRevokeResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Revoke every reviewed leftover certificate of a move at the CA that issued it",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:revoke",
+            "when": "always"
+          }
+        ],
+        "x-trstctl-permission": "identities:write"
       }
     },
     "/api/v1/lifecycle/issuer-moves/{id}/rollback": {

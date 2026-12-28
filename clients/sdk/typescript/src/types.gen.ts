@@ -9063,6 +9063,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lifecycle/issuer-moves/{id}/leftovers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what is left of a move to revoke: each site's certificate that nothing renews, and those a CA refused to revoke */
+        get: operations["getIssuerMoveLeftovers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lifecycle/issuer-moves/{id}/revoke-leftovers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke every reviewed leftover certificate of a move at the CA that issued it */
+        post: operations["revokeIssuerMoveLeftovers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lifecycle/issuer-moves/{id}/rollback": {
         parameters: {
             query?: never;
@@ -26130,8 +26164,10 @@ export interface components {
                 name: string;
                 /** Format: date-time */
                 next_attempt_at?: string;
+                not_signed?: boolean;
                 question?: boolean;
                 renewal: boolean;
+                unavailable_ca?: string;
             }[];
             /** @description Sites whose installed certificate no check has found at its listener yet. */
             installations_unconfirmed?: number;
@@ -26327,16 +26363,20 @@ export interface components {
                 /** @description The deployment target whose agent could not install the certificate. */
                 destination: string;
                 destination_certificate?: components["schemas"]["EndpointDestinationCertificate"];
-                /** @description What the host said. */
+                /** @description What the host said, or, when not_signed, why the control plane had no certificate for it. */
                 detail: string;
                 /** @description Nothing more happens by itself: ask for another try. */
                 ended: boolean;
                 /** Format: date-time */
                 next_attempt_at?: string;
+                /** @description The host is not the cause: the control plane had no certificate to give it. */
+                not_signed?: boolean;
                 /** @description Say that the certificate on the destination is yours when you try again. */
                 question?: boolean;
                 /** @description An earlier certificate is installed there and stays. False: nothing has been installed there yet. */
                 renewal: boolean;
+                /** @description The CA whose outage is the cause; its connection can be tested. */
+                unavailable_ca?: string;
             };
             /** @description Present while the installed certificate has not been found at its listener. trstctl looks again by itself, and renews at the usual time. */
             installation_check?: {
@@ -26391,6 +26431,8 @@ export interface components {
                 cause: string;
                 /** Format: int64 */
                 job_id: number;
+                /** @description The CA whose outage is the cause; its connection can be tested. */
+                unavailable_ca?: string;
             };
             renewal_paused?: components["schemas"]["IdentityRenewalPause"][];
             /** @description On lists: the identity whose certificate this site serves now, after a move or another reviewed replacement. This record is history. */
@@ -27395,6 +27437,25 @@ export interface components {
             reason?: string;
             sites?: number[];
         };
+        IssuerMoveLeftovers: {
+            certificates: {
+                identity_id: string;
+                issuer: string;
+                /** Format: date-time */
+                not_after?: string;
+                serial: string;
+                site: string;
+            }[];
+            digest: string;
+            refused: {
+                answer: string;
+                ca: string;
+                /** Format: date-time */
+                refused_at: string;
+                serial: string;
+                site: string;
+            }[];
+        };
         IssuerMoveList: {
             items: {
                 authority: string;
@@ -27484,6 +27545,25 @@ export interface components {
             }[];
             subject_key_algorithm?: string;
             to_issuer: components["schemas"]["EndpointIssuer"];
+        };
+        IssuerMoveRevokeRequest: {
+            digest: string;
+            reason?: string;
+        };
+        IssuerMoveRevokeResult: {
+            note: string;
+            results: {
+                error?: string;
+                identity_id: string;
+                issuer: string;
+                /** Format: date-time */
+                not_after?: string;
+                notice?: string;
+                serial: string;
+                site: string;
+                /** @enum {string} */
+                status: "revoked" | "skipped" | "failed";
+            }[];
         };
         IssuerRequest: {
             chain?: string[];
@@ -65818,6 +65898,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssuerMove"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getIssuerMoveLeftovers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerMoveLeftovers"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeIssuerMoveLeftovers: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssuerMoveRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerMoveRevokeResult"];
                 };
             };
             /** @description client error */

@@ -11183,6 +11183,16 @@ IssuerMoveActionRequest = TypedDict(
     total=False,
 )
 
+IssuerMoveLeftovers = TypedDict(
+    'IssuerMoveLeftovers',
+    {
+        'certificates': list[dict[str, Any]],
+        'digest': str,
+        'refused': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 IssuerMoveList = TypedDict(
     'IssuerMoveList',
     {
@@ -11222,6 +11232,24 @@ IssuerMoveRequest = TypedDict(
         'sites': list[dict[str, Any]],
         'subject_key_algorithm': str,
         'to_issuer': dict[str, Any],
+    },
+    total=False,
+)
+
+IssuerMoveRevokeRequest = TypedDict(
+    'IssuerMoveRevokeRequest',
+    {
+        'digest': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+IssuerMoveRevokeResult = TypedDict(
+    'IssuerMoveRevokeResult',
+    {
+        'note': str,
+        'results': list[dict[str, Any]],
     },
     total=False,
 )

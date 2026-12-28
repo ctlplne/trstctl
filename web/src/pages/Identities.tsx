@@ -43,6 +43,7 @@ import { RevokeCertificateInstead } from "@/pages/identities/RevokeCertificateIn
 import { IdentityIssuerEvidence } from "@/pages/identities/IdentityIssuerEvidence";
 import { IdentityRenewalHold } from "@/pages/identities/IdentityRenewalHold";
 import { IdentityInstallationCheck } from "@/pages/identities/IdentityInstallationCheck";
+import { PlannedRenewal } from "@/components/certs/PlannedRenewal";
 import { IdentityRenewalFailure } from "@/pages/identities/IdentityRenewalFailure";
 import { HeldByAgentLink } from "@/components/HeldByAgentLink";
 import { ChangeProfileDialog } from "@/pages/identities/ChangeProfileDialog";
@@ -864,6 +865,7 @@ export function Identities() {
                 </span>
               )
             )}
+            <PlannedRenewal identityId={identity.id} />
           </span>
         ),
       },
@@ -2060,6 +2062,7 @@ function IdentityDetailPanel({
             {terminal && <p className="mt-2 rounded-md bg-muted px-3 py-2 text-xs font-medium text-foreground">{terminal}</p>}
             <IdentityInstallationCheck identity={identity} />
             <IdentityRenewalFailure identity={identity} />
+            <PlannedRenewal identityId={identity.id} />
           </section>
 
           <dl className="grid gap-3 md:grid-cols-2">

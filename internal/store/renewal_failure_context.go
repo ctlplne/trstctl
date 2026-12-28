@@ -82,7 +82,7 @@ func (s *Store) RenewalFailureExecutionTx(ctx context.Context, tx pgx.Tx, identi
 		return result, errors.New("renewal failure differs from its queued identity")
 	}
 	result.RenewalJobID, result.RenewalAttempt = attempt.JobID, attempt.Attempt
-	cause, err := hostRenewalFailureCauseTx(ctx, tx, identity.TenantID, attempt.JobID)
+	cause, _, err := hostRenewalFailureCauseTx(ctx, tx, identity.TenantID, attempt.JobID)
 	if err == nil {
 		cause, err = withRefusingRuleTx(ctx, tx, identity.TenantID, identity.ID, cause)
 	}

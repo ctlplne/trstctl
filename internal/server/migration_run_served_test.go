@@ -29,6 +29,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 // SignJobCSR completes the shipping relay adapter used by the assembled host
@@ -512,6 +513,15 @@ func TestServedMigrationTrustBeforeLeafAndRollbackAUD40(t *testing.T) {
 		t.Fatalf("rollback successor inventory = %+v err=%v; want superseded", rolledBackSuccessor, err)
 	}
 
+	// The service that went back is renewed by the CA of before when its certificate falls due.
+	predecessor = assertRenewedByTheCAOfBeforeAUD40(t, h, channel, profile, state, predecessor, fixture)
+	for name, into := range map[string]*[]byte{"listener.crt": &oldCert, "listener.key": &oldKey} {
+		secret.Wipe(*into)
+		if *into, err = fixture.ReadFile(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// A signed failed cohort is not left waiting for an operator to notice it.
 	// Point verification at a second listener that deliberately keeps serving
 	// the predecessor. The successor deploy therefore lands but fails its live
@@ -939,6 +949,45 @@ func runOfflineRootMigrationAUD40(t *testing.T, h *roleHarness, f offlineRootMig
 	runAgentPassAUD40(t, f.channel, f.profile, f.state, transport.JobOutcomeVerified)
 	runAgentPassAUD40(t, f.channel, f.profile, f.state, transport.JobOutcomeExecuted)
 	assertMigrationStatusAUD40(t, h, run.ID, migration.RunRolledBack, migration.PhaseRolledBack)
+}
+
+// assertRenewedByTheCAOfBeforeAUD40 lets the restored certificate fall due and checks who
+// renews it.
+func assertRenewedByTheCAOfBeforeAUD40(t *testing.T, h *roleHarness, channel *servedHostRelayChannel, profile connector.LocalOpsConfig,
+	state *agentrelay.HostRollbackStore, restored store.Certificate, fixture *os.Root) store.Certificate {
+	t.Helper()
+	ctx := t.Context()
+	// The served tests share one database, so the built-in CA signs only assigned names.
+	names := h.srv.dnsNames
+	h.srv.lifecycleRenewBefore, h.srv.dnsNames = time.Hour, platformNames(tenantnames.Grants{h.tenant: {"migration-aud40.test"}}, nil)
+	defer func() { h.srv.lifecycleRenewBefore, h.srv.dnsNames = 0, names }()
+	if queued, err := h.srv.runLifecycleOnceAt(ctx, restored.NotAfter.Add(-30*time.Minute)); err != nil || queued != 1 {
+		t.Fatalf("the restored service is not renewed: queued=%d err=%v", queued, err)
+	}
+	for {
+		dispatched, err := h.srv.outbox.DispatchOneScoped(ctx, h.srv.obHandler,
+			orchestrator.DestinationScope{IncludePrefixes: []string{"ca.renew"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !dispatched {
+			break
+		}
+	}
+	runAgentPassAUD40(t, channel, profile, state, transport.JobOutcomeVerified)
+	served, err := fixture.ReadFile("listener.crt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := certinfo.Inspect(served)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewed, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, info.SHA256Fingerprint)
+	if err != nil || renewed.Fingerprint == restored.Fingerprint || renewed.Issuer != restored.Issuer {
+		t.Fatalf("renewed by %q, want a new certificate of %q: %v", renewed.Issuer, restored.Issuer, err)
+	}
+	return renewed
 }
 
 func runAgentPassAUD40(t *testing.T, channel *servedHostRelayChannel, profile connector.LocalOpsConfig, state *agentrelay.HostRollbackStore, wantOutcome string) {

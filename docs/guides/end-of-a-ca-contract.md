@@ -13,10 +13,13 @@ revoke what is left. Until you revoke something, every step can be taken back.
 ## 1. Find its sites
 
 Console: **Certificates**, choose a certificate of the old CA, then **Move these to another
-authority**. Command line, with the issuer name exactly as the certificate states it:
+authority**. On the command line, take the issuer name exactly as trstctl records it (the
+`issuer` field below, or the certificate page). Other tools can print the same name in another
+order, and that finds nothing.
 
 ```sh
-trstctl-cli lifecycle issuer-moves sites --issuer 'CN=Old CA Intermediate'
+trstctl-cli certificates list
+trstctl-cli lifecycle issuer-moves sites --issuer 'CN=Old CA Intermediate,O=Old CA'
 ```
 
 A site listed as `cannot_move` has a reason beside it. Those sites stay your job: note them.
@@ -71,16 +74,36 @@ Rolling back one destination (**Destinations**, or `trstctl-cli connector target
 it pauses automatic renewal there on purpose. The site says so, and **Resume renewal** (or
 `trstctl-cli identities renewal-resume` with the `target_id`) starts it again.
 
+## If a CA stops answering
+
+This can happen to the old CA during the move or to the new one afterwards. A site keeps the
+certificate that it serves. The site, **Home**, the mail and `trstctl-cli identities get` name
+the CA and the error, say when the next attempt is, and until when a repair is in time. Test
+the connection from there (**Test connection**, or `trstctl-cli external-cas check CA_ID`).
+Nothing on the host needs repair. trstctl tries again by itself. One case needs you: when the
+CA may have received a request and never answered it for certain (a token refused halfway, a
+lost connection), the site says that an earlier attempt is unconfirmed. Choose **Retry
+renewal** then.
+
 ## 6. Revoke what is left at the old CA
 
-When no site has to go back any more, the move lists the certificate of each site that nothing
-renews (`unused_certificate`, with its serial, issuer and the identity that holds it). The move
-revokes none of them. For each one:
+When no site has to go back any more, list the certificate of each site that nothing renews.
+Console: open the move and choose **Show what is left** under **Revoke what is left**, then
+**Revoke these certificates**. Command line:
 
 ```sh
-echo '{"to": "revoked", "reason": "cessationOfOperation"}' > revoke.json
-trstctl-cli identities transition IDENTITY_ID --file revoke.json
+trstctl-cli lifecycle issuer-moves leftovers MOVE_ID
+echo '{"digest": "DIGEST_OF_THAT_ANSWER"}' > revoke.json
+trstctl-cli lifecycle issuer-moves revoke-leftovers MOVE_ID --file revoke.json --force
 ```
+
+The digest names exactly the certificates that you reviewed. The answer has a result for each
+of them. The reason sent is `cessationOfOperation` unless the file has a `reason`. Where
+two-person approval covers revocation, the command asks for it first: repeat it, with the same
+`--idempotency-key`, once it is approved. Revocation cannot be undone.
+
+A CA can refuse. Run `leftovers` again a minute later: `refused` lists each certificate that
+the old CA would not revoke, with its answer. Revoke those at the CA itself.
 
 Certificates that trstctl did not move (step 1, `cannot_move`) stay valid until you replace
 and revoke them where they live.

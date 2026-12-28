@@ -10,18 +10,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Every way back from a move leaves the site renewed: a move to another authority, a way
 // back, and then the renewal that falls due is issued by the authority of before. The
 // replacement is not renewed, and revoking it leaves the original's certificate alone.
 func TestServedEveryWayBackKeepsTheSiteRenewed(t *testing.T) {
-	for _, way := range []string{"move taken back", "one destination rolled back", "failed install taken back", "failed install left alone"} {
+	for _, way := range []string{"move taken back", "one destination rolled back", "failed install taken back", "failed install left alone",
+		"listener check failed",
+		"move taken back after a late confirmation"} {
 		t.Run(way, func(t *testing.T) { runWayBack(t, way) })
 	}
 }
@@ -53,7 +58,7 @@ func runWayBack(t *testing.T, way string) {
 		t.Helper()
 		for {
 			dispatched, err := h.srv.outbox.DispatchOneScoped(ctx, h.srv.obHandler,
-				orchestrator.DestinationScope{IncludePrefixes: []string{"ca.issue", "ca.renew", "ca.revoke"}})
+				orchestrator.DestinationScope{IncludePrefixes: []string{"ca.issue", "ca.renew", "revocation.publish"}})
 			if err != nil {
 				t.Fatalf("dispatch: %v", err)
 			}
@@ -88,7 +93,8 @@ func runWayBack(t *testing.T, way string) {
 		identity := h.identity.Identity()
 		var record custody.Record
 		fingerprint := ""
-		if outcome == transport.JobOutcomeVerified {
+		// A host that installed it reports its key, also when the listener check then failed.
+		if outcome != transport.JobOutcomeFailed {
 			record = custody.Record{Origin: custody.OriginHostAgent, Storage: custody.StorageFile, Exportable: custody.Exportable, GeneratedBy: identity.CommonName()}
 			fingerprint = signed.Fingerprint
 		}
@@ -142,7 +148,38 @@ func runWayBack(t *testing.T, way string) {
 	call(http.MethodPost, "/api/v1/lifecycle/endpoint-bindings/preview", request, http.StatusOK, &preview)
 	request["preview_fingerprint"] = preview.Fingerprint
 	call(http.MethodPost, "/api/v1/lifecycle/endpoint-bindings", request, http.StatusCreated, nil)
-	first := host(transport.JobOutcomeVerified)
+	outcome := transport.JobOutcomeVerified
+	if way == "move taken back after a late confirmation" {
+		// The listener did not answer with the new certificate at first and did later.
+		outcome = transport.JobOutcomeVerifyFailed
+	}
+	first := host(outcome)
+	if outcome == transport.JobOutcomeVerifyFailed {
+		identities, err := h.store.ListIdentities(ctx, h.tenant)
+		if err != nil || len(identities) != 1 {
+			t.Fatalf("identities: %+v %v", identities, err)
+		}
+		if _, err := h.srv.orch.RecordConnectorDelivery(ctx, h.tenant, store.ConnectorDeliveryReceipt{IdentityID: &identities[0].ID,
+			Destination: "connector.deploy", Connector: "nginx", Target: name, Fingerprint: first,
+			Status: "verified", IdempotencyKey: "way-back-confirmed-later"}); err != nil {
+			t.Fatal(err)
+		}
+		if identity, err := h.store.GetIdentity(ctx, h.tenant, identities[0].ID); err != nil {
+			t.Fatal(err)
+		} else if identity.Status != string(orchestrator.StateDeployed) {
+			if err := h.srv.orch.Transition(ctx, h.tenant, identity.ID, orchestrator.StateDeployed, "the listener serves it"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Nothing is left to deliver: the host installed the certificate already.
+		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE outbox SET status = 'delivered', delivered_at = now()
+				WHERE tenant_id = $1 AND destination = 'connector.deploy' AND status = 'pending'`, h.tenant)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	original, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, first)
 	if err != nil {
 		t.Fatal(err)
@@ -174,9 +211,11 @@ func runWayBack(t *testing.T, way string) {
 	}
 	var moved view
 	call(http.MethodPost, "/api/v1/lifecycle/issuer-moves", move, http.StatusCreated, &moved)
-	installed := way == "move taken back" || way == "one destination rolled back"
+	installed := way == "move taken back" || way == "one destination rolled back" || way == "move taken back after a late confirmation"
 	if installed {
 		host(transport.JobOutcomeVerified)
+	} else if way == "listener check failed" {
+		host(transport.JobOutcomeVerifyFailed)
 	} else {
 		host(transport.JobOutcomeFailed)
 	}
@@ -196,13 +235,13 @@ func runWayBack(t *testing.T, way string) {
 	}
 
 	switch way {
-	case "move taken back", "failed install taken back":
+	case "move taken back", "move taken back after a late confirmation", "failed install taken back":
 		if !moved.Sites[0].CanRollback {
 			t.Fatalf("the site cannot be taken back: %+v", moved.Sites[0])
 		}
 		var back view
 		call(http.MethodPost, "/api/v1/lifecycle/issuer-moves/"+moved.ID+"/rollback", map[string]any{"reason": "a client does not trust it"}, http.StatusOK, &back)
-		if way == "move taken back" {
+		if way != "failed install taken back" {
 			restore()
 		}
 		call(http.MethodGet, "/api/v1/lifecycle/issuer-moves/"+moved.ID, nil, http.StatusOK, &back)

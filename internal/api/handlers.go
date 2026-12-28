@@ -229,9 +229,11 @@ func (a *API) installationChecks(ctx context.Context, tenantID string, ids []str
 // identityRenewalFailureResponse is the plain cause of a failed host renewal
 // and the job it names.
 type identityRenewalFailureResponse struct {
-	Cause   string `json:"cause"`
-	JobID   int64  `json:"job_id"`
-	Attempt int    `json:"attempt"`
+	Cause string `json:"cause"`
+	// UnavailableCA names the CA whose outage is the cause.
+	UnavailableCA string `json:"unavailable_ca,omitempty"`
+	JobID         int64  `json:"job_id"`
+	Attempt       int    `json:"attempt"`
 }
 
 // identityRenewalPauseResponse is one held target: where, since when, and why.
@@ -855,7 +857,7 @@ func (a *API) getIdentity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if found {
-			response.RenewalFailure = &identityRenewalFailureResponse{Cause: failure.Cause, JobID: tenantview.MaskID(tenantID, tenantview.OutboxID, failure.JobID), Attempt: failure.Attempt}
+			response.RenewalFailure = &identityRenewalFailureResponse{Cause: failure.Cause, UnavailableCA: failure.UnavailableCA, JobID: tenantview.MaskID(tenantID, tenantview.OutboxID, failure.JobID), Attempt: failure.Attempt}
 		}
 	}
 	a.writeJSON(w, http.StatusOK, response)

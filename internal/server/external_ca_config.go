@@ -92,7 +92,7 @@ func externalCAsFromConfig(ctx context.Context, items []config.ExternalCAConfig,
 		if item.Type == "letsencrypt" {
 			ariFetch = externalARIFetchFromConfig(item, guard)
 		}
-		upstream := ExternalCA{EntrustGatewayV1: item.EntrustGatewayV1, AtlasV2: item.UsesGlobalSignAtlas(), ID: item.ID, Type: item.Type, Name: item.Name, TenantID: item.TenantID, Endpoint: item.Endpoint, ClientCertFile: item.Network.ClientCertFile, Factory: factory, ARIFetch: ariFetch, ARIIssuerKeyIDs: append([]string(nil), item.ARIIssuerKeyIDs...), UpstreamDNS01: config.UpstreamDNS01Capable(item.Type) && item.UpstreamDNS01}
+		upstream := ExternalCA{EntrustGatewayV1: item.EntrustGatewayV1, AtlasV2: item.UsesGlobalSignAtlas(), ID: item.ID, Type: item.Type, Name: item.Name, TenantID: item.TenantID, Endpoint: externalCAConfigEndpoint(item), ClientCertFile: item.Network.ClientCertFile, Factory: factory, ARIFetch: ariFetch, ARIIssuerKeyIDs: append([]string(nil), item.ARIIssuerKeyIDs...), UpstreamDNS01: config.UpstreamDNS01Capable(item.Type) && item.UpstreamDNS01}
 		upstream.Probe = externalCAProbeFromConfig(item, guard)
 		if item.Type == "vaultpki" {
 			backdate, err := item.VaultBackdate()

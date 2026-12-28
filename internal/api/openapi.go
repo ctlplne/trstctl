@@ -311,6 +311,9 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range switchingWaveSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range issuerMoveLeftoverSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range issuerMoveSchemas() {
 		schemas[name] = schema
 	}
@@ -1397,20 +1400,23 @@ func componentSchemas() map[string]*Schema {
 		"install_refusal": object(map[string]*Schema{
 			"destination":             {Type: "string", Description: "The deployment target whose agent could not install the certificate."},
 			"renewal":                 {Type: "boolean", Description: "An earlier certificate is installed there and stays. False: nothing has been installed there yet."},
-			"detail":                  {Type: "string", Description: "What the host said."},
+			"detail":                  {Type: "string", Description: "What the host said, or, when not_signed, why the control plane had no certificate for it."},
 			"at":                      timestamp(),
 			"ended":                   {Type: "boolean", Description: "Nothing more happens by itself: ask for another try."},
 			"next_attempt_at":         timestamp(),
 			"question":                {Type: "boolean", Description: "Say that the certificate on the destination is yours when you try again."},
 			"destination_certificate": ref("EndpointDestinationCertificate"),
+			"not_signed":              {Type: "boolean", Description: "The host is not the cause: the control plane had no certificate to give it."},
+			"unavailable_ca":          {Type: "string", Description: "The CA whose outage is the cause; its connection can be tested."},
 		}, "destination", "renewal", "detail", "at", "ended"),
 		"renewal_blocked": {Type: "string", Description: "Why nothing can carry out a renewal now, and what to do: the destination is switched off or removed, its agent was removed, or the CA or certificate rule is retired."},
 		// A36: why the last host renewal did not complete.
 		"renewal_failure": func() *Schema {
 			s := object(map[string]*Schema{
-				"cause":   {Type: "string", Description: "Why, in plain words, from the control plane's own records (the job's certificate authority request, or whether a certificate was signed); never the agent's own text."},
-				"job_id":  {Type: "integer", Format: "int64"},
-				"attempt": {Type: "integer"},
+				"cause":          {Type: "string", Description: "Why, in plain words, from the control plane's own records (the job's certificate authority request, or whether a certificate was signed); never the agent's own text."},
+				"job_id":         {Type: "integer", Format: "int64"},
+				"attempt":        {Type: "integer"},
+				"unavailable_ca": {Type: "string", Description: "The CA whose outage is the cause; its connection can be tested."},
 			}, "cause", "job_id", "attempt")
 			s.Description = "On a single identity read. While status is renewal_failed: the newest renewal that did not complete, and why; retry renewal (a transition to renewing) starts a new attempt. While status is renewing: present only when the renewal waits for the signer or the event log, and goes on by itself."
 			return s
@@ -4683,6 +4689,7 @@ func componentSchemas() map[string]*Schema {
 		"installations_refused": {Type: "array", Description: "Sites whose certificate an agent could not install, the longest waiting first.", Items: object(map[string]*Schema{
 			"identity_id": uuid(), "name": str(), "destination": str(), "renewal": {Type: "boolean"}, "detail": str(), "at": timestamp(),
 			"ended": {Type: "boolean"}, "next_attempt_at": timestamp(), "question": {Type: "boolean"}, "destination_certificate": ref("EndpointDestinationCertificate"),
+			"not_signed": {Type: "boolean"}, "unavailable_ca": str(),
 		}, "identity_id", "name", "destination", "renewal", "detail", "at", "ended")},
 		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found at its listener yet."},
 		"deliveries_failed":         {Type: "integer", Description: "Sites whose first delivery to their destination failed, so nothing is installed."},

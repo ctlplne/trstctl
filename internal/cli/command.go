@@ -531,6 +531,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"lifecycle", "issuer-moves", "get"}, Method: "GET", Path: "/api/v1/lifecycle/issuer-moves/{id}", Summary: "Get one move with each site's progress"},
 	{Name: []string{"lifecycle", "issuer-moves", "continue"}, Method: "POST", Path: "/api/v1/lifecycle/issuer-moves/{id}/continue", Body: bodyOptionalFile, Summary: "Continue a move after an approval, or try failed sites again"},
 	{Name: []string{"lifecycle", "issuer-moves", "rollback"}, Method: "POST", Path: "/api/v1/lifecycle/issuer-moves/{id}/rollback", Body: bodyFile, Summary: "Restore the previous certificate on installed sites of a move"},
+	{Name: []string{"lifecycle", "issuer-moves", "leftovers"}, Method: "GET", Path: "/api/v1/lifecycle/issuer-moves/{id}/leftovers", Summary: "List the certificates of a move that are left to revoke, and those a CA refused to revoke"},
+	{Name: []string{"lifecycle", "issuer-moves", "revoke-leftovers"}, Method: "POST", Path: "/api/v1/lifecycle/issuer-moves/{id}/revoke-leftovers", Body: bodyFile, Summary: "Revoke every leftover certificate that was reviewed, named by the digest of the list"},
 	{Name: []string{"lifecycle", "automation-plan"}, Method: "GET", Path: "/api/v1/lifecycle/automation-plan", Summary: "Preview lifecycle scheduler timing, due work, safe controls, and recovery evidence without effects"},
 	{Name: []string{"lifecycle", "rotation-runs", "list"}, Method: "GET", Path: "/api/v1/lifecycle/rotation-runs", Query: []string{"limit", "cursor", "identity_id", "attention"}, Summary: "List lifecycle rotation runs"},
 	{Name: []string{"lifecycle", "rotation-runs", "get"}, Method: "GET", Path: "/api/v1/lifecycle/rotation-runs/{id}", Summary: "Get a lifecycle rotation run"},

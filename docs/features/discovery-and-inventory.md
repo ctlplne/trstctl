@@ -964,6 +964,8 @@ trstctl-cli lifecycle issuer-moves start -f move.json      # the same body plus 
 trstctl-cli lifecycle issuer-moves get <move id>
 trstctl-cli lifecycle issuer-moves continue <move id>      # after an approval, or to try again
 trstctl-cli lifecycle issuer-moves rollback <move id> -f reason.json
+trstctl-cli lifecycle issuer-moves leftovers <move id>      # what is left to revoke, with a digest
+trstctl-cli lifecycle issuer-moves revoke-leftovers <move id> -f revoke.json --force   # {"digest": "..."}
 ```
 
 Add `"confirmed": true` to a site whose `proof` is `person`.

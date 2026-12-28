@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -97,24 +98,35 @@ func renewalCauseForCAClass(class string) string {
 	return RenewalCauseCADidNotIssue
 }
 
-// hostRenewalFailureCauseTx is the plain cause of jobID not completing.
-func hostRenewalFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (string, error) {
+// hostRenewalFailureCauseTx is the plain cause of jobID not completing. When the CA's side
+// was the cause, authority names that CA.
+func hostRenewalFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (cause, authority string, err error) {
 	job := strconv.FormatInt(jobID, 10)
-	var status, class string
-	err := tx.QueryRow(ctx,
-		`SELECT status, COALESCE(last_error, '') FROM outbox
+	var status, class, key, authorityID string
+	err = tx.QueryRow(ctx,
+		`SELECT status, COALESCE(last_error, ''), idempotency_key, COALESCE(convert_from(payload, 'UTF8')::jsonb ->> 'authority_id', '') FROM outbox
 		  WHERE tenant_id = $1 AND destination = 'external-ca.issue'
 		    AND split_part(idempotency_key, ':', 1) = 'agentcsr'
 		    AND (split_part(idempotency_key, ':', 2) = $2
 		      OR (split_part(idempotency_key, ':', 2) = 'v2' AND split_part(idempotency_key, ':', 3) = $3::text))
-		  ORDER BY id DESC LIMIT 1`, tenantID, job, agentCSRRefArg(tenantID, jobID)).Scan(&status, &class)
+		  ORDER BY id DESC LIMIT 1`, tenantID, job, agentCSRRefArg(tenantID, jobID)).Scan(&status, &class, &key, &authorityID)
 	switch {
 	case err == nil && status == "delivered":
-		return hostInstallFailureCauseTx(ctx, tx, tenantID, jobID)
+		cause, err = hostInstallFailureCauseTx(ctx, tx, tenantID, jobID)
+		return cause, "", err
 	case err == nil:
-		return renewalCauseForCAClass(class), nil
+		var outage *caOutage
+		// An unconfirmed request is not tried again by itself, whatever the CA said last.
+		if class != "external_ca_idempotency_failed" {
+			outage, err = caOutageTx(ctx, tx, tenantID, authorityID, key)
+		}
+		if err != nil || outage == nil {
+			return renewalCauseForCAClass(class), "", err
+		}
+		cause, err = outage.sentenceTx(ctx, tx, tenantID, jobID, time.Now())
+		return cause, outage.authority, err
 	case !errors.Is(err, pgx.ErrNoRows):
-		return "", err
+		return "", "", err
 	}
 	var signed bool
 	if err := tx.QueryRow(ctx,
@@ -123,29 +135,30 @@ func hostRenewalFailureCauseTx(ctx context.Context, tx pgx.Tx, tenantID string, 
 		     AND (split_part(issuance_idempotency_key, ':', 2) = $2
 		       OR (split_part(issuance_idempotency_key, ':', 2) = 'v2'
 		           AND split_part(issuance_idempotency_key, ':', 3) = $3::text)))`, tenantID, job, agentCSRRefArg(tenantID, jobID)).Scan(&signed); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if signed {
-		return hostInstallFailureCauseTx(ctx, tx, tenantID, jobID)
+		cause, err = hostInstallFailureCauseTx(ctx, tx, tenantID, jobID)
+		return cause, "", err
 	}
 	phrase, err := latestHostFailurePhraseTx(ctx, tx, tenantID, jobID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if old, err := oldHostAgentTx(ctx, tx, tenantID, jobID, phrase); err != nil {
-		return "", err
+		return "", "", err
 	} else if old != nil {
-		return old.cause(), nil
+		return old.cause(), "", nil
 	}
 	switch phrase {
 	case transport.HostRenewSlotBusyDetail:
-		return RenewalCauseHostSlotBusy, nil
+		return RenewalCauseHostSlotBusy, "", nil
 	case transport.HostRenewNoRetainedKeyDetail:
-		return RenewalCauseHostKeyLost, nil
+		return RenewalCauseHostKeyLost, "", nil
 	case transport.HostRenewCertificateExpiredDetail:
-		return RenewalCauseHostCertExpired, nil
+		return RenewalCauseHostCertExpired, "", nil
 	default:
-		return RenewalCauseNotSigned, nil
+		return RenewalCauseNotSigned, "", nil
 	}
 }
 
@@ -230,6 +243,9 @@ type HostRenewalFailure struct {
 	JobID   int64
 	Attempt int
 	Cause   string
+	// UnavailableCA names the outside CA whose outage is the cause, so that its
+	// connection can be tested from here.
+	UnavailableCA string
 	// ReplaceAgent is set when only replacing the host's old agent helps.
 	ReplaceAgent *OldHostAgent
 }
@@ -286,7 +302,7 @@ func (s *Store) LatestHostRenewalFailure(ctx context.Context, tenantID, identity
 		if err != nil {
 			return err
 		}
-		out.Cause, err = hostRenewalFailureCauseTx(ctx, tx, tenantID, out.JobID)
+		out.Cause, out.UnavailableCA, err = hostRenewalFailureCauseTx(ctx, tx, tenantID, out.JobID)
 		if err == nil {
 			out.Cause, err = withRefusingRuleTx(ctx, tx, tenantID, identityID, out.Cause)
 		}

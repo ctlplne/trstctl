@@ -1009,6 +1009,9 @@ func (a *API) createDiscoverySource(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, discoverySourceWriteError(err)
 		}
+		if err := a.pollNewCTSource(ctx, tenantID, src); err != nil {
+			return 0, nil, err
+		}
 		return http.StatusCreated, toDiscoverySourceResponse(src), nil
 	})
 }
@@ -1052,6 +1055,9 @@ func (a *API) updateDiscoverySource(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, discoverySourceWriteError(err)
 		}
 		src.CreatedAt = stored.CreatedAt
+		if err := a.pollNewCTSource(ctx, tenantID, src); err != nil {
+			return 0, nil, err
+		}
 		return http.StatusOK, toDiscoverySourceResponse(src), nil
 	})
 }

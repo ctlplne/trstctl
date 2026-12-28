@@ -63,6 +63,11 @@ func TestServedCTMonitoringAndDriftWorkers(t *testing.T) {
 		"allow_private_endpoint": true,
 		"private_egress_cidrs":   []string{serviceNowSinkCIDR(t, logSrv.URL())},
 	})
+	// A source saved with the other discovery sources is polled without a second step too.
+	if schedule, err := h.store.GetDiscoveryScheduleByName(t.Context(), h.tenant, "ct-log-fixture polling"); err != nil ||
+		schedule.IntervalSeconds != 300 || !schedule.Enabled {
+		t.Fatalf("CT source has no schedule of its own: %+v %v", schedule, err)
+	}
 	ctFindings := discoveryFindingsForRun(t, h, tok, ctRunID)
 	if len(ctFindings.Items) != 1 {
 		t.Fatalf("CT findings count = %d (%s), want 1", len(ctFindings.Items), ctFindings.Raw)

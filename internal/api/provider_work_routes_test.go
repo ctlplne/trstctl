@@ -82,7 +82,7 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			"createTransitKey rotateTransitKey trimTransitKey encryptTransit rewrapTransit hmacTransit " +
 			"signTransit generateManagedKey rotateManagedKey verifyManagedKeyCustody syncApplicationTicket " +
 			"recoverCertificateDER createCMDBCertificateExport createFactoryBatch reconcileFactoryBatch " +
-			"startIssuerMove continueIssuerMove rollbackIssuerMove requestMDMCheckInWaveApproval " +
+			"startIssuerMove continueIssuerMove rollbackIssuerMove revokeIssuerMoveLeftovers requestMDMCheckInWaveApproval " +
 			"executeMDMCheckInWave requestMDMCheckInApproval executeMDMCheckIn openPAMTerminal " +
 			"writePAMTerminalInput resizePAMTerminal runPAMQuery requestPAMCheckout revealPAMCheckout " +
 			"checkInPAMCheckout openPAMEmergencyCheckout savePAMDiscoverySource runPAMDiscovery " +

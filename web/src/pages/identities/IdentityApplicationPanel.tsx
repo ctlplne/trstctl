@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Can, useCan } from "@/components/rbac";
+import { TestCAConnection } from "@/components/certs/TestCAConnection";
 import { TryInstallAgain } from "@/components/certs/TryInstallAgain";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/auth/AuthProvider";
@@ -298,6 +299,7 @@ function ApplicationDetails({ view, formatDateTime }: { view: IdentityApplicatio
         <div className="grid gap-1">
           <span className="wrap-anywhere">{view.identity.install_refusal.detail}</span>
           <TryInstallAgain identityId={view.identity.id} refusal={view.identity.install_refusal} />
+          <TestCAConnection authority={view.identity.install_refusal.unavailable_ca} />
         </div>
       )}
       <dl className="grid gap-3 sm:grid-cols-2">

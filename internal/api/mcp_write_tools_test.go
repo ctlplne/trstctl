@@ -359,6 +359,7 @@ var writeTools = map[string]writeTool{
 	"revokeEdgeDelegation":                    {insideCommand, argumentsOnly},
 	"revokeHoneyToken":                        {insideCommand, argumentsOnly},
 	"revokeMachineSession":                    {insideCommand, argumentsOnly},
+	"revokeIssuerMoveLeftovers":               {insideCommand, argumentsOnly},
 	"revokeManagedKey":                        {newRecord, argumentsOnly},
 	"revokeOAuthGrantAtProvider":              {insideCommand, argumentsOnly},
 	"revokeOwnershipException":                {"checked by the identity exists", argumentsOnly},

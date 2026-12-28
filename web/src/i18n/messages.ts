@@ -300,6 +300,25 @@ export const messages = {
     defaultMessage: "Nothing renews this certificate any more: serial {serial}, issued by {issuer}. It stays valid until it ends or you revoke it.",
     description: "Moving the certificates of one authority.",
   },
+  "move.leftovers.title": { defaultMessage: "Revoke what is left", description: "Moving the certificates of one authority." },
+  "move.leftovers.help": {
+    defaultMessage: "Do this once no site has to go back. Revocation cannot be undone.",
+    description: "Moving the certificates of one authority.",
+  },
+  "move.leftovers.review": { defaultMessage: "Show what is left", description: "Moving the certificates of one authority." },
+  "move.leftovers.none": { defaultMessage: "Nothing is left to revoke.", description: "Moving the certificates of one authority." },
+  "move.leftovers.item": { defaultMessage: "{name}: serial {serial}, issued by {issuer}", description: "Moving the certificates of one authority." },
+  "move.leftovers.revoke": {
+    defaultMessage: "Revoke {count, plural, one {this certificate} other {these # certificates}}",
+    description: "Moving the certificates of one authority.",
+  },
+  "move.leftovers.revoked": { defaultMessage: "{name}: revocation of serial {serial} is sent to its CA.", description: "Result of one revocation." },
+  "move.leftovers.skipped": { defaultMessage: "{name}: serial {serial} was already revoked.", description: "Result of one revocation." },
+  "move.leftovers.failed": { defaultMessage: "{name}: serial {serial} was not revoked.", description: "Result of one revocation." },
+  "move.leftovers.refused": {
+    defaultMessage: "{name}: the CA {ca} refused to revoke serial {serial}. It said: {answer}",
+    description: "A revocation that the old CA refused.",
+  },
   "move.revokeUnused": { defaultMessage: "Revoke it for {name}", description: "Moving the certificates of one authority." },
   "move.rollbackAll": { defaultMessage: "Roll back {count} installed sites", description: "Moving the certificates of one authority." },
   "move.column": { defaultMessage: "Replace", description: "Moving the certificates of one authority." },
@@ -3796,6 +3815,16 @@ export const messages = {
   "home.attention.notInstalled": {
     defaultMessage: "{name} is not installed yet on {destination}. The host said: {detail}",
     description: "Home line for a first installation that the host refused.",
+  },
+  "renewal.planned": { defaultMessage: "Renews on {time}: {because}.", description: "The planned time of the next renewal and where it comes from." },
+  "renewal.nextAttempt": { defaultMessage: "Next renewal attempt: {time}.", description: "When a failed renewal is tried again." },
+  "home.attention.notSigned": {
+    defaultMessage: "{name} is not installed yet on {destination}. {detail}",
+    description: "Home line for a first installation that has no certificate yet, for example because the CA is down.",
+  },
+  "home.attention.renewalNotSigned": {
+    defaultMessage: "{name} is not renewed yet on {destination}. {detail}",
+    description: "Home line for a renewal that has no certificate yet, for example because the CA is down.",
   },
   "home.attention.renewalNotInstalled": {
     defaultMessage: "The renewed certificate of {name} is not installed on {destination}. The host said: {detail}",

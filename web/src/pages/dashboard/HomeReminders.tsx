@@ -8,6 +8,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type Agent } from "@/lib/api";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
+import { TestCAConnection } from "@/components/certs/TestCAConnection";
 import { TryInstallAgain } from "@/components/certs/TryInstallAgain";
 import { channelReason } from "@/lib/notificationAttention";
 import { dismissWarningsReminder, warningChannelReady, warningsReminderDismissed } from "@/lib/warningsReminder";
@@ -223,13 +224,24 @@ export function AttentionLines({ lines }: { lines: AttentionLine[] }) {
   }
   if (lines.includes("renewals")) {
     for (const site of (data.installations_refused ?? []).slice(0, 3)) {
-      const key = site.renewal ? "home.attention.renewalNotInstalled" : "home.attention.notInstalled";
+      const key = site.not_signed
+        ? site.renewal
+          ? "home.attention.renewalNotSigned"
+          : "home.attention.notSigned"
+        : site.renewal
+          ? "home.attention.renewalNotInstalled"
+          : "home.attention.notInstalled";
       rows.push({
         key: "not-installed-" + site.identity_id,
         to: `/identities?identity=${encodeURIComponent(site.identity_id)}`,
         show: t("home.attention.showSite"),
         text: t(key, { name: site.name, destination: site.destination, detail: site.detail }),
-        action: <TryInstallAgain identityId={site.identity_id} refusal={site} />,
+        action: (
+          <>
+            <TryInstallAgain identityId={site.identity_id} refusal={site} />
+            <TestCAConnection authority={site.unavailable_ca} />
+          </>
+        ),
       });
     }
   }

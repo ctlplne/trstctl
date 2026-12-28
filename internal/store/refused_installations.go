@@ -31,6 +31,11 @@ type RefusedInstallation struct {
 	// Question says that the host holds the key of the certificate on the destination and
 	// only nobody vouches for it: a person can say that it is theirs.
 	Question bool
+	// NotSigned says that the host is not the cause: the control plane gave it no
+	// certificate. Said is then the control plane's account, and UnavailableCA names the
+	// outside CA whose outage it was.
+	NotSigned     bool
+	UnavailableCA string
 }
 
 // HostSaid is what a person can act on in the detail of a failed agent delivery:
@@ -52,12 +57,12 @@ func HostSaid(detail string) string {
 // destination and keeps those that failed on the agent. A later queued or
 // delivered attempt replaces the failure, so the answer is about now.
 func refusedInstallationsSQL(scope string) string {
-	return `SELECT n.identity_id, n.name, n.target, n.detail, n.updated_at, n.job_status, n.next_attempt,
+	return `SELECT n.identity_id, n.name, n.target, n.detail, n.updated_at, n.job_status, n.next_attempt, n.job_id,
 	  EXISTS (SELECT 1 FROM connector_delivery_receipts p
 	           WHERE p.tenant_id = n.tenant_id AND p.identity_id = n.identity_id::uuid AND p.target = n.target
 	             AND p.destination IN ('connector.deploy', 'endpoint.renew') AND p.status = ANY($3::text[]))
 	FROM (SELECT DISTINCT ON (r.tenant_id, r.identity_id) r.tenant_id, r.identity_id::text AS identity_id, i.name, r.target, r.status, r.reason, r.detail, r.updated_at,
-	             coalesce(job.status, '') AS job_status, job.agent_next_attempt_at AS next_attempt, coalesce(job.last_error, '') AS job_error
+	             coalesce(job.status, '') AS job_status, coalesce(r.outbox_id, 0) AS job_id, job.agent_next_attempt_at AS next_attempt, coalesce(job.last_error, '') AS job_error
 	        FROM connector_delivery_receipts r
 	        JOIN identities i ON i.tenant_id = r.tenant_id AND i.id = r.identity_id
 	        LEFT JOIN outbox job ON job.tenant_id = r.tenant_id AND job.id = r.outbox_id
@@ -91,11 +96,13 @@ func (s *Store) RefusedInstallations(ctx context.Context, tenantID string, ids [
 			return err
 		}
 		defer rows.Close()
+		var jobs []int64
 		for rows.Next() {
 			var r RefusedInstallation
 			var detail, job string
 			var next *time.Time
-			if err := rows.Scan(&r.IdentityID, &r.Name, &r.Destination, &detail, &r.At, &job, &next, &r.Renewal); err != nil {
+			var jobID int64
+			if err := rows.Scan(&r.IdentityID, &r.Name, &r.Destination, &detail, &r.At, &job, &next, &jobID, &r.Renewal); err != nil {
 				return err
 			}
 			r.Said = HostSaid(detail)
@@ -104,11 +111,39 @@ func (s *Store) RefusedInstallations(ctx context.Context, tenantID string, ids [
 			if r.Ended = job != "pending" && job != "processing"; !r.Ended && next != nil {
 				r.NextAttempt = *next
 			}
-			out = append(out, r)
+			out, jobs = append(out, r), append(jobs, jobID)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		return sayNotSignedTx(ctx, tx, tenantID, jobs, out)
 	})
 	return out, err
+}
+
+// sayNotSignedTx replaces what a host said, where it only said that no certificate came,
+// with why the control plane had none to give it.
+func sayNotSignedTx(ctx context.Context, tx pgx.Tx, tenantID string, jobs []int64, refused []RefusedInstallation) error {
+	for i := range refused {
+		if !notSignedPhrase(refused[i].Said) {
+			continue
+		}
+		cause, authority, err := hostRenewalFailureCauseTx(ctx, tx, tenantID, jobs[i])
+		if err != nil {
+			return err
+		}
+		if authority == "" {
+			timeline, err := renewalTimelineTx(ctx, tx, tenantID, jobs[i], "A repair", time.Now())
+			if err != nil {
+				return err
+			}
+			cause += timeline
+		}
+		refused[i].NotSigned, refused[i].UnavailableCA = true, authority
+		refused[i].Said = strings.TrimRight(cause, ".")
+	}
+	return nil
 }
 
 // countFailedInstallations counts the installations of RefusedInstallations over every
