@@ -291,7 +291,7 @@ func TestLogShowsEveryChange(t *testing.T) {
 		t.Fatalf("head %s, %v", head, err)
 	}
 	path := filepath.Join(state, "decisions.log")
-	whole, err := os.ReadFile(path)
+	whole, err := os.ReadFile(path) // #nosec G304 -- a file of this test (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,14 +303,14 @@ func TestLogShowsEveryChange(t *testing.T) {
 	}
 	// A cut-off end shows against a position noted before.
 	first := whole[:strings.IndexByte(string(whole), '\n')+1]
-	if err := os.WriteFile(path, first, 0o600); err != nil {
+	if err := os.WriteFile(path, first, 0o600); err != nil { // #nosec G703 -- a file of this test (CWE-22)
 		t.Fatal(err)
 	}
 	if _, err := VerifyLog(state, head.String()); err == nil {
 		t.Fatal("a cut-off end was not found")
 	}
 	// A line cut off by a crash is dropped, and the log goes on.
-	if err := os.WriteFile(path, append(whole, []byte(`{"sequence":3,"ti`)...), 0o600); err != nil {
+	if err := os.WriteFile(path, append(whole, []byte(`{"sequence":3,"ti`)...), 0o600); err != nil { // #nosec G703 -- a file of this test (CWE-22)
 		t.Fatal(err)
 	}
 	_ = f.authority.Close()

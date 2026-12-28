@@ -32,7 +32,7 @@ func WithCertificate(ctx context.Context, inventory *store.Store, a Alert, sight
 // installed, the CA and the owner. It is "" for an alert about no single certificate of
 // the inventory, and when the inventory cannot be read: the alert matters more.
 func AboutCertificate(ctx context.Context, inventory *store.Store, a Alert, sight Sight) string {
-	if inventory == nil || !(sight.Certificates || sight.Places || sight.Owners) || a.CertificateID == "" && a.CertificateFingerprint == "" && a.IdentityID == "" {
+	if inventory == nil || !sight.Certificates && !sight.Places && !sight.Owners || a.CertificateID == "" && a.CertificateFingerprint == "" && a.IdentityID == "" {
 		return ""
 	}
 	found, ok, err := inventory.NoticeCertificate(ctx, a.TenantID, a.CertificateID, a.CertificateFingerprint, a.IdentityID)

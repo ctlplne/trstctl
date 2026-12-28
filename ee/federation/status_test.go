@@ -30,7 +30,6 @@ func (s statusCursors) FederationTenantHolds(context.Context, string) ([]TenantH
 }
 
 type statusSource struct {
-	peerSource
 	last uint64
 	err  error
 }

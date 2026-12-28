@@ -56,7 +56,7 @@ func CheckDeployment(family string, dep Deployment, now time.Time) error {
 	// is proven by the listener check after the delivery.
 	// A TPM or token reference and an encrypted key cannot be opened here; the
 	// service that loads them refuses a pair that does not match.
-	if !readableKey(dep.KeyPEM) || !(classical || strings.EqualFold(info.KeyAlgorithm, "Ed25519")) {
+	if !readableKey(dep.KeyPEM) || !classical && !strings.EqualFold(info.KeyAlgorithm, "Ed25519") {
 		return nil
 	}
 	if err := crypto.VerifyCertKeyMatchPEM(dep.CertPEM, dep.KeyPEM); err != nil {

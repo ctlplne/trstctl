@@ -136,7 +136,7 @@ type renewal struct {
 func (s *site) next() renewal {
 	s.runs++
 	chain, key := serverCertificate(siteName)
-	return renewal{old: s.current, new: certificate(chain), key: key, run: "run-" + string(rune('a'+s.runs))}
+	return renewal{old: s.current, new: certificate(chain), key: key, run: "run-" + "abcdefghijklmnopqrstuvwxyz"[s.runs:s.runs+1]}
 }
 
 func (r renewal) request(phase orderedrollout.Phase) orderedrollout.Request {

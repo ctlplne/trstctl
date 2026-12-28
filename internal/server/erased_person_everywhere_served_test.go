@@ -145,7 +145,7 @@ func personInFiles(t *testing.T, dir string) []string {
 		if err != nil || entry.IsDir() {
 			return err
 		}
-		data, err := os.ReadFile(path) // #nosec G304 -- the test's own temporary files (CWE-22)
+		data, err := os.ReadFile(path) // #nosec G122 G304 -- the test's own temporary files (CWE-22, CWE-367)
 		if err != nil {
 			return err
 		}

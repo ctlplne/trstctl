@@ -143,7 +143,7 @@ func (n *node) remove(path []step) bool {
 
 // parseElements reads the element parameter of a configuration request.
 func parseElements(element string) ([]*node, error) {
-	dec := xml.NewDecoder(strings.NewReader("<root>" + element + "</root>"))
+	dec := xml.NewDecoder(strings.NewReader("<root>" + element + "</root>")) // #nosec G709 -- read token by token, in a stand-in for tests (CWE-502)
 	var stack []*node
 	var root *node
 	for {

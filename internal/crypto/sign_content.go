@@ -514,7 +514,7 @@ var oidCommonName = asn1.ObjectIdentifier{2, 5, 4, 3}
 var judgedAttributes = []string{"2.5.4.10", "2.5.4.11", "2.5.4.6", "2.5.4.7", "2.5.4.8", "2.5.4.9", "2.5.4.17"}
 
 func notInHostName(r rune) bool {
-	return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_.*", r))
+	return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-_.*", r)
 }
 
 func readCertificateBody(content SignContent, certificate *x509.Certificate, now time.Time) (SignContent, error) {

@@ -387,18 +387,9 @@ func subset(a, b []string) bool {
 	return true
 }
 
-// resourcesContained reports whether every child selector is contained by some parent
-// selector. Path selectors use boundary-aware prefix containment; every other kind
-// (and cross-kind) uses exact membership.
-func resourcesContained(child, parent []ResourceSelector) bool {
-	for _, cs := range child {
-		if !oneContained(cs, parent) {
-			return false
-		}
-	}
-	return true
-}
-
+// oneContained reports whether some parent selector contains a child selector.
+// Path selectors use boundary-aware prefix containment; every other kind (and
+// cross-kind) uses exact membership.
 func oneContained(cs ResourceSelector, parent []ResourceSelector) bool {
 	for _, ps := range parent {
 		if ps.Kind != cs.Kind {

@@ -382,7 +382,7 @@ type command struct {
 
 func (c *Connector) command(ctx context.Context, sb connector.Sandbox, cmd command, out any) error {
 	cmd.APIKey = secretjson.StringBytes(c.apiKey)
-	body, err := json.Marshal(cmd)
+	body, err := json.Marshal(cmd) // #nosec G117 -- the device takes its key in the request, which goes only to it (CWE-499)
 	if err != nil {
 		return fmt.Errorf("encode request: %w", err)
 	}

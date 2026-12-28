@@ -601,7 +601,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	var file []byte
 	if mediaType == "multipart/form-data" {
 		r.Body = http.MaxBytesReader(w, r.Body, maxImportBody)
-		if err := r.ParseMultipartForm(maxImportBody); err != nil {
+		if err := r.ParseMultipartForm(maxImportBody); err != nil { // #nosec G120 -- limited in the line above (CWE-400)
 			writeError(w, http.StatusBadRequest, 400, "invalid multipart form")
 			return
 		}
@@ -767,7 +767,7 @@ func readKeyFile(category string, file, passphrase []byte) (certPEM, keyPEM []by
 		block, rest = pem.Decode(rest)
 		switch {
 		case block == nil:
-			return nil, nil, errors.New("Failed to parse PEM")
+			return nil, nil, errors.New("Failed to parse PEM") //nolint:staticcheck // the words of the device
 		case block.Type == "CERTIFICATE" && protected == nil:
 			ders = append(ders, block.Bytes)
 			certPEM = append(certPEM, pem.EncodeToMemory(block)...)
@@ -872,7 +872,7 @@ func (s *Server) change(admin, action, xpath, element string) error {
 	}
 	next := s.candidate()
 	if action == "delete" && next.find(path) == nil {
-		return errors.New("No such node")
+		return errors.New("No such node") //nolint:staticcheck // the words of the device
 	}
 	applyChange(next, c)
 	if err := s.validate(next); err != nil {
@@ -955,7 +955,8 @@ type commitCommand struct {
 
 func (s *Server) handleCommit(w http.ResponseWriter, admin string, q url.Values) {
 	var cmd commitCommand
-	if xml.Unmarshal([]byte(q.Get("cmd")), &cmd) != nil || q.Get("action") != "" && q.Get("action") != "partial" ||
+	if xml.Unmarshal([]byte(q.Get("cmd")), &cmd) != nil || // #nosec G709 -- a fixed structure, in a stand-in for tests (CWE-502)
+		q.Get("action") != "" && q.Get("action") != "partial" ||
 		(q.Get("action") == "partial") != (cmd.Partial != nil && len(cmd.Partial.Admins) > 0) {
 		writeError(w, http.StatusBadRequest, 17, "invalid commit command")
 		return
@@ -1298,7 +1299,7 @@ func writeError(w http.ResponseWriter, status, code int, message string) {
 func writeEnvelope(w http.ResponseWriter, status int, doc string) {
 	w.Header().Set("Content-Type", "application/xml")
 	w.WriteHeader(status)
-	_, _ = io.WriteString(w, doc)
+	_, _ = io.WriteString(w, doc) // #nosec G705 -- XML for a program, in a stand-in for tests (CWE-79)
 }
 
 func drop(w http.ResponseWriter) {

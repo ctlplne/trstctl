@@ -224,7 +224,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 // importFile takes the two-part import: the JSON naming the file, then the file
 // under the name the JSON gives as its file-handle.
 func (s *Server) importFile(w http.ResponseWriter, r *http.Request, kind string) {
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := r.ParseMultipartForm(1 << 20); err != nil { // #nosec G120 -- limited in the line above (CWE-400)
 		fail(w, http.StatusUnsupportedMediaType, "a multipart upload is required")
 		return
 	}

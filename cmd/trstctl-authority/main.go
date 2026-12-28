@@ -54,7 +54,7 @@ func main() {
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("name a command\n" + usage)
+		return fmt.Errorf("name a command\n%s", strings.TrimSpace(usage))
 	}
 	command, args := args[0], args[1:]
 	flags := flag.NewFlagSet("trstctl-authority "+command, flag.ContinueOnError)
@@ -210,7 +210,7 @@ func runServe(ctx context.Context, flags *flag.FlagSet, dir *string, args []stri
 		secretPath = filepath.Join(*dir, approvalauthority.SecretFile)
 	}
 	// A missing secret must not be replaced by a new one the signer never saw.
-	if _, err := os.Stat(secretPath); err != nil {
+	if _, err := os.Stat(secretPath); err != nil { // #nosec G703 -- a file that the operator named (CWE-22)
 		return fmt.Errorf("authorization secret: %w (run \"trstctl-authority init\")", err)
 	}
 	authorizer, err := signing.LoadOrCreateAuthorizer(secretPath)
@@ -246,7 +246,7 @@ func runDraft(from string, stdin io.Reader, stdout io.Writer) error {
 	if from == "-" {
 		listed, err = io.ReadAll(io.LimitReader(stdin, 16<<20))
 	} else {
-		listed, err = os.ReadFile(from) // #nosec G304 -- operator-named file (CWE-22)
+		listed, err = os.ReadFile(from) // #nosec G304 G703 -- a file that the operator named (CWE-22)
 	}
 	if err != nil {
 		return err

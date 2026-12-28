@@ -14,8 +14,8 @@ import (
 // named person instead says so, and a round starts without a request body.
 func TestOwnerRuleReadsTheTeamsAddressAndSaysWhenItDoesNot(t *testing.T) {
 	e := departments(t)
-	reachable := e.world.owner(store.OwnerTeam, "platform-team", "paylead@x.test", "Platform")
-	silent := e.world.owner(store.OwnerTeam, "quiet-team", "nobody@x.test", "Platform")
+	reachable := e.owner(store.OwnerTeam, "platform-team", "paylead@x.test", "Platform")
+	silent := e.owner(store.OwnerTeam, "quiet-team", "nobody@x.test", "Platform")
 	ids := map[string]string{}
 	for name, owner := range map[string]string{"web": reachable.ID, "batch": silent.ID} {
 		identity, err := e.orch.CreateIdentity(t.Context(), e.tenant, store.Identity{TenantID: e.tenant, Kind: store.KindWorkloadIdentity, Name: name, OwnerID: owner})
