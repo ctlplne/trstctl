@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,7 +99,7 @@ func publishedInternalServerCert(tlsCfg config.TLS, warn io.Writer) (*mtls.Serve
 		return nil, fmt.Errorf("server: publish internal TLS public trust: %w", err)
 	}
 	if !sc.RenewedFrom.IsZero() || len(published) > 0 && !bytes.Equal(published, sc.TrustPEM) {
-		reason := "the previous one ends soon"
+		reason := whyRenewed(published, sc.TrustPEM)
 		if !sc.RenewedFrom.IsZero() {
 			reason = "the previous one ends " + sc.RenewedFrom.UTC().Format(time.RFC3339)
 		}
@@ -115,6 +116,23 @@ func publishedInternalServerCert(tlsCfg config.TLS, warn io.Writer) (*mtls.Serve
 		_, _ = fmt.Fprintf(warn, "WARNING: the built-in HTTPS certificate ends soon and was not renewed: %v\n", sc.RenewalError)
 	}
 	return sc, nil
+}
+
+// whyRenewed says why another listener or an earlier start renewed the certificate, as far as
+// the two files tell: the published one is still the previous certificate.
+func whyRenewed(previousPEM, currentPEM []byte) string {
+	previous, err := certinfo.Inspect(previousPEM)
+	if err != nil {
+		return "the published copy could not be read"
+	}
+	current, err := certinfo.Inspect(currentPEM)
+	if err != nil {
+		return "it changed"
+	}
+	if added := slices.DeleteFunc(current.Names(), func(name string) bool { return slices.Contains(previous.Names(), name) }); len(added) > 0 {
+		return "it lacked the names " + strings.Join(added, ", ")
+	}
+	return "the previous one ends " + previous.NotAfter.UTC().Format(time.RFC3339)
 }
 
 // publishedCertificateFingerprint is the SHA-256 fingerprint of the certificate in a public

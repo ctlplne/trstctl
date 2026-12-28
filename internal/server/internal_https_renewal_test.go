@@ -53,3 +53,28 @@ func TestTheRenewedHTTPSCertificateIsPublishedAndAnnounced(t *testing.T) {
 		}
 	}
 }
+
+// The start that finds a renewed certificate is often not the one that renewed it: a check in a
+// container of its own ran before. The two files still tell the reason.
+func TestTheReasonForANewHTTPSCertificateIsTheTrueOne(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tls")
+	settings := config.TLS{Mode: config.TLSInternal, InternalStateFile: filepath.Join(dir, "internal-server.pem"), InternalTrustFile: filepath.Join(dir, "internal-server.crt")}
+	old, err := mtls.LoadOrCreateSelfSignedServerCert(settings.InternalStateFile, serverHosts(), 200*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mtls.PublishServerTrust(settings.InternalTrustFile, old.TrustPEM); err != nil {
+		t.Fatal(err)
+	}
+	settings.InternalNames = []string{"trstctl.pki.svc"}
+	if _, err := controlPlaneServerCert(settings); err != nil { // the check that ran before
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	if _, err := publishedInternalServerCert(settings, &log); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "was renewed because it lacked the names trstctl.pki.svc.") {
+		t.Fatalf("the log says: %s", log.String())
+	}
+}

@@ -114,7 +114,10 @@ pipelines on a test installation first.
   (`trstctl server-certificate`) to browsers, to command lines (`--cacert`) and to agents
   (`--ca-bundle`; `trstctl agent-trust-bundle` prints it with the agent CA). To avoid the change,
   leave `server.tls.internal_names` unset before the upgrade and set it after you have
-  distributed the new file.
+  distributed the new file. **On Kubernetes it changes at this upgrade** when the chart uses the
+  built-in certificate (`tls.mode: internal`): the chart now asks for the names of its Service.
+  An agent that is enrolled keeps its connection, which the agent CA vouches for; it needs the
+  new file when it enrolls again.
 - **Sites whose first installation check failed are picked up** and may be renewed at once. Pause
   or close a site first if it must not be.
 - **A certificate reads `deployed` only when its destination took it.** Scripts that waited for that
@@ -820,6 +823,11 @@ one from the last 26 hours is visible) and roll back by restoring it. See
 The verdict covers database migrations only; for dynamic-secret leases, also
 follow [Dynamic-secret principal names across this upgrade](#dynamic-secret-principal-names-across-this-upgrade).
 
+A PostgreSQL inside the cluster is not reachable from your computer. Run the same command as a pod
+there: `kubectl -n trstctl run upgrade-check --rm -it --restart=Never --image=<new image>
+--env=TRSTCTL_POSTGRES_MODE=external --env=TRSTCTL_POSTGRES_DSN="$TRSTCTL_POSTGRES_DSN" -- --upgrade-preflight`.
+It sees no backup, so it says `no backup is visible`; the migrations of this release need none.
+
 ## A separate signer outside Kubernetes
 
 Replace a `trstctl-signer` that runs on its own, beside host replicas, in the same
@@ -834,10 +842,16 @@ With any dynamic-secret provider configured, drain first as
 [Dynamic-secret principal names across this upgrade](#dynamic-secret-principal-names-across-this-upgrade)
 describes.
 
+The values that you saved name the image of the release that runs now (`image.digest`). Name the new
+one: verify it as [Install](../install.md#kubernetes-control-plane-via-helm) says, and give the digest
+that `scripts/verify-image.sh` prints. If the values name more images, such as one with your own
+authorization client, set those too.
+
 ```sh
 helm upgrade trstctl deploy/helm/trstctl \
   --namespace trstctl \
   -f trstctl-values.before.yaml \
+  --set image.digest='sha256:<digest of the new release image>' \
   --wait --timeout=10m
 
 kubectl -n trstctl rollout status deployment/trstctl --timeout=10m
@@ -849,6 +863,11 @@ If isolated signer mode is enabled:
 ```sh
 kubectl -n trstctl rollout status deployment/trstctl-signer --timeout=10m
 ```
+
+A short job checks the settings with the new image before anything is replaced. When Helm says
+`pre-upgrade hooks failed`, the old pod goes on and nothing has changed; the job says why:
+`kubectl -n trstctl logs job/trstctl-preflight`. `flag provided but not defined` there means that the
+values still name the image of the old release.
 
 ## Update the host agents
 
