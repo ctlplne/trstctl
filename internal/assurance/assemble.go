@@ -66,6 +66,12 @@ func (a *Assembler) inputs(ctx context.Context, tenantID, certificateID string) 
 		return Inputs{}, err
 	}
 	in := Inputs{TenantID: tenantID, Now: a.now(), Evidence: evidence, IdentityIDs: bindings[cert.ID]}
+	if in.RolloutRuns, err = a.Store.CertificateRolloutRuns(ctx, tenantID, cert.Fingerprint); err != nil {
+		return Inputs{}, err
+	}
+	if in.KeyCopies, err = a.Store.CertificateKeyCopies(ctx, tenantID, []string{cert.Fingerprint}); err != nil {
+		return Inputs{}, err
+	}
 	if a.Issuance != nil {
 		if in.Issuance, err = a.Issuance(ctx, tenantID, cert); err != nil {
 			return Inputs{}, err

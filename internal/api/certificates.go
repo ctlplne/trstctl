@@ -119,6 +119,12 @@ type certificateResponse struct {
 	// Deployments are the destinations that trstctl put the certificate on (detail reads
 	// by a caller with connectors:read).
 	Deployments []certificateDeployment `json:"deployments,omitempty"`
+	// Holders are the units of destinations that hold the certificate now, KeyCopies the
+	// destinations that a copy of its private key was sent to, and RolloutRuns the runs
+	// of ordered rollouts that it is part of (detail reads by a caller with connectors:read).
+	Holders     []certificateHolder     `json:"holders,omitempty"`
+	KeyCopies   []certificateKeyCopy    `json:"key_copies,omitempty"`
+	RolloutRuns []certificateRolloutRun `json:"rollout_runs,omitempty"`
 	// Places are every place that serves the certificate: discovery findings with
 	// its fingerprint and endpoints where trstctl verified it (detail reads only).
 	Places []certificatePlace `json:"places,omitempty"`
@@ -715,6 +721,9 @@ func (a *API) addCertificateFacts(ctx context.Context, tenantID string, certs []
 			item.CameBack = facts.CameBack[c.ID]
 		}
 	}
+	if err := a.addKeyCopies(ctx, tenantID, certs, items); err != nil {
+		return err
+	}
 	return a.addRenewalWaits(ctx, tenantID, certs, items, at)
 }
 
@@ -755,6 +764,10 @@ func (a *API) writeCertificateDetail(w http.ResponseWriter, r *http.Request, ten
 		}
 		for _, d := range deployments {
 			response.Deployments = append(response.Deployments, certificateDeployment(d))
+		}
+		if err := a.addCertificateHolders(r.Context(), tenantID, c, &response); err != nil {
+			a.writeError(w, err)
+			return
 		}
 	}
 	if applicationSectionAllowed(r.Context(), tenantID, authz.DiscoveryRead) {
@@ -853,12 +866,23 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "needs_action must be true or false"))
 		return
 	}
+	heldBy := params.Get("held_by")
+	if heldBy != "" {
+		if _, err := googleuuid.Parse(heldBy); err != nil || len(params["held_by"]) > 1 {
+			a.writeError(w, errStatus(http.StatusBadRequest, "held_by must be the UUID of one deployment destination"))
+			return
+		}
+		if !applicationSectionAllowed(r.Context(), tenantID, authz.ConnectorsRead) {
+			a.writeError(w, errStatus(http.StatusForbidden, "held_by needs connectors:read"))
+			return
+		}
+	}
 	// Preserve legacy ID and expiry cursors. Explicit ordering uses a distinct
 	// cursor bound to the requested inventory, so a stale page cannot jump
 	// over matches in a new order, search, date window or tenant.
 	prefix := ""
 	if order != "" {
-		prefix = certificateOrderPrefix(tenantID, order, query, status, expiringFrom, expiringBefore, needsActionAt != nil)
+		prefix = certificateOrderPrefix(tenantID, order, query, status+heldBy, expiringFrom, expiringBefore, needsActionAt != nil)
 	}
 	afterID := store.ZeroUUID
 	var afterNotAfter *time.Time
@@ -874,7 +898,7 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	certs, err := a.store.SearchOrderedCertificatesPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order, needsActionAt, status)
+	certs, err := a.store.SearchOrderedCertificatesPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order, needsActionAt, status, heldBy)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -904,7 +928,7 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 	if params.Get("cursor") == "" {
 		count := len(certs) // all of them, when they leave room on the page
 		if len(certs) == limit {
-			if count, err = a.store.CountMatchingCertificates(r.Context(), tenantID, expiringFrom, expiringBefore, query, needsActionAt, status); err != nil {
+			if count, err = a.store.CountMatchingCertificates(r.Context(), tenantID, expiringFrom, expiringBefore, query, needsActionAt, status, heldBy); err != nil {
 				a.writeError(w, err)
 				return
 			}

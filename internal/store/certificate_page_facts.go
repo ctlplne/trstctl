@@ -173,6 +173,9 @@ func successorsRead(tenantID string, ids []string, out map[string]string) readSt
 		SELECT DISTINCT ON (predecessor) predecessor::text, successor::text FROM (
 		  SELECT replaces_id AS predecessor, id AS successor, created_at, false AS by_scan FROM certificates
 		   WHERE tenant_id = $1 AND replaces_id = ANY($2::uuid[])
+		     -- A run that was taken back put the old certificate into service again.
+		     AND fingerprint NOT IN (SELECT run.state -> 'new' ->> 'fingerprint' FROM ordered_rollout_runs run
+		           WHERE run.tenant_id = $1 AND run.step = 'undone' AND run.state -> 'new' ->> 'fingerprint' IS NOT NULL)
 		  UNION ALL
 		  SELECT old.id, n.id, n.created_at, true FROM certificates old
 		    JOIN certificates n ON n.tenant_id = $1 AND n.fingerprint = old.replaced_by_fingerprint

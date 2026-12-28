@@ -133,7 +133,10 @@ type CycloneDXCertificate struct {
 	NotAfter    time.Time
 	KeyRefs     []string
 	Locations   []string
-	Facts       AssetFacts
+	// KeyPlaces are the places that hold this certificate's private key, when it is
+	// known to be at more than one.
+	KeyPlaces []string
+	Facts     AssetFacts
 }
 
 // CycloneDXKeyMaterial is a private key a host agent found in a keystore or a
@@ -379,6 +382,9 @@ func CycloneDXWith(assets []CycloneDXAsset, extra CycloneDXSupplement, meta Cycl
 		for _, l := range c.Locations {
 			locations[l] = true
 		}
+		if len(c.KeyPlaces) > 0 {
+			components = append(components, cycloneDXSharedKey(c))
+		}
 	}
 	keys := append([]CycloneDXKeyMaterial(nil), extra.Keys...)
 	sort.Slice(keys, func(i, j int) bool { return keys[i].ID < keys[j].ID })
@@ -487,6 +493,24 @@ func cycloneDXCertificate(c CycloneDXCertificate) CycloneDXAssetJS {
 	}
 	for _, l := range c.Locations {
 		out.Evidence.Occurrences = append(out.Evidence.Occurrences, cdxOccurrence{Location: l})
+	}
+	return out
+}
+
+// cycloneDXSharedKey is one private key that is at several places: a certificate
+// whose key an ordered rollout copied.
+func cycloneDXSharedKey(c CycloneDXCertificate) CycloneDXAssetJS {
+	out := CycloneDXAssetJS{
+		Type: "cryptographic-asset", BOMRef: "private-key:" + c.Fingerprint, Name: "private key of " + c.Subject,
+		CryptoProperties: &cdxCryptoProperties{AssetType: "related-crypto-material",
+			RelatedCryptoMaterialProperties: &cdxRelatedCryptoProperties{Type: "private-key"}},
+		Properties: []cdxProperty{
+			{Name: "trstctl:asset_kind", Value: "shared_private_key"},
+			{Name: "trstctl:certificate_fingerprint", Value: c.Fingerprint},
+		},
+	}
+	for _, place := range c.KeyPlaces {
+		out.Evidence.Occurrences = append(out.Evidence.Occurrences, cdxOccurrence{Location: place})
 	}
 	return out
 }

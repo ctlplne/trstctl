@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -50,6 +51,16 @@ type privacyPersonColumn struct {
 	kind          personColumnKind
 	// refColumn holds the person's reference in the row of a cleared column.
 	refColumn string
+	// reasons says that what somebody wrote in a JSON column are its members named
+	// "reason", and that one which names the person goes as a whole, as it does from
+	// the history.
+	reasons bool
+}
+
+// privacyReasonColumns hold such reasons.
+var privacyReasonColumns = []string{
+	// The reason of a person who left a unit out of a run.
+	"ordered_rollout_runs.state",
 }
 
 // privacyPersonNameColumns hold one account name each.
@@ -381,6 +392,10 @@ func privacyRegistry() []privacyPersonColumn {
 		t, c := split(key)
 		out = append(out, privacyPersonColumn{table: t, column: c, kind: jsonColumn})
 	}
+	for _, key := range privacyReasonColumns {
+		t, c := split(key)
+		out = append(out, privacyPersonColumn{table: t, column: c, kind: jsonColumn, reasons: true})
+	}
 	for _, key := range privacyStoredMessages {
 		t, c := split(key)
 		out = append(out, privacyPersonColumn{table: t, column: c, kind: bytesColumn})
@@ -570,13 +585,23 @@ func (c privacyPersonColumn) erase(ctx context.Context, tx pgx.Tx, tenantID, sub
 	}
 	for _, v := range values {
 		next := redactSubjectTokens(tenantID, subjectRef, placeholder, v)
+		if c.reasons {
+			if next, err = clearNamedReasons(v, func(reason string) bool {
+				return redactSubjectTokens(tenantID, subjectRef, placeholder, reason) != reason
+			}); err != nil {
+				return err
+			}
+		}
 		if next == v {
 			continue
 		}
 		// A text that the redaction makes too long for its CHECK becomes the placeholder alone. A
 		// column that takes neither holds a closed set of words, and none of them is a person.
 		fallback := placeholder
-		if c.kind == jsonColumn {
+		switch {
+		case c.reasons: // the placeholder alone is no such document
+			fallback = next
+		case c.kind == jsonColumn:
 			fallback = `["` + placeholder + `"]`
 		}
 		for _, text := range []string{next, fallback} {
@@ -593,6 +618,41 @@ func (c privacyPersonColumn) erase(ctx context.Context, tx pgx.Tx, tenantID, sub
 		}
 	}
 	return nil
+}
+
+// clearNamedReasons returns the document without the reasons that names says name the
+// person. A document without such a reason comes back as it was.
+func clearNamedReasons(document string, names func(string) bool) (string, error) {
+	decoder := json.NewDecoder(strings.NewReader(document))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return "", fmt.Errorf("store: read a document of the privacy registry: %w", err)
+	}
+	cleared := false
+	var walk func(any)
+	walk = func(v any) {
+		switch typed := v.(type) {
+		case map[string]any:
+			if reason, ok := typed["reason"].(string); ok && names(reason) {
+				delete(typed, "reason")
+				cleared = true
+			}
+			for _, child := range typed {
+				walk(child)
+			}
+		case []any:
+			for _, child := range typed {
+				walk(child)
+			}
+		}
+	}
+	walk(value)
+	if !cleared {
+		return document, nil
+	}
+	out, err := json.Marshal(value)
+	return string(out), err
 }
 
 // eraseMessages rewrites the readable JSON messages among values, given in hexadecimal.

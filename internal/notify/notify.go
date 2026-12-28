@@ -311,7 +311,10 @@ type Alert struct {
 	RenewalJobID   int64  `json:"renewal_job_id,omitempty"`
 	RenewalAttempt int    `json:"renewal_attempt,omitempty"`
 	Subject        string `json:"subject,omitempty"`
-	Serial         string `json:"serial,omitempty"`
+	// Headline replaces the first words of the alert's kind where they would say
+	// the wrong thing.
+	Headline string `json:"headline,omitempty"`
+	Serial   string `json:"serial,omitempty"`
 	// Place is where the certificate is deployed, when trstctl knows.
 	Place string `json:"place,omitempty"`
 	// LinkBase is the public address of the console, set by the dispatcher for one

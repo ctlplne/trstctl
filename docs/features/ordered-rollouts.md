@@ -71,6 +71,23 @@ Every destination except the key home uses the key home's private key, so each n
 A key that cannot leave its host, such as a key in a TPM or an HSM, cannot be copied, and the check
 step says so.
 
+A destination can name who answers for it: add `"owner_id"` to it in the order. Without one, the owners
+of the certificates bound to that destination hear about it.
+
+## When a renewal starts
+
+A run takes longer than a renewal at one place. A certificate with a rollout is therefore renewed when
+its overlap plus three days are left, or in the last third of its life, whichever is earlier. It is
+never renewed in the first third of its life. The preview and the approval say whether that leaves
+enough time, and if not, what to change. An overlap longer than what is left of the certificate in
+service is refused.
+
+| Certificate lives | Longest overlap with three days to spare |
+|---|---|
+| 6 days | 24 hours |
+| 47 days | about 28 days |
+| 90 days | 30 days |
+
 A change of the order, of a destination's settings or of its agent needs a new approval. A run that
 finds such a change ends before it makes a key and says what changed.
 
@@ -81,6 +98,32 @@ every destination and unit, what each one holds, and which copies of the key wer
 destination and agent; never the key). The API is under `/api/v1/ordered-rollouts` and
 `/api/v1/ordered-rollout-runs` ([platform and API](platform-and-api.md)). The owner of the certificate
 is told when a run stops, and again as the old certificate comes near its end.
+
+## Who is told
+
+The owner of the certificate and the owner of the destination that holds a run up are told:
+
+- when a run stops, and again as the old certificate comes near its end;
+- when a destination has been waited for for an hour;
+- when a run that had stopped finishes;
+- when a run was taken back.
+
+Each notice says what failed, where, whether connections keep working, and what to do. The run shows
+the same words (`trstctl-cli ordered-rollouts run-show <run>`).
+
+## Where the certificate is
+
+The page of a certificate lists every server and firewall that holds it, whether it stands beside
+another certificate there, since when it was seen, where a copy of its private key went, and the runs
+that it was part of. The same is in `trstctl-cli certificates get <id>`, in the CycloneDX export and
+in the certificate's assurance record. To list what one destination holds:
+`trstctl-cli certificates list --held-by <destination ID>`.
+
+## After a take-back
+
+The old certificate is in service again. The inventory, renewal planning and the expiry alerts say so.
+The new certificate is marked as replaced and is **not revoked** by itself. Revoke it if you will not
+use it: it was copied to the places that its page lists.
 
 ## Keep the record
 

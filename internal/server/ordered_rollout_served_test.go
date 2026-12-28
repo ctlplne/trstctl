@@ -33,15 +33,32 @@ type rolloutLab struct {
 	*healingHost
 	firewall store.DeploymentTarget
 	rollout  string
+	// order is the request that saved the rollout.
+	order map[string]any
 }
 
 func newRolloutLab(t *testing.T, name string, withFirewall bool) *rolloutLab {
+	t.Helper()
+	return newRolloutLabWithOverlap(t, name, withFirewall, 0)
+}
+
+func newRolloutLabWithOverlap(t *testing.T, name string, withFirewall bool, overlapHours int) *rolloutLab {
+	t.Helper()
+	return newRolloutLabWith(t, name, withFirewall, overlapHours, nil)
+}
+
+// newRolloutLabWith builds the lab with more of the control plane set, and saves the
+// order as decide sends it, where another person has to approve it.
+func newRolloutLabWith(t *testing.T, name string, withFirewall bool, overlapHours int,
+	decide func(*servedHarness, func() (int, []byte)) (int, []byte), options ...func(*Deps),
+) *rolloutLab {
 	t.Helper()
 	auditKey, err := jose.GenerateRSASigningKey("audit-export")
 	if err != nil {
 		t.Fatal(err)
 	}
-	lab := &rolloutLab{healingHost: newHealingHost(t, name, "720h", nil, func(d *Deps) { d.AuditSigningKey = auditKey })}
+	options = append(options, func(d *Deps) { d.AuditSigningKey = auditKey })
+	lab := &rolloutLab{healingHost: newHealingHost(t, name, "720h", nil, options...)}
 	lab.issueFirst()
 	ctx := t.Context()
 	stages := []map[string]any{{"mode": "serve", "destinations": []map[string]any{{"target_id": lab.target.ID}}}}
@@ -60,12 +77,22 @@ func newRolloutLab(t *testing.T, name string, withFirewall bool) *rolloutLab {
 		}
 		stages = append([]map[string]any{{"mode": "beside", "destinations": []map[string]any{{"target_id": lab.firewall.ID, "copy_key": true}}}}, stages...)
 	}
-	request := map[string]any{"name": "shop behind the firewall", "identity_id": lab.identityID, "stages": stages, "overlap_hours": 0}
+	request := map[string]any{"name": "shop behind the firewall", "identity_id": lab.identityID, "stages": stages, "overlap_hours": overlapHours}
+	if decide != nil {
+		request["reason"] = "the firewall inspects this server"
+	}
 	code, body := secretsReqKey(t, lab.servedHarness, http.MethodPost, "/api/v1/ordered-rollouts/preview", lab.token, "preview-"+name, request)
 	if code != http.StatusOK || !strings.Contains(string(body), "private key is made at") {
 		t.Fatalf("preview = %d %s", code, body)
 	}
-	code, body = secretsReqKey(t, lab.servedHarness, http.MethodPost, "/api/v1/ordered-rollouts", lab.token, "create-"+name, request)
+	create := func() (int, []byte) {
+		return secretsReqKey(t, lab.servedHarness, http.MethodPost, "/api/v1/ordered-rollouts", lab.token, "create-"+name, request)
+	}
+	if decide == nil {
+		code, body = create()
+	} else {
+		code, body = decide(lab.servedHarness, create)
+	}
 	if code != http.StatusCreated {
 		t.Fatalf("create = %d %s", code, body)
 	}
@@ -75,7 +102,7 @@ func newRolloutLab(t *testing.T, name string, withFirewall bool) *rolloutLab {
 	if err := json.Unmarshal(body, &created); err != nil {
 		t.Fatal(err)
 	}
-	lab.rollout = created.ID
+	lab.rollout, lab.order = created.ID, request
 	return lab
 }
 

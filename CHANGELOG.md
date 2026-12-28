@@ -13,6 +13,11 @@
   15 minutes and their own access keys rest, while they are signed in. A changed group changes their roles. See
   [When a person leaves](docs/features/platform-and-api.md#when-a-person-leaves) for what is asked, how often and
   what is not reached.
+- Ordered rollouts now show in the records. A certificate lists every server and firewall that holds it and where a
+  copy of its private key went, also in the CycloneDX export; `certificates list --held-by` lists what a destination
+  holds. After a take-back the inventory, renewal and alerts follow the old certificate again. The owners of the
+  certificate and of a stuck destination are told when a run waits, stops, finishes late or is taken back. A renewal
+  starts early enough for the overlap and a weekend, and an overlap longer than what is left is refused.
 
 - Appliance connectors now send what the vendors document. Kemp uses the LoadMaster JSON API with an API key in
   `token_ref` (firmware 7.2.50 or later) and names the virtual service by index, `address:port` or nickname.

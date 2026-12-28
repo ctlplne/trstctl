@@ -65,6 +65,9 @@ type Record struct {
 	Renewals             Renewals              `json:"renewals"`
 	Revocation           *Revocation           `json:"revocation"`
 	Audit                []AuditReference      `json:"audit"`
+	// OrderedRollouts are the runs that brought this certificate into service or
+	// replaced it, with how many destinations got a copy of its private key.
+	OrderedRollouts []RolloutRun `json:"ordered_rollouts,omitempty"`
 	// IndependentlyObserved names the stages with evidence from outside
 	// trstctl's own record; RecordedOnly the stages known only from it;
 	// Absent the stages with no evidence at all.
@@ -73,6 +76,20 @@ type Record struct {
 	Absent                []string `json:"absent"`
 	// Truncated names any evidence list that hit its bound.
 	Truncated []string `json:"truncated"`
+}
+
+// RolloutRun is one run of an ordered rollout that the certificate is part of.
+type RolloutRun struct {
+	EvidenceID string     `json:"evidence_id"`
+	Basis      Basis      `json:"basis"`
+	RunID      string     `json:"run_id"`
+	Rollout    string     `json:"rollout,omitempty"`
+	As         string     `json:"as"`
+	Step       string     `json:"step"`
+	Status     string     `json:"status"`
+	StartedAt  time.Time  `json:"started_at"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	KeyCopies  int        `json:"key_copies,omitempty"`
 }
 
 // Credential identifies the certificate.
@@ -263,6 +280,10 @@ type Inputs struct {
 	Issuance       IssuanceEvidence
 	Audit          []AuditReference
 	AuditTruncated bool
+	// RolloutRuns are the runs of ordered rollouts that the certificate is part of,
+	// KeyCopies the destinations that got a copy of its private key.
+	RolloutRuns []store.CertificateRolloutRun
+	KeyCopies   []store.CertificateKeyCopyPlace
 }
 
 // Build joins one certificate's evidence into its record.
@@ -283,6 +304,20 @@ func Build(in Inputs) Record {
 	}
 	if in.AuditTruncated {
 		r.Truncated = append(r.Truncated, "audit")
+	}
+	for _, run := range in.RolloutRuns {
+		copies := 0
+		for _, c := range in.KeyCopies {
+			if c.RunID == run.RunID {
+				copies++
+			}
+		}
+		if run.As != "new" {
+			copies = 0
+		}
+		r.OrderedRollouts = append(r.OrderedRollouts, RolloutRun{EvidenceID: "ordered-rollout-run:" + run.RunID, Basis: BasisRecorded,
+			RunID: run.RunID, Rollout: run.Rollout, As: run.As, Step: run.Step, Status: run.Status,
+			StartedAt: run.StartedAt.UTC(), EndedAt: utcPtr(run.EndedAt), KeyCopies: copies})
 	}
 	for _, d := range in.Evidence.Discoveries {
 		r.Discovery = append(r.Discovery, Discovery{

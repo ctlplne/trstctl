@@ -18968,6 +18968,26 @@ export const messages = {
     defaultMessage: "Installed on {place}",
     description: "Under an identity's name in the list: the server and destination that hold its certificate.",
   },
+  "certificates.holders.title": {
+    defaultMessage: "Where this certificate is held",
+    description: "Heading over the servers and firewalls that hold one certificate.",
+  },
+  "certificates.holders.active": {
+    defaultMessage: "in use",
+    description: "A server or firewall holds this certificate and no other one at that place.",
+  },
+  "certificates.holders.beside": {
+    defaultMessage: "beside another certificate",
+    description: "A server or firewall holds this certificate and another one at the same place.",
+  },
+  "certificates.holders.since": {
+    defaultMessage: "seen since {at}",
+    description: "After a server or firewall that holds a certificate: when it was first seen there.",
+  },
+  "certificates.holders.keyCopy": {
+    defaultMessage: "A sealed copy of the private key went to {destination} on {at}. It stays there until it is removed on that device.",
+    description: "One destination that received a copy of a certificate's private key.",
+  },
   "certificates.places.title": {
     defaultMessage: "In use at {count} places",
     description: "Heading over every address that serves one certificate.",

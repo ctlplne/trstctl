@@ -61,13 +61,15 @@ type OrderedRolloutLeftOut struct {
 // OrderedRolloutRunRecorded is the payload of ordered_rollout.run_recorded.
 // State is the run without the reasons that people wrote; those are in LeftOut.
 type OrderedRolloutRunRecorded struct {
-	RunID    string                  `json:"run_id"`
-	Happened string                  `json:"happened"`
-	By       string                  `json:"by,omitempty"`
-	Reason   string                  `json:"reason,omitempty"`
-	Plan     json.RawMessage         `json:"plan"`
-	State    json.RawMessage         `json:"state"`
-	LeftOut  []OrderedRolloutLeftOut `json:"left_out,omitempty"`
+	RunID    string          `json:"run_id"`
+	Happened string          `json:"happened"`
+	By       string          `json:"by,omitempty"`
+	Reason   string          `json:"reason,omitempty"`
+	Plan     json.RawMessage `json:"plan"`
+	State    json.RawMessage `json:"state"`
+	// KeptUnits names the jobs whose units did not change and are not repeated in State.
+	KeptUnits []string                `json:"kept_units,omitempty"`
+	LeftOut   []OrderedRolloutLeftOut `json:"left_out,omitempty"`
 }
 
 // OrderedRolloutKeyCopyRecorded is the payload of ordered_rollout.key_copy_recorded.
@@ -155,6 +157,22 @@ func (p *Projector) applyOrderedRolloutRunTx(ctx context.Context, tx pgx.Tx, e e
 			}
 		}
 	}
+	// The units rows are written from what changed; the state keeps all of them.
+	changed := orderedRolloutUnits(run)
+	if len(v.KeptUnits) > 0 {
+		before, err := p.store.OrderedRolloutRunStateTx(ctx, tx, e.TenantID, run.ID)
+		// A run that the read model never took up stays so, and stops nothing.
+		if err != nil && !store.IsNotFound(err) {
+			return fmt.Errorf("projections: the run before %s: %w", e.Type, err)
+		}
+		if err == nil {
+			var was orderedrollout.Run
+			if err := json.Unmarshal(before, &was); err != nil {
+				return fmt.Errorf("projections: decode the run before %s: %w", e.Type, err)
+			}
+			orderedrollout.Restore(was, &run, v.KeptUnits)
+		}
+	}
 	state, err := json.Marshal(run)
 	if err != nil {
 		return err
@@ -166,7 +184,7 @@ func (p *Projector) applyOrderedRolloutRunTx(ctx context.Context, tx pgx.Tx, e e
 	return p.store.ApplyOrderedRolloutRunTx(ctx, tx, e.TenantID, store.OrderedRolloutRun{ID: run.ID, RolloutID: run.RolloutID,
 		IdentityID: run.IdentityID, Step: string(run.Step), Status: string(run.Status), Sequence: run.Sequence,
 		Plan: v.Plan, State: state, StartedAt: run.StartedAt, ChangedAt: run.ChangedAt, EndedAt: ended, Cleaned: run.Cleaned},
-		orderedRolloutUnits(run), e.Sequence)
+		changed, e.Sequence)
 }
 
 // orderedRolloutUnits is the latest that each unit said, over all phases of the
@@ -205,7 +223,7 @@ func addOrderedRolloutPrivacyPolicies(policies map[privacyEventPolicyKey]events.
 		privacyRule("/by", id), privacyRule("/reason", clear))
 	policies[privacyEventPolicyKey{EventOrderedRolloutRun, 1}] = privacyRules(privacyRule("/run_id", opaque),
 		privacyRule("/happened", opaque), privacyRule("/by", id), privacyRule("/reason", clear), privacyRule("/plan", values),
-		privacyRule("/state", opaque), privacyRule("/left_out/*/destination_id", opaque), privacyRule("/left_out/*/unit_id", opaque),
+		privacyRule("/state", opaque), privacyRule("/kept_units", opaque), privacyRule("/left_out/*/destination_id", opaque), privacyRule("/left_out/*/unit_id", opaque),
 		privacyRule("/left_out/*/reason", clear), privacyRule("/left_out/*/by", id))
 	policies[privacyEventPolicyKey{EventOrderedRolloutKeyCopy, 1}] = privacyRules(privacyRule("/run_id", opaque),
 		privacyRule("/rollout_id", opaque), privacyRule("/destination_id", opaque), privacyRule("/agent_id", opaque),

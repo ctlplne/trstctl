@@ -1059,12 +1059,18 @@ func FormatMessage(a Alert) string {
 	}
 	var b strings.Builder
 	switch a.Kind {
+	case KindRenewalFailed, KindRenewalRecovered:
+		if a.Headline != "" {
+			b.WriteString(a.Headline)
+			break
+		}
+		if a.Kind == KindRenewalFailed {
+			b.WriteString("Certificate renewal attempt failed")
+		} else {
+			b.WriteString("Certificate renewal recovered")
+		}
 	case KindCertificateExpiry:
 		b.WriteString("Certificate expiring")
-	case KindRenewalFailed:
-		b.WriteString("Certificate renewal attempt failed")
-	case KindRenewalRecovered:
-		b.WriteString("Certificate renewal recovered")
 	case KindRevokedInService:
 		if a.NotAfter.IsZero() {
 			b.WriteString("A revoked certificate is still in service")

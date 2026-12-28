@@ -472,6 +472,10 @@ certificate before it uses it.
 The control plane does not see the private key on this path. It does see the
 certificate, and it decides which certificate authority signs it.
 
+The certificate then says that its key was copied, and to how many places. Its page names each
+destination, the agent that received the copy and the run. A copy that was sealed but never sent to
+its destination, because the run ended first, is not counted.
+
 ### The sending host has to allow it
 
 Nothing is copied until an administrator of the sending host says so, in the

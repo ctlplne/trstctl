@@ -13804,6 +13804,66 @@
           "issuance": {
             "$ref": "#/components/schemas/AssuranceIssuance"
           },
+          "ordered_rollouts": {
+            "description": "The runs of ordered rollouts that this certificate is part of, newest first.",
+            "items": {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "new",
+                    "old"
+                  ],
+                  "type": "string"
+                },
+                "basis": {
+                  "description": "recorded: trstctl's record of its own action; observed: read from outside that record; signed_observation: observed by an agent or relay whose signed receipt the server verified",
+                  "enum": [
+                    "recorded",
+                    "observed",
+                    "signed_observation"
+                  ],
+                  "type": "string"
+                },
+                "ended_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "evidence_id": {
+                  "type": "string"
+                },
+                "key_copies": {
+                  "type": "integer"
+                },
+                "rollout": {
+                  "type": "string"
+                },
+                "run_id": {
+                  "type": "string"
+                },
+                "started_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "step": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "evidence_id",
+                "basis",
+                "run_id",
+                "as",
+                "step",
+                "status",
+                "started_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "owner": {
             "description": "null when the certificate has no recorded owner",
             "oneOf": [
@@ -21762,6 +21822,53 @@
           "fingerprint": {
             "type": "string"
           },
+          "holders": {
+            "description": "The units of destinations that hold this certificate now, such as one firewall or one server (detail reads only, for a caller with connectors:read).",
+            "items": {
+              "properties": {
+                "destination": {
+                  "type": "string"
+                },
+                "destination_id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "seen_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "since": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "beside: the place holds another certificate too.",
+                  "enum": [
+                    "active",
+                    "beside"
+                  ],
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "unit_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "destination_id",
+                "unit_id",
+                "state",
+                "since",
+                "seen_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -21791,6 +21898,37 @@
           "key_bits": {
             "description": "Public key size in bits; omitted when unknown.",
             "type": "integer"
+          },
+          "key_copies": {
+            "description": "The destinations that an ordered rollout sent a copy of this private key to, sealed for the agent named (detail reads only, for a caller with connectors:read).",
+            "items": {
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "destination": {
+                  "type": "string"
+                },
+                "destination_id": {
+                  "type": "string"
+                },
+                "made_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "run_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "run_id",
+                "destination_id",
+                "agent_id",
+                "made_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "key_exportable": {
             "enum": [
@@ -22040,6 +22178,53 @@
           "revoked_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "rollout_runs": {
+            "description": "The runs of ordered rollouts that brought this certificate into service (new) or replaced it (old), newest first (detail reads only, for a caller with connectors:read).",
+            "items": {
+              "properties": {
+                "as": {
+                  "enum": [
+                    "new",
+                    "old"
+                  ],
+                  "type": "string"
+                },
+                "ended_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "rollout": {
+                  "type": "string"
+                },
+                "rollout_id": {
+                  "type": "string"
+                },
+                "run_id": {
+                  "type": "string"
+                },
+                "started_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "step": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "run_id",
+                "rollout_id",
+                "as",
+                "step",
+                "status",
+                "started_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "sans": {
             "items": {
@@ -56774,6 +56959,9 @@
                       "copy_key": {
                         "type": "boolean"
                       },
+                      "owner_id": {
+                        "type": "string"
+                      },
                       "target_id": {
                         "type": "string"
                       },
@@ -56981,6 +57169,9 @@
             "type": "string"
           },
           "step": {
+            "type": "string"
+          },
+          "traffic": {
             "type": "string"
           },
           "trigger": {
@@ -57225,6 +57416,9 @@
                   "type": "string"
                 },
                 "step": {
+                  "type": "string"
+                },
+                "traffic": {
                   "type": "string"
                 },
                 "trigger": {
@@ -111308,6 +111502,14 @@
             "name": "needs_action",
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "description": "The UUID of a deployment destination: only certificates that the destination holds now. Needs connectors:read. Keep it unchanged with a cursor.",
+            "in": "query",
+            "name": "held_by",
+            "schema": {
+              "type": "string"
             }
           },
           {

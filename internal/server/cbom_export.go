@@ -158,6 +158,10 @@ func (s *cbomService) exportCertificates(ctx context.Context, tenantID string, a
 	if err != nil {
 		return nil, err
 	}
+	places, keyPlaces, err := s.certificatePlacesForExport(ctx, tenantID, fingerprints)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]cbom.CycloneDXCertificate, 0, len(held))
 	for _, fp := range fingerprints {
 		row, ok := held[fp]
@@ -173,9 +177,46 @@ func (s *cbomService) exportCertificates(ctx context.Context, tenantID string, a
 			c.NotAfter = *row.NotAfter
 		}
 		c.Facts = certificateFacts(row, owners)
+		c.KeyPlaces = keyPlaces[fp]
+		for _, place := range places[fp] {
+			if !slices.Contains(c.Locations, place) {
+				c.Locations = append(c.Locations, place)
+			}
+		}
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// certificatePlacesForExport names the units that hold each certificate and, for one
+// whose private key was copied, every destination that the key is at: where it was made
+// and where a copy went.
+func (s *cbomService) certificatePlacesForExport(ctx context.Context, tenantID string, fingerprints []string) (held, keys map[string][]string, err error) {
+	held, keys = map[string][]string{}, map[string][]string{}
+	holders, err := s.store.CertificateHolders(ctx, tenantID, fingerprints)
+	if err != nil {
+		return nil, nil, fmt.Errorf("server: places for the CBOM export: %w", err)
+	}
+	for _, h := range holders {
+		held[h.Fingerprint] = append(held[h.Fingerprint], "destination "+h.Destination+", "+h.Unit)
+	}
+	copies, err := s.store.CertificateKeyCopies(ctx, tenantID, fingerprints)
+	if err != nil {
+		return nil, nil, fmt.Errorf("server: key copies for the CBOM export: %w", err)
+	}
+	for _, c := range copies {
+		if len(keys[c.Fingerprint]) == 0 {
+			made, err := s.store.OrderedRolloutRunKeyHome(ctx, tenantID, c.RunID)
+			if err != nil {
+				return nil, nil, fmt.Errorf("server: key home for the CBOM export: %w", err)
+			}
+			keys[c.Fingerprint] = []string{"destination " + made + " (made here)"}
+		}
+		if place := "destination " + c.Destination + " (copy)"; !slices.Contains(keys[c.Fingerprint], place) {
+			keys[c.Fingerprint] = append(keys[c.Fingerprint], place)
+		}
+	}
+	return held, keys, nil
 }
 
 func (s *cbomService) ownersOf(ctx context.Context, tenantID string, held map[string]store.Certificate) (map[string]store.Owner, error) {

@@ -45,6 +45,8 @@ type Target struct {
 	// AgentID and AgentRole name who executes at this destination.
 	AgentID   string `json:"agent_id"`
 	AgentRole string `json:"agent_role"`
+	// OwnerID names who answers for this destination and hears when it holds a run up.
+	OwnerID string `json:"owner_id,omitempty"`
 	// Copy says that this destination holds a copy of the private key, made for
 	// it by the key home.
 	Copy bool `json:"copy,omitempty"`

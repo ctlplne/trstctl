@@ -132,17 +132,32 @@ func (s *Store) ApplyOrderedRolloutRunTx(ctx context.Context, tx pgx.Tx, tenantI
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO ordered_rollout_units
-			(tenant_id, run_id, destination_id, unit_id, name, kind, version, phase, state, active, why, next, seen_at, event_sequence)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		// A unit that could not be asked, or only answered that it is working, names no
+		// certificate: what it was last seen to hold stays.
+		if _, err := tx.Exec(ctx, `INSERT INTO ordered_rollout_units AS held
+			(tenant_id, run_id, destination_id, unit_id, name, kind, version, phase, state, active, why, next, seen_at, event_sequence, since)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14,
+			  (SELECT coalesce(jsonb_object_agg(f, to_jsonb($13::timestamptz)), '{}'::jsonb) FROM jsonb_array_elements_text($10::jsonb) AS f))
 			ON CONFLICT (tenant_id, run_id, destination_id, unit_id) DO UPDATE SET name = $5, kind = $6, version = $7,
-			  phase = $8, state = $9, active = $10, why = $11, next = $12, seen_at = $13, event_sequence = $14`,
+			  phase = $8, state = $9, why = $11, next = $12, event_sequence = $14,
+			  active = CASE WHEN $10::jsonb = '[]'::jsonb AND $9 <> 'done' THEN held.active ELSE $10::jsonb END,
+			  seen_at = CASE WHEN $10::jsonb = '[]'::jsonb AND $9 <> 'done' THEN held.seen_at ELSE $13 END,
+			  since = CASE WHEN $10::jsonb = '[]'::jsonb AND $9 <> 'done' THEN held.since ELSE
+			    (SELECT coalesce(jsonb_object_agg(f, coalesce(held.since -> f, to_jsonb($13::timestamptz))), '{}'::jsonb)
+			       FROM jsonb_array_elements_text($10::jsonb) AS f) END`,
 			tenantID, run.ID, u.DestinationID, u.UnitID, u.Name, u.Kind, u.Version, u.Phase, u.State, active,
 			u.Why, u.Next, u.SeenAt, int64(sequence)); err != nil { // #nosec G115 -- event sequence fits int64 (CWE-190)
 			return err
 		}
 	}
 	return nil
+}
+
+// OrderedRolloutRunStateTx reads the state of a run that a later record builds on.
+func (s *Store) OrderedRolloutRunStateTx(ctx context.Context, tx pgx.Tx, tenantID, id string) (json.RawMessage, error) {
+	var state json.RawMessage
+	err := tx.QueryRow(ctx, `SELECT state FROM ordered_rollout_runs WHERE tenant_id = $1 AND id = $2`, tenantID, id).Scan(&state)
+	return state, err
 }
 
 // ApplyOrderedRolloutKeyCopyTx records one copy of a key.

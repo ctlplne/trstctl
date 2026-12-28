@@ -89,9 +89,9 @@ type OrderedRolloutChange struct {
 
 // RecordOrderedRolloutRun records the whole state of a run after a change. The
 // reasons that people wrote travel apart from the state, so that they can be erased.
-func (o *Orchestrator) RecordOrderedRolloutRun(ctx context.Context, tenantID string, plan json.RawMessage, run orderedrollout.Run, change OrderedRolloutChange) error {
+func (o *Orchestrator) RecordOrderedRolloutRun(ctx context.Context, tenantID string, plan json.RawMessage, before, run orderedrollout.Run, change OrderedRolloutChange) error {
 	recorded := projections.OrderedRolloutRunRecorded{RunID: run.ID, Happened: change.Happened, By: change.By, Reason: change.Reason, Plan: plan}
-	run = run.Clone()
+	run, recorded.KeptUnits = orderedrollout.SinceLast(before, run)
 	for i := range run.LeftOut {
 		by := ""
 		if change.Happened == string(orderedrollout.InputLeaveOut) && i == len(run.LeftOut)-1 {

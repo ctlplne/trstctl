@@ -43,6 +43,7 @@ import { Select } from "@/components/ui/select";
 import { ChangedHostFiles } from "@/components/ChangedHostFiles";
 import { PlannedRenewal } from "@/components/certs/PlannedRenewal";
 import { CertificateDeployments } from "@/pages/certificates/CertificateDeployments";
+import { CertificateHolders } from "@/pages/certificates/CertificateHolders";
 import { TicketsPanel } from "@/components/TicketsPanel";
 import { CertificatePlaces } from "@/pages/certificates/CertificatePlaces";
 import { InstallationCheckPanel } from "@/components/certs/InstallationCheckPanel";
@@ -2066,6 +2067,7 @@ function CertificateWorkspace() {
               </div>
               <PlannedRenewal certificateId={detail.id} />
               <ChangedHostFiles filter={{ certificate_id: detail.id }} />
+              <CertificateHolders holders={detail.holders} copies={detail.key_copies} />
               <CertificatePlaces places={detail.places} notShown={detail.places_not_shown} />
               <div>
                 <dt className="font-medium text-muted-foreground">

@@ -352,7 +352,7 @@ var coreCommandTable = []Command{
 
 	{Name: []string{"certificates", "ingest"}, Method: "POST", Path: "/api/v1/certificates", Body: bodyCertificateFile, Summary: "Ingest a PEM certificate or JSON import request"},
 	{Name: []string{"certificates", "report"}, Method: "GET", Path: "/api/v1/certificates/report", Query: []string{"format"}, Summary: "List the certificates in use for an auditor: owner, end, last renewal and places; --format csv writes a spreadsheet file"},
-	{Name: []string{"certificates", "list"}, Method: "GET", Path: "/api/v1/certificates", Query: []string{"limit", "cursor", "status", "expiring_from", "expiring_before", "q", "order", "needs_action"}, Summary: "Query the certificate inventory"},
+	{Name: []string{"certificates", "list"}, Method: "GET", Path: "/api/v1/certificates", Query: []string{"limit", "cursor", "status", "expiring_from", "expiring_before", "q", "order", "needs_action", "held_by"}, Summary: "Query the certificate inventory"},
 	{Name: []string{"certificates", "revocation-notices"}, Method: "GET", Path: "/api/v1/certificates/revocation-notices", Summary: "Say which certificates name no revocation address, and which setting gives them one"},
 	{Name: []string{"certificates", "health"}, Method: "GET", Path: "/api/v1/certificates/health", Summary: "Show estate-wide certificate expiry and source health"},
 	{Name: []string{"certificates", "validity-readiness"}, Method: "GET", Path: "/api/v1/certificates/validity-readiness", Summary: "Report whether each certificate keeps renewing, and which public TLS profiles request too long a validity, under the CA/Browser Forum's dated maximum validity"},

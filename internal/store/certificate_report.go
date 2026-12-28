@@ -58,7 +58,11 @@ func (s *Store) CertificateReport(ctx context.Context, tenantID string, now time
 			  LEFT JOIN served ON served.fingerprint = c.fingerprint
 			 WHERE c.tenant_id = $1
 			   AND (c.status = 'active' AND (c.not_after IS NULL OR c.not_after >= $2 OR served.fingerprint IS NOT NULL)
-			        OR c.status = 'revoked' AND served.fingerprint IS NOT NULL)
+			        OR c.status = 'revoked' AND served.fingerprint IS NOT NULL
+			        -- A rollback put a replaced certificate back into service.
+			        OR c.fingerprint = ANY(ARRAY(SELECT r.fingerprint FROM connector_delivery_receipts r
+			             WHERE r.tenant_id = $1 AND r.destination = 'connector.rollback' AND r.status = 'rolled_back'))
+			           AND `+servedThoughReplacedSQL+`)
 			 ORDER BY 1, c.id LIMIT $4`, tenantID, now.UTC(), maxCheckAge, maxCertificateReportRows+1)
 		if err != nil {
 			return err

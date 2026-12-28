@@ -110,6 +110,8 @@ type Job struct {
 	SentAt     time.Time `json:"sent_at,omitzero"`
 	Units      []Unit    `json:"units,omitempty"`
 	Why        string    `json:"why,omitempty"`
+	// WaitingSince is when a unit here was first heard to be waiting, and has been since.
+	WaitingSince time.Time `json:"waiting_since,omitzero"`
 }
 
 // Phase names that are not phases of a destination.
@@ -173,6 +175,8 @@ type Run struct {
 	EndedAt      time.Time `json:"ended_at,omitzero"`
 	StepSince    time.Time `json:"step_since"`
 	Revoked      bool      `json:"revoked,omitempty"`
+	// WasStopped says that the run needed a person once, so its end is news.
+	WasStopped bool `json:"was_stopped,omitempty"`
 	// Cleaned says that the agents were told to forget what the run left there.
 	Cleaned bool `json:"cleaned,omitempty"`
 	// Reminded is the last reminder about a stopped run, in days before the end
@@ -209,6 +213,8 @@ type Input struct {
 	Certificate *Certificate `json:"certificate,omitempty"`
 	Copied      []string     `json:"copied,omitempty"`
 	UnitID      string       `json:"unit_id,omitempty"`
+	// Sequence, when a person gives it, is the change of the run that they read.
+	Sequence int `json:"sequence,omitempty"`
 	// Reason is why a unit is left out, or why the key home failed.
 	Reason string `json:"reason,omitempty"`
 }
@@ -324,7 +330,7 @@ func (r Run) LeftOutUnits(destination string) []string {
 }
 
 func (r *Run) stop(now time.Time, why, next string) {
-	r.Status, r.Why, r.Next, r.StoppedAt, r.Reminded = StatusStopped, why, next, now, 0
+	r.Status, r.Why, r.Next, r.StoppedAt, r.Reminded, r.WasStopped = StatusStopped, why, next, now, 0, true
 }
 
 func (r *Run) goTo(step Step, now time.Time) {
@@ -338,6 +344,11 @@ func (r *Run) goTo(step Step, now time.Time) {
 // time give the same result. An input that no longer fits, such as a late answer,
 // changes nothing; an act of a person that does not fit is refused.
 func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
+	// Looked at here, where one change at a time is made, so that of two people who
+	// read the same run only one acts on it.
+	if in.Sequence != 0 && in.Sequence != current.Sequence {
+		return current, notNow("the run changed since you read it; read it again")
+	}
 	r := current.Clone()
 	if r.Step.Over() {
 		switch in.Kind {
@@ -407,6 +418,7 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 		}
 		j.State = JobDone
 		r.markSwitched(p.KeyHome)
+		r.keyHomeServes(p, j, now)
 		r.Status = StatusRunning
 	case InputRevoked:
 		r.Revoked = true
@@ -509,6 +521,24 @@ func (r *Run) markSwitched(destination string) {
 	}
 }
 
+// keyHomeServes notes what the key home serves after its renewal job installed the
+// new certificate. That job reports no units, unlike a step at another destination.
+func (r *Run) keyHomeServes(p Plan, j *Job, now time.Time) {
+	if r.New == nil {
+		return
+	}
+	home, _, _ := p.Destination(p.KeyHome)
+	units := []Unit{{ID: home.TargetID, Name: home.TargetName, Kind: "server"}}
+	if check := r.job(p.KeyHome, PhaseCheck); check != nil && len(check.Units) > 0 {
+		units = slices.Clone(check.Units)
+	}
+	for i := range units {
+		units[i].State, units[i].Active, units[i].At = UnitDone, []string{r.New.Fingerprint}, now
+		units[i].Why, units[i].Next, units[i].Proof = "", "", nil
+	}
+	j.Units = units
+}
+
 // answer takes in what an agent said about one job and says whether it was
 // expected.
 func (r *Run) answer(p Plan, in Input, now time.Time) bool {
@@ -593,6 +623,8 @@ func (r *Run) units(p Plan, j *Job, a *Answer, now time.Time) {
 	}
 	for _, u := range a.Units {
 		u = bounded(u)
+		// The control plane's clock, not the agent's, says when this was heard.
+		u.At = now
 		known[u.ID] = u
 	}
 	left := r.LeftOutUnits(j.DestinationID)
@@ -602,6 +634,7 @@ func (r *Run) units(p Plan, j *Job, a *Answer, now time.Time) {
 			j.Units = append(j.Units, known[id])
 		}
 	}
+	fit(j.Units)
 	r.settle(p, j, a.Again, now)
 }
 
@@ -621,6 +654,11 @@ func (r *Run) settle(p Plan, j *Job, again time.Duration, now time.Time) {
 		}
 	}
 	name := cmp.Or(first.Name, first.ID)
+	if count[UnitWaiting] == 0 {
+		j.WaitingSince = time.Time{}
+	} else if j.WaitingSince.IsZero() {
+		j.WaitingSince = now
+	}
 	switch {
 	case count[UnitRefused] > 0:
 		r.failed(p, j, name+": "+cmp.Or(first.Why, "refused"), true, now)
@@ -878,6 +916,9 @@ func (r *Run) advanceOne(p Plan, now time.Time) {
 		}
 		if all {
 			r.goTo(StepUndone, now)
+			if r.New != nil {
+				r.Next = "the new certificate was not revoked; revoke it if you will not use it"
+			}
 		}
 	}
 }

@@ -5523,7 +5523,8 @@ func (s *Server) queueLifecycleRenewal(ctx context.Context, tenant string, candi
 	}
 	// A run of an ordered rollout that was taken back holds automatic renewal
 	// until a person starts one.
-	if rollout, found, err := s.store.OrderedRolloutForIdentity(ctx, tenant, ident.ID); err != nil || (found && rollout.HeldWhy != "") {
+	rollout, ordered, err := s.store.OrderedRolloutForIdentity(ctx, tenant, ident.ID)
+	if err != nil || (ordered && rollout.HeldWhy != "") {
 		return false, err
 	}
 	// B4-8: an operator rollback holds automatic renewal on that target until
@@ -5533,6 +5534,9 @@ func (s *Server) queueLifecycleRenewal(ctx context.Context, tenant string, candi
 		return false, nil
 	}
 	reason, due, err := s.lifecycleRenewalReasonForCertificate(ctx, tenant, servedCertificate, now, cutoff)
+	if err == nil && !due && ordered {
+		reason, due, err = orderedRolloutRenewalReason(rollout, servedCertificate, now)
+	}
 	if err != nil || !due {
 		return false, err
 	}

@@ -2604,6 +2604,18 @@ func componentSchemas() map[string]*Schema {
 			"verified": {Type: "boolean", Description: "whether the destination was seen presenting the certificate after a delivery"},
 			"now":      {Type: "string", Enum: []string{store.DestinationReplaced, store.DestinationRemoved, store.DestinationStillDeployed, store.DestinationFailed, store.DestinationFilesChanged}, Description: "what the destination holds since"},
 		}, "connector", "target", "at", "verified", "now")},
+		"holders": {Type: "array", Description: "The units of destinations that hold this certificate now, such as one firewall or one server (detail reads only, for a caller with connectors:read).", Items: object(map[string]*Schema{
+			"destination_id": str(), "destination": str(), "unit_id": str(), "unit": str(), "kind": str(),
+			"state": {Type: "string", Enum: []string{"active", "beside"}, Description: "beside: the place holds another certificate too."},
+			"since": timestamp(), "seen_at": timestamp(),
+		}, "destination_id", "unit_id", "state", "since", "seen_at")},
+		"key_copies": {Type: "array", Description: "The destinations that an ordered rollout sent a copy of this private key to, sealed for the agent named (detail reads only, for a caller with connectors:read).", Items: object(map[string]*Schema{
+			"run_id": str(), "destination_id": str(), "destination": str(), "agent_id": str(), "made_at": timestamp(),
+		}, "run_id", "destination_id", "agent_id", "made_at")},
+		"rollout_runs": {Type: "array", Description: "The runs of ordered rollouts that brought this certificate into service (new) or replaced it (old), newest first (detail reads only, for a caller with connectors:read).", Items: object(map[string]*Schema{
+			"run_id": str(), "rollout_id": str(), "rollout": str(), "as": {Type: "string", Enum: []string{"new", "old"}},
+			"step": str(), "status": str(), "started_at": timestamp(), "ended_at": timestamp(),
+		}, "run_id", "rollout_id", "as", "step", "status", "started_at")},
 		"places_not_shown": {Type: "integer", Description: "How many more places hold this certificate than places lists (detail reads only)."},
 		"places": {Type: "array", Description: "The places that hold this certificate now, newest first (detail reads only, for a caller with discovery:read): discovery findings that the last scan of their place still showed, and endpoints where trstctl saw it served. A place that nothing has read since stays, with the time it was last seen.", Items: object(map[string]*Schema{
 			"source":  {Type: "string", Enum: []string{"discovery", "verified", "firewall"}, Description: "discovery: a finding with this fingerprint. verified: an endpoint where trstctl saw it served. firewall: a firewall that also holds the certificate for SSL Inbound Inspection, as the newest run of its inspection source found it; server then names the firewall and the rule."},
@@ -5373,16 +5385,20 @@ func componentSchemas() map[string]*Schema {
 	}, "sequence", "event_id", "type", "at", "hash")
 	assuranceRecord := object(map[string]*Schema{
 		"format": {Type: "string", Enum: []string{"trstctl.credential-assurance-record/v1"}}, "tenant_id": uuid(), "generated_at": timestamp(),
-		"credential":             ref("AssuranceCredential"),
-		"discovery":              {Type: "array", Items: ref("AssuranceDiscovery")},
-		"owner":                  {OneOf: []*Schema{ref("AssuranceOwner"), {Type: "null"}}, Description: "null when the certificate has no recorded owner"},
-		"issuance":               ref("AssuranceIssuance"),
-		"deployments":            {Type: "array", Items: ref("AssuranceDeployment")},
-		"verifications":          {Type: "array", Items: ref("AssuranceVerification")},
-		"external_observations":  {Type: "array", Items: ref("AssuranceExternalObservation")},
-		"renewals":               ref("AssuranceRenewals"),
-		"revocation":             {OneOf: []*Schema{ref("AssuranceRevocation"), {Type: "null"}}, Description: "null while the certificate is not revoked"},
-		"audit":                  {Type: "array", Items: ref("AssuranceAuditReference")},
+		"credential":            ref("AssuranceCredential"),
+		"discovery":             {Type: "array", Items: ref("AssuranceDiscovery")},
+		"owner":                 {OneOf: []*Schema{ref("AssuranceOwner"), {Type: "null"}}, Description: "null when the certificate has no recorded owner"},
+		"issuance":              ref("AssuranceIssuance"),
+		"deployments":           {Type: "array", Items: ref("AssuranceDeployment")},
+		"verifications":         {Type: "array", Items: ref("AssuranceVerification")},
+		"external_observations": {Type: "array", Items: ref("AssuranceExternalObservation")},
+		"renewals":              ref("AssuranceRenewals"),
+		"revocation":            {OneOf: []*Schema{ref("AssuranceRevocation"), {Type: "null"}}, Description: "null while the certificate is not revoked"},
+		"audit":                 {Type: "array", Items: ref("AssuranceAuditReference")},
+		"ordered_rollouts": {Type: "array", Description: "The runs of ordered rollouts that this certificate is part of, newest first.", Items: object(map[string]*Schema{
+			"evidence_id": str(), "basis": basis(), "run_id": str(), "rollout": str(), "as": {Type: "string", Enum: []string{"new", "old"}},
+			"step": str(), "status": str(), "started_at": timestamp(), "ended_at": timestamp(), "key_copies": {Type: "integer"},
+		}, "evidence_id", "basis", "run_id", "as", "step", "status", "started_at")},
 		"independently_observed": stageList(), "recorded_only": stageList(), "absent": stageList(),
 		"truncated": {Type: "array", Items: str()},
 	}, "format", "tenant_id", "generated_at", "credential", "discovery", "issuance", "deployments", "verifications", "external_observations", "renewals", "audit", "independently_observed", "recorded_only", "absent", "truncated")

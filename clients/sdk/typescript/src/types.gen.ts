@@ -20212,6 +20212,26 @@ export interface components {
             generated_at: string;
             independently_observed: ("discovery" | "owner" | "issuance" | "deployment" | "verification" | "renewal" | "revocation")[];
             issuance: components["schemas"]["AssuranceIssuance"];
+            /** @description The runs of ordered rollouts that this certificate is part of, newest first. */
+            ordered_rollouts?: {
+                /** @enum {string} */
+                as: "new" | "old";
+                /**
+                 * @description recorded: trstctl's record of its own action; observed: read from outside that record; signed_observation: observed by an agent or relay whose signed receipt the server verified
+                 * @enum {string}
+                 */
+                basis: "recorded" | "observed" | "signed_observation";
+                /** Format: date-time */
+                ended_at?: string;
+                evidence_id: string;
+                key_copies?: number;
+                rollout?: string;
+                run_id: string;
+                /** Format: date-time */
+                started_at: string;
+                status: string;
+                step: string;
+            }[];
             /** @description null when the certificate has no recorded owner */
             owner?: components["schemas"]["AssuranceOwner"] | null;
             recorded_only: ("discovery" | "owner" | "issuance" | "deployment" | "verification" | "renewal" | "revocation")[];
@@ -22543,6 +22563,23 @@ export interface components {
             /** @description True for a certificate that is meant to end, by its immutable issuance command: a just-in-time certificate, one that a workload got by attestation, or a brokered agent's credential. Inventory and audit retain it, but it is not actionable renewal or owner-gap work. */
             expected_ephemeral_expiry?: boolean;
             fingerprint: string;
+            /** @description The units of destinations that hold this certificate now, such as one firewall or one server (detail reads only, for a caller with connectors:read). */
+            holders?: {
+                destination?: string;
+                destination_id: string;
+                kind?: string;
+                /** Format: date-time */
+                seen_at: string;
+                /** Format: date-time */
+                since: string;
+                /**
+                 * @description beside: the place holds another certificate too.
+                 * @enum {string}
+                 */
+                state: "active" | "beside";
+                unit?: string;
+                unit_id: string;
+            }[];
             /** Format: uuid */
             id: string;
             /** @description Managing identities proved by retained issuance or successful delivery evidence. Returned by certificate inventory list/detail reads. Absent means no resolved binding; multiple values require explicit selection. Never inferred from a name or owner. */
@@ -22555,6 +22592,15 @@ export interface components {
             key_algorithm?: string;
             /** @description Public key size in bits; omitted when unknown. */
             key_bits?: number;
+            /** @description The destinations that an ordered rollout sent a copy of this private key to, sealed for the agent named (detail reads only, for a caller with connectors:read). */
+            key_copies?: {
+                agent_id: string;
+                destination?: string;
+                destination_id: string;
+                /** Format: date-time */
+                made_at: string;
+                run_id: string;
+            }[];
             /** @enum {string} */
             key_exportable?: "" | "exportable" | "non_exportable";
             key_generated_by?: string;
@@ -22663,6 +22709,20 @@ export interface components {
             };
             /** Format: date-time */
             revoked_at?: string;
+            /** @description The runs of ordered rollouts that brought this certificate into service (new) or replaced it (old), newest first (detail reads only, for a caller with connectors:read). */
+            rollout_runs?: {
+                /** @enum {string} */
+                as: "new" | "old";
+                /** Format: date-time */
+                ended_at?: string;
+                rollout?: string;
+                rollout_id: string;
+                run_id: string;
+                /** Format: date-time */
+                started_at: string;
+                status: string;
+                step: string;
+            }[];
             sans?: string[];
             serial?: string;
             /** @description Algorithm the issuer signed the certificate with, for example SHA256-RSA; omitted when unknown. */
@@ -32665,6 +32725,7 @@ export interface components {
             stages: {
                 destinations: {
                     copy_key?: boolean;
+                    owner_id?: string;
                     target_id: string;
                     window_allowed?: boolean;
                 }[];
@@ -32728,6 +32789,7 @@ export interface components {
             started_at?: string;
             status: string;
             step: string;
+            traffic?: string;
             trigger?: string;
             units: {
                 active?: string[];
@@ -32802,6 +32864,7 @@ export interface components {
                 started_at?: string;
                 status: string;
                 step: string;
+                traffic?: string;
                 trigger?: string;
                 units: {
                     active?: string[];
@@ -56466,6 +56529,8 @@ export interface operations {
             query?: {
                 /** @description When true, only certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. Ordered by expiry unless order says otherwise. */
                 needs_action?: boolean;
+                /** @description The UUID of a deployment destination: only certificates that the destination holds now. Needs connectors:read. Keep it unchanged with a cursor. */
+                held_by?: string;
                 /** @description Optional active, superseded, revoked, not_found (no scan finds it any more) or trust_anchor (a root that a host trusts): only certificates in that state. Keep it unchanged with a cursor. */
                 status?: string;
                 /** @description Optional subject_asc, subject_desc, expires_asc or expires_desc. Order the matching inventory before paging. Unknown deadlines sort last. Keep order, search and expiry bounds unchanged with a cursor. */

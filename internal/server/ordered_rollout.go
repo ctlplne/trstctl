@@ -12,12 +12,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/custody"
-	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/store"
@@ -258,6 +256,13 @@ func (s *Server) advanceOrderedRollout(ctx context.Context, tenantID, runID stri
 			return err
 		}
 		run = current
+		// Before the work of this turn: an ended run is cleaned up, and then gone from the sweep.
+		if err := s.recordRolloutTakeBack(ctx, tenantID, plan, run); err != nil {
+			return err
+		}
+		if err := s.noticeOrderedRollout(ctx, tenantID, plan, run); err != nil {
+			return err
+		}
 		work := orderedrollout.Wanted(plan, run, time.Now().UTC())
 		for _, w := range work {
 			if err := s.doOrderedRolloutWork(ctx, tenantID, plan, runID, w); err != nil {
@@ -273,10 +278,7 @@ func (s *Server) advanceOrderedRollout(ctx context.Context, tenantID, runID stri
 			break
 		}
 	}
-	if err := s.settleOrderedRolloutIdentity(ctx, tenantID, run); err != nil {
-		return err
-	}
-	return s.noticeOrderedRollout(ctx, tenantID, run)
+	return s.settleOrderedRolloutIdentity(ctx, tenantID, run)
 }
 
 // settleOrderedRolloutIdentity ends the renewal of an identity whose run ended
@@ -304,54 +306,6 @@ func (s *Server) settleOrderedRolloutIdentity(ctx context.Context, tenantID stri
 	return err
 }
 
-// noticeOrderedRollout tells the owner of the certificate that a run stopped,
-// once when it stops and again as the end of the certificate comes nearer.
-func (s *Server) noticeOrderedRollout(ctx context.Context, tenantID string, run orderedrollout.Run) error {
-	if run.Status != orderedrollout.StatusStopped || run.Step.Over() || s.outbox == nil {
-		return nil
-	}
-	due := orderedrollout.ReminderDue(run, time.Now().UTC())
-	key := fmt.Sprintf("ordered-rollout-stopped:%s:%d:%d", run.ID, run.StoppedAt.Unix(), due)
-	ident, err := s.store.GetIdentity(ctx, tenantID, run.IdentityID)
-	if err != nil {
-		return err
-	}
-	alert := notify.Alert{Kind: notify.KindRenewalFailed, TenantID: tenantID, OperationID: key, IdentityID: ident.ID,
-		Subject: ident.Name, OwnerID: ident.OwnerID, Severity: notify.AlertSeverityWarning,
-		Detail: "The ordered renewal of " + ident.Name + " stopped. " + run.Why + ". " + run.Next +
-			". Traffic keeps working. See /ordered-rollout-runs/" + run.ID + "."}
-	if run.Old != nil && !run.Old.NotAfter.IsZero() {
-		alert.CertificateFingerprint, alert.NotAfter = run.Old.Fingerprint, run.Old.NotAfter
-		alert.Detail += " The certificate in service ends at " + notify.TimeText(run.Old.NotAfter) + "."
-		if time.Until(run.Old.NotAfter) < 7*24*time.Hour {
-			alert.Severity = notify.AlertSeverityCritical
-		}
-	}
-	if owner, err := s.store.GetOwner(ctx, tenantID, ident.OwnerID); err == nil {
-		alert.OwnerName, alert.OwnerEmail = owner.Name, owner.Email
-	} else if !store.IsNotFound(err) {
-		return err
-	}
-	payload, err := json.Marshal(alert)
-	if err != nil {
-		return err
-	}
-	err = s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		done, err := s.store.OutboxKeyQueuedTx(ctx, tx, tenantID, key)
-		if err != nil || done {
-			return err
-		}
-		_, err = s.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
-			TenantID: tenantID, Destination: notify.DestinationRenewalFailure, IdempotencyKey: key, Payload: payload})
-		return err
-	})
-	if err != nil || due == 0 {
-		return err
-	}
-	_, err = s.orch.ApplyOrderedRollout(ctx, tenantID, run.ID, "", orderedrollout.Input{Kind: orderedrollout.InputReminded, Generation: due})
-	return err
-}
-
 // signedLeafEnd reads when a signed certificate ends.
 func signedLeafEnd(der []byte) (time.Time, error) {
 	info, err := certinfo.Inspect(der)
@@ -359,4 +313,21 @@ func signedLeafEnd(der []byte) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return info.NotAfter, nil
+}
+
+// orderedRolloutRenewalReason starts the renewal of a certificate with a rollout early
+// enough that the run has its overlap and a weekend with a destination that is away.
+func orderedRolloutRenewalReason(saved store.OrderedRollout, served store.Certificate, now time.Time) (string, bool, error) {
+	var plan orderedrollout.Plan
+	if err := json.Unmarshal(saved.Plan, &plan); err != nil {
+		return "", false, fmt.Errorf("server: decode ordered rollout %s: %w", saved.ID, err)
+	}
+	if served.NotBefore == nil || served.NotAfter == nil {
+		return "", false, nil
+	}
+	lead := orderedrollout.RenewalLead(plan.Overlap, served.NotAfter.Sub(*served.NotBefore))
+	if now.Before(served.NotAfter.Add(-lead)) {
+		return "", false, nil
+	}
+	return lifecycleFixedRenewalReasonPrefix + served.NotAfter.UTC().Format(time.RFC3339), true, nil
 }

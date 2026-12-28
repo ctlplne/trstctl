@@ -31,6 +31,7 @@ type orderedRolloutDestinationRequest struct {
 	TargetID      string `json:"target_id"`
 	CopyKey       bool   `json:"copy_key,omitempty"`
 	WindowAllowed bool   `json:"window_allowed,omitempty"`
+	OwnerID       string `json:"owner_id,omitempty"`
 }
 
 type orderedRolloutStageRequest struct {
@@ -115,6 +116,7 @@ type orderedRolloutRunResponse struct {
 	Status         string                         `json:"status"`
 	Why            string                         `json:"why,omitempty"`
 	Next           string                         `json:"next,omitempty"`
+	Traffic        string                         `json:"traffic,omitempty"`
 	OldFingerprint string                         `json:"old_fingerprint,omitempty"`
 	NewFingerprint string                         `json:"new_fingerprint,omitempty"`
 	OverlapUntil   time.Time                      `json:"overlap_until,omitzero"`
@@ -325,6 +327,19 @@ func (a *API) draftOrderedRollout(ctx context.Context, tenantID, id string, req 
 				return bad("the agent of destination %s is not enrolled", target.Name)
 			}
 			agents[target.ID] = agent.Name
+			if wanted.OwnerID != "" {
+				if _, err := googleuuid.Parse(wanted.OwnerID); err != nil {
+					return bad("owner_id of destination %s must be the UUID of an owner", target.Name)
+				}
+				owner, err := a.store.GetOwner(ctx, tenantID, wanted.OwnerID)
+				if store.IsNotFound(err) {
+					return bad("the owner named for destination %s does not exist", target.Name)
+				}
+				if err != nil {
+					return orderedRolloutDraft{}, err
+				}
+				agents["owner:"+target.ID] = owner.Name
+			}
 			verify := struct {
 				Address string `json:"verify_address"`
 				Name    string `json:"verify_server_name"`
@@ -332,7 +347,7 @@ func (a *API) draftOrderedRollout(ctx context.Context, tenantID, id string, req 
 			_ = json.Unmarshal(target.Config, &verify)
 			next.Destinations = append(next.Destinations, orderedrollout.Target{TargetID: target.ID, TargetName: target.Name,
 				TargetRevision: target.RevisionID, Connector: target.Type, Config: target.Config, AgentID: agentID, AgentRole: role,
-				Copy: wanted.CopyKey, WindowAllowed: wanted.WindowAllowed, VerifyAddress: verify.Address, VerifyName: verify.Name})
+				Copy: wanted.CopyKey, WindowAllowed: wanted.WindowAllowed, OwnerID: wanted.OwnerID, VerifyAddress: verify.Address, VerifyName: verify.Name})
 		}
 		plan.Stages = append(plan.Stages, next)
 	}
@@ -354,7 +369,53 @@ func (a *API) draftOrderedRollout(ctx context.Context, tenantID, id string, req 
 	if err := plan.Validate(); err != nil {
 		return bad("%s", err.Error())
 	}
-	return orderedRolloutDraft{plan: plan, statement: orderedRolloutStatement(plan, identity.Name, agents)}, nil
+	statement := orderedRolloutStatement(plan, identity.Name, agents)
+	window, err := a.orderedRolloutWindow(ctx, tenantID, identity, plan.Overlap)
+	if err != nil {
+		return orderedRolloutDraft{}, err
+	}
+	if window != "" {
+		statement = append(statement, window)
+	}
+	return orderedRolloutDraft{plan: plan, statement: statement}, nil
+}
+
+// orderedRolloutWindow refuses an overlap that the certificate in service has no time
+// left for, and says whether the renewal of a certificate of its lifetime leaves a run
+// its time. The sentence does not depend on the time of day, so that the approval of
+// one request still fits when it is sent again.
+func (a *API) orderedRolloutWindow(ctx context.Context, tenantID string, identity store.Identity, overlap time.Duration) (string, error) {
+	current, found, err := a.certificateInService(ctx, tenantID, identity)
+	if err != nil || !found || current.NotAfter == nil {
+		return "", err
+	}
+	if left := time.Until(*current.NotAfter); overlap > 0 && left > 0 && overlap >= left {
+		return "", errStatus(http.StatusBadRequest, fmt.Sprintf("the overlap of %s is longer than what is left of the certificate (%d hours): set overlap_hours to %d or less, or renew the certificate first",
+			orderedRolloutSpan(overlap), int(left.Hours()), max(int(left.Hours())-1, 0)))
+	}
+	if current.NotBefore == nil {
+		return "", nil
+	}
+	return orderedrollout.WindowSentence(overlap, current.NotAfter.Sub(*current.NotBefore)), nil
+}
+
+func (a *API) certificateInService(ctx context.Context, tenantID string, identity store.Identity) (store.Certificate, bool, error) {
+	fingerprint, deployed, err := a.store.LatestDeployedCertificateFingerprintForIdentity(ctx, tenantID, identity.ID)
+	if err != nil {
+		return store.Certificate{}, false, err
+	}
+	if deployed {
+		certificate, err := a.store.GetCertificateByFingerprint(ctx, tenantID, fingerprint)
+		return certificate, err == nil, err
+	}
+	if identity.OwnerID == "" {
+		return store.Certificate{}, false, nil
+	}
+	issued, err := a.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, identity.OwnerID, identity.Name)
+	if err != nil || len(issued) == 0 {
+		return store.Certificate{}, false, err
+	}
+	return issued[len(issued)-1], true, nil
 }
 
 // orderedRolloutStatement is what an approver reads: every destination, every
@@ -374,6 +435,11 @@ func orderedRolloutStatement(plan orderedrollout.Plan, certificate string, agent
 			what = "the new certificate is put into service at all of them together"
 		}
 		out = append(out, fmt.Sprintf("Stage %d: %s: %s.", i+1, strings.Join(names, ", "), what))
+		for _, d := range stage.Destinations {
+			if owner := agents["owner:"+d.TargetID]; owner != "" {
+				out = append(out, fmt.Sprintf("%s hears when %s holds a run up.", owner, d.TargetName))
+			}
+		}
 	}
 	home, _, _ := plan.Destination(plan.KeyHome)
 	out = append(out, fmt.Sprintf("The private key is made at %s by agent %s.", home.TargetName, agents[home.TargetID]))
@@ -586,6 +652,7 @@ func (a *API) orderedRolloutRunView(ctx context.Context, tenantID, runID string)
 		Sequence: run.Sequence, Trigger: run.Trigger, Compromise: run.Compromise, Step: string(run.Step), Status: string(run.Status),
 		Why: run.Why, Next: run.Next, OverlapUntil: run.OverlapUntil, StartedAt: run.StartedAt, ChangedAt: run.ChangedAt,
 		EndedAt: run.EndedAt, LeftOut: run.LeftOut, Probe: run.Probe, Destinations: []orderedRolloutRunDestination{}}
+	out.Traffic, _ = orderedrollout.Traffic(plan, run, time.Now().UTC())
 	if run.Old != nil {
 		out.OldFingerprint = run.Old.Fingerprint
 	}
@@ -688,6 +755,7 @@ func (a *API) actOnOrderedRolloutRun(kind orderedrollout.InputKind) http.Handler
 				return 0, nil, err
 			}
 			if req.Sequence != 0 && req.Sequence != current.Sequence {
+				// Before anybody is asked to approve something that cannot happen.
 				return 0, nil, errStatus(http.StatusConflict, "the run changed since you read it; read it again")
 			}
 			principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
@@ -705,7 +773,7 @@ func (a *API) actOnOrderedRolloutRun(kind orderedrollout.InputKind) http.Handler
 				}
 			}
 			_, err = a.orch.ApplyOrderedRollout(ctx, tenantID, id, principal.Subject, orderedrollout.Input{Kind: kind,
-				DestinationID: req.DestinationID, UnitID: req.UnitID, Reason: reason})
+				DestinationID: req.DestinationID, UnitID: req.UnitID, Reason: reason, Sequence: req.Sequence})
 			if err != nil {
 				return 0, nil, orderedRolloutConflict(err)
 			}
@@ -726,7 +794,7 @@ func orderedRolloutSchemas() map[string]*Schema {
 	}
 	open := func() *Schema { return &Schema{Type: "object"} }
 	mode := &Schema{Type: "string", Enum: []string{string(orderedrollout.ModeBeside), string(orderedrollout.ModeServe)}}
-	destination := object(map[string]*Schema{"target_id": str(), "copy_key": boolean(), "window_allowed": boolean()}, "target_id")
+	destination := object(map[string]*Schema{"target_id": str(), "copy_key": boolean(), "window_allowed": boolean(), "owner_id": str()}, "target_id")
 	stage := object(map[string]*Schema{"mode": mode, "together": boolean(), "destinations": list(destination)}, "mode", "destinations")
 	observe := object(map[string]*Schema{"agent_id": str(), "address": str(), "server_name": str()}, "agent_id", "address")
 	rollout := object(map[string]*Schema{"id": str(), "name": str(), "identity_id": str(), "revision": integer(), "status": str(),
@@ -740,7 +808,7 @@ func orderedRolloutSchemas() map[string]*Schema {
 	keyCopy := object(map[string]*Schema{"run_id": str(), "destination_id": str(), "rollout_id": str(), "agent_id": str(), "fingerprint": str(),
 		"offer_sha256": str(), "sealed_sha256": str(), "made_at": when()}, "destination_id", "agent_id")
 	run := object(map[string]*Schema{"id": str(), "rollout_id": str(), "identity_id": str(), "revision": integer(), "sequence": integer(),
-		"trigger": str(), "compromise": boolean(), "step": str(), "status": str(), "why": str(), "next": str(), "old_fingerprint": str(),
+		"trigger": str(), "compromise": boolean(), "step": str(), "status": str(), "why": str(), "next": str(), "traffic": str(), "old_fingerprint": str(),
 		"new_fingerprint": str(), "overlap_until": when(), "started_at": when(), "changed_at": when(), "ended_at": when(),
 		"destinations": list(runDestination), "units": list(unit), "left_out": list(leftOut), "probe": probe, "key_copies": list(keyCopy)},
 		"id", "rollout_id", "identity_id", "step", "status", "sequence", "destinations", "units", "key_copies")

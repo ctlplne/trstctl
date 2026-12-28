@@ -816,7 +816,7 @@ func certificateSearchClause(position int) string {
 // CountMatchingCertificates counts the certificates that the same search, status and
 // expiry window select, whatever the page size, so a page can say how many
 // more exist.
-func (s *Store) CountMatchingCertificates(ctx context.Context, tenantID string, expiringFrom, expiringBefore *time.Time, query string, needsActionAt *time.Time, status string) (int, error) {
+func (s *Store) CountMatchingCertificates(ctx context.Context, tenantID string, expiringFrom, expiringBefore *time.Time, query string, needsActionAt *time.Time, status string, heldBy ...string) (int, error) {
 	query = NormalizeCertificateQuery(query)
 	if !validCertificateStatusFilter(status) {
 		return 0, fmt.Errorf("certificate status filter %q is not supported", status)
@@ -840,6 +840,10 @@ func (s *Store) CountMatchingCertificates(ctx context.Context, tenantID string, 
 		args = append(args, query)
 		clauses += certificateSearchClause(len(args))
 	}
+	if len(heldBy) > 0 && heldBy[0] != "" {
+		args = append(args, heldBy[0])
+		clauses += heldByClause(len(args))
+	}
 	var total int
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM certificates WHERE tenant_id = $1`+clauses, args...).Scan(&total)
@@ -850,7 +854,7 @@ func (s *Store) CountMatchingCertificates(ctx context.Context, tenantID string, 
 // SearchOrderedCertificatesPage applies the same literal search and expiry
 // bounds to each order. Only the legacy expiry cursor carries a timestamp. needsActionAt
 // keeps, in an ordered page, the certificates that a person has to look at at that time.
-func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder, needsActionAt *time.Time, status string) ([]Certificate, error) {
+func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder, needsActionAt *time.Time, status string, heldBy ...string) ([]Certificate, error) {
 	query = NormalizeCertificateQuery(query)
 	if !validCertificateStatusFilter(status) {
 		return nil, fmt.Errorf("certificate status filter %q is not supported", status)
@@ -859,6 +863,14 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 	statusClause := ""
 	if status != "" {
 		statusClause = " AND status = '" + status + "'"
+	}
+	held := ""
+	if len(heldBy) > 0 {
+		held = heldBy[0]
+	}
+	if held != "" {
+		// The clause is written when the position of its parameter is known.
+		statusClause += "{held}"
 	}
 	searchClause := func(position int) string {
 		if query == "" {
@@ -928,8 +940,13 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 				  ORDER BY certificates.id LIMIT $3`
 		args = []any{tenantID, afterID, limit}
 	}
+	args = searchArgs(args...)
+	if held != "" {
+		args = append(args, held)
+		sql = strings.Replace(sql, "{held}", heldByClause(len(args)), 1)
+	}
 	var out []Certificate
-	err := s.tenantReads(ctx, tenantID, readStep{TenantRead{sql: sql, args: searchArgs(args...)}, func(rows pgx.Rows) error {
+	err := s.tenantReads(ctx, tenantID, readStep{TenantRead{sql: sql, args: args}, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var c Certificate
 			if err := scanCertificate(rows, &c); err != nil {

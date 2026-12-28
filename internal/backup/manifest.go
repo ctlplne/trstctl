@@ -410,6 +410,11 @@ var Ephemeral = []string{
 	// Without it the next collection dates connections from the lookback
 	// start, as before; it is never needed for a correct restore.
 	"pam_signin_cursors",
+	// Sealed copies of private keys that a run of an ordered rollout carries from
+	// the key home to a destination, deleted as soon as the destination used them.
+	// They are in no backup on purpose: a backup is kept for long, and a run that
+	// lost its copies ends or stops and starts again with a new key.
+	"ordered_rollout_sealed_copies",
 }
 
 // RecoveryClass names how a table is recovered in a disaster.

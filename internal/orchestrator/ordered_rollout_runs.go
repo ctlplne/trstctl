@@ -77,7 +77,7 @@ func (o *Orchestrator) StartOrderedRolloutRun(ctx context.Context, tenantID stri
 			return err
 		}
 		run.Sequence = 1
-		return o.RecordOrderedRolloutRun(ctx, tenantID, raw, run, OrderedRolloutChange{Happened: "started", By: by})
+		return o.RecordOrderedRolloutRun(ctx, tenantID, raw, orderedrollout.Run{}, run, OrderedRolloutChange{Happened: "started", By: by})
 	})
 }
 
@@ -107,7 +107,7 @@ func (o *Orchestrator) ApplyOrderedRollout(ctx context.Context, tenantID, runID,
 		if in.Report != nil {
 			reason = ""
 		}
-		if err := o.RecordOrderedRolloutRun(ctx, tenantID, row.Plan, next, OrderedRolloutChange{Happened: string(in.Kind), By: by, Reason: reason}); err != nil {
+		if err := o.RecordOrderedRolloutRun(ctx, tenantID, row.Plan, run, next, OrderedRolloutChange{Happened: string(in.Kind), By: by, Reason: reason}); err != nil {
 			return err
 		}
 		// After a take-back nothing renews by itself until a person starts again.

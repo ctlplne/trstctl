@@ -15,6 +15,10 @@ package store
 func dueForRenewalSQL(fixed, ari string) string {
 	return `(c.status = 'revoked' OR c.not_after < ` + fixed + `
 		      OR (c.not_before IS NOT NULL AND c.not_after - ((c.not_after - c.not_before) / 3.0) <= ` + ari + `)
+		      -- An ordered rollout starts earlier, for its overlap; the server decides by how much.
+		      OR (c.tenant_id = ANY(ARRAY(SELECT ordered.tenant_id FROM ordered_rollouts ordered WHERE ordered.status = 'active'))
+		        AND c.not_before IS NOT NULL
+		        AND c.not_after - LEAST((c.not_after - c.not_before) * 2 / 3, interval '33 days') <= ` + ari + `)
 		      OR EXISTS (SELECT 1 FROM acme_upstream_ari upstream
 		           WHERE upstream.tenant_id = c.tenant_id AND upstream.certificate_id = c.id AND upstream.authority_id = c.issuing_external_ca_id
 		             AND upstream.fingerprint = c.fingerprint AND upstream.window_start <= ` + ari + `))`
