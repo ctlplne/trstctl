@@ -776,13 +776,18 @@ editions-gate-build: paid-code-check license-keys-check ## The paid code list, t
 		$(GO) list -tags trstctl_core -deps ./cmd/trstctl | grep -E '^$(MODULE)/ee(/|$$)' >&2; \
 		exit 1; \
 	fi
-	@echo ">> the core signer, the ordinary agent, the command line and the operator link zero ee/"
-	@if $(GO) list -tags trstctl_core -deps ./cmd/trstctl-signer | grep -E '^$(MODULE)/ee(/|$$)'; then \
-		echo "FAIL: the trstctl_core signer links ee/ packages" >&2; \
+	@echo ">> the core signer, the core agent, the command line, the operator and the authority link zero ee/"
+	@if $(GO) list -tags trstctl_core -deps ./cmd/trstctl-signer ./cmd/trstctl-agent | grep -E '^$(MODULE)/ee(/|$$)'; then \
+		echo "FAIL: the trstctl_core signer or agent links ee/ packages" >&2; \
 		exit 1; \
 	fi
-	@if $(GO) list -deps ./cmd/trstctl-agent ./cmd/trstctl-cli ./cmd/trstctl-operator | grep -E '^$(MODULE)/ee(/|$$)'; then \
+	@if $(GO) list -deps ./cmd/trstctl-cli ./cmd/trstctl-operator ./cmd/trstctl-authority | grep -E '^$(MODULE)/ee(/|$$)'; then \
 		echo "FAIL: a program without an attach file links ee/ packages" >&2; \
+		exit 1; \
+	fi
+	@echo ">> the ordinary agent links no ee/ package but the one for keys in an appliance's HSM"
+	@if $(GO) list -deps ./cmd/trstctl-agent | grep -E '^$(MODULE)/ee(/|$$)' | grep -v -x -F '$(MODULE)/ee/appliancehsm/device'; then \
+		echo "FAIL: the ordinary agent links another ee/ package" >&2; \
 		exit 1; \
 	fi
 	@echo ">> trstctl_core dependency graph links the core families (PCAS, AGID, XREC, VDEC, PQC)"

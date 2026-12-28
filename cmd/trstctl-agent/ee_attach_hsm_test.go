@@ -6,29 +6,31 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
-// Only the agent image with a hardware token links paid code. Every other
-// agent, the Core build included, links nothing under ee/ and no HSM driver.
-func TestOnlyTheTokenImageAgentLinksPaidCode(t *testing.T) {
+// The official agent links the paid code for keys in an appliance's HSM and nothing else
+// under ee/. The image for a hardware token adds that token's driver. The Core build links
+// nothing under ee/, whatever other tag it has.
+func TestTheAgentLinksOnlyThePaidCodeOfItsBuild(t *testing.T) {
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases := []struct {
+	type build struct {
 		tags string
-		paid bool
-	}{{"", false}, {"trstctl_core", false}, {"trstctl_core,trstctl_agent_hsm", false}}
-	// The token image is the one build that a copy without ee/ cannot make.
+		paid []string
+	}
+	cases := []build{{"trstctl_core", nil}, {"trstctl_core,trstctl_agent_hsm", nil}}
+	// A copy without ee/ can make only the Core builds.
 	if repotree.HasPaidCode(t) {
-		cases = append(cases, struct {
-			tags string
-			paid bool
-		}{"trstctl_agent_hsm", true})
+		cases = append(cases,
+			build{"", []string{"appliancehsm/device"}},
+			build{"trstctl_agent_hsm", []string{"agenthsm", "appliancehsm/device", "kms/pkcs11"}})
 	}
 	for _, tc := range cases {
 		command := exec.Command("go", "list", "-deps", "-tags", tc.tags, "./cmd/trstctl-agent") // #nosec G204 -- fixed local go tool listing this repository (CWE-78)
@@ -40,12 +42,13 @@ func TestOnlyTheTokenImageAgentLinksPaidCode(t *testing.T) {
 		}
 		var paid []string
 		for _, dependency := range strings.Fields(string(output)) {
-			if strings.HasPrefix(dependency, "trstctl.com/trstctl/ee/") {
-				paid = append(paid, dependency)
+			if name, found := strings.CutPrefix(dependency, "trstctl.com/trstctl/ee/"); found {
+				paid = append(paid, name)
 			}
 		}
-		if got := len(paid) > 0; got != tc.paid {
-			t.Errorf("agent built with tags %q links %v", tc.tags, paid)
+		slices.Sort(paid)
+		if !slices.Equal(paid, tc.paid) {
+			t.Errorf("agent built with tags %q links %v under ee/, want %v", tc.tags, paid, tc.paid)
 		}
 	}
 }

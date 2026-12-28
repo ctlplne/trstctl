@@ -9,8 +9,10 @@ module='trstctl.com/trstctl'
 # The core families (PCAS, AGID, XREC, VDEC, PQC) no longer pass through here:
 # they live under internal/ and attach through the untagged attach_families.go
 # files, which import nothing from ee/.
-agent_seam='cmd/trstctl-agent/ee_attach_hsm.go'
-allowlist="cmd/trstctl/ee_attach.go cmd/trstctl-signer/ee_attach.go ${agent_seam}"
+# The agent has two: ee_attach.go for keys in an appliance's HSM, and the one of the
+# token image, which needs its own tag as well.
+token_seam='cmd/trstctl-agent/ee_attach_hsm.go'
+allowlist="cmd/trstctl/ee_attach.go cmd/trstctl-signer/ee_attach.go cmd/trstctl-agent/ee_attach.go ${token_seam}"
 # Files that mention ee/ import paths only inside string-literal *fixtures*
 # (test data written into a temp tree at runtime), not as real imports of the
 # file's own package. The AST-level licenseboundary analyzer in tools/trstctllint
@@ -62,8 +64,8 @@ check() {
       if ! grep -qE '^//go:build .*!trstctl_core' "${f}"; then
         out="${out}${f}: allowlisted ee attach seam MISSING the //go:build !trstctl_core constraint
 "
-      elif [ "${f#./}" = "${agent_seam}" ] && ! grep -qxF '//go:build trstctl_agent_hsm && !trstctl_core' "${f}"; then
-        out="${out}${f}: the agent attach seam must read //go:build trstctl_agent_hsm && !trstctl_core
+      elif [ "${f#./}" = "${token_seam}" ] && ! grep -qxF '//go:build trstctl_agent_hsm && !trstctl_core' "${f}"; then
+        out="${out}${f}: the token image's attach seam must read //go:build trstctl_agent_hsm && !trstctl_core
 "
       fi
     elif is_fixture_excluded "${f}"; then
@@ -120,14 +122,14 @@ EOF
   restore_seam
   trap - EXIT
 
-  if [ ! -f "${agent_seam}" ]; then
-    trap 'rm -f "${agent_seam}"' EXIT
-    printf '//go:build !trstctl_core\n\npackage main\n\nimport _ "%s/ee"\n' "${module}" > "${agent_seam}"
+  if [ ! -f "${token_seam}" ]; then
+    trap 'rm -f "${token_seam}"' EXIT
+    printf '//go:build !trstctl_core\n\npackage main\n\nimport _ "%s/ee"\n' "${module}" > "${token_seam}"
     if ! check | grep -q 'must read //go:build trstctl_agent_hsm'; then
-      echo "editions-guard SELF-TEST FAILED: an agent seam without its own build tag was not detected" >&2
+      echo "editions-guard SELF-TEST FAILED: a token image seam without its own build tag was not detected" >&2
       exit 1
     fi
-    rm -f "${agent_seam}"
+    rm -f "${token_seam}"
     trap - EXIT
   fi
   echo "editions-guard self-test: OK (planted violations detected)"
@@ -140,7 +142,7 @@ if [ -n "${violations}" ]; then
   echo "" >&2
   echo "Core may never import ee/. The only exceptions are the tagged attach seams" >&2
   echo "(${allowlist})," >&2
-  echo "each of which must carry //go:build !trstctl_core; the agent's also its own tag." >&2
+  echo "each of which must carry //go:build !trstctl_core; the token image's also its own tag." >&2
   exit 1
 fi
 
