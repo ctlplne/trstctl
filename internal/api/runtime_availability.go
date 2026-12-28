@@ -161,6 +161,11 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		"getPAMCaseTimeline", "addPAMCaseLine", "listPAMCaseNotes", "addPAMCaseNote", "holdPAMCaseRecordings", "releasePAMCaseHolds",
 		"submitPAMCase", "reviewPAMCase", "reopenPAMCase", "exportPAMCase":
 		return runtimeDependency(a.pamCases != nil, PAMCasesUnlicensed)
+	case "listAccessCampaigns", "createAccessCampaign", "stopAccessCampaign", "startAccessCampaignRound", "getAccessCampaignRound",
+		"closeAccessCampaignRound", "reassignAccessCampaignItems", "retryAccessCampaignWithdrawal", "getAccessCampaignResult",
+		"listAccessCampaignQueue", "decideAccessCampaignItems", "listAccessDelegations", "createAccessDelegation", "endAccessDelegation",
+		"listAccessExceptions", "answerAccessException":
+		return runtimeDependency(a.accessCampaigns != nil, AccessCampaignsUnlicensed)
 	case "listPolicyReleases", "createPolicyRelease", "getPolicyRelease", "publishPolicyRelease", "listPolicySites", "enrollPolicySite",
 		"getPolicySiteCard", "removePolicySite", "getPolicyOffer", "submitPolicyReport", "listPolicyRollouts", "startPolicyRollout",
 		"advancePolicyRollout", "pausePolicyRollout", "resumePolicyRollout", "leaveOutPolicySite", "takeBackPolicyRollout",

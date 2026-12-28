@@ -11,6 +11,7 @@ import (
 
 	"trstctl.com/trstctl/internal/editionledger"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // The license table (internal/license) says which edition holds which feature.
@@ -94,7 +95,7 @@ func TestNothingFreeIsCalledLicensed(t *testing.T) {
 		t.Fatal(err)
 	}
 	sentences := regexp.MustCompile(`[.!?]["')]?\s+|\n\s*\n|\n[-*|#]|",\n`)
-	for _, file := range files {
+	for _, file := range repotree.Trees(t, files...) {
 		for _, sentence := range sentences.Split(read(t, file), -1) {
 			sentence = strings.Join(strings.Fields(sentence), " ")
 			for _, free := range freeSubjects {
@@ -127,6 +128,7 @@ func TestFreeGuardFindsAContradiction(t *testing.T) {
 
 // ee/README.md names every paid feature of the table, and lists a folder once.
 func TestEEReadmeNamesEveryPaidFeature(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	body := read(t, "../ee/README.md")
 	for _, f := range paidFeatures() {
 		if !strings.Contains(body, "`"+string(f)+"`") {

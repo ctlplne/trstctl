@@ -242,8 +242,10 @@ def test_server(tree: Path, shard: int, shards: int, results: Results) -> bool:
     return ok
 
 
-def skips_of_the_core_alone(skipped: dict[tuple[str, str], str]) -> list[str]:
-    """The skips that the whole repository does not have. Each is run there."""
+def skips_of_the_core_alone(tree: Path, skipped: dict[tuple[str, str], str]) -> list[str]:
+    """The skips that the whole repository does not have. Each is run there, and what runs
+    there is tried in the Core once more: an image that could not be pulled for the first
+    try skips a test, and has nothing to do with the paid code."""
     others = {key: reason for key, reason in skipped.items() if NO_PAID_CODE not in reason}
     if not others:
         return []
@@ -255,21 +257,29 @@ def skips_of_the_core_alone(skipped: dict[tuple[str, str], str]) -> list[str]:
         packages.setdefault(package, set()).add(test.split("/")[0])
     there = Results()
     for package, names in sorted(packages.items()):
-        # The lane of internal/server runs under the race detector, and some
-        # tests skip there for that.
-        race = ["-race"] if package == SERVER else []
-        go_test(ROOT, there, *race, "-run", only(list(names)), package, core=False)
+        go_test(ROOT, there, *race(package), "-run", only(list(names)), package, core=False)
+    alone = {key: reason for key, reason in others.items() if key not in there.skipped}
+    again = Results()
+    for package in sorted({package for package, _ in alone}):
+        names = {test.split("/")[0] for of, test in alone if of == package}
+        if not go_test(tree, again, *race(package), "-run", only(list(names)), package):
+            return [f"failed on the second try: {name}" for name in again.failed]
     return [f"{package} {test} skips only without ee/: {reason}"
-            for (package, test), reason in sorted(others.items()) if (package, test) not in there.skipped]
+            for (package, test), reason in sorted(alone.items()) if (package, test) in again.skipped]
 
 
-def report(results: Results) -> list[str]:
+def race(package: str) -> list[str]:
+    """The lane of internal/server runs under the race detector, and some tests skip for that."""
+    return ["-race"] if package == SERVER else []
+
+
+def report(tree: Path, results: Results) -> list[str]:
     paid = sum(NO_PAID_CODE in reason for reason in results.skipped.values())
     print(f"\ntests: {results.passed} passed, {len(results.failed)} failed, {len(results.skipped)} skipped "
           f"({paid} because they read the commercial code)")
     for (package, test), reason in sorted(results.skipped.items()):
         print(f"SKIP {package.removeprefix(MODULE + '/')} {test}: {reason}")
-    return [f"failed: {name}" for name in results.failed] + skips_of_the_core_alone(results.skipped)
+    return [f"failed: {name}" for name in results.failed] + skips_of_the_core_alone(tree, results.skipped)
 
 
 def linked_paid_packages(tree: Path) -> list[str]:
@@ -379,7 +389,7 @@ def main() -> int:
             ok = test_packages(tree, *args.shard, results) and ok
         if args.part in ("all", "server"):
             ok = test_server(tree, *args.shard, results) and ok
-        findings += report(results)
+        findings += report(tree, results)
         if not ok and not results.failed:
             findings.append("a test run failed; see above")
         for finding in findings:

@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -301,16 +300,15 @@ func NoticeBlock(f license.Feature) string { return "paid-" + string(f) }
 // Pages are README.md and every page under docs/ that carries a generated block.
 func Pages(root string) ([]string, error) {
 	pages := []string{"README.md"}
-	err := filepath.WalkDir(filepath.Join(root, "docs"), func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".md") {
+	tree := os.DirFS(root)
+	err := fs.WalkDir(tree, "docs", func(page string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(page, ".md") {
 			return err
 		}
-		content, err := os.ReadFile(path) // #nosec G304 -- developer tool reading the repo paths it is pointed at (CWE-22)
-		if err != nil || !bytes.Contains(content, []byte("<!-- edition-ledger:begin ")) {
-			return err
+		content, err := fs.ReadFile(tree, page)
+		if err == nil && bytes.Contains(content, []byte("<!-- edition-ledger:begin ")) {
+			pages = append(pages, page)
 		}
-		relative, err := filepath.Rel(root, path)
-		pages = append(pages, filepath.ToSlash(relative))
 		return err
 	})
 	return pages, err

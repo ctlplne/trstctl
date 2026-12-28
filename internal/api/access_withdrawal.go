@@ -25,7 +25,6 @@ import (
 //	id:<id>                             a machine identity
 //	pam-account:<type>/<id>             a brokered account
 //	secret-member:<project>:<subject>   a person in a secrets project
-const secretMemberPrefix = "secret-member:"
 
 // MemberPrincipal is what the member may do now by the roles their member record
 // holds. It is for work that runs after the person asked for it: a member who

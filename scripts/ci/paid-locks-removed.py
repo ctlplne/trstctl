@@ -89,7 +89,9 @@ TOOL_WORDS = {
     "managed_key": "byok", "report_schedule": "audit_compliance", "audit_anchor": "audit_compliance",
     "managed_offering_tenant": "provider_plane", "saml": "enterprise_sso", "scim": "enterprise_sso",
     "ldap": "enterprise_sso", "enterprise_support": "ha_support", "recording_search": "pam_recording_search",
-    "search_access_recording": "pam_recording_search",
+    "search_access_recording": "pam_recording_search", "estate": "estate_cbom", "cmdb_sync": "cmdb_sync",
+    "pam_case": "pam_cases", "access_campaign": "access_campaigns", "policy_release": "policy_fleet",
+    "policy_rollout": "policy_fleet", "policy_site": "policy_fleet", "policy_center": "policy_fleet",
 }
 
 # Settings that switch a paid feature on. The server must refuse to start with
@@ -110,6 +112,8 @@ SIGNER_FLAGS = (
 PAID_EVENTS = {
     "managed_key.": "byok", "compliance.report": "audit_compliance", "audit.anchored": "audit_compliance",
     "federation.": "ha_support", "provider.tenant": "provider_plane", "scim.": "enterprise_sso",
+    "estate.": "estate_cbom", "cmdb_sync.": "cmdb_sync", "pam.case.": "pam_cases",
+    "access_campaign.": "access_campaigns", "policy_fleet.": "policy_fleet",
 }
 
 
@@ -259,15 +263,51 @@ def ee_only_routes() -> list[str]:
     """Route addresses written in ee/ that the Core API description lacks."""
     core = json.loads((ROOT / "internal/api/testdata/openapi.golden.json").read_text())["paths"]
     known = {re.sub(r"\{[^}]*\}", "{}", p) for p in core}
+
+    def declared(route: str) -> bool:
+        route = re.sub(r"\{[^}]*\}", "{}", route)
+        # An address that ends with a slash is the beginning of one that the code completes.
+        return route.rstrip("/") in known or route.endswith("/") and any(p.startswith(route) for p in known)
+
     found = set()
     for source in (ROOT / "ee").rglob("*.go"):
         # The vendor clients and their stand-ins name other companies' addresses; they serve none here.
         if source.name.endswith("_test.go") or source.relative_to(ROOT / "ee").parts[0] in VENDOR_CLIENTS:
             continue
         for route in re.findall(r'"(?:[A-Z]+ )?(/(?:api/v1|provider|scim|auth)/[A-Za-z0-9_./{}-]+)"', source.read_text()):
-            if re.sub(r"\{[^}]*\}", "{}", route.rstrip("/")) not in known:
+            if not declared(route):
                 found.add(route)
     return sorted(found)
+
+
+# The feature behind each refusal that internal/api declares.
+REFUSALS = {
+    "AccessCampaignsUnlicensed": "access_campaigns", "CMDBSyncUnlicensed": "cmdb_sync", "EstateUnlicensed": "estate_cbom",
+    "PAMCasesUnlicensed": "pam_cases", "PAMRecordingSearchUnlicensed": "pam_recording_search",
+    "PolicyFleetUnlicensed": "policy_fleet",
+}
+
+
+def licensed_operations() -> list[tuple[str, str, str]]:
+    """Every operation that Core declares and that only paid code answers: (feature, method,
+    address), from the server's own list of operations that are not available."""
+    source = (ROOT / "internal/api/runtime_availability.go").read_text()
+    paths = json.loads((ROOT / "internal/api/testdata/openapi.golden.json").read_text())["paths"]
+    places = {op["operationId"]: (method.upper(), path) for path, methods in paths.items()
+              for method, op in methods.items() if isinstance(op, dict) and "operationId" in op}
+    out = []
+    for block in re.split(r"\n\tcase ", source)[1:]:
+        refusal = re.search(r"\b(\w+Unlicensed)\b", block)
+        if not refusal:
+            continue
+        if refusal.group(1) not in REFUSALS:
+            raise SystemExit(f"name the feature of {refusal.group(1)} in REFUSALS")
+        names = re.findall(r'"(\w+)"', block.split(":\n", 1)[0])
+        out += [(REFUSALS[refusal.group(1)], *places[name]) for name in names]
+    missing = set(REFUSALS.values()) - {feature for feature, _, _ in out}
+    if missing:
+        raise SystemExit(f"no operation found for {sorted(missing)}; the extraction is broken")
+    return out
 
 
 def route_feature(route: str) -> str:
@@ -314,7 +354,9 @@ def try_routes(report: Report, token: str) -> None:
                 report.refusal(route_feature(route), f"{method} {route}", text)
             else:
                 report.works(route_feature(route), f"route of the Enterprise code exists: {method} {route} -> {status}")
-    for feature, method, path, body in ACTIONS:
+    declared = [(feature, method, re.sub(r"\{[^}]*\}", str(uuid.uuid4()), path), None if method == "GET" else {})
+                for feature, method, path in licensed_operations()]
+    for feature, method, path, body in [*ACTIONS, *declared]:
         status, text = request(method, path, token, body)
         if status == 0:
             report.failures.append(f"{feature}: no answer to {method} {path}")
