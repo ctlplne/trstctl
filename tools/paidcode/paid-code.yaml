@@ -292,63 +292,34 @@ features:
         reason: "Mixed client: free on-demand reports and legal holds, and two paid calls that the server refuses without a license."
         covers: ["/api/v1/compliance/report-schedules/${encodeURIComponent(id)}/run", /api/v1/compliance/report-signing-key]
   provider_plane:
-    ee: [ee/provider]
+    ee: [ee/provider, ee/providerservices, ee/providersettings, ee/psa, ee/rmm, ee/docsys]
     signals:
       routes: [/provider/v1, /api/v1/managed-offering]
       prefixes: [TRSTCTL_PROVIDER]
     outside:
+      - path: internal/config/config_provider_billing_targets.go
+        state: stays
+        reason: Core reads every setting so that it can refuse it in words; ee/providersettings checks them.
+      - path: internal/orchestrator/provider_deliveries.go
+        state: stays
+        reason: "The outbox destinations, keys and formats, and the repair of accepted work whose queue entry was not committed."
+      - path: internal/orchestrator/provider_waiting.go
+        state: stays
+        reason: Keeps accepted work waiting, unsent and visible, while this program has no Provider license for it.
+      - path: internal/server/provider_waiting.go
+        state: stays
+        reason: Keeps accepted work waiting, unsent and visible, while this program has no Provider license for it.
+      - path: internal/orchestrator/managed_offering.go
+        state: stays
+        reason: The request and answer that the free route and its description name; registering a managed customer is ee/providerservices.
+      - path: internal/api/managed_offering.go
+        state: stays
+        reason: The status, account check and admission serve free features; provisioning refuses unless ee/providerservices is attached.
+        covers: [/api/v1/managed-offering/tenants, license.FeatureProviderPlane]
       - path: internal/api/paid_addresses.go
         state: stays
         reason: Only the addresses and feature names, so that Core can say that an address needs a license.
         covers: [license.FeatureProviderPlane]
-      - path: internal/psa
-        state: moves soon
-        order: provider services
-        reason: Managed customer operations are Provider.
-      - path: internal/rmm
-        state: moves soon
-        order: provider services
-        reason: Managed customer operations are Provider.
-      - path: internal/docsys
-        state: moves soon
-        order: provider services
-        reason: Managed customer operations are Provider.
-      - path: internal/server/provider_psa_tickets.go
-        state: moves soon
-        order: provider services
-        reason: Managed customer operations are Provider.
-      - path: internal/server/provider_rmm.go
-        state: moves soon
-        order: provider services
-        reason: Managed customer operations are Provider.
-      - path: internal/server/provider_doc_records.go
-        state: moves soon
-        order: provider services
-        reason: Managed customer operations are Provider.
-      - path: internal/orchestrator/provider_psa_tickets.go
-        state: moves soon
-        order: provider services
-        reason: Managed customer operations are Provider.
-      - path: internal/orchestrator/provider_rmm.go
-        state: moves soon
-        order: provider services
-        reason: Managed customer operations are Provider.
-      - path: internal/orchestrator/provider_rmm_actions.go
-        state: moves soon
-        order: provider services
-        reason: Managed customer operations are Provider.
-      - path: internal/orchestrator/provider_doc_records.go
-        state: moves soon
-        order: provider services
-        reason: Managed customer operations are Provider.
-      - path: internal/orchestrator/managed_offering.go
-        state: moves soon
-        order: provider services
-        reason: Managed customer operations are Provider.
-      - path: internal/api/managed_offering.go
-        state: moves soon
-        order: provider services
-        reason: Only provisioning is paid; the status, account check and admission serve free features.
       - path: internal/store/provider_psa_tickets.go
         state: stays
         reason: Projections call these to replay and back up provider history.
@@ -436,10 +407,6 @@ features:
         state: stays
         reason: Core reads every setting so that it can refuse it in words.
         covers: ["TRSTCTL_PROVIDER*"]
-      - path: internal/server/provider_billing_sync.go
-        state: moves soon
-        order: provider services
-        reason: Billing sync to a PSA is Provider.
   metering:
     ee: [ee/billing]
     signals:
@@ -450,18 +417,6 @@ features:
         state: stays
         reason: Only the addresses and feature names, so that Core can say that an address needs a license.
         covers: [license.FeatureMetering]
-      - path: internal/server/provider_billing_sync.go
-        state: moves soon
-        order: provider services
-        reason: Billing sync is Provider.
-      - path: internal/orchestrator/provider_billing_sync.go
-        state: moves soon
-        order: provider services
-        reason: Billing sync is Provider.
-      - path: internal/config/config_provider_billing_sync.go
-        state: moves soon
-        order: provider services
-        reason: Billing sync is Provider.
       - path: internal/store/provider_billing_sync.go
         state: stays
         reason: Projections call these to replay and back up billing pushes.

@@ -27,12 +27,18 @@ func eeLocalCommand(context.Context, []string, func(string) string, io.Writer, i
 
 // attachEE is the core-only no-op twin. The trstctl_core build links this file
 // instead of ee_attach.go, proving core stands alone with zero ee/ packages.
-func attachEE(_ context.Context, cfg *config.Config, _ *slog.Logger, _ *license.Manager, deps *server.Deps) error {
+func attachEE(_ context.Context, cfg *config.Config, log *slog.Logger, _ *license.Manager, deps *server.Deps) error {
 	if cfg != nil && cfg.Federation.Enabled {
 		return errors.New("federation.enabled needs the Enterprise build and a license with the ha_support feature; this is the community build: set federation.enabled=false")
 	}
+	if cfg != nil && len(cfg.Provider.BillingSync.Targets) > 0 {
+		log.Warn("provider.billing_sync needs a Provider license, and this program has no Provider services: nothing is sent to these systems")
+	}
 	return requireTenantAuthAttachment(cfg, deps)
 }
+
+// eeCheckSettings is the core-only twin: there are no paid settings to check.
+func eeCheckSettings(*config.Config) error { return nil }
 
 func attachEEProjectionOptions(
 	ctx context.Context,

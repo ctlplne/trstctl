@@ -134,6 +134,7 @@ type API struct {
 	workloadIdentities              WorkloadIdentityService
 	managedOfferingProviderTenantID string
 	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
+	provisionTenant                 ManagedTenantProvisioner
 	// deploymentTenantCount overrides the store's bounded tenant count in tests.
 	deploymentTenantCount func(context.Context) (int, error)
 
@@ -391,6 +392,7 @@ type config struct {
 	workloadIdentities              WorkloadIdentityService
 	managedOfferingProviderTenantID string
 	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
+	provisionTenant                 ManagedTenantProvisioner
 
 	scim                       *SCIMConfig
 	agentTokens                BootstrapTokenIssuer
@@ -952,6 +954,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	a.revocationNotices = cfg.revocationNotices
 	a.workloadIdentities = cfg.workloadIdentities
 	a.admitTenant = cfg.admitTenant
+	a.provisionTenant = cfg.provisionTenant
 	a.bindLifecyclePolicy()
 	if a.auth != nil {
 		a.oidcPreLogin = newOIDCPreLoginStore(a.store, a.auth.PreLoginTTL, specialAbuseLimits.preLoginLimits())

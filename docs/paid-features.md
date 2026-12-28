@@ -246,24 +246,23 @@ Feature `provider_plane`, in Provider / MSP.
 Code under `ee/`:
 
 - `ee/provider`
+- `ee/providerservices`
+- `ee/providersettings`
+- `ee/psa`
+- `ee/rmm`
+- `ee/docsys`
 
 Outside `ee/`:
 
 | Path | State | Why |
 | --- | --- | --- |
+| `internal/config/config_provider_billing_targets.go` | stays | Core reads every setting so that it can refuse it in words; ee/providersettings checks them. |
+| `internal/orchestrator/provider_deliveries.go` | stays | The outbox destinations, keys and formats, and the repair of accepted work whose queue entry was not committed. |
+| `internal/orchestrator/provider_waiting.go` | stays | Keeps accepted work waiting, unsent and visible, while this program has no Provider license for it. |
+| `internal/server/provider_waiting.go` | stays | Keeps accepted work waiting, unsent and visible, while this program has no Provider license for it. |
+| `internal/orchestrator/managed_offering.go` | stays | The request and answer that the free route and its description name; registering a managed customer is ee/providerservices. |
+| `internal/api/managed_offering.go` | stays | The status, account check and admission serve free features; provisioning refuses unless ee/providerservices is attached. |
 | `internal/api/paid_addresses.go` | stays | Only the addresses and feature names, so that Core can say that an address needs a license. |
-| `internal/psa` | moves soon (provider services) | Managed customer operations are Provider. |
-| `internal/rmm` | moves soon (provider services) | Managed customer operations are Provider. |
-| `internal/docsys` | moves soon (provider services) | Managed customer operations are Provider. |
-| `internal/server/provider_psa_tickets.go` | moves soon (provider services) | Managed customer operations are Provider. |
-| `internal/server/provider_rmm.go` | moves soon (provider services) | Managed customer operations are Provider. |
-| `internal/server/provider_doc_records.go` | moves soon (provider services) | Managed customer operations are Provider. |
-| `internal/orchestrator/provider_psa_tickets.go` | moves soon (provider services) | Managed customer operations are Provider. |
-| `internal/orchestrator/provider_rmm.go` | moves soon (provider services) | Managed customer operations are Provider. |
-| `internal/orchestrator/provider_rmm_actions.go` | moves soon (provider services) | Managed customer operations are Provider. |
-| `internal/orchestrator/provider_doc_records.go` | moves soon (provider services) | Managed customer operations are Provider. |
-| `internal/orchestrator/managed_offering.go` | moves soon (provider services) | Managed customer operations are Provider. |
-| `internal/api/managed_offering.go` | moves soon (provider services) | Only provisioning is paid; the status, account check and admission serve free features. |
 | `internal/store/provider_psa_tickets.go` | stays | Projections call these to replay and back up provider history. |
 | `internal/store/provider_rmm_devices.go` | stays | Projections call these to replay and back up provider history. |
 | `internal/store/provider_doc_records.go` | stays | Projections call these to replay and back up provider history. |
@@ -292,7 +291,6 @@ Outside `ee/`:
 | `internal/api/routes_platform.go` | stays | The route table of all features; without the Enterprise code the route refuses. |
 | `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
 | `internal/config/config.go` | stays | Core reads every setting so that it can refuse it in words. |
-| `internal/server/provider_billing_sync.go` | moves soon (provider services) | Billing sync to a PSA is Provider. |
 
 ## metering
 
@@ -307,9 +305,6 @@ Outside `ee/`:
 | Path | State | Why |
 | --- | --- | --- |
 | `internal/api/paid_addresses.go` | stays | Only the addresses and feature names, so that Core can say that an address needs a license. |
-| `internal/server/provider_billing_sync.go` | moves soon (provider services) | Billing sync is Provider. |
-| `internal/orchestrator/provider_billing_sync.go` | moves soon (provider services) | Billing sync is Provider. |
-| `internal/config/config_provider_billing_sync.go` | moves soon (provider services) | Billing sync is Provider. |
 | `internal/store/provider_billing_sync.go` | stays | Projections call these to replay and back up billing pushes. |
 | `internal/usage` | stays | Free features count usage here. |
 

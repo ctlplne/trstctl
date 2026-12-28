@@ -1930,6 +1930,7 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 			"external_ca_provider_failed", "external_ca_record_failed", "external_ca_result_encode_failed",
 			"external_ca_idempotency_failed", "external_ca_result_decode_failed", "external_ca_observation_failed",
 			"external_ca_dns01_unconfigured", "external_delivery_timeout", "notification_receiver_not_configured", store.NotificationNoChannelExpired, "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive, notify.ApprovalInactive, store.ClosedSiteNotification,
+			ProviderLicenseWaitClass,
 			"postgres_session_termination_denied",
 			store.NotificationMailUnreachable, store.NotificationMailNameNotFound, store.NotificationMailTLSRefused,
 			store.NotificationMailSignInRefused, store.NotificationMailRecipientRefused, store.NotificationMailRefused,

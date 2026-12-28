@@ -29522,6 +29522,8 @@ export interface components {
             tenant_band?: number;
             /** @enum {string} */
             tier: "community" | "enterprise" | "provider";
+            waiting_provider_work?: number;
+            waiting_provider_work_note?: string;
         };
         ManagedTenant: {
             /** Format: date-time */

@@ -59,6 +59,8 @@ var binders = map[string]bool{
 	storeSuffix + ".WithTenantEvent":                       true,
 	storeSuffix + ".WithMachineAuthMethodAdmissionEventTx": true,
 	orchSuffix + ".withTenantCommand":                      true,
+	// TenantCommand is withTenantCommand for attached code.
+	orchSuffix + ".TenantCommand": true,
 	// requestConnectorRollback forwards the context withTenantCommand bound to
 	// its record callback.
 	orchSuffix + ".requestConnectorRollback": true,

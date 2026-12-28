@@ -95,7 +95,6 @@ var notFoundSentinels = []struct {
 // deliberately not a 404 here, each with the reason.
 var notFoundSentinelExempt = map[string]string{
 	"orchestrator.ErrIdempotencyNotFound":   "an internal replay-bookkeeping condition, never a client's missing record",
-	"orchestrator.ErrRMMDeviceUnknown":      "names a device in the customer's RMM inventory; the RMM action handlers classify it",
 	"orchestrator.ErrADCSDatabaseCAUnknown": "names a CA the directory read does not know; the AD CS handlers classify it",
 	"api.ErrKeyVaultDisableNotKeyVault":     "a refusal (wrong certificate kind), not a missing record",
 	"store.ErrOIDCPreLoginNotFound":         "a sign-in that this browser did not start or already finished; the sign-in callback refuses it and starts again",

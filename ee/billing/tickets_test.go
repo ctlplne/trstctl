@@ -13,18 +13,18 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/ee/billing"
+	"trstctl.com/trstctl/ee/providerservices"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/notify"
-	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 type ticketQueuer struct {
 	mu     sync.Mutex
-	alerts []orchestrator.PSATicketAlert
+	alerts []providerservices.PSATicketAlert
 	closes []string
 }
 
-func (q *ticketQueuer) QueuePSATicketAlert(_ context.Context, tenantID string, a orchestrator.PSATicketAlert) (string, error) {
+func (q *ticketQueuer) QueuePSATicketAlert(_ context.Context, tenantID string, a providerservices.PSATicketAlert) (string, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	a.TargetID = tenantID[:8] + "/" + a.TargetID

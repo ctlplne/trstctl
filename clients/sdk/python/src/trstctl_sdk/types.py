@@ -13095,6 +13095,8 @@ ManagedOfferingStatus = TypedDict(
         'served': bool,
         'tenant_band': int,
         'tier': str,
+        'waiting_provider_work': int,
+        'waiting_provider_work_note': str,
     },
     total=False,
 )

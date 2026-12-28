@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/ee/billing"
+	"trstctl.com/trstctl/ee/providerservices"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/crypto"
@@ -1623,9 +1624,9 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		status, code = http.StatusBadRequest, "rmm_action_invalid"
 	case errors.Is(err, ErrRMMActionsUnavailable):
 		status, code = http.StatusServiceUnavailable, "rmm_actions_unavailable"
-	case errors.Is(err, orchestrator.ErrRMMDeviceUnknown):
+	case errors.Is(err, providerservices.ErrRMMDeviceUnknown):
 		status, code = http.StatusNotFound, "rmm_device_unknown"
-	case errors.Is(err, orchestrator.ErrRMMActionInFlight):
+	case errors.Is(err, providerservices.ErrRMMActionInFlight):
 		status, code = http.StatusConflict, "rmm_action_in_flight"
 	case errors.Is(err, ErrTemplateInvalid):
 		status, code = http.StatusBadRequest, "template_invalid"

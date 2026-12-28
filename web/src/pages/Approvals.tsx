@@ -1203,7 +1203,7 @@ function GenericRequestSummary({ row, detailed = false }: { row: ApprovalQueueRo
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Eyebrow as="p">{t("approvals.design.change")}</Eyebrow>
-          <h3 className="mt-1 text-lg font-semibold">{actionSummary(row)}</h3>
+          <h3 className="mt-1 text-lg font-semibold wrap-anywhere">{actionSummary(row)}</h3>
         </div>
         <StatusBadge vocabulary="lifecycle" value="pending" label={t("approvals.design.policyRequiredShort")} tone="warning" />
       </div>
@@ -1240,7 +1240,7 @@ function IssuanceRequestSummary({ request }: { request: IssuanceRequest }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Eyebrow as="p">{t("approvals.design.change")}</Eyebrow>
-          <h3 className="mt-1 text-lg font-semibold">{t("approvals.design.issueSubject", { subject: request.subject })}</h3>
+          <h3 className="mt-1 text-lg font-semibold wrap-anywhere">{t("approvals.design.issueSubject", { subject: request.subject })}</h3>
         </div>
         <StatusBadge vocabulary="lifecycle" value="pending" label={t("approvals.design.policyRequiredShort")} tone="warning" />
       </div>

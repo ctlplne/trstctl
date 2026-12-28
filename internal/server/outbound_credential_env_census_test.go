@@ -21,15 +21,15 @@ import (
 //
 //	(a) an env reader (os.LookupEnv, os.Getenv, os.Environ, os.ExpandEnv,
 //	    os.Expand, syscall.Getenv, syscall.Environ, or one of them passed as a
-//	    value) takes a name that is not a constant, outside lookupEnvCredential
-//	    and resolveDeploymentCredentialRef;
+//	    value) takes a name that is not a constant, outside lookupEnvCredential;
 //	(b) resolveOperatorCredentialRef or resolveOperatorCredentialBytesRef is used
 //	    outside the ServiceNow ticket and close handlers and the Slack app;
 //	(c) PinClient or a bound resolver is handed http.DefaultClient;
 //	(d) lookupEnvCredential is used outside the three resolvers in
 //	    outbound_credentials.go;
-//	(e) resolveDeploymentCredentialRef, which also reads file: references, is used
-//	    outside the four Provider-plane files;
+//	(e) a file: or env: deployment reference resolver appears in this package:
+//	    that reading belongs to the paid Provider services, which have their own
+//	    census;
 //	(f) boundCredentialEnvValue, which reads a value without pinning a client, is
 //	    used outside its fixed-destination callers.
 //
@@ -53,9 +53,8 @@ func TestOutboundEnvCredentialReadsStayInTheResolvers(t *testing.T) {
 		"lookupEnvCredential":               3,
 		"resolveOperatorCredentialRef":      3,
 		"resolveOperatorCredentialBytesRef": 3,
-		"resolveDeploymentCredentialRef":    4,
 		"boundCredentialEnvValue":           7,
-		"env read by a resolver":            2,
+		"env read by a resolver":            1,
 		"bound client call":                 1,
 	} {
 		if got := census.found[name]; got < least {
@@ -178,7 +177,6 @@ func TestOutboundEnvCredentialCensusCatchesEveryRule(t *testing.T) {
 		"itsm.go":              "package server\nimport \"context\"\nfunc (d *issuanceDispatcher) handleServiceNowTicket(ctx context.Context) { _, _ = resolveOperatorCredentialRef(ctx, \"env:X\") }\n",
 		"slack_app.go":         "package server\nimport \"context\"\nfunc (a *slackAppServer) verified(ctx context.Context) { _, _ = resolveOperatorCredentialBytesRef(ctx, \"env:X\") }\n",
 		"audit_feed_syslog.go": "package server\nimport \"context\"\nfunc deliverSyslogBatch(ctx context.Context, ref string) { _, _ = boundCredentialEnvValue(ctx, ref, \"syslog+tls://x.example\") }\n",
-		"provider_rmm.go":      "package server\nfunc collect(ref string) { _, _ = resolveDeploymentCredentialRef(ref) }\n",
 		"constants.go":         "package server\nimport \"os\"\nconst prefix = \"TRSTCTL_\"\nconst envName = prefix + \"X\"\nfunc read() string { return os.Getenv(envName) + os.Getenv(\"TRSTCTL_Y\") + os.Getenv(prefix+\"Z\") }\n",
 		"bound.go":             "package server\nimport (\"context\"; \"net/http\")\nfunc use(ctx context.Context, ref string) { _, _ = resolveBoundCredentialRef(ctx, ref, &http.Client{}) }\n",
 	}
@@ -223,9 +221,8 @@ func serverEnvCensus() *envCensus {
 		"cloud_machine_changes.go":    "issuanceDispatcher.handleCloudMachineChange",
 		"cloud_replacement_worker.go": "issuanceDispatcher.replacementRoleReadback",
 	}
-	providerFiles := []string{"provider_billing_sync.go", "provider_psa_tickets.go", "provider_rmm.go", "provider_doc_records.go"}
 	return &envCensus{
-		readers: map[string]bool{"lookupEnvCredential": true, "resolveDeploymentCredentialRef": true},
+		readers: map[string]bool{"lookupEnvCredential": true},
 		guarded: map[string]func(file, owner string) bool{
 			"resolveOperatorCredentialRef": func(file, owner string) bool {
 				return serviceNowOrSlack(file, owner) || (file == "outbound_credentials.go" && owner == "resolveOperatorCredentialBytesRef")
@@ -235,7 +232,7 @@ func serverEnvCensus() *envCensus {
 				return file == "outbound_credentials.go" &&
 					slices.Contains([]string{"resolveBoundCredentialRef", "boundCredentialEnvValue", "resolveOperatorCredentialRef"}, owner)
 			},
-			"resolveDeploymentCredentialRef": func(file, _ string) bool { return slices.Contains(providerFiles, file) },
+			"resolveDeploymentCredentialRef": func(string, string) bool { return false },
 			"boundCredentialEnvValue": func(file, owner string) bool {
 				allowed, ok := fixedDestination[file]
 				return ok && allowed == owner

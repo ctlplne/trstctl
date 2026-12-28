@@ -42,6 +42,8 @@ const docMaxSyncsPerSweep = 2000
 
 // DocSweeper is the leader worker.
 type DocSweeper struct {
+	// Writable reports whether the license lets new work be queued; nil means yes.
+	Writable func() bool
 	Store    *corestore.Store
 	Targets  []config.ProviderBillingTarget
 	Interval time.Duration
@@ -86,7 +88,7 @@ func (s *DocSweeper) Run(ctx context.Context) error {
 // documentation target and reports how many it queued.
 func (s *DocSweeper) Sweep(ctx context.Context) (int, error) {
 	box := s.queuer.Load()
-	if box == nil || s.Store == nil {
+	if box == nil || s.Store == nil || !writable(s.Writable) {
 		return 0, nil
 	}
 	now := time.Now().UTC()

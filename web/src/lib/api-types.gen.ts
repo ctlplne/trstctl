@@ -9479,6 +9479,8 @@ export interface ManagedOfferingStatus {
   served: boolean;
   tenant_band?: number;
   tier: "community" | "enterprise" | "provider";
+  waiting_provider_work?: number;
+  waiting_provider_work_note?: string;
 }
 
 export interface ManagedTenant {

@@ -366,6 +366,10 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 	if flags.allowPlainFullBackup {
 		cfg.Backup.AllowUnencrypted = true
 	}
+	// The settings of paid services are checked by the code that reads them.
+	if err := eeCheckSettings(cfg); err != nil {
+		return true, err
+	}
 	if flags.checkSettings {
 		// Loading the settings has validated every value.
 		_, _ = io.WriteString(stdout, "The settings are valid.\n")

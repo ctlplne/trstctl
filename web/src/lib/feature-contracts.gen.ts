@@ -7776,13 +7776,13 @@ export const canonicalCapabilities = [
           "status": "complete",
           "evidence": [
             "web/src/lib/navigation.ts",
-            "internal/server/managed_offering_served_test.go"
+            "ee/providerservices/managed_offering_served_test.go"
           ]
         },
         "verify": {
           "status": "complete",
           "evidence": [
-            "internal/server/managed_offering_served_test.go"
+            "ee/providerservices/managed_offering_served_test.go"
           ]
         },
         "automate": {

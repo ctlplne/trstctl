@@ -320,6 +320,7 @@ of runtime licensed features.
 | `pam_cases` | Enterprise | [Cases for privileged access](features/privileged-access-cases.md). Opening, replaying, verifying, exporting and holding a recording stay core, and so does verifying a saved case export. |
 | `estate_cbom` | Enterprise | [One CBOM across several installations](features/several-installations.md). The CBOM of one installation stays core, and so does verifying a saved evidence package. |
 | `cmdb_sync` | Enterprise | [Continuous ServiceNow configuration database sync](features/servicenow-sync.md). The certificate export and the reading of owners stay core. |
+| `access_campaigns` | Enterprise | [Recurring access reviews](features/recurring-access-reviews.md). A review that somebody starts by hand stays core, and so does verifying a saved result. |
 | `provider_plane` | Provider | Managed-provider control plane features, gated by per-customer delegation (see below). |
 | `metering` | Provider | Provider usage metering, durable per-customer, pullable as invoice evidence (see below). |
 | `white_label` | Provider | Provider branding controls. |

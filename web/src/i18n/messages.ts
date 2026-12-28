@@ -10723,6 +10723,10 @@ export const messages = {
     defaultMessage: "Plan and license",
     description: "Calm nav label + H1 for /admin/editions: enabled features, signed-license validity, and entitlement evidence (DESIGN-ROUTE-042).",
   },
+  "platform.editions.providerWorkWaiting": {
+    defaultMessage: "Work for your customers' outside systems is waiting: {count}. Nothing was sent. It continues when you install a current Provider license.",
+    description: "Provider status when accepted billing, ticket, device or documentation work cannot be sent without a license.",
+  },
   "platform.overview.title": { defaultMessage: "Platform setup", description: "H1 for the API-free platform readiness doorway." },
   "platform.overview.description": {
     defaultMessage: "What still must be configured before production.",
@@ -11879,6 +11883,10 @@ export const messages = {
   },
   "admin.access.scope.capabilities:read": { defaultMessage: "See what this installation can do", description: "What an access key scope lets the holder do." },
   "admin.access.scope.changes:write": { defaultMessage: "Prepare and apply grouped changes", description: "What an access key scope lets the holder do." },
+  "admin.access.scope.access:review": {
+    defaultMessage: "Decide the rows of a recurring access review",
+    description: "What an access key scope lets the holder do.",
+  },
   "admin.access.scope.access:read": { defaultMessage: "See people, roles and access keys", description: "What an access key scope lets the holder do." },
   "admin.access.scope.access:write": { defaultMessage: "Add people, roles and access keys", description: "What an access key scope lets the holder do." },
   "admin.access.scope.access:approve": { defaultMessage: "Approve access requests", description: "What an access key scope lets the holder do." },

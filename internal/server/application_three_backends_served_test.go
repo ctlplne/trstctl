@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1650,8 +1652,7 @@ func checkDelayedReopening(t *testing.T, f responseFixture, earlier, latest stri
 	d := notify.NewDispatcher(channels...)
 	defer d.Close()
 	d.EnableExpiryOwners(f.h.store, 0, 0)
-	observer := &servedTicketObserver{}
-	observer.orch.Store(f.h.srv.orch)
+	observer := &countingAlertObserver{}
 	worker := issuanceDispatcher{store: f.h.store, notifications: d, alertObservers: []AlertObserver{observer}}
 	deliver := func(prefix, version string) error {
 		t.Helper()
@@ -1792,4 +1793,12 @@ func verifyRecoveryHistory(t *testing.T, h *servedHarness, original store.Certif
 	t.Log("rebuilt the original acceptance, resolution and reopening from events without sending email again")
 
 	t.Log("five matching decisions and two separate SMTP deliveries per reopening, no duplicate after retry")
+}
+
+// countingAlertObserver counts the alerts an attached observer is handed.
+type countingAlertObserver struct{ seen atomic.Int32 }
+
+func (o *countingAlertObserver) ObserveAlert(context.Context, string, string, notify.Alert) error {
+	o.seen.Add(1)
+	return nil
 }

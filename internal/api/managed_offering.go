@@ -11,11 +11,11 @@ import (
 	"net/url"
 	"strings"
 
-	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/usage"
 )
 
@@ -29,12 +29,16 @@ type managedOfferingStatus struct {
 	TenantBand            int           `json:"tenant_band,omitempty"`
 	ManagedCustomerBand   int           `json:"managed_customer_band,omitempty"`
 	// ManagedTenantsRegistered (A92): hosted tenants the band already holds.
-	ManagedTenantsRegistered int    `json:"managed_tenants_registered"`
-	BillingUnit              string `json:"billing_unit"`
-	ManagedBoundary          string `json:"managed_boundary"`
-	IdempotencyRequired      bool   `json:"idempotency_required"`
-	EventType                string `json:"event_type"`
-	MutationPath             string `json:"mutation_path"`
+	ManagedTenantsRegistered int `json:"managed_tenants_registered"`
+	// WaitingProviderWork counts accepted deliveries to customers' outside systems
+	// that are not sent until a current Provider license is in place.
+	WaitingProviderWork     int    `json:"waiting_provider_work"`
+	WaitingProviderWorkNote string `json:"waiting_provider_work_note,omitempty"`
+	BillingUnit             string `json:"billing_unit"`
+	ManagedBoundary         string `json:"managed_boundary"`
+	IdempotencyRequired     bool   `json:"idempotency_required"`
+	EventType               string `json:"event_type"`
+	MutationPath            string `json:"mutation_path"`
 }
 
 func (a *API) getManagedOfferingStatus(w http.ResponseWriter, r *http.Request) {
@@ -48,15 +52,21 @@ func (a *API) getManagedOfferingStatus(w http.ResponseWriter, r *http.Request) {
 		tenantBand = mgr.TenantBand()
 		managedCustomerBand = mgr.ManagedCustomerBand()
 	}
+	waiting, waitingNote := 0, ""
 	if providerTenant && a.store != nil {
 		if n, err := a.store.CountManagedTenants(r.Context()); err == nil {
 			registered = n
 		}
+		if n, err := a.store.CountOutboxWaitingFor(r.Context(), orchestrator.ProviderLicenseWaitClass); err == nil && n > 0 {
+			waiting, waitingNote = n, "Accepted work for your customers' outside systems is waiting. Nothing was sent. It continues when a current Provider license is in place."
+		}
 	}
 	a.writeJSON(w, http.StatusOK, managedOfferingStatus{
 		ManagedTenantsRegistered: registered,
+		WaitingProviderWork:      waiting,
+		WaitingProviderWorkNote:  waitingNote,
 		Served:                   true,
-		ProvisioningAvailable:    providerTenant && buildinfo.PaidCode && mgr.Mode(license.FeatureProviderPlane) == license.ModeEnabled && a.orch != nil,
+		ProvisioningAvailable:    providerTenant && a.provisionTenant != nil && mgr.Mode(license.FeatureProviderPlane) == license.ModeEnabled && a.orch != nil,
 		DeploymentModel:          orchestrator.ManagedOfferingDeploymentModel,
 		Tier:                     mgr.Tier(),
 		LicenseState:             mgr.State(),
@@ -77,7 +87,7 @@ func (a *API) provisionManagedTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Refused before the idempotency key is reserved: nothing was started.
-	if a.lacksPaidFeature(license.FeatureProviderPlane) {
+	if a.provisionTenant == nil || a.lacksPaidFeature(license.FeatureProviderPlane) {
 		a.writeProblem(w, paidFeatureRefusal(license.FeatureProviderPlane))
 		return
 	}
@@ -110,7 +120,8 @@ func (a *API) provisionManagedTenant(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, fmt.Errorf("%w. To go on without them, set allow_unassigned_names to true", err)
 			}
 		}
-		tenant, err := a.orch.ProvisionManagedTenantWithinBand(ctx, providerTenantID, idempotencyKey, req, a.licenseManager().TenantBand())
+		// The registration writes the first event of another tenant.
+		tenant, err := a.provisionTenant(store.BesideTenantService(ctx), a.orch, providerTenantID, idempotencyKey, req, a.licenseManager().TenantBand())
 		if errors.Is(err, usage.ErrQuotaExhausted) || errors.Is(err, usage.ErrQuotaUnavailable) {
 			// A92: the band refusal keeps its structured 429 / retryable 503.
 			return 0, nil, err
@@ -163,6 +174,17 @@ func (a *API) checkReviewedAccount(r *http.Request) error {
 		return errStatus(http.StatusConflict, "The signed-in account changed after this request was reviewed. Reload and sign in with the original account before retrying.")
 	}
 	return nil
+}
+
+// ManagedTenantProvisioner registers a managed customer within the licensed
+// tenant band. It is Provider code, attached by the edition; without it the route
+// refuses.
+type ManagedTenantProvisioner func(ctx context.Context, orch *orchestrator.Orchestrator, providerTenantID, idempotencyKey string,
+	in orchestrator.ManagedTenantProvisionRequest, band int) (orchestrator.ManagedTenant, error)
+
+// WithManagedTenantProvisioner attaches managed customer registration.
+func WithManagedTenantProvisioner(provision ManagedTenantProvisioner) Option {
+	return func(c *config) { c.provisionTenant = provision }
 }
 
 // ErrUnassignedTenantNames refuses a second tenant while no DNS names are assigned to the

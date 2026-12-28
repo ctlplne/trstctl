@@ -4,6 +4,7 @@ package editionseam
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
@@ -243,6 +244,24 @@ type LicensedOutboxDeps struct {
 	// it for public ciphertext re-wrap operations; nil means those operations fail
 	// closed instead of inventing a non-durable substitute.
 	Transit *transit.Service
+	// Orchestrator is the served command spine, for handlers that record the
+	// outcome of a delivery as Core's own commands do.
+	Orchestrator *orchestrator.Orchestrator
+	// OutboundHTTPClient is the egress client of one configured endpoint, under
+	// the installation's outbound rules.
+	OutboundHTTPClient func(endpoint string, allowPrivate, allowInsecureLoopback bool, privateCIDRs []string) (*http.Client, error)
+	// AgentEnrollment mints one-time agent enrollment tokens; AgentServer and
+	// AgentServerName are where an agent enrolls. Nil and empty when the agent
+	// channel has no public address.
+	AgentEnrollment AgentEnrollment
+	AgentServer     string
+	AgentServerName string
+}
+
+// AgentEnrollment mints a one-time enrollment token pinned to one identity of one
+// tenant. The caller wipes the token.
+type AgentEnrollment interface {
+	IssueBootstrapTokenWithRoles(ctx context.Context, tenantID, allowedIdentity string, roles []string) ([]byte, error)
 }
 
 type LicensedOutboxHandler interface {

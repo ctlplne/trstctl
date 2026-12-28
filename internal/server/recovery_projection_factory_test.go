@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
@@ -204,14 +205,13 @@ func TestBuildSharesConfiguredProjectorWithLiveTenantLifecycle(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 
 	const tenantID = "a1090000-0000-4000-8000-000000000001"
-	created, err := srv.orch.ProvisionManagedTenant(
-		ctx,
-		"a1090000-0000-4000-8000-000000000002",
-		"aud109-live-lifecycle",
-		orchestrator.ManagedTenantProvisionRequest{TenantID: tenantID, Name: "AUD-109"},
-	)
+	payload := []byte(`{"name":"AUD-109"}`)
+	registered, err := srv.orch.RegisterTenantCommand(ctx, orchestrator.TenantRegistrationCommand{
+		TenantID: tenantID, Name: "AUD-109", IdempotencyKey: "aud109-live-lifecycle", RequestMaterial: payload,
+		PayloadAt: func(time.Time) ([]byte, error) { return payload, nil },
+	})
 	if err != nil {
-		t.Fatalf("ProvisionManagedTenant: %v", err)
+		t.Fatalf("register tenant: %v", err)
 	}
 	if receipt.resets != 1 || receipt.transactional != 1 || receipt.postCommitCalls != 0 {
 		t.Fatalf(
@@ -223,10 +223,10 @@ func TestBuildSharesConfiguredProjectorWithLiveTenantLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load tenant after lifecycle extension: %v", err)
 	}
-	if projected.EventSeq != created.EventSequence {
-		t.Fatalf("projected tenant sequence=%d, want %d", projected.EventSeq, created.EventSequence)
+	if projected.EventSeq != registered.Sequence {
+		t.Fatalf("projected tenant sequence=%d, want %d", projected.EventSeq, registered.Sequence)
 	}
-	canonical, found, err := log.EventAtSequence(ctx, created.EventSequence)
+	canonical, found, err := log.EventAtSequence(ctx, registered.Sequence)
 	if err != nil || !found {
 		t.Fatalf("load canonical registration found=%v err=%v", found, err)
 	}

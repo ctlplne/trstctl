@@ -285,6 +285,19 @@ func (s *Store) YieldTenantService(ctx context.Context) (outside context.Context
 	return outside, fence.resume, nil
 }
 
+// BesideTenantService is the context for the one part of an admitted operation that works for
+// another tenant, such as a provider that registers its customer. Under event protection an
+// operation with a service fence writes the history of its own tenant only. The fence stays
+// held, so the operation's tenant cannot end meanwhile; what the part does for the other
+// tenant is admitted by the rules for that tenant.
+func BesideTenantService(ctx context.Context) context.Context {
+	if fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence); fence == nil {
+		return ctx
+	}
+	// The other tenant's key domain may change here, so it is not held ahead either.
+	return context.WithValue(context.WithValue(ctx, tenantServiceFenceKey{}, (*tenantServiceFence)(nil)), keyDomainAheadKey{}, nil)
+}
+
 // resumeRetryDelay spaces the attempts to take a fence again while somebody
 // else changes the tenant.
 const resumeRetryDelay = 100 * time.Millisecond

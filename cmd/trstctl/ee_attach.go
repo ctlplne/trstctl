@@ -31,6 +31,8 @@ import (
 	eepamcases "trstctl.com/trstctl/ee/pamcases"
 	eepamsearch "trstctl.com/trstctl/ee/pamsearch"
 	eeprovider "trstctl.com/trstctl/ee/provider"
+	"trstctl.com/trstctl/ee/providerservices"
+	"trstctl.com/trstctl/ee/providersettings"
 	eesilo "trstctl.com/trstctl/ee/silo"
 	eesupport "trstctl.com/trstctl/ee/support"
 	eewhitelabel "trstctl.com/trstctl/ee/whitelabel"
@@ -142,7 +144,21 @@ func attachEEProjectionOptions(
 	return append(coreOptions, runtime.ProjectionOptions...), nil
 }
 
+// eeCheckSettings checks the settings that paid services read.
+func eeCheckSettings(cfg *config.Config) error {
+	if cfg == nil {
+		return nil
+	}
+	if errs := providersettings.Validate(cfg.Provider.BillingSync); len(errs) > 0 {
+		return fmt.Errorf("configuration: %w", errors.Join(errs...))
+	}
+	return nil
+}
+
 func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *license.Manager, deps *server.Deps) error {
+	if cfg != nil && len(cfg.Provider.BillingSync.Targets) > 0 && (lic == nil || !lic.Has(license.FeatureProviderPlane)) && log != nil {
+		log.Warn("provider.billing_sync needs a Provider license, and this installation has none: nothing is sent to these systems")
+	}
 	if lic != nil && lic.Has(license.FeatureAuditCompliance) {
 		deps.AuditComplianceFactory = eeauditcompliance.Build
 		deps.GovernanceFactory = eegovernance.NewFactory()
@@ -390,13 +406,21 @@ func attachEEProviderAPI(
 		RMMDevices:               deps.Store,
 		DocRecords:               deps.Store,
 	}
+	// A lapsed license queues no new work, and work already accepted waits.
+	servicesWritable := featureWritable(lic, license.FeatureProviderPlane)
+	metering := featureWritable(lic, license.FeatureMetering)
+	billingWritable := func() bool { return servicesWritable() && metering() }
+	// Registering a managed customer is Provider code; Core's route refuses without it.
+	deps.APIOptions = append(deps.APIOptions, api.WithManagedTenantProvisioner(providerservices.ProvisionManagedTenant))
+	deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory, providerservices.OutboxFactory(providerservices.Options{
+		Sync: cfg.Provider.BillingSync, BillingWritable: billingWritable, ServicesWritable: servicesWritable}))
 	// MSP-2: the billing-sync sweep runs on the leader once metering and at
 	// least one billing target are attached; it queues through the
 	// orchestrator, bound below when the spine is assembled.
 	var billingSweeper *eebilling.SyncSweeper
 	if len(cfg.Provider.BillingSync.Targets) > 0 && billingEvidence.deps.Reader != nil {
 		billingSweeper = &eebilling.SyncSweeper{Store: deps.Store, Evidence: billingEvidence.deps,
-			Targets: cfg.Provider.BillingSync.Targets, Log: log}
+			Targets: cfg.Provider.BillingSync.Targets, Writable: billingWritable, Log: log}
 		deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, billingSweeper)
 	}
 	// MSP-3: a target that opens tickets turns a mapped customer's alerts
@@ -406,8 +430,8 @@ func attachEEProviderAPI(
 	var ticketObserver *eebilling.TicketObserver
 	var ticketCloser *eebilling.TicketCloser
 	if ticketTargets := eebilling.TicketTargets(cfg.Provider.BillingSync); len(ticketTargets) > 0 {
-		ticketObserver = &eebilling.TicketObserver{Store: deps.Store, Targets: ticketTargets}
-		ticketCloser = &eebilling.TicketCloser{Store: deps.Store, Targets: ticketTargets, Log: log}
+		ticketObserver = &eebilling.TicketObserver{Store: deps.Store, Targets: ticketTargets, Writable: servicesWritable}
+		ticketCloser = &eebilling.TicketCloser{Store: deps.Store, Targets: ticketTargets, Writable: servicesWritable, Log: log}
 		deps.AlertObservers = append(deps.AlertObservers, ticketObserver)
 		deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, ticketCloser)
 	}
@@ -416,7 +440,7 @@ func attachEEProviderAPI(
 	// bound to the orchestrator with the sweep.
 	var rmmSweeper *eebilling.RMMSweeper
 	if rmmTargets := eebilling.RMMTargets(cfg.Provider.BillingSync); len(rmmTargets) > 0 {
-		rmmSweeper = &eebilling.RMMSweeper{Store: deps.Store, Targets: rmmTargets, Log: log}
+		rmmSweeper = &eebilling.RMMSweeper{Store: deps.Store, Targets: rmmTargets, Writable: servicesWritable, Log: log}
 		deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, rmmSweeper)
 	}
 	// MSP-14: documentation targets get one record sync per interval for
@@ -424,7 +448,7 @@ func attachEEProviderAPI(
 	// orchestrator with the sweeps.
 	var docSweeper *eebilling.DocSweeper
 	if docTargets := eebilling.DocTargets(cfg.Provider.BillingSync); len(docTargets) > 0 {
-		docSweeper = &eebilling.DocSweeper{Store: deps.Store, Targets: docTargets, Log: log}
+		docSweeper = &eebilling.DocSweeper{Store: deps.Store, Targets: docTargets, Writable: servicesWritable, Log: log}
 		deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, docSweeper)
 	}
 	// Preserve the authenticated surface during assembly, but keep destructive
@@ -439,18 +463,19 @@ func attachEEProviderAPI(
 		if authorityRuntime == nil || orch == nil {
 			return nil, errors.New("provider command surface requires the assembled mutation spine")
 		}
+		commands := providerservices.Commands{Orchestrator: orch}
 		if billingSweeper != nil {
-			billingSweeper.Bind(orch)
+			billingSweeper.Bind(commands)
 		}
 		if ticketObserver != nil {
-			ticketObserver.Bind(orch)
-			ticketCloser.Bind(orch)
+			ticketObserver.Bind(commands)
+			ticketCloser.Bind(commands)
 		}
 		if rmmSweeper != nil {
-			rmmSweeper.Bind(orch)
+			rmmSweeper.Bind(commands)
 		}
 		if docSweeper != nil {
-			docSweeper.Bind(orch)
+			docSweeper.Bind(commands)
 		}
 		configured := providerConfig
 		configured.Offboarding = eeprovider.NewTenantOffboarder(deps.Store, deps.Log, orch, authorityRuntime.Mutations)
@@ -459,8 +484,8 @@ func attachEEProviderAPI(
 		configured.Work = services
 		configured.Invitations = services
 		configured.Notices = orch
-		// MSP-9: agent actions on customers' RMM devices queue through core.
-		configured.RMMActions = orch
+		// MSP-9: agent actions on customers' RMM devices queue through the outbox.
+		configured.RMMActions = commands
 		// Uncertain deliveries: the provider asks, the customer's approval rule decides.
 		configured.UncertainDeliveries = uncertain.New(orch)
 		return eeprovider.NewHandler(configured), nil

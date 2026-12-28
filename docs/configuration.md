@@ -2488,6 +2488,12 @@ The operator console lists SCIM lifecycle and every current/historical
 delegation. Grant/revoke/role mutations require a Provider admin, current MFA,
 and `Idempotency-Key`; exact retries return the same event result.
 
+The outside systems below need a Provider license. Without a current one nothing
+new is queued and nothing is sent: deliveries accepted earlier stay queued, the
+managed offering status counts them (`waiting_provider_work`), and they go out when
+the license is back. `trstctl --check-config` checks these settings in a build that
+has the Provider services.
+
 `provider.billing_sync.targets` names the billing or PSA systems a Provider pushes
 each customer's closed, signed usage periods to (MSP-2):
 

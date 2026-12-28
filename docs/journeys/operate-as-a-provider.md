@@ -171,6 +171,15 @@ After that, day by day:
   (`deploy/demo/lab/README.md`), with a local identity provider whose operator
   sign-in page is `http://127.0.0.1:19081/provider/sign-in`.
 
+When the license has lapsed, or the program has no Provider services, nothing new
+is sent to your customers' billing, ticket, device or documentation systems. Work
+that was already accepted stays queued and unsent. The System page
+(`/admin/system`, under **Exceptions**) reports how much is waiting, and it goes out
+when a current Provider license is in place.
+Alerts that arrive while the license is lapsed open no ticket afterwards. What a
+customer sees, approves and withdraws about your access does not depend on the
+license.
+
 ## Provider API contract
 
 The Provider workforce plane publishes its own OpenAPI 3.1 document at

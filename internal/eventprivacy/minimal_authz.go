@@ -30,6 +30,7 @@ var minimalAuthzPermissions = map[string]bool{
 	"access:bundle.run":          true,
 	"access:keys.own":            true,
 	"access:read":                true,
+	"access:review":              true,
 	"access:role.assign":         true,
 	"access:sessions.open":       true,
 	"access:targets.write":       true,

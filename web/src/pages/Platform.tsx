@@ -872,6 +872,11 @@ export function AdminSystem() {
                 </div>
                 <span className={providerPlaneClass(managedOffering?.provider_plane_mode)}>{providerPlaneLabel(managedOffering?.provider_plane_mode)}</span>
               </div>
+              {managedOffering?.waiting_provider_work ? (
+                <p role="alert" className="mt-3 rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  {t("platform.editions.providerWorkWaiting", { count: formatNumberPolicy(managedOffering.waiting_provider_work, formatPolicy) })}
+                </p>
+              ) : null}
               <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,0.75fr)_minmax(22rem,1fr)]">
                 <dl className="grid content-start gap-2 text-sm">
                   <div>

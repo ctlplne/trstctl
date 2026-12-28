@@ -16,6 +16,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - The certificate page, the identity and the identity list say when the next renewal is planned and why.
 - Every download now carries its license texts and notices or has them beside it, the Windows installer, SPIRE plugin, Terraform provider, SDKs, chart and images included, and each release publishes the source of the GPL and LGPL packages of its images.
 - Approving an assistant's request now shows every argument, hides only what may hold a secret, says what the change would do, and refuses impossible changes before anybody is asked. The assistant reads why issuing, renewing, installing, delivering or notifying failed, searches the audit log newest first, and `notifications channels test` needs no request body.
+- The Provider's automation in customers' systems (tickets, billing sync, remote-management fleets, documentation records) and adding a managed customer are part of the Provider services and need a Provider license. Without a current license nothing new is queued and nothing is sent: work accepted earlier waits, `GET /api/v1/managed-offering/status` counts it, and it continues when the license is back. A customer's consent, withdrawal, history and evidence are unchanged.
 
 ### Highlights
 

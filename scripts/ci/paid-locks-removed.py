@@ -252,13 +252,17 @@ def send(method: str, path: str, token: str | None, body: object) -> tuple[int, 
         return 0, "", 0
 
 
+VENDOR_CLIENTS = ("psa", "rmm", "docsys")
+
+
 def ee_only_routes() -> list[str]:
     """Route addresses written in ee/ that the Core API description lacks."""
     core = json.loads((ROOT / "internal/api/testdata/openapi.golden.json").read_text())["paths"]
     known = {re.sub(r"\{[^}]*\}", "{}", p) for p in core}
     found = set()
     for source in (ROOT / "ee").rglob("*.go"):
-        if source.name.endswith("_test.go"):
+        # The vendor clients and their stand-ins name other companies' addresses; they serve none here.
+        if source.name.endswith("_test.go") or source.relative_to(ROOT / "ee").parts[0] in VENDOR_CLIENTS:
             continue
         for route in re.findall(r'"(?:[A-Z]+ )?(/(?:api/v1|provider|scim|auth)/[A-Za-z0-9_./{}-]+)"', source.read_text()):
             if re.sub(r"\{[^}]*\}", "{}", route.rstrip("/")) not in known:

@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/internal/agent/enroll"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/ca"
@@ -121,12 +120,6 @@ func connectorPluginDeployerFromManager(pm *PluginManager) connectorPluginDeploy
 // legacy control-plane generation remains the existing classical path.
 type issuanceDispatcher struct {
 	driftRoots []string
-	// agentEnroll mints the one-time enrollment token an install through a
-	// customer's RMM carries, for that customer's tenant; agentServer and
-	// agentServerName are where the installed agent enrolls (MSP-9).
-	agentEnroll     *enroll.Authority
-	agentServer     string
-	agentServerName string
 	// pamSignIns reads a provider's managed accounts' sign-ins and explains
 	// each (A274); nil when privileged access is not served.
 	pamSignIns              func(ctx context.Context, tenantID, providerID, sourceID, runID string, since, now time.Time, record bool) (pamSignInCollection, error)
@@ -292,8 +285,6 @@ type issuanceDispatcher struct {
 	serviceNowBindings []api.ServiceNowBinding
 	// ticketChannels resolves the tenant's ticket channels, to close their tickets.
 	ticketChannels notify.ChannelResolver
-	// billingSync is the Provider's configured billing targets (MSP-2).
-	billingSync config.ProviderBillingSync
 	// alertObservers see each alert before its channels (MSP-3).
 	alertObservers []AlertObserver
 
@@ -458,16 +449,6 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 		return d.applicationTickets.Deliver(ctx, m)
 	case orchestrator.DestinationITSMServiceNow:
 		return d.handleServiceNowTicket(ctx, m)
-	case orchestrator.DestinationBillingSync:
-		return d.handleBillingSync(ctx, m)
-	case orchestrator.DestinationPSATicket:
-		return d.handlePSATicket(ctx, m)
-	case orchestrator.DestinationRMMInventory:
-		return d.handleRMMInventory(ctx, m)
-	case orchestrator.DestinationRMMAction:
-		return d.handleRMMAction(ctx, m)
-	case orchestrator.DestinationDocRecord:
-		return d.handleDocRecord(ctx, m)
 	case orchestrator.DestinationITSMServiceNowClose, orchestrator.DestinationITSMJiraClose, orchestrator.DestinationITSMTicketRead:
 		return d.handleServiceNowClose(ctx, m)
 	case orchestrator.DestinationResponseSplunk:
@@ -511,6 +492,12 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 			if handled || err != nil {
 				return err
 			}
+		}
+		if orchestrator.IsProviderDelivery(m.Destination) {
+			// No handler is attached: this program was built without the Provider
+			// services or has no Provider license. The accepted work waits.
+			noteProviderWait(m)
+			return orchestrator.WaitForProviderLicense()
 		}
 		if strings.HasPrefix(m.Destination, "notification.") {
 			if d.store != nil {
@@ -655,12 +642,6 @@ func (d *issuanceDispatcher) DeliverTerminalFailure(ctx context.Context, m orche
 	}
 	if m.Destination == orchestrator.DestinationConnectorRightSize {
 		return d.failConnectorRightSizeTerminal(ctx, m)
-	}
-	if m.Destination == orchestrator.DestinationBillingSync {
-		return d.failBillingSyncTerminal(ctx, m, cause)
-	}
-	if m.Destination == orchestrator.DestinationPSATicket {
-		return d.failPSATicketTerminal(ctx, m, cause)
 	}
 	switch m.Destination {
 	case orchestrator.DestinationExternalCARevokeRefused:

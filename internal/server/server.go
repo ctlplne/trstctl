@@ -14,7 +14,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"io"
 	"log/slog"
 	"net"
@@ -26,12 +25,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	fleet "trstctl.com/trstctl/internal/agentupgrade"
-	"trstctl.com/trstctl/internal/auditsink"
-	"trstctl.com/trstctl/internal/hostaccounts"
-	"trstctl.com/trstctl/internal/servicedependents"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -40,9 +36,11 @@ import (
 	"trstctl.com/trstctl/internal/agent/enroll"
 	"trstctl.com/trstctl/internal/agent/transport"
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
+	fleet "trstctl.com/trstctl/internal/agentupgrade"
 	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/audit"
+	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/authmethod"
 	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/breakglass"
@@ -62,6 +60,7 @@ import (
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/egress"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/hostaccounts"
 	"trstctl.com/trstctl/internal/idemgc"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/lifecycle"
@@ -85,6 +84,7 @@ import (
 	"trstctl.com/trstctl/internal/safefile"
 	"trstctl.com/trstctl/internal/secretscan/validity"
 	"trstctl.com/trstctl/internal/secretsync"
+	"trstctl.com/trstctl/internal/servicedependents"
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/telemetry"
@@ -301,9 +301,6 @@ type Deps struct {
 	ServiceNowBindings     []api.ServiceNowBinding
 	ApplicationTickets     []config.ApplicationTicketBinding
 	CMDBCertificateExports []config.CMDBCertificateExportBinding
-	// BillingSync names the Provider's billing targets (MSP-2); queued usage
-	// periods are delivered only to a target still configured here.
-	BillingSync config.ProviderBillingSync
 	// AlertObservers see every alert on the notification surface before its
 	// channels (MSP-3: the Provider's PSA tickets). Core attaches none.
 	AlertObservers []AlertObserver
@@ -2950,6 +2947,11 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		licensed, err = d.LicensedOutboxFactory(LicensedOutboxDeps{
 			PolicyEngine: licensedPolicy,
 			Store:        d.Store, Log: d.Log, Idempotency: idem, DefaultProfile: d.DefaultProfile,
+			Orchestrator:          orch,
+			OutboundHTTPClient:    outboundEndpointClient(d.EgressGuard),
+			AgentEnrollment:       licensedAgentEnrollment(s.agentEnroll),
+			AgentServer:           d.AgentChannelPublicAddress,
+			AgentServerName:       d.AgentChannelServerName,
 			IssueProtocolLeaf:     s.protocolLeafIssuer(d, orch, idem, ensureCRL, publishCRL),
 			TLSPostureDeployer:    d.ConnectorRegistry,
 			OutboxIntegrityKey:    d.KEK,
@@ -3041,9 +3043,9 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 	switch {
 	case s.obHandler != nil:
 	case s.caSigner != nil:
-		s.obHandler = &issuanceDispatcher{logger: s.logger, cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: &reportExpiryDelivery{s.reports}, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, issue: s.issueLeafWithValidity, authorityIssue: authorityIssue, chainPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.caCertDER}), orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, defaultProfile: d.DefaultProfile, leafProfile: s.leafProfile, ensureCRL: ensureCRL, publishCRL: publishCRL, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, ticketChannels: s.notificationTenantChannels, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, billingSync: d.BillingSync, alertObservers: d.AlertObservers, agentEnroll: s.agentEnroll, agentServer: d.AgentChannelPublicAddress, agentServerName: d.AgentChannelServerName}
+		s.obHandler = &issuanceDispatcher{logger: s.logger, cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: &reportExpiryDelivery{s.reports}, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, issue: s.issueLeafWithValidity, authorityIssue: authorityIssue, chainPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.caCertDER}), orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, defaultProfile: d.DefaultProfile, leafProfile: s.leafProfile, ensureCRL: ensureCRL, publishCRL: publishCRL, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, ticketChannels: s.notificationTenantChannels, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, alertObservers: d.AlertObservers}
 	default:
-		s.obHandler = &issuanceDispatcher{logger: s.logger, cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: &reportExpiryDelivery{s.reports}, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, authorityIssue: authorityIssue, orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, ticketChannels: s.notificationTenantChannels, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, billingSync: d.BillingSync, alertObservers: d.AlertObservers, agentEnroll: s.agentEnroll, agentServer: d.AgentChannelPublicAddress, agentServerName: d.AgentChannelServerName}
+		s.obHandler = &issuanceDispatcher{logger: s.logger, cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: &reportExpiryDelivery{s.reports}, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, authorityIssue: authorityIssue, orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, ticketChannels: s.notificationTenantChannels, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, alertObservers: d.AlertObservers}
 	}
 	if dispatcher, ok := s.obHandler.(*issuanceDispatcher); ok {
 		dispatcher.driftRoots = append([]string(nil), d.DriftRoots...)

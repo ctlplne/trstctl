@@ -49,6 +49,7 @@ export const scopeMeaningKeys: Record<string, MessageKey> = {
   "capabilities:read": "admin.access.scope.capabilities:read",
   "changes:write": "admin.access.scope.changes:write",
   "access:read": "admin.access.scope.access:read",
+  "access:review": "admin.access.scope.access:review",
   "access:write": "admin.access.scope.access:write",
   "access:approve": "admin.access.scope.access:approve",
   "access:targets.write": "admin.access.scope.access:targets.write",

@@ -5527,7 +5527,7 @@ func setInt(getenv func(string) string, key string, dst *int) {
 // setup must stop startup because an operator must never believe SAML or SCIM is
 // protecting the plane while the runtime silently fell back to bearer-only.
 func validateProviderConfig(c *Config) []error {
-	errs := validateProviderBillingSync(c.Provider.BillingSync)
+	var errs []error
 	oidc := c.Provider.OIDC
 	if oidc.Configured() {
 		if strings.TrimSpace(oidc.Issuer) == "" {
