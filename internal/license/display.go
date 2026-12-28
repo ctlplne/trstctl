@@ -31,6 +31,7 @@ var featureDisplay = map[Feature]string{
 	FeatureAuditCompliance:    "audit anchoring, retention and compliance packaging",
 	FeaturePAMRecordingSearch: "search across session recordings",
 	FeatureEstateCBOM:         "one CBOM across several installations",
+	FeatureCMDBSync:           "continuous ServiceNow configuration database sync",
 	FeatureProviderPlane:      "Provider plane",
 	FeatureMetering:           "metering",
 	FeatureWhiteLabel:         "white label",

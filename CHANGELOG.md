@@ -41,6 +41,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `trstctl-agent-releases_<version>.tar.gz`, and Helm can mount it (`agentChannel.releasesVolume`). The
   owner's publisher key file must be writable by an administrator only.
 - The report retention (`audit.report_retention`) needs an Enterprise license, like the scheduled reports themselves: without one no report is removed, and the server says so at start. Schedules, saved reports and legal holds stay.
+- **Enterprise: ServiceNow stays right by itself.** After a renewal, revocation, retirement or
+  rollback, trstctl updates the certificate's configuration item, reads it back, never writes a
+  field of yours, and asks before it writes over an edit (see
+  [Keep ServiceNow's configuration database right](docs/features/servicenow-sync.md)). The
+  certificate export and the reading of owners stay free.
 - **Enterprise: one CBOM across several installations.** Each installation agrees what it shares
   and until when; a center collects over the network or reads carried, signed files, shows doubles
   and disagreements, records what was taken from each installation, and gives a signed

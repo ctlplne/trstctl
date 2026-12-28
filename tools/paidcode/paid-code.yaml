@@ -496,6 +496,22 @@ features:
         state: stays
         reason: The command line catalog holds names only; the server behind each route refuses without a license.
         covers: ["/api/v1/access/recordings/search*"]
+  cmdb_sync:
+    ee: [ee/cmdbsync]
+    signals:
+      routes: [/api/v1/cmdb-sync]
+    outside:
+      - path: internal/api/cmdbsync.go
+        state: stays
+        reason: Routes, the refusal and the two-person seam; the work is ee/cmdbsync.
+        covers: ["/api/v1/cmdb-sync*"]
+      - path: internal/api/openapi_cmdbsync.go
+        state: stays
+        reason: The wire shapes of the routes, so that the contract and the clients are the same in every build.
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/cmdb-sync*"]
   estate_cbom:
     ee: [ee/estate]
     signals:

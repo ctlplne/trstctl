@@ -4093,6 +4093,147 @@
    }
   ]
  },
+ "POST /api/v1/cmdb-sync/instances": {
+  "schema": "CMDBSyncInstanceRequest",
+  "fields": [
+   {
+    "name": "api",
+    "type": "string",
+    "enum": [
+     "cmdb_instance",
+     "table"
+    ]
+   },
+   {
+    "name": "auth",
+    "type": "string",
+    "enum": [
+     "basic",
+     "api_key",
+     "bearer"
+    ]
+   },
+   {
+    "name": "ca_pem",
+    "type": "string"
+   },
+   {
+    "name": "check_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "class",
+    "type": "string"
+   },
+   {
+    "name": "credential",
+    "type": "string (password)"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
+    "name": "fields",
+    "type": "array of CMDBSyncField"
+   },
+   {
+    "name": "max_writes_per_minute",
+    "type": "integer"
+   },
+   {
+    "name": "mode",
+    "type": "string",
+    "enum": [
+     "update",
+     "link"
+    ]
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "private_egress_cidrs",
+    "type": "array of string"
+   },
+   {
+    "name": "relation_type",
+    "type": "string"
+   },
+   {
+    "name": "scope",
+    "type": "CMDBSyncScope",
+    "fields": [
+     {
+      "name": "include_imported",
+      "type": "boolean"
+     },
+     {
+      "name": "issuer_contains",
+      "type": "string"
+     },
+     {
+      "name": "name_suffixes",
+      "type": "array of string"
+     },
+     {
+      "name": "owner_ids",
+      "type": "array of string"
+     }
+    ]
+   },
+   {
+    "name": "source",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "url",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "username",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/cmdb-sync/instances/{id}/enable": {
+  "schema": "CMDBSyncEnableRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/cmdb-sync/instances/{id}/items/{item}/decide": {
+  "schema": "CMDBSyncDecisionRequest",
+  "fields": [
+   {
+    "name": "decision",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "keep",
+     "overwrite",
+     "recreate"
+    ]
+   },
+   {
+    "name": "field",
+    "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/code-signing/keyless": {
   "schema": "CodeSigningKeylessRequest",
   "fields": [
@@ -12850,6 +12991,124 @@
     "name": "trust_source",
     "type": "string",
     "description": "the ID of the trust source whose workload you mean; needed when two enabled sources of the method have the same issuer, such as two clusters"
+   }
+  ]
+ },
+ "PUT /api/v1/cmdb-sync/instances/{id}": {
+  "schema": "CMDBSyncInstanceRequest",
+  "fields": [
+   {
+    "name": "api",
+    "type": "string",
+    "enum": [
+     "cmdb_instance",
+     "table"
+    ]
+   },
+   {
+    "name": "auth",
+    "type": "string",
+    "enum": [
+     "basic",
+     "api_key",
+     "bearer"
+    ]
+   },
+   {
+    "name": "ca_pem",
+    "type": "string"
+   },
+   {
+    "name": "check_minutes",
+    "type": "integer"
+   },
+   {
+    "name": "class",
+    "type": "string"
+   },
+   {
+    "name": "credential",
+    "type": "string (password)"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
+    "name": "fields",
+    "type": "array of CMDBSyncField"
+   },
+   {
+    "name": "max_writes_per_minute",
+    "type": "integer"
+   },
+   {
+    "name": "mode",
+    "type": "string",
+    "enum": [
+     "update",
+     "link"
+    ]
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "private_egress_cidrs",
+    "type": "array of string"
+   },
+   {
+    "name": "relation_type",
+    "type": "string"
+   },
+   {
+    "name": "scope",
+    "type": "CMDBSyncScope",
+    "fields": [
+     {
+      "name": "include_imported",
+      "type": "boolean"
+     },
+     {
+      "name": "issuer_contains",
+      "type": "string"
+     },
+     {
+      "name": "name_suffixes",
+      "type": "array of string"
+     },
+     {
+      "name": "owner_ids",
+      "type": "array of string"
+     }
+    ]
+   },
+   {
+    "name": "source",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "url",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "username",
+    "type": "string"
+   }
+  ]
+ },
+ "PUT /api/v1/cmdb-sync/instances/{id}/credential": {
+  "schema": "CMDBSyncCredentialRequest",
+  "fields": [
+   {
+    "name": "credential",
+    "type": "string (password)",
+    "required": true
    }
   ]
  },

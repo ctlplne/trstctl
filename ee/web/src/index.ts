@@ -19,9 +19,15 @@ export const paidConsole: PaidConsole = {
           default: page.ProviderRoute,
         })),
     },
+    { path: "/cmdb-sync", plane: "shell", load: () => import("./pages/CmdbSync").then((page) => ({ default: page.CmdbSync })) },
     { path: "/estate", plane: "shell", load: () => import("./pages/Estate").then((page) => ({ default: page.Estate })) },
   ],
   navigation: [
+    {
+      space: "platform",
+      group: "nav.group.infrastructure",
+      item: { to: "/cmdb-sync", labelKey: "nav.item.cmdbSync", icon: "connector", mode: "real", featureIds: ["F29"] },
+    },
     {
       space: "platform",
       group: "nav.group.detectRespond",

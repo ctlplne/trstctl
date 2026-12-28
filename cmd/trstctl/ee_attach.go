@@ -20,6 +20,7 @@ import (
 	_ "trstctl.com/trstctl/ee"
 	eeauditcompliance "trstctl.com/trstctl/ee/auditcompliance"
 	eebilling "trstctl.com/trstctl/ee/billing"
+	eecmdbsync "trstctl.com/trstctl/ee/cmdbsync"
 	eeenterpriseauth "trstctl.com/trstctl/ee/enterpriseauth"
 	eeestate "trstctl.com/trstctl/ee/estate"
 	eefederation "trstctl.com/trstctl/ee/federation"
@@ -95,7 +96,7 @@ func eeLocalCommand(ctx context.Context, args []string, getenv func(string) stri
 
 // eeMigrationSources are the paid planes' own tables.
 func eeMigrationSources() []fs.FS {
-	return []fs.FS{eeprovider.MigrationsFS(), eeestate.MigrationsFS()}
+	return []fs.FS{eeprovider.MigrationsFS(), eeestate.MigrationsFS(), eecmdbsync.MigrationsFS()}
 }
 
 // attachEEProjectionOptions is the one-shot recovery twin of attachEE's
@@ -114,6 +115,9 @@ func attachEEProjectionOptions(
 	coreOptions := agentRootRecoveryProjectionOptions(st)
 	if lic != nil && lic.Has(license.FeatureEstateCBOM) && st != nil {
 		coreOptions = append(coreOptions, projections.WithEventProjection(eeestate.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeatureCMDBSync) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eecmdbsync.NewProjection(st)))
 	}
 	if lic == nil || !lic.Has(license.FeatureProviderPlane) {
 		return coreOptions, nil
@@ -143,6 +147,7 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 		deps.PAMRecordingSearchFactory = eepamsearch.Build
 	}
 	attachEEEstate(log, lic, deps)
+	attachEECMDBSync(log, lic, deps)
 	if err := requireTenantAuthAttachment(cfg, deps); err != nil {
 		return err
 	}
@@ -888,5 +893,30 @@ func attachEEEstate(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
 		})
 	if log != nil {
 		log.Info("Enterprise estate CBOM attached", slog.String("feature", string(license.FeatureEstateCBOM)))
+	}
+}
+
+// attachEECMDBSync wires the continuous update of ServiceNow. After the license
+// expires it stays attached, so that the records are read and instances are
+// switched off; the service writes nothing then.
+func attachEECMDBSync(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeatureCMDBSync) {
+		return
+	}
+	runner := &eecmdbsync.Runner{}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eecmdbsync.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, runner)
+	deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory,
+		func(editionseam.LicensedOutboxDeps) (editionseam.LicensedOutboxHandler, error) { return runner, nil })
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eecmdbsync.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Crypto: d.TenantCrypto,
+				Ceiling: d.PrivateEgressCeiling, Egress: deps.EgressGuard, Logger: log,
+				Mode: func() license.Mode { return lic.Mode(license.FeatureCMDBSync) }}
+			runner.Use(service)
+			return []api.Option{api.WithCMDBSync(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise ServiceNow sync attached", slog.String("feature", string(license.FeatureCMDBSync)))
 	}
 }

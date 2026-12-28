@@ -14,7 +14,7 @@ import (
 func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 	allowed := map[string]string{}
 	for reason, operations := range map[string]string{
-		"ends or narrows something, and is listed with the session": "closeIdentities bulkRevokeCertificates removeDistrustedRoot revokeOAuthGrantAtProvider " +
+		"ends or narrows something, and is listed with the session": "disableCMDBSyncInstance removeCMDBSyncInstance closeIdentities bulkRevokeCertificates removeDistrustedRoot revokeOAuthGrantAtProvider " +
 			"blockOAuthAppAtProvider retireDecoySecret retireDatabaseDecoy retireDecoyFile retireKubernetesDecoy " +
 			"revokeBrokerAgentIdentity revokeWorkloadIdentity purgeDeletedSecret removeSecretScopedSync " +
 			"rollBackSecretMigration " +
@@ -38,7 +38,7 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			"uninstallSlackApp revokeSPIFFEUpstreamJWTKey revokeOwnAPIKey removeFleetReissuanceAnchors " +
 			"revokeReplacedFleetReissuance requestBreakglassOfflineRevocation ",
 		"works on the organization's inventory, certificates, keys, secrets and hosts; it leaves the operator " +
-			"no sign-in of their own, and is listed with the session": "adoptSSHKRL issueEphemeralCredential moveDiscoveryFindingSecret requestInstallationCheck " +
+			"no sign-in of their own, and is listed with the session": "adoptSSHKRL previewCMDBSyncInstance syncCMDBSyncInstance decideCMDBSyncItem issueEphemeralCredential moveDiscoveryFindingSecret requestInstallationCheck " +
 			"unblockOAuthAppAtProvider replaceCloudAccessKey annotateFindingAtProvider reviewApplicationCatalog " +
 			"registerDecoySecret createDatabaseDecoy registerKubernetesDecoy reportKubernetesAuditEvents " +
 			"changeLocalPassphrase importCBOM applySecretPromotion applySecretRestore restoreDeletedSecret " +

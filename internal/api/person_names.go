@@ -26,7 +26,7 @@ var signInFields = map[string]bool{
 	"approver": true, "approver_subject": true, "approvers": true, "assigned_by": true, "assignee": true,
 	"attached_by": true, "by": true, "ceremony_approved_by": true, "ceremony_opened_by": true, "closed_by": true, "consent_by": true,
 	"created_by": true, "cut_over_by": true, "decided_by": true, "decision_by": true, "declared_by": true,
-	"defined_by": true, "disabled_by": true, "ended_by": true, "explained_by": true, "granted_by": true,
+	"defined_by": true, "disabled_by": true, "enabled_by": true, "ended_by": true, "explained_by": true, "granted_by": true,
 	"imported_by": true, "installed_by": true, "issued_by": true, "last_transition_actor": true,
 	"minted_by": true, "moved_by": true, "notified_approvers": true, "offboarded_by": true, "operator": true,
 	"operator_id": true, "ownership_verified_by": true, "placed_by": true, "principal": true, "provisioned_by": true,

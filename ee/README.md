@@ -63,6 +63,10 @@ What a customer needs to see, approve and end its provider's access stays in `we
   OIDC, shared sessions, auth hooks, `api.WithSCIM`, tenant isolation and route
   admission remain core. Provider operator authentication remains a separate plane.
 
+- `ee/cmdbsync`: keeps ServiceNow's configuration database up to date after every
+  lifecycle change, attached under `FeatureCMDBSync`. The certificate export and the
+  scheduled reading of owners remain core.
+
 - `ee/clusterfuzz`: isolated test-only bridge packages that let the stock
   ClusterFuzzLite Go helper compile external-package Enterprise fuzz targets
   without weakening the AN-9 core-to-EE import fence.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/ee/billing"
+	"trstctl.com/trstctl/ee/cmdbsync"
 	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
 	"trstctl.com/trstctl/ee/provider"
@@ -412,6 +413,31 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 				licensedPrivacyRule("/note", events.PrivacyFieldFreeTextClear),
 			)),
 
+		// ServiceNow sync: the settings name the integration user; a record holds
+		// what a certificate and ServiceNow say, and why a person decided.
+		entry(cmdbsync.EventInstanceSaved, 1,
+			typedLicensedPrivacyPolicy[cmdbsync.InstanceSaved](
+				licensedPrivacyRule("/settings/username", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/settings/name", events.PrivacyFieldSubjectToken),
+			)),
+		entry(cmdbsync.EventInstancePreviewed, 1, rejectingTypedLicensedPrivacyPolicy[cmdbsync.InstanceRef]()),
+		entry(cmdbsync.EventInstanceEnabled, 1, rejectingTypedLicensedPrivacyPolicy[cmdbsync.InstanceRef]()),
+		entry(cmdbsync.EventInstanceDisabled, 1, rejectingTypedLicensedPrivacyPolicy[cmdbsync.InstanceRef]()),
+		entry(cmdbsync.EventInstanceRemoved, 1, rejectingTypedLicensedPrivacyPolicy[cmdbsync.InstanceRef]()),
+		entry(cmdbsync.EventInstanceState, 1,
+			typedLicensedPrivacyPolicy[cmdbsync.InstanceStateRecorded](
+				licensedPrivacyRule("/last_error", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(cmdbsync.EventItemRecorded, 1,
+			typedLicensedPrivacyPolicy[cmdbsync.Item](
+				licensedPrivacyRule("/name", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/written/*", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/kept/*", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/conflicts/*/ours", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/conflicts/*/theirs", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/error", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/decision/reason", events.PrivacyFieldFreeTextClear),
+			)),
 		// One CBOM across installations. A reader is a person; an owner name may
 		// be one, and so may what a certificate names or a person typed.
 		entry(estate.EventShareAllowed, 1,

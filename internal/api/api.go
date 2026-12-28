@@ -141,6 +141,7 @@ type API struct {
 
 	pamRecordingSearch PAMRecordingSearchService
 	estate             EstateService
+	cmdbSync           CMDBSyncService
 	supportCatalog     EnterpriseSupportCatalogSource
 	scim               *SCIMConfig
 
@@ -538,6 +539,7 @@ type config struct {
 	auditAnchorReader           AuditAnchorReader
 	pamRecordingSearch          PAMRecordingSearchService
 	estate                      EstateService
+	cmdbSync                    CMDBSyncService
 	supportCatalog              EnterpriseSupportCatalogSource
 	tsaCertificates             TSACertificateManager
 	featureObserver             func(feature, action, outcome string, seconds float64)
@@ -931,6 +933,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		auditAnchorReader:           cfg.auditAnchorReader,
 		pamRecordingSearch:          cfg.pamRecordingSearch,
 		estate:                      cfg.estate,
+		cmdbSync:                    cfg.cmdbSync,
 		supportCatalog:              cfg.supportCatalog,
 		tsaCertificates:             cfg.tsaCertificates,
 	}
@@ -2194,6 +2197,7 @@ func (a *API) routes() []route {
 	routes = append(routes, a.pamSignInRoutes()...)           // see pam_signins.go
 	routes = append(routes, a.pamRecordingSearchRoutes()...)  // see pam_recording_search.go
 	routes = append(routes, a.estateRoutes()...)              // see estate.go
+	routes = append(routes, a.cmdbSyncRoutes()...)            // see cmdbsync.go
 	routes = append(routes, a.pamAccountFlagRoutes()...)      // see pam_account_flags.go
 	routes = append(routes, a.nhiReviewResultRoutes()...)     // see nhi_access_review_generate.go
 	routes = append(routes, a.pamDiscoveryRoutes()...)        // see pam_discovery.go

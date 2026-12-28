@@ -49,7 +49,11 @@ const (
 	FeaturePAMRecordingSearch Feature = "pam_recording_search"
 	// FeatureEstateCBOM is one picture of the cryptography of several
 	// installations. The CBOM of one installation is free.
-	FeatureEstateCBOM      Feature = "estate_cbom"
+	FeatureEstateCBOM Feature = "estate_cbom"
+	// FeatureCMDBSync keeps ServiceNow's configuration database up to date
+	// after every lifecycle change. The certificate export and the reading of
+	// owners stay free.
+	FeatureCMDBSync        Feature = "cmdb_sync"
 	FeatureProviderPlane   Feature = "provider_plane"
 	FeatureMetering        Feature = "metering"
 	FeatureWhiteLabel      Feature = "white_label"
@@ -60,7 +64,7 @@ const (
 // families (PCAS, AGID, XREC, VDEC) and PQC are not features: they ship in the
 // BSL core and attach in every build (cmd/trstctl/attach_families.go).
 var tierFeatures = map[Tier][]Feature{
-	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM},
+	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync},
 	TierProvider:   {FeatureProviderPlane, FeatureMetering, FeatureWhiteLabel, FeatureSiloedIsolation},
 }
 

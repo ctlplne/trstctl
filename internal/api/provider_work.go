@@ -305,6 +305,10 @@ var providerWorkOutlives = map[string]string{ // #nosec G101 -- names of operati
 	"createNotificationChannel":      "a notification channel and its secret",
 	"updateNotificationChannel":      "a notification channel and its secret",
 	"createComplianceReportSchedule": "a scheduled report delivery and its key",
+	"createCMDBSyncInstance":         "a continuous ServiceNow write and its credential",
+	"updateCMDBSyncInstance":         "a continuous ServiceNow write and its credential",
+	"setCMDBSyncCredential":          "a continuous ServiceNow write and its credential",
+	"enableCMDBSyncInstance":         "a continuous ServiceNow write and its credential",
 }
 
 // providerWorkRefusalFor is what a work session is told when it calls this operation, or ""

@@ -107,6 +107,7 @@ var editables = map[string]editable{
 	"setTenantLocalSignin":                   {read: "getTenantLocalSignin", schema: "TenantLocalSigninPolicy", fields: []string{"enabled"}, events: []string{"tenant.local_signin."}},
 	"putProviderPermissions":                 {read: "getProviderPermissions", schema: "ProviderPermissions", events: []string{"tenant.provider_permissions."}},
 	"putSingleOperator":                      {read: "getSingleOperator", schema: "SingleOperator", fields: []string{"enabled"}, events: []string{"tenant.single_operator."}},
+	"updateCMDBSyncInstance":                 {read: "getCMDBSyncInstance", schema: "CMDBSyncInstance", match: map[string]string{"id": "id"}, fields: []string{"settings", "state"}, events: []string{"cmdb_sync.instance."}},
 	"putTenantSignIn":                        {read: "getTenantSignIn", schema: "TenantSignIn", fields: []string{"draft", "live"}, events: []string{"provider.sign_in_"}},
 	"setEstateViewer":                        {read: "listEstateViewers", schema: "EstateViewer", items: "items", match: map[string]string{"subject": "subject"}, events: []string{"estate.viewer."}},
 	"updateWorkloadAttesterTrustSource":      {read: "getWorkloadAttesterTrustSource", schema: "WorkloadAttesterTrustSource", match: map[string]string{"id": "id"}, events: []string{"workload.attester_trust_source."}},
@@ -119,6 +120,7 @@ var unrevisedWrites = map[string]string{
 	"savePAMServiceDependentHost":         "a switch for one host that names the state it sets",
 	"setSetupGuideCompletion":             "a switch that names the state it sets",
 	"changeExpiryCoverage":                "takes previous_revision in its request",
+	"setCMDBSyncCredential":               "replaces a credential that no answer shows",
 }
 
 // revisionPreconditionKey carries the check that the mutation recorder runs before the first

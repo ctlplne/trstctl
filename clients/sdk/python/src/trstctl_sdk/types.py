@@ -4767,6 +4767,207 @@ CMDBReconcileScheduleInput = TypedDict(
     total=False,
 )
 
+CMDBSyncConflict = TypedDict(
+    'CMDBSyncConflict',
+    {
+        'field': str,
+        'ours': str,
+        'seen_at': str,
+        'theirs': str,
+    },
+    total=False,
+)
+
+CMDBSyncCredentialRequest = TypedDict(
+    'CMDBSyncCredentialRequest',
+    {
+        'credential': str,
+    },
+    total=False,
+)
+
+CMDBSyncDecisionRequest = TypedDict(
+    'CMDBSyncDecisionRequest',
+    {
+        'decision': str,
+        'field': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+CMDBSyncEnableRequest = TypedDict(
+    'CMDBSyncEnableRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+CMDBSyncField = TypedDict(
+    'CMDBSyncField',
+    {
+        'column': str,
+        'ownership': str,
+        'value': str,
+    },
+    total=False,
+)
+
+CMDBSyncInstance = TypedDict(
+    'CMDBSyncInstance',
+    {
+        'checked_at': str,
+        'counts': dict[str, Any],
+        'created_at': str,
+        'disabled_at': str,
+        'edit_revision': str,
+        'enabled_at': str,
+        'enabled_by': str,
+        'enabled_by_person': str,
+        'id': str,
+        'last_error': str,
+        'last_success_at': str,
+        'paused_until': str,
+        'previewed': bool,
+        'settings': dict[str, Any],
+        'state': str,
+        'waiting': int,
+    },
+    total=False,
+)
+
+CMDBSyncInstanceList = TypedDict(
+    'CMDBSyncInstanceList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+CMDBSyncInstanceRequest = TypedDict(
+    'CMDBSyncInstanceRequest',
+    {
+        'api': str,
+        'auth': str,
+        'ca_pem': str,
+        'check_minutes': int,
+        'class': str,
+        'credential': str,
+        'edit_revision': str,
+        'fields': list[dict[str, Any]],
+        'max_writes_per_minute': int,
+        'mode': str,
+        'name': str,
+        'private_egress_cidrs': list[str],
+        'relation_type': str,
+        'scope': dict[str, Any],
+        'source': str,
+        'url': str,
+        'username': str,
+    },
+    total=False,
+)
+
+CMDBSyncItem = TypedDict(
+    'CMDBSyncItem',
+    {
+        'certificate_id': str,
+        'conflicts': list[dict[str, Any]],
+        'decision': dict[str, Any],
+        'digest': str,
+        'error': str,
+        'fingerprint': str,
+        'instance_id': str,
+        'item_id': str,
+        'kept': dict[str, Any],
+        'name': str,
+        'note': str,
+        'related_to': str,
+        'retry_at': str,
+        'status': str,
+        'synced_at': str,
+        'sys_id': str,
+        'written': dict[str, Any],
+    },
+    total=False,
+)
+
+CMDBSyncItemList = TypedDict(
+    'CMDBSyncItemList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+CMDBSyncPreview = TypedDict(
+    'CMDBSyncPreview',
+    {
+        'instance_id': str,
+        'records': list[dict[str, Any]],
+        'total': int,
+    },
+    total=False,
+)
+
+CMDBSyncPreviewRecord = TypedDict(
+    'CMDBSyncPreviewRecord',
+    {
+        'action': str,
+        'certificate_id': str,
+        'changes': list[str],
+        'name': str,
+        'note': str,
+        'sys_id': str,
+    },
+    total=False,
+)
+
+CMDBSyncScope = TypedDict(
+    'CMDBSyncScope',
+    {
+        'include_imported': bool,
+        'issuer_contains': str,
+        'name_suffixes': list[str],
+        'owner_ids': list[str],
+    },
+    total=False,
+)
+
+CMDBSyncSettings = TypedDict(
+    'CMDBSyncSettings',
+    {
+        'api': str,
+        'auth': str,
+        'ca_pem': str,
+        'check_minutes': int,
+        'class': str,
+        'fields': list[dict[str, Any]],
+        'max_writes_per_minute': int,
+        'mode': str,
+        'name': str,
+        'private_egress_cidrs': list[str],
+        'relation_type': str,
+        'scope': dict[str, Any],
+        'source': str,
+        'url': str,
+        'username': str,
+    },
+    total=False,
+)
+
+CMDBSyncStopped = TypedDict(
+    'CMDBSyncStopped',
+    {
+        'instance': dict[str, Any],
+        'stays': str,
+    },
+    total=False,
+)
+
 CMPQualification = TypedDict(
     'CMPQualification',
     {

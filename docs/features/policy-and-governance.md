@@ -2841,7 +2841,8 @@ without another write. Credentials are leased as locked bytes only for delivery.
 Use the Connect other tools console or `trstctl-cli cmdb certificate-exports
 create|show`; the API paths are `/api/v1/integrations/cmdb/certificate-exports`
 and its `/{id}` read. A queue acknowledgment stays pending until readback matches.
-Later lifecycle changes require another explicit export. The served TLS stand-in
+Later lifecycle changes require another explicit export, or
+[the continuous sync](servicenow-sync.md) (Enterprise). The served TLS stand-in
 proof is `TestServedCertificateExportWritesOnlyItsOwnCMDBBindingAndReadsBack`;
 SQL rollback recovery is `TestCMDBExportRecoversAnAppendWhoseOutboxTransactionRolledBack`.
 Live ServiceNow class/source/ACL behavior needs an instance. See

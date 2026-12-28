@@ -237,6 +237,9 @@ const (
 	// KindPSATicketFailed (MSP-3): opening, noting or closing a customer's
 	// PSA ticket failed for good.
 	KindPSATicketFailed = "psa_ticket.failed"
+	// KindCMDBConflict says that a ServiceNow record needs a person: somebody
+	// changed a field that trstctl writes, or the record is doubled or gone.
+	KindCMDBConflict = "cmdb.sync_conflict"
 	// KindChannelFailing says that a notification channel has failed several times in a
 	// row. It goes out through the other channels of the installation, since the failing
 	// one cannot carry it.

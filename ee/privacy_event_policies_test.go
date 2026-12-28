@@ -11,6 +11,7 @@ import (
 	"trstctl.com/trstctl/internal/eventstest"
 
 	enterprise "trstctl.com/trstctl/ee"
+	"trstctl.com/trstctl/ee/cmdbsync"
 	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
 	"trstctl.com/trstctl/ee/provider"
@@ -150,6 +151,13 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: misuse.EventPolicySet, SchemaVersion: 1},
 		{EventType: misuse.EventIncidentOpened, SchemaVersion: 1},
 		{EventType: misuse.EventIncidentClosed, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstanceSaved, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstancePreviewed, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstanceEnabled, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstanceDisabled, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstanceRemoved, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstanceState, SchemaVersion: 1},
+		{EventType: cmdbsync.EventItemRecorded, SchemaVersion: 1},
 		{EventType: estate.EventShareAllowed, SchemaVersion: 1},
 		{EventType: estate.EventShareEnded, SchemaVersion: 1},
 		{EventType: estate.EventShareFetched, SchemaVersion: 1},

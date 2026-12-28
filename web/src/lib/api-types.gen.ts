@@ -1710,7 +1710,7 @@ export interface ApplicationTicketStatus {
 }
 
 export interface Approval {
-  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -1723,7 +1723,7 @@ export interface Approval {
 }
 
 export interface ApprovalDecision {
-  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -3407,6 +3407,147 @@ export interface CMDBReconcileScheduleInput {
   instance_url: string;
   interval_seconds: number;
   token_ref: string;
+}
+
+export interface CMDBSyncConflict {
+  field: string;
+  ours: string;
+  seen_at: string;
+  theirs: string;
+}
+
+export interface CMDBSyncCredentialRequest {
+  credential: string;
+}
+
+export interface CMDBSyncDecisionRequest {
+  decision: "keep" | "overwrite" | "recreate";
+  field?: string;
+  reason: string;
+}
+
+export interface CMDBSyncEnableRequest {
+  reason?: string;
+}
+
+export interface CMDBSyncField {
+  column: string;
+  ownership: "trstctl" | "customer" | "nobody";
+  value?: string;
+}
+
+export interface CMDBSyncInstance {
+  checked_at?: string;
+  counts: Record<string, unknown>;
+  created_at: string;
+  disabled_at?: string;
+  edit_revision?: string;
+  enabled_at?: string;
+  enabled_by?: string;
+  enabled_by_person?: string;
+  id: string;
+  last_error?: string;
+  last_success_at?: string;
+  paused_until?: string;
+  previewed: boolean;
+  settings: CMDBSyncSettings;
+  state: "draft" | "enabled" | "off";
+  waiting: number;
+}
+
+export interface CMDBSyncInstanceList {
+  items: CMDBSyncInstance[];
+  next_cursor?: string;
+}
+
+export interface CMDBSyncInstanceRequest {
+  api?: "cmdb_instance" | "table";
+  auth?: "basic" | "api_key" | "bearer";
+  ca_pem?: string;
+  check_minutes?: number;
+  class?: string;
+  credential?: string;
+  edit_revision?: string;
+  fields?: CMDBSyncField[];
+  max_writes_per_minute?: number;
+  mode?: "update" | "link";
+  name: string;
+  private_egress_cidrs?: string[];
+  relation_type?: string;
+  scope?: CMDBSyncScope;
+  source: string;
+  url: string;
+  username?: string;
+}
+
+export interface CMDBSyncItem {
+  certificate_id: string;
+  conflicts?: CMDBSyncConflict[];
+  decision?: CMDBSyncDecisionRequest;
+  digest?: string;
+  error?: string;
+  fingerprint: string;
+  instance_id: string;
+  item_id: string;
+  kept?: Record<string, unknown>;
+  name: string;
+  note?: string;
+  related_to?: string;
+  retry_at?: string;
+  status: "synced" | "conflict" | "duplicate" | "failed" | "missing";
+  synced_at?: string;
+  sys_id?: string;
+  written?: Record<string, unknown>;
+}
+
+export interface CMDBSyncItemList {
+  items: CMDBSyncItem[];
+  next_cursor?: string;
+}
+
+export interface CMDBSyncPreview {
+  instance_id: string;
+  records: CMDBSyncPreviewRecord[];
+  total: number;
+}
+
+export interface CMDBSyncPreviewRecord {
+  action: "create" | "update" | "unchanged" | "conflict" | "duplicate" | "missing" | "cannot_write";
+  certificate_id: string;
+  changes?: string[];
+  name: string;
+  note?: string;
+  sys_id?: string;
+}
+
+export interface CMDBSyncScope {
+  include_imported?: boolean;
+  issuer_contains?: string;
+  name_suffixes?: string[];
+  owner_ids?: string[];
+}
+
+export interface CMDBSyncSettings {
+  api: "cmdb_instance" | "table";
+  auth?: "basic" | "api_key" | "bearer";
+  ca_pem?: string;
+  check_minutes?: number;
+  class: string;
+  fields: CMDBSyncField[];
+  max_writes_per_minute?: number;
+  mode: "update" | "link";
+  name: string;
+  private_egress_cidrs?: string[];
+  relation_type?: string;
+  scope?: CMDBSyncScope;
+  source: string;
+  url: string;
+  username?: string;
+}
+
+export interface CMDBSyncStopped {
+  instance: CMDBSyncInstance;
+  stays: string;
 }
 
 export interface CMPQualification {
@@ -12406,7 +12547,7 @@ export interface PQCPilotWaveRequest {
 }
 
 export interface PendingApprovalRequest {
-  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   asked?: { argument: string; text: string }[];
   certificate_review?: CertificateSigningReview;
@@ -12423,7 +12564,7 @@ export interface PendingApprovalRequest {
   requester_person?: string;
   required_approvals: number;
   resource_id: string;
-  resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
+  resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "cmdb_sync_instance" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
   resource_name: string;
   status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
   target_version: string;

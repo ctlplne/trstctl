@@ -104,6 +104,8 @@ var approvalOperations = []ApprovalOperation{
 	{"privacy_subject", []string{"erase"}, ApprovalPrivacyErasure},
 	{"legal_hold", []string{"release"}, ApprovalEvidenceControls},
 	{"audit_feed", []string{"redirect"}, ApprovalEvidenceControls},
+	// A standing write into another system is a change of access.
+	{"cmdb_sync_instance", []string{"enable"}, ApprovalAccessChanges},
 	{"identity", []string{"issue", "rotate", "revoke", "sign"}, ApprovalCertificates},
 	// The certificate profile of an identity decides which of its changes are reviewed.
 	{"identity_profile", []string{"change"}, ApprovalCertificates},

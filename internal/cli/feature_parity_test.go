@@ -542,9 +542,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// The estate commands make 1088.
 	// The fetch list, confirmation and card preview make 1091. Taking on a customer (its
 	// sign-in, proof, first administrator and staff) makes 1108. Asking for the revocation of
-	// an emergency certificate makes 1109.
-	if len(out) != 1109 {
-		t.Fatalf("CLI commands = %d, want 1109", len(out))
+	// an emergency certificate makes 1109. The ServiceNow sync makes 1121.
+	if len(out) != 1121 {
+		t.Fatalf("CLI commands = %d, want 1121", len(out))
 	}
 	return out
 }

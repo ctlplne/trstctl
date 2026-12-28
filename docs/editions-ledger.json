@@ -30,7 +30,8 @@
         "tenant SAML/LDAP/SCIM (Enterprise SSO)",
         "audit anchoring, retention and compliance packaging",
         "search across session recordings",
-        "one CBOM across several installations"
+        "one CBOM across several installations",
+        "continuous ServiceNow configuration database sync"
       ],
       "rights": [
         "self-host"
@@ -49,6 +50,7 @@
         "audit anchoring, retention and compliance packaging",
         "search across session recordings",
         "one CBOM across several installations",
+        "continuous ServiceNow configuration database sync",
         "Provider plane",
         "metering",
         "white label",
@@ -129,6 +131,15 @@
     {
       "feature": "estate_cbom",
       "name": "one CBOM across several installations",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "cmdb_sync",
+      "name": "continuous ServiceNow configuration database sync",
       "tier": "enterprise",
       "editions": [
         "Enterprise",

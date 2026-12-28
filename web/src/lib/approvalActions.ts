@@ -116,6 +116,9 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
   adopt: {
     ssh_krl_adoption: ["approvals.design.action.adopt", "approvals.design.consequence.adopt"],
   },
+  enable: {
+    cmdb_sync_instance: ["approvals.design.action.enableCmdbSync", "approvals.design.consequence.enableCmdbSync"],
+  },
   release: {
     uncertain_delivery: ["approvals.design.action.release", "approvals.design.consequence.release"],
     legal_hold: ["approvals.design.action.releaseHold", "approvals.design.consequence.releaseHold"],

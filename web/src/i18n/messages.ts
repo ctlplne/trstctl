@@ -12,6 +12,7 @@ export type PaidMessageKey = keyof typeof import("@paid-console").paidMessageSou
 export type MessageValues = Record<string, number | string>;
 
 export const messages = {
+  // Menu labels of paid pages: the menu renders before the paid sentences load.
   "rehearsalCopy.text": {
     defaultMessage:
       "This is a rehearsal copy. It shows the data of a backup. It sends nothing and refuses changes. Pages that would ask an outside system say that they cannot.",
@@ -27167,6 +27168,14 @@ export const messages = {
       "Approval allows one attempt. The original caller must repeat the exact request with the same key. Check the target and the audit history to confirm the result.",
     description: "Explain when a reviewed MCP operation runs and how to verify its outcome.",
   },
+  "approvals.design.action.enableCmdbSync": {
+    defaultMessage: "Let trstctl keep writing to ServiceNow instance {resource}",
+    description: "Approval inbox title for switching on continuous ServiceNow sync.",
+  },
+  "approvals.design.consequence.enableCmdbSync": {
+    defaultMessage: "After approval, trstctl writes certificate records to that instance after every change, until somebody switches it off.",
+    description: "Approval inbox explanation for switching on continuous ServiceNow sync.",
+  },
   "approvals.design.action.release": {
     defaultMessage: "Release the delivery hold for {resource}",
     description: "Approval inbox title for uncertain_delivery release.",
@@ -28863,6 +28872,7 @@ export const messages = {
     defaultMessage: "API playground",
     description: "Contextual navigation item for the answer-first API playground.",
   },
+  "nav.item.cmdbSync": { defaultMessage: "ServiceNow sync", description: "Menu entry of the paid page that keeps ServiceNow records right." },
   "nav.item.estate": { defaultMessage: "Several installations", description: "Menu entry of the paid page for several installations." },
   "nav.item.operations": {
     defaultMessage: "Jobs and queues",

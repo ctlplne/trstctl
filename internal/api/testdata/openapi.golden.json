@@ -10795,6 +10795,7 @@
               "erase",
               "release",
               "redirect",
+              "enable",
               "issue",
               "rotate",
               "revoke",
@@ -10901,6 +10902,7 @@
               "erase",
               "release",
               "redirect",
+              "enable",
               "issue",
               "rotate",
               "revoke",
@@ -18097,6 +18099,541 @@
           "instance_url",
           "token_ref",
           "interval_seconds"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncConflict": {
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "ours": {
+            "type": "string"
+          },
+          "seen_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "theirs": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "ours",
+          "theirs",
+          "seen_at"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncCredentialRequest": {
+        "properties": {
+          "credential": {
+            "format": "password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncDecisionRequest": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "keep",
+              "overwrite",
+              "recreate"
+            ],
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncEnableRequest": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "CMDBSyncField": {
+        "properties": {
+          "column": {
+            "type": "string"
+          },
+          "ownership": {
+            "enum": [
+              "trstctl",
+              "customer",
+              "nobody"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "column",
+          "ownership"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncInstance": {
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "counts": {
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "disabled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
+          "enabled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled_by": {
+            "type": "string"
+          },
+          "enabled_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_success_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "paused_until": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "previewed": {
+            "type": "boolean"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/CMDBSyncSettings"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "enabled",
+              "off"
+            ],
+            "type": "string"
+          },
+          "waiting": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "settings",
+          "state",
+          "previewed",
+          "created_at",
+          "counts",
+          "waiting"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncInstanceList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CMDBSyncInstance"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncInstanceRequest": {
+        "properties": {
+          "api": {
+            "enum": [
+              "cmdb_instance",
+              "table"
+            ],
+            "type": "string"
+          },
+          "auth": {
+            "enum": [
+              "basic",
+              "api_key",
+              "bearer"
+            ],
+            "type": "string"
+          },
+          "ca_pem": {
+            "type": "string"
+          },
+          "check_minutes": {
+            "type": "integer"
+          },
+          "class": {
+            "type": "string"
+          },
+          "credential": {
+            "format": "password",
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/CMDBSyncField"
+            },
+            "type": "array"
+          },
+          "max_writes_per_minute": {
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "update",
+              "link"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "private_egress_cidrs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "relation_type": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/CMDBSyncScope"
+          },
+          "source": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "source"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncItem": {
+        "properties": {
+          "certificate_id": {
+            "type": "string"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/CMDBSyncConflict"
+            },
+            "type": "array"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/CMDBSyncDecisionRequest"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "instance_id": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "kept": {
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "related_to": {
+            "type": "string"
+          },
+          "retry_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "synced",
+              "conflict",
+              "duplicate",
+              "failed",
+              "missing"
+            ],
+            "type": "string"
+          },
+          "synced_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "sys_id": {
+            "type": "string"
+          },
+          "written": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "instance_id",
+          "item_id",
+          "certificate_id",
+          "fingerprint",
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncItemList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CMDBSyncItem"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncPreview": {
+        "properties": {
+          "instance_id": {
+            "type": "string"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/CMDBSyncPreviewRecord"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "instance_id",
+          "total",
+          "records"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncPreviewRecord": {
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "update",
+              "unchanged",
+              "conflict",
+              "duplicate",
+              "missing",
+              "cannot_write"
+            ],
+            "type": "string"
+          },
+          "certificate_id": {
+            "type": "string"
+          },
+          "changes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "sys_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "certificate_id",
+          "name",
+          "action"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncScope": {
+        "properties": {
+          "include_imported": {
+            "type": "boolean"
+          },
+          "issuer_contains": {
+            "type": "string"
+          },
+          "name_suffixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "owner_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "CMDBSyncSettings": {
+        "properties": {
+          "api": {
+            "enum": [
+              "cmdb_instance",
+              "table"
+            ],
+            "type": "string"
+          },
+          "auth": {
+            "enum": [
+              "basic",
+              "api_key",
+              "bearer"
+            ],
+            "type": "string"
+          },
+          "ca_pem": {
+            "type": "string"
+          },
+          "check_minutes": {
+            "type": "integer"
+          },
+          "class": {
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/CMDBSyncField"
+            },
+            "type": "array"
+          },
+          "max_writes_per_minute": {
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "update",
+              "link"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "private_egress_cidrs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "relation_type": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/CMDBSyncScope"
+          },
+          "source": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "class",
+          "api",
+          "source",
+          "mode",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "CMDBSyncStopped": {
+        "properties": {
+          "instance": {
+            "$ref": "#/components/schemas/CMDBSyncInstance"
+          },
+          "stays": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance",
+          "stays"
         ],
         "type": "object"
       },
@@ -62709,6 +63246,7 @@
               "erase",
               "release",
               "redirect",
+              "enable",
               "issue",
               "rotate",
               "revoke",
@@ -62837,6 +63375,7 @@
               "privacy_subject",
               "legal_hold",
               "audit_feed",
+              "cmdb_sync_instance",
               "identity",
               "identity_profile",
               "ca_authority",
@@ -62927,6 +63466,9 @@
             "revoke_key",
             "tighten_policy",
             "replace_key"
+          ],
+          "cmdb_sync_instance": [
+            "enable"
           ],
           "code_signing": [
             "sign",
@@ -103380,6 +103922,840 @@
         ],
         "summary": "Preview removing one copy of a secret from its target: it reads the target and changes nothing",
         "x-trstctl-permission": "secrets:read"
+      }
+    },
+    "/api/v1/cmdb-sync/instances": {
+      "get": {
+        "operationId": "listCMDBSyncInstances",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncInstanceList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the ServiceNow instances that trstctl keeps up to date, and how the writing goes",
+        "x-trstctl-permission": "connectors:read"
+      },
+      "post": {
+        "operationId": "createCMDBSyncInstance",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CMDBSyncInstanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncInstance"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Configure a ServiceNow instance with its own write credential; it writes nothing until switched on",
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/cmdb-sync/instances/{id}": {
+      "delete": {
+        "operationId": "removeCMDBSyncInstance",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncInstance"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Forget an instance that is off; its records stay in ServiceNow",
+        "x-trstctl-permission": "connectors:write"
+      },
+      "get": {
+        "operationId": "getCMDBSyncInstance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncInstance"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "One instance: state, last success, what waits and why it pauses",
+        "x-trstctl-permission": "connectors:read"
+      },
+      "put": {
+        "operationId": "updateCMDBSyncInstance",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CMDBSyncInstanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncInstance"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Change an instance that is not switched on",
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/cmdb-sync/instances/{id}/credential": {
+      "put": {
+        "operationId": "setCMDBSyncCredential",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CMDBSyncCredentialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncInstance"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Replace the write credential and let a paused instance try again",
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/cmdb-sync/instances/{id}/disable": {
+      "post": {
+        "operationId": "disableCMDBSyncInstance",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncStopped"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Stop the writing and say what stays in ServiceNow",
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/cmdb-sync/instances/{id}/enable": {
+      "post": {
+        "operationId": "enableCMDBSyncInstance",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CMDBSyncEnableRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncInstance"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Switch the writing on; a second person decides where the installation asks for two",
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/cmdb-sync/instances/{id}/items": {
+      "get": {
+        "operationId": "listCMDBSyncItems",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "synced, conflict, duplicate, failed or missing",
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "page size, 1-500 (default 50)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the previous page's next_cursor",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncItemList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the configuration items: written values, conflicts, doubles and refusals",
+        "x-trstctl-permission": "connectors:read"
+      }
+    },
+    "/api/v1/cmdb-sync/instances/{id}/items/{item}/decide": {
+      "post": {
+        "operationId": "decideCMDBSyncItem",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CMDBSyncDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncItem"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Keep ServiceNow's value, overwrite it, or make a deleted record again",
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/cmdb-sync/instances/{id}/preview": {
+      "post": {
+        "operationId": "previewCMDBSyncInstance",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncPreview"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read ServiceNow and say what the next run would write",
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/cmdb-sync/instances/{id}/sync": {
+      "post": {
+        "operationId": "syncCMDBSyncInstance",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CMDBSyncInstance"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "End a pause, try failed records again and look for edits in ServiceNow",
+        "x-trstctl-permission": "connectors:write"
       }
     },
     "/api/v1/code-signing/identities": {

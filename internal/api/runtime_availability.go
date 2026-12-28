@@ -153,6 +153,10 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		"decideEstateConflict", "getEstateProgress", "exportEstate", "getEstateEvidence", "setEstateViewer", "listEstateViewers",
 		"listEstateShareFetches", "confirmEstateShare", "previewEstateCard":
 		return runtimeDependency(a.estate != nil, EstateUnlicensed)
+	case "listCMDBSyncInstances", "createCMDBSyncInstance", "getCMDBSyncInstance", "updateCMDBSyncInstance", "removeCMDBSyncInstance",
+		"setCMDBSyncCredential", "previewCMDBSyncInstance", "enableCMDBSyncInstance", "disableCMDBSyncInstance", "syncCMDBSyncInstance",
+		"listCMDBSyncItems", "decideCMDBSyncItem":
+		return runtimeDependency(a.cmdbSync != nil, CMDBSyncUnlicensed)
 	case "searchPAMRecordings":
 		if a.pamRecordingSearch == nil {
 			return false, PAMRecordingSearchUnlicensed
