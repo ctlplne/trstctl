@@ -56200,7 +56200,7 @@ export const messages = {
   "rollout.act.leave": { defaultMessage: "Leave out", description: "Button." },
   "rollout.act.leaveNamed": { defaultMessage: "Leave out {unit}", description: "Button." },
   "rollout.act.leaveTitle": { defaultMessage: "Go on without {unit}?", description: "Dialog title." },
-  "rollout.act.leaveWhat": { defaultMessage: "It keeps the old certificate. Connections through it can fail.", description: "Effect." },
+  "rollout.act.leaveWhat": { defaultMessage: "If it was not asked to change yet, it keeps the old certificate. Otherwise it may hold the new certificate and its key. Connections through it can fail.", description: "Effect." },
   "rollout.act.leaveWho": { defaultMessage: "Where a second person decides changes, they approve this too.", description: "Effect." },
   "rollout.act.end": { defaultMessage: "End this order", description: "Button." },
   "rollout.act.endTitle": { defaultMessage: "End this order?", description: "Dialog title." },

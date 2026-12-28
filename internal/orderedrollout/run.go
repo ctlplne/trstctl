@@ -134,6 +134,9 @@ type LeftOutUnit struct {
 	Name          string    `json:"name,omitempty"`
 	Reason        string    `json:"reason,omitempty"`
 	At            time.Time `json:"at"`
+	// AfterTakeBack says that the unit was left out of the take-back itself, so it
+	// may keep the new certificate and its private key.
+	AfterTakeBack bool `json:"after_take_back,omitempty"`
 }
 
 // Run is one renewal that goes through a plan. It is the whole state: what is
@@ -191,6 +194,21 @@ type Run struct {
 	// Reminded is the last reminder about a stopped run, in days before the end
 	// of the old certificate.
 	Reminded int `json:"reminded,omitempty"`
+}
+
+// Awaits says whether the run still waits for the answer of the job that was
+// queued for this destination and phase. A job that was queued before a unit was
+// left out, or before the run was taken back or ended, is not awaited.
+func (r Run) Awaits(destination string, phase Phase, generation int) bool {
+	j := r.Jobs[JobKey(destination, phase)]
+	return !r.Step.Over() && j != nil && (j.State == JobSent || j.State == JobWanted) && j.Generation == generation
+}
+
+// KeyHomeMayWork says whether the key home is still given its renewal job: in
+// every state but an end and a take-back, also after it signed, because the same
+// request is what sets the job aside when that did not happen.
+func (r Run) KeyHomeMayWork() bool {
+	return !r.Step.Over() && r.Step != StepUndo
 }
 
 // Clone copies the run so that a change never alters the one it was made from.
@@ -277,6 +295,10 @@ const (
 	InputReminded InputKind = "reminded"
 )
 
+// WhyOvertaken ends a run that a newer renewal replaced before it changed
+// anything.
+const WhyOvertaken = "a newer renewal replaced this one before anything changed"
+
 // WhyKeyLost ends a run that lost its copies before anything served the new
 // certificate. Whoever settles the run starts a new one, which makes a new key.
 const WhyKeyLost = "the sealed copies of the key were no longer kept, as after a restore; a new run makes a new key"
@@ -304,6 +326,20 @@ func backoff(attempt int) time.Duration {
 		return 2 * time.Minute
 	default:
 		return 10 * time.Minute
+	}
+}
+
+// TakeOver keeps in this run the decisions about units that a run before it
+// held, when this one starts in its place and nobody asked for it. A destination
+// that was left out whole is not asked anything.
+func (r *Run) TakeOver(before Run) {
+	for _, d := range before.LeftOut {
+		r.LeftOut = append(r.LeftOut, d)
+		if before.leftOutWhole(d.DestinationID) {
+			if j := r.job(d.DestinationID, PhaseCheck); j != nil {
+				j.State = JobDone
+			}
+		}
 	}
 }
 
@@ -362,12 +398,21 @@ func (r Run) leftOutWhole(destination string) bool {
 	if len(left) == 0 {
 		return false
 	}
+	// Before the first check answered, the destination may have units that
+	// nobody has heard of.
+	known := r.done(destination, PhaseCheck)
 	for _, j := range r.Jobs {
-		if j.DestinationID == destination && slices.ContainsFunc(j.Units, func(u Unit) bool { return !slices.Contains(left, u.ID) }) {
-			return false
+		if j.DestinationID != destination {
+			continue
+		}
+		for _, u := range j.Units {
+			if !slices.Contains(left, u.ID) {
+				return false
+			}
+			known = true
 		}
 	}
-	return true
+	return known
 }
 
 // Copies lists the destinations of the order that this run still sends a copy of
@@ -539,7 +584,7 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 		case StepCheck, StepKey:
 			// Nothing was changed anywhere, so the newer request takes its place.
 			r.goTo(StepEnded, now)
-			r.Why = "a newer renewal replaced this one before anything changed"
+			r.Why = WhyOvertaken
 		case StepOverlap:
 			r.OverlapUntil = now
 		default:
@@ -558,6 +603,10 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 		r.Why = "the rollout was ended"
 	case InputKeyLost:
 		if r.Step != StepAdd && r.Step != StepSwitch {
+			return current, nil
+		}
+		// Only a step that the run waits for misses its copy.
+		if in.DestinationID != "" && !r.Awaits(in.DestinationID, in.Phase, in.Generation) {
 			return current, nil
 		}
 		if len(r.Switched) == 0 {
@@ -786,7 +835,8 @@ func (r *Run) leaveOut(p Plan, in Input, now time.Time) error {
 	if slices.Contains(r.LeftOutUnits(in.DestinationID), in.UnitID) {
 		return notNow("this unit is left out already")
 	}
-	r.LeftOut = append(r.LeftOut, LeftOutUnit{DestinationID: in.DestinationID, UnitID: in.UnitID, Name: name, Reason: in.Reason, At: now})
+	r.LeftOut = append(r.LeftOut, LeftOutUnit{DestinationID: in.DestinationID, UnitID: in.UnitID, Name: name, Reason: in.Reason, At: now,
+		AfterTakeBack: r.Step == StepUndo})
 	resume := r.Status == StatusStopped
 	whole := r.leftOutWhole(in.DestinationID)
 	for _, j := range r.Jobs {
@@ -829,6 +879,50 @@ func (r Run) phaseOf() Phase {
 	return PhaseCheck
 }
 
+// asked says whether a destination was given this phase, so that it may have
+// changed, also when nothing was heard.
+func (r Run) asked(destination string, phase Phase) bool {
+	j := r.Jobs[JobKey(destination, phase)]
+	return r.Past[JobKey(destination, phase)] > 0 || j != nil && (!j.SentAt.IsZero() || j.Attempts > 0 || len(j.Units) > 0)
+}
+
+// mayBeChanged says whether this run may have put the new certificate, or a part
+// of the change, on a destination.
+func (r Run) mayBeChanged(destination string) bool {
+	return r.asked(destination, PhaseAdd) || r.asked(destination, PhaseSwitch)
+}
+
+// LeaveOutWords says what becomes of a unit of a destination that is left out
+// now. A person approves these words.
+func (r Run) LeaveOutWords(destination string) string {
+	switch {
+	case r.Step == StepUndo:
+		return "It is not taken back: it may keep the new certificate and its private key, and connections through it can fail."
+	case r.mayBeChanged(destination):
+		return "It may already hold the new certificate, with its private key, or a part of the change. " +
+			"This run asks it nothing more, and connections through it can fail."
+	}
+	return "It keeps the old certificate, and connections through it can fail."
+}
+
+// keptNew names the units that were left out of a take-back after they had been
+// changed: they may still hold the new certificate.
+func (r Run) keptNew(p Plan) []string {
+	var out []string
+	for _, l := range r.LeftOut {
+		if !l.AfterTakeBack {
+			continue
+		}
+		d, _, _ := p.Destination(l.DestinationID)
+		name := cmp.Or(l.Name, l.UnitID)
+		if d.TargetName != "" && d.TargetName != name {
+			name += " at " + d.TargetName
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
 // takeBack brings every place that was touched back to the old certificate:
 // first what serves, in the reverse order, then what stands beside.
 func (r *Run) takeBack(p Plan, now time.Time) {
@@ -837,6 +931,9 @@ func (r *Run) takeBack(p Plan, now time.Time) {
 		j := r.job(id, phase)
 		return j != nil && (j.State != JobWanted || j.Generation > 1)
 	}
+	// What was left out after it may have changed is asked to go back as well, so
+	// it is not left out any more. A person can leave it out again.
+	r.LeftOut = slices.DeleteFunc(slices.Clone(r.LeftOut), func(l LeftOutUnit) bool { return r.mayBeChanged(l.DestinationID) })
 	for _, d := range p.Destinations() {
 		if touched(d.TargetID, PhaseSwitch) {
 			r.markSwitched(d.TargetID)
@@ -1040,6 +1137,9 @@ func (r *Run) advanceOne(p Plan, now time.Time) {
 			r.goTo(StepUndone, now)
 			if r.New != nil {
 				r.Next = "the new certificate was not revoked; revoke it if you will not use it"
+			}
+			if kept := r.keptNew(p); len(kept) > 0 {
+				r.Why = "these were left out of the take-back and may keep the new certificate and its key: " + strings.Join(kept, ", ")
 			}
 		}
 	}

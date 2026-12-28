@@ -347,6 +347,23 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 		// and must never hold it: shipping ciphertext it has no key for is
 		// pointless at best, and at worst it is a copy of the credential sitting
 		// on a host, waiting for a future key compromise to make it readable.
+		// A step of an ordered rollout goes out only while its run still waits for
+		// it. This is asked before the copy of a key is added to it.
+		if a.claimedRolloutJob != nil && (job.Destination == orderedrollout.JobStep || job.Destination == orderedrollout.JobOffer ||
+			job.Destination == agentJobKindEndpointRenew) {
+			verdict, err := a.claimedRolloutJob(ctx, info.TenantID, job.Destination, job.Payload)
+			if err != nil {
+				return nil, status.Error(codes.Unavailable, "the run of this job cannot be read")
+			}
+			if verdict == orderedRolloutRecall {
+				if err := a.store.CancelOrderedRolloutJob(ctx, info.TenantID, job.IdempotencyKey); err != nil {
+					return nil, status.Error(codes.Unavailable, "a job that nobody waits for cannot be taken back")
+				}
+			}
+			if verdict != orderedRolloutHandOut {
+				continue
+			}
+		}
 		var payload []byte
 		var projectErr error
 		switch job.Destination {

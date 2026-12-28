@@ -41,6 +41,10 @@ func TestAgentNamesAndStateAreWithheldWithoutTheRight(t *testing.T) {
 			t.Errorf("what is no word about an agent was withheld: %+v", waits)
 		}
 	}
+	permission := orderedRolloutPermission{DestinationID: "d", Agent: "web-01", Device: "fw:443", Entry: `{"receivers":[{"agent":"web-01"}]}`}
+	if withholdRolloutPermissionAgent(&permission); permission.Agent != "" || strings.Contains(permission.Entry, "web-01") || !strings.Contains(permission.Entry, "NAME-OF-THAT-AGENT") || permission.Device != "fw:443" {
+		t.Errorf("a permission on a host: %+v", permission)
+	}
 	target := store.DeploymentTarget{Type: "nginx", Config: []byte(`{"executor":"agent","required_agent_id":"11111111-1111-4111-8111-111111111111"}`)}
 	host, needs := (&API{}).migrationNeeds(context.Background(), "tenant", target)
 	if host != "" || len(needs) != 1 || needs[0].Kind != migration.NeedAgent || needs[0].Name != unnamedAgent || needs[0].Ready {

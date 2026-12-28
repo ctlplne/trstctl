@@ -433,6 +433,14 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			                        SELECT on_target.id::text FROM deployment_targets AS on_target
 			                         WHERE on_target.tenant_id = $1 AND on_target.enabled)) END
 			               ELSE true END
+			           -- While a run of an ordered rollout is paused, no work of it is sent,
+			           -- also none that was queued before.
+			           AND CASE WHEN c.destination IN ('rollout.step','rollout.offer','rollout.observe','endpoint.renew') THEN
+			                 coalesce(coalesce(convert_from(c.payload, 'UTF8')::jsonb -> 'ref' ->> 'run_id',
+			                                   convert_from(c.payload, 'UTF8')::jsonb -> 'rollout' -> 'ref' ->> 'run_id')
+			                          <> ALL(ARRAY(SELECT paused.id::text FROM ordered_rollout_runs AS paused
+			                                        WHERE paused.tenant_id = $1 AND paused.status = 'paused')), true)
+			               ELSE true END
 			           AND NOT EXISTS (
 			                 SELECT 1
 			                   FROM outbox AS held

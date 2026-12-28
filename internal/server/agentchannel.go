@@ -429,6 +429,8 @@ type agentService struct {
 	keyHomeFailed    func(context.Context, string, []byte, string) error
 	// handOutSealedCopy adds the copy of a key to a step as it is claimed.
 	handOutSealedCopy func(context.Context, string, []byte) ([]byte, error)
+	// claimedRolloutJob says whether a job of an ordered rollout still goes out.
+	claimedRolloutJob func(context.Context, string, string, []byte) (orderedRolloutJob, error)
 	// issueWorkloadSVID mints SVIDs for a workload a host agent attested (epic
 	// B3). Nil means the control plane serves no workload-identity surface and
 	// FetchWorkloadSVID fails closed, which is the honest answer for a

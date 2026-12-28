@@ -16,6 +16,7 @@ import (
 	googleuuid "github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/custody"
@@ -608,6 +609,11 @@ func destinationPlace(d orderedrollout.Target) string {
 		listener += " as " + d.VerifyName
 	}
 	say("listener", listener)
+	// For a cloud store the address is the provider's, the same for everybody:
+	// whose store it is stands in the other settings.
+	if device, err := orderedrollout.CopyDevice(d.Connector, d.Config, d.VerifyAddress); err == nil && connector.IsRelayVantageFamily(d.Connector) {
+		say("key goes to", device)
+	}
 	return out
 }
 
@@ -676,6 +682,11 @@ func (a *API) previewOrderedRollout(w http.ResponseWriter, r *http.Request) {
 		permissions, err := a.orderedRolloutPermissions(ctx, tenantID, draft.plan)
 		if err != nil {
 			return nil, err
+		}
+		if !applicationSectionAllowed(ctx, tenantID, authz.AgentsRead) {
+			for i := range permissions {
+				withholdRolloutPermissionAgent(&permissions[i])
+			}
 		}
 		return orderedRolloutPreviewResponse{Order: withoutDestinationConfig(draft.plan), Statement: draft.statement, NotReady: draft.notReady,
 			HostPermissions: permissions}, nil
@@ -987,10 +998,14 @@ func (a *API) actOnOrderedRolloutRun(kind orderedrollout.InputKind) http.Handler
 				return 0, nil, errStatus(http.StatusBadRequest, "reason is at most 500 characters")
 			}
 			if kind == orderedrollout.InputLeaveOut {
+				_, run, _, err := a.orch.LoadOrderedRolloutRun(ctx, tenantID, id)
+				if err != nil {
+					return 0, nil, err
+				}
 				if err := a.decideGovernanceChange(ctx, tenantID, principal.Subject, idempotencyKey, governedChange{
 					Change: "ordered_rollout.leave_out", ResourceKind: "ordered_rollout", Action: "approve", ResourceID: current.IdentityID,
 					Name: req.UnitID, From: "run:" + id + ":" + req.DestinationID + ":" + req.UnitID, Reason: reason,
-					Statement: []string{fmt.Sprintf("Leave unit %s out of this run. It keeps the old certificate, and connections through it can fail.", req.UnitID)},
+					Statement: []string{fmt.Sprintf("Leave unit %s out of this run. %s", req.UnitID, run.LeaveOutWords(req.DestinationID))},
 				}); err != nil {
 					return 0, nil, err
 				}
@@ -1028,7 +1043,7 @@ func orderedRolloutSchemas() map[string]*Schema {
 	runDestination := object(map[string]*Schema{"target_id": str(), "name": str(), "mode": str(), "phase": str(), "state": str(), "why": str()}, "target_id", "name", "mode")
 	unit := object(map[string]*Schema{"run_id": str(), "destination_id": str(), "unit_id": str(), "name": str(), "kind": str(), "version": str(),
 		"phase": str(), "state": str(), "active": list(str()), "why": str(), "next": str(), "seen_at": when()}, "destination_id", "unit_id", "state")
-	leftOut := object(map[string]*Schema{"destination_id": str(), "unit_id": str(), "name": str(), "reason": str(), "at": when()}, "destination_id", "unit_id")
+	leftOut := object(map[string]*Schema{"destination_id": str(), "unit_id": str(), "name": str(), "reason": str(), "at": when(), "after_take_back": boolean()}, "destination_id", "unit_id")
 	probe := object(map[string]*Schema{"from": str(), "to": str(), "server_name": str(), "fingerprint": str(), "at": when()})
 	keyCopy := object(map[string]*Schema{"run_id": str(), "destination_id": str(), "rollout_id": str(), "agent_id": str(), "fingerprint": str(),
 		"offer_sha256": str(), "sealed_sha256": str(), "made_at": when()}, "destination_id", "agent_id")

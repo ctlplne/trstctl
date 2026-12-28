@@ -203,7 +203,7 @@ The page of the order says what happened and what to do. The first line says whe
 | The account `trstctl` has changes that trstctl did not make | Commit or revert them; give trstctl an account of its own |
 | The firewall does not answer | Check that it is on and that the relay reaches its management address. The run waits |
 | The certificate of the rule was changed by hand | Put the rule back or take the run back; then start a run |
-| A firewall of a group is away for long | **Leave out** that unit, with a reason. It keeps the old certificate, so sessions through it to this server end until you update its rule |
+| A firewall of a group is away for long | **Leave out** that unit, with a reason. A firewall that was not reached yet keeps the old certificate, so sessions through it to this server end until you update its rule |
 | The host did not allow a copy | Run the `allow-service key-copy` line that the message shows, then **Retry** |
 
 ### Go back

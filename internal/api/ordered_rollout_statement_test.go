@@ -50,3 +50,21 @@ func TestEveryFieldOfARolloutDestinationIsApproved(t *testing.T) {
 		}
 	}
 }
+
+// A cloud store's address is the same for every customer: the words that are
+// approved name the account, project or location.
+func TestTheApprovedWordsNameWhoseCloudStoreItIs(t *testing.T) {
+	for connectorName, config := range map[string]string{
+		"aws-acm":                 `{"endpoint":"https://acm.us-east-1.amazonaws.com","region":"us-east-1","access_key_id":"AKIAEXAMPLEACCOUNT"}`,
+		"gcp-certificate-manager": `{"endpoint":"https://certificatemanager.googleapis.com","project":"shop-project-7","location":"europe-west1"}`,
+	} {
+		target := orderedrollout.Target{TargetID: "t", TargetName: "store", Connector: connectorName, Config: json.RawMessage(config)}
+		device, err := orderedrollout.CopyDevice(connectorName, target.Config, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if words := destinationPlace(target); !strings.Contains(words, device) {
+			t.Errorf("%s: %q does not name %q", connectorName, words, device)
+		}
+	}
+}

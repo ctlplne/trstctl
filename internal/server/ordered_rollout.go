@@ -119,6 +119,9 @@ func (d *issuanceDispatcher) startOrderedRollout(ctx context.Context, tenantID s
 		old.NotAfter = *predecessor.NotAfter
 	}
 	started := orderedrollout.Start(plan, runID, run.Trigger, old, compromise, time.Now().UTC().Truncate(time.Microsecond))
+	if err := d.takeOverLeftOut(ctx, tenantID, saved.ID, &started); err != nil {
+		return true, err
+	}
 	started.Renewal = prepared
 	if err := d.orch.StartOrderedRolloutRun(ctx, tenantID, plan, started, ""); err != nil {
 		return true, err
@@ -130,6 +133,23 @@ func (d *issuanceDispatcher) startOrderedRollout(ctx context.Context, tenantID s
 	}
 	d.recordAgentRenewalDispatch(ctx, tenantID, ident, target, dnsNames, ipAddresses, emailAddresses, uris)
 	return true, nil
+}
+
+// takeOverLeftOut keeps what people left out of the last run when that run
+// ended without them: its key was gone, or a newer renewal took its place.
+func (d *issuanceDispatcher) takeOverLeftOut(ctx context.Context, tenantID, rolloutID string, started *orderedrollout.Run) error {
+	rows, err := d.store.ListOrderedRolloutRuns(ctx, tenantID, rolloutID, false, 1)
+	if err != nil || len(rows) == 0 || orderedrollout.Step(rows[0].Step) != orderedrollout.StepEnded {
+		return err
+	}
+	_, before, _, err := d.orch.LoadOrderedRolloutRun(ctx, tenantID, rows[0].ID)
+	if err != nil {
+		return err
+	}
+	if before.Why == orderedrollout.WhyKeyLost || before.Why == orderedrollout.WhyOvertaken {
+		started.TakeOver(before)
+	}
+	return nil
 }
 
 // orderedRolloutChanged says what differs today from what was approved, or "".

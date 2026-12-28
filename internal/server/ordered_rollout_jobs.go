@@ -91,7 +91,7 @@ func (s *Server) doOrderedRolloutWork(ctx context.Context, tenantID string, plan
 	}
 	switch w.Kind {
 	case orderedrollout.WorkStep, orderedrollout.WorkOffer, orderedrollout.WorkRenew, orderedrollout.WorkRelease:
-		off, err := s.orderedRolloutDestinationOff(ctx, tenantID, plan, w.DestinationID)
+		off, err := s.orderedRolloutDestinationOff(ctx, tenantID, plan, w.DestinationID, w.Phase)
 		if err != nil {
 			return err
 		}
@@ -196,7 +196,7 @@ func (s *Server) doOrderedRolloutWork(ctx context.Context, tenantID string, plan
 		// backups hold, keeps none.
 		_, err := s.openSealedCopy(ctx, tenantID, run.ID, destination.TargetID)
 		if store.IsNotFound(err) {
-			return apply(orderedrollout.Input{Kind: orderedrollout.InputKeyLost})
+			return apply(orderedrollout.Input{Kind: orderedrollout.InputKeyLost, DestinationID: w.DestinationID, Phase: w.Phase, Generation: w.Generation})
 		}
 		if err != nil {
 			return err
@@ -225,7 +225,7 @@ func orderedRolloutRequest(plan orderedrollout.Plan, run orderedrollout.Run, des
 		}
 	}
 	// Only a destination's first check does not know its units yet.
-	request.AllUnits = phase == orderedrollout.PhaseCheck && len(request.Units) == 0 && len(left) == 0
+	request.AllUnits = phase == orderedrollout.PhaseCheck && len(request.Units) == 0
 	if job := run.Jobs[orderedrollout.JobKey(destination.TargetID, phase)]; job != nil {
 		for _, u := range job.Units {
 			if u.State != orderedrollout.UnitDone {
@@ -342,7 +342,8 @@ func (s *Server) handOutSealedCopy(ctx context.Context, tenantID string, payload
 	sealed, err := s.openSealedCopy(ctx, tenantID, step.Ref.RunID, step.Ref.DestinationID)
 	if store.IsNotFound(err) {
 		if _, applied := s.orch.ApplyOrderedRollout(ctx, tenantID, step.Ref.RunID, "",
-			orderedrollout.Input{Kind: orderedrollout.InputKeyLost}); applied != nil {
+			orderedrollout.Input{Kind: orderedrollout.InputKeyLost, DestinationID: step.Ref.DestinationID,
+				Phase: step.Ref.Phase, Generation: step.Ref.Generation}); applied != nil {
 			return nil, applied
 		}
 	}
@@ -367,7 +368,7 @@ func (s *Server) keyHomeSigned(ctx context.Context, tenantID string, payload []b
 	if err != nil {
 		return status.Error(codes.Unavailable, "the ordered rollout of this renewal cannot be read")
 	}
-	if run.Step.Over() || run.Step == orderedrollout.StepUndo {
+	if !run.KeyHomeMayWork() {
 		return status.Error(codes.FailedPrecondition, "the ordered rollout of this renewal has ended")
 	}
 	if run.Jobs[orderedrollout.JobKey(plan.KeyHome, orderedrollout.PhaseSwitch)] != nil {

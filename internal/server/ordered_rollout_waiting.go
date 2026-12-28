@@ -11,6 +11,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -59,7 +60,7 @@ func (s *Server) reconcileOrderedRolloutJobs(ctx context.Context, tenantID, runI
 			}
 			in = lostRolloutJob(job, "the job ended without an answer that could be recorded ("+how+"); the control plane's log says why", false)
 		default:
-			off, err := s.orderedRolloutDestinationOff(ctx, tenantID, plan, job.DestinationID)
+			off, err := s.orderedRolloutDestinationOff(ctx, tenantID, plan, job.DestinationID, job.Phase)
 			if err != nil {
 				return err
 			}
@@ -105,7 +106,9 @@ func (s *Server) reconcileOrderedRolloutJobs(ctx context.Context, tenantID, runI
 // orderedRolloutDestinationOff says why nothing may go to a destination of an
 // order now, or "". Switching a destination off stops every delivery to it, also
 // one of a run that is under way.
-func (s *Server) orderedRolloutDestinationOff(ctx context.Context, tenantID string, plan orderedrollout.Plan, destinationID string) (string, error) {
+func (s *Server) orderedRolloutDestinationOff(ctx context.Context, tenantID string, plan orderedrollout.Plan, destinationID string,
+	phase orderedrollout.Phase,
+) (string, error) {
 	approved, _, found := plan.Destination(destinationID)
 	if !found {
 		return "", nil // the connection from the clients' side names none
@@ -120,7 +123,104 @@ func (s *Server) orderedRolloutDestinationOff(ctx context.Context, tenantID stri
 	if !target.Enabled {
 		return "the destination " + approved.TargetName + " is switched off", nil
 	}
-	return "", nil
+	removed, err := s.orderedRolloutDestinationRemoved(ctx, tenantID, plan, destinationID, phase)
+	if err != nil || !removed {
+		return "", err
+	}
+	return "the destination " + approved.TargetName + " was taken out of the order", nil
+}
+
+// orderedRolloutDestinationRemoved says whether the order, as it is saved now,
+// no longer has a destination that a run of an earlier revision still names.
+// What takes a certificate away from it still goes there.
+func (s *Server) orderedRolloutDestinationRemoved(ctx context.Context, tenantID string, plan orderedrollout.Plan, destinationID string,
+	phase orderedrollout.Phase,
+) (bool, error) {
+	if phase == orderedrollout.PhaseUndo || phase == orderedrollout.PhaseRemove {
+		return false, nil
+	}
+	saved, err := s.store.GetOrderedRollout(ctx, tenantID, plan.ID)
+	if err != nil {
+		return false, err
+	}
+	var now orderedrollout.Plan
+	if err := json.Unmarshal(saved.Plan, &now); err != nil {
+		return false, err
+	}
+	_, _, kept := now.Destination(destinationID)
+	return !kept, nil
+}
+
+// orderedRolloutJob says what becomes of a queued job of a run as its agent
+// asks for it.
+type orderedRolloutJob int
+
+const (
+	// The job goes to the agent.
+	orderedRolloutHandOut orderedRolloutJob = iota
+	// It stays on the queue; the worker says why, or the run goes on later.
+	orderedRolloutKeep
+	// Nobody waits for it: it leaves the queue, and the run hears nothing.
+	orderedRolloutRecall
+)
+
+// claimedRolloutJob looks at the run of a job before anything is added to it and
+// before it is handed out. A decision about the run counts also for what was
+// queued before it: a unit that was left out, a take-back, a pause, an end.
+func (s *Server) claimedRolloutJob(ctx context.Context, tenantID, kind string, payload []byte) (orderedRolloutJob, error) {
+	var queued struct {
+		Ref     orderedrollout.JobRef      `json:"ref"`
+		Forget  bool                       `json:"forget"`
+		Rollout *orderedrollout.RenewBlock `json:"rollout"`
+	}
+	if err := json.Unmarshal(payload, &queued); err != nil {
+		return orderedRolloutKeep, err
+	}
+	ref, keyHome := queued.Ref, kind == agentJobKindEndpointRenew
+	if keyHome {
+		if queued.Rollout == nil {
+			return orderedRolloutHandOut, nil
+		}
+		ref = queued.Rollout.Ref
+	}
+	// Telling an agent to forget a run is wanted when the run is over.
+	if queued.Forget {
+		return orderedRolloutHandOut, nil
+	}
+	plan, run, _, err := s.orch.LoadOrderedRolloutRun(ctx, tenantID, ref.RunID)
+	if store.IsNotFound(err) {
+		return orderedRolloutKeep, nil
+	}
+	if err != nil {
+		return orderedRolloutKeep, err
+	}
+	switch {
+	case run.Status == orderedrollout.StatusPaused:
+		return orderedRolloutKeep, nil
+	case keyHome:
+		// The job also holds the key that was made for it: it is never dropped here.
+		if !run.KeyHomeMayWork() {
+			return orderedRolloutKeep, nil
+		}
+		return orderedRolloutHandOut, nil
+	case !run.Awaits(ref.DestinationID, ref.Phase, ref.Generation):
+		return orderedRolloutRecall, nil
+	}
+	if ref.Phase != orderedrollout.PhaseUndo && ref.Phase != orderedrollout.PhaseRemove {
+		identity, err := s.store.GetIdentity(ctx, tenantID, run.IdentityID)
+		if err != nil {
+			return orderedRolloutKeep, err
+		}
+		switch orchestrator.State(identity.Status) {
+		case orchestrator.StateRevoked, orchestrator.StateRetired, orchestrator.StateHandedOver:
+			return orderedRolloutKeep, nil
+		}
+	}
+	removed, err := s.orderedRolloutDestinationRemoved(ctx, tenantID, plan, ref.DestinationID, ref.Phase)
+	if err != nil || removed {
+		return orderedRolloutKeep, err
+	}
+	return orderedRolloutHandOut, nil
 }
 
 // noteClosedKeyJob tells a stopped run when the failed renewal job of its key

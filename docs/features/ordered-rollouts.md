@@ -39,10 +39,14 @@ needs an agent version that can seal one and run rollout jobs.
 A run stops only where traffic works. It says what happened, where, and what you can do:
 
 - **Retry** the step.
-- **Leave out** one unit, with a reason. It keeps the old certificate, and connections through it can
-  fail. Where a second person decides changes, they approve this too. When every unit of a destination is
-  left out, the run asks it nothing more and no copy of the key goes to it.
-- **Take back**: servers return to the old certificate, then the new one leaves the `beside` stages.
+- **Leave out** one unit, with a reason. A unit that was not asked to change yet keeps the old
+  certificate. One that was may already hold the new certificate and its key. Connections through it can
+  fail. A step that was waiting for it is not sent any more. Where a second person decides changes, they approve this too. When every unit of a destination is
+  left out, the run asks it nothing more and no copy of the key goes to it. A renewal that comes in place
+  of a run that lost its key, or that overtakes one, keeps what was left out. To bring the unit back, let
+  that renewal finish: the renewal after it asks every unit again.
+- **Take back**: also a unit that was changed and then left out is asked to go back; leave it out again if
+  it cannot, and the end of the run names it. Servers return to the old certificate, then the new one leaves the `beside` stages.
   Automatic renewal of this certificate then waits until you start a run.
 - **Pause** and **resume**.
 
@@ -99,7 +103,8 @@ key home's agent checks the server's own listener.
 
 5. Read what an approver reads: `trstctl-cli ordered-rollouts preview -f rollout.json`. It names every
    destination, every copy of the private key and what happens to the old certificate. `host_permissions`
-   gives for each copy the device and the entry for the server's host profile. `not_ready` names
+   gives for each copy the device and the entry for the server's host profile. Without `agents:read`
+   the entry holds `NAME-OF-THAT-AGENT` in place of the agent's name. `not_ready` names
    an agent that needs another version or setting.
 6. Save it: `trstctl-cli ordered-rollouts create -f rollout.json`. Where a second person decides, the
    first call answers that an approval is needed; send the same command again after it.
