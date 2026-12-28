@@ -245,7 +245,7 @@ func (a *API) checkMigrationStep(ctx context.Context, tenantID string, r *http.R
 		_, err = migration.EndRun(held.Run, req.Reason)
 	}
 	if err != nil {
-		return errStatus(http.StatusConflict, err.Error())
+		return errStatusFrom(http.StatusConflict, err)
 	}
 	return nil
 }
