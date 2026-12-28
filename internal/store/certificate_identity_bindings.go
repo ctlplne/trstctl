@@ -176,12 +176,14 @@ func certificateBindingsSQL(selection, identitySQL string) string {
 
 // The bounded path validates each distinct reference through the identity primary
 // key. Keep the kind and canonical spelling checks outside that lookup so a cold
-// import cannot turn a single probe into a scan of every X.509 identity.
+// import cannot turn a single probe into a scan of every X.509 identity. The evidence
+// is made distinct before the guard of the cast runs: a regular expression with counts
+// is dear in PostgreSQL, and most certificates are bound by more than one record.
 const pointBindingIdentitySQL = `exact_references AS MATERIALIZED (
-			SELECT DISTINCT certificate_id, identity_id,
+			SELECT certificate_id, identity_id,
 				CASE WHEN identity_id COLLATE "C" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 				     THEN identity_id::uuid END AS reference
-			FROM bindings
+			FROM (SELECT DISTINCT certificate_id, identity_id FROM bindings) AS evidence
 		)
 		SELECT b.certificate_id, i.id::text FROM exact_references b
 		CROSS JOIN LATERAL (

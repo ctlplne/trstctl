@@ -16,6 +16,8 @@
   of a renewal, on one device and, for the FIPS card and nShield, on a pair. The key is read back in the HSM before
   the profile changes, the replaced key is kept for an overlap, and rollback binds the earlier certificate with its
   HSM key. Tested on a stand-in built from F5's documents, on no device.
+- The certificate list answers faster: it reads less for each certificate and asks the database fewer
+  times. What it answers is unchanged.
 - System health lists every check of `/readyz` with since when, what stops and what to do, and says "Healthy" exactly
   when `/readyz` answers 200. It also shows how far behind the other region is and which organizations are held back,
   and the admitted extension modules. A read-only license shows its features as read-only.

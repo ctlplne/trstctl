@@ -112,8 +112,7 @@ func heldByClause(position int) string {
 // destination to use it went nowhere and is not listed.
 func (s *Store) CertificateKeyCopies(ctx context.Context, tenantID string, fingerprints []string) ([]CertificateKeyCopyPlace, error) {
 	var out []CertificateKeyCopyPlace
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
+	err := s.tenantQuery(ctx, tenantID, `
 			SELECT c.fingerprint, c.run_id, c.destination_id, coalesce(t.name, ''), c.agent_id, c.made_at
 			  FROM ordered_rollout_key_copies c
 			  JOIN ordered_rollout_runs r ON r.tenant_id = $1 AND r.id = c.run_id
@@ -122,17 +121,16 @@ func (s *Store) CertificateKeyCopies(ctx context.Context, tenantID string, finge
 			   AND (coalesce(r.state -> 'added' ? c.destination_id, false) OR coalesce(r.state -> 'switched' ? c.destination_id, false)
 			     OR coalesce(r.state -> 'jobs' -> (c.destination_id || '/add') ? 'sent_at', false)
 			     OR coalesce(r.state -> 'jobs' -> (c.destination_id || '/switch') ? 'sent_at', false))
-			 ORDER BY c.fingerprint, c.made_at, c.destination_id LIMIT $3`, tenantID, fingerprints, maxCertificateHolders)
-		if err != nil {
+			 ORDER BY c.fingerprint, c.made_at, c.destination_id LIMIT $3`,
+		[]any{tenantID, fingerprints, maxCertificateHolders}, func(rows pgx.Rows) error {
+			var err error
+			out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (CertificateKeyCopyPlace, error) {
+				var c CertificateKeyCopyPlace
+				err := row.Scan(&c.Fingerprint, &c.RunID, &c.DestinationID, &c.Destination, &c.AgentID, &c.MadeAt)
+				return c, err
+			})
 			return err
-		}
-		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (CertificateKeyCopyPlace, error) {
-			var c CertificateKeyCopyPlace
-			err := row.Scan(&c.Fingerprint, &c.RunID, &c.DestinationID, &c.Destination, &c.AgentID, &c.MadeAt)
-			return c, err
 		})
-		return err
-	})
 	return out, err
 }
 

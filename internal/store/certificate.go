@@ -498,6 +498,12 @@ const certificateColumns = `id::text, tenant_id::text, owner_id::text, subject, 
         key_bits, signature_algorithm, issuance_profile,
         replaced_at_address, replaced_at, replaced_by_fingerprint, proposed_owner_id::text`
 
+// certificateListColumns is certificateColumns for a page of the inventory. No list answer
+// carries the PEM text, the largest column of a row; FillLeafFacts reads it only where the
+// row holds no DER, so it travels for those rows alone.
+var certificateListColumns = strings.Replace(certificateColumns, "certificate_pem,",
+	"CASE WHEN octet_length(certificate_der) > 0 THEN NULL ELSE certificate_pem END,", 1)
+
 func scanCertificate(row pgx.Row, c *Certificate) error {
 	if err := row.Scan(&c.ID, &c.TenantID, &c.OwnerID, &c.Subject, &c.SANs, &c.Issuer, &c.Serial,
 		&c.Fingerprint, &c.KeyAlgorithm, &c.NotBefore, &c.NotAfter, &c.DeploymentLocation, &c.Source,
@@ -855,6 +861,16 @@ func (s *Store) CountMatchingCertificates(ctx context.Context, tenantID string, 
 // bounds to each order. Only the legacy expiry cursor carries a timestamp. needsActionAt
 // keeps, in an ordered page, the certificates that a person has to look at at that time.
 func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder, needsActionAt *time.Time, status string, heldBy ...string) ([]Certificate, error) {
+	return s.searchCertificates(ctx, certificateColumns, tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order, needsActionAt, status, heldBy...)
+}
+
+// SearchCertificateListPage is SearchOrderedCertificatesPage for an inventory answer:
+// the records come without the PEM text where they hold the DER.
+func (s *Store) SearchCertificateListPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder, needsActionAt *time.Time, status string, heldBy ...string) ([]Certificate, error) {
+	return s.searchCertificates(ctx, certificateListColumns, tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order, needsActionAt, status, heldBy...)
+}
+
+func (s *Store) searchCertificates(ctx context.Context, columns, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder, needsActionAt *time.Time, status string, heldBy ...string) ([]Certificate, error) {
 	query = NormalizeCertificateQuery(query)
 	if !validCertificateStatusFilter(status) {
 		return nil, fmt.Errorf("certificate status filter %q is not supported", status)
@@ -904,7 +920,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 			bounds += needsActionClause(len(args) + 1)
 			args = append(args, *needsActionAt)
 		}
-		sql = `SELECT ` + certificateColumns + `
+		sql = `SELECT ` + columns + `
      FROM certificates WHERE tenant_id = $1 AND ` + seek + bounds + statusClause + searchClause(len(args)+1) + `
      ORDER BY ` + by + ` LIMIT $3`
 	case expiringBefore != nil && afterNotAfter != nil:
@@ -914,7 +930,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 		// (afterNotAfter, afterID) is the keyset. not_after is nullable, but a NULL
 		// never satisfies "< expiringBefore", so only non-NULL rows are returned and
 		// the comparison is well-defined.
-		sql = `SELECT ` + certificateColumns + `
+		sql = `SELECT ` + columns + `
 				   FROM certificates
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
 				    AND ` + lastingSQL("certificates") + `
@@ -925,7 +941,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 	case expiringBefore != nil:
 		// Expiry-ordered first page: no keyset lower bound yet, just the filter,
 		// ordered by (not_after, id) so it rides the same composite index.
-		sql = `SELECT ` + certificateColumns + `
+		sql = `SELECT ` + columns + `
 				   FROM certificates
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
 				    AND ` + lastingSQL("certificates") + `
@@ -934,7 +950,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 		args = []any{tenantID, *expiringBefore, limit, expiringFrom}
 	default:
 		// Plain page: keyset on id alone, riding the primary key.
-		sql = `SELECT ` + certificateColumns + `
+		sql = `SELECT ` + columns + `
 				   FROM certificates
 				  WHERE tenant_id = $1 AND id > $2` + statusClause + searchClause(4) + `
 				  ORDER BY certificates.id LIMIT $3`

@@ -898,7 +898,7 @@ func (a *API) listCertificates(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	certs, err := a.store.SearchOrderedCertificatesPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order, needsActionAt, status, heldBy)
+	certs, err := a.store.SearchCertificateListPage(r.Context(), tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order, needsActionAt, status, heldBy)
 	if err != nil {
 		a.writeError(w, err)
 		return
