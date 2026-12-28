@@ -63,7 +63,11 @@ const (
 	FeatureAccessCampaigns Feature = "access_campaigns"
 	// FeaturePolicyFleet brings one set of rules to several installations.
 	// Change sets, their preview and approval inside one installation are free.
-	FeaturePolicyFleet     Feature = "policy_fleet"
+	FeaturePolicyFleet Feature = "policy_fleet"
+	// FeatureADCSForests migrates the certificates of several Active Directory
+	// forests in approved waves. Discovery, template modernization and migration
+	// inside one forest are free.
+	FeatureADCSForests     Feature = "adcs_forests"
 	FeatureProviderPlane   Feature = "provider_plane"
 	FeatureMetering        Feature = "metering"
 	FeatureWhiteLabel      Feature = "white_label"
@@ -74,7 +78,7 @@ const (
 // families (PCAS, AGID, XREC, VDEC) and PQC are not features: they ship in the
 // BSL core and attach in every build (cmd/trstctl/attach_families.go).
 var tierFeatures = map[Tier][]Feature{
-	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync, FeaturePAMCases, FeatureAccessCampaigns, FeaturePolicyFleet},
+	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync, FeaturePAMCases, FeatureAccessCampaigns, FeaturePolicyFleet, FeatureADCSForests},
 	TierProvider:   {FeatureProviderPlane, FeatureMetering, FeatureWhiteLabel, FeatureSiloedIsolation},
 }
 

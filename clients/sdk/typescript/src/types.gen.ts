@@ -2797,6 +2797,266 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/adcs-forests/forests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the Active Directory forests: whether each is known now, or unknown since when */
+        get: operations["listADCSForests"];
+        put?: never;
+        /** Add a forest from its AD CS discovery source and the authorities to read */
+        post: operations["addADCSForest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/forests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One forest: authorities, templates, trusts and what was last read */
+        get: operations["getADCSForest"];
+        put?: never;
+        post?: never;
+        /** Stop reading a forest and forget what was read; the directory is not touched */
+        delete: operations["removeADCSForest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/forests/{id}/certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the unexpired certificates a forest's authorities issued, with template, requesting account and where each is installed */
+        get: operations["listADCSForestCertificates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/forests/{id}/dependencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say what depends on each authority of a forest, and what would break if it ended today */
+        get: operations["getADCSForestDependencies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/forests/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the forest's relay to read its trusts and issued certificates now */
+        post: operations["readADCSForest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/programs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List migration programs across forests */
+        get: operations["listADCSPrograms"];
+        put?: never;
+        /** Create a migration program, or replace its plan of waves and groups */
+        post: operations["saveADCSProgram"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/programs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One program: its waves, each group's approval, move and state */
+        get: operations["getADCSProgram"];
+        put?: never;
+        post?: never;
+        /** Remove a program; moves that were started stay and can be taken back on their own page */
+        delete: operations["removeADCSProgram"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/programs/{id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the signed evidence of a migration by forest, which verifies offline */
+        get: operations["getADCSProgramEvidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/programs/{id}/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept, with a reason, a certificate that will be left at the old authority */
+        post: operations["acceptADCSException"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/programs/{id}/groups/{group}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry failed sites and carry approved ones on */
+        post: operations["continueADCSGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/programs/{id}/groups/{group}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or refuse a group as its named approver */
+        post: operations["decideADCSGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/programs/{id}/groups/{group}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put the certificates of one group back */
+        post: operations["rollbackADCSGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/programs/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say what each group of a migration would move, what cannot move and why, and what waits */
+        get: operations["previewADCSProgram"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/programs/{id}/retirement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say for each old authority what still depends on it and what to do before it can be retired */
+        get: operations["getADCSRetirement"];
+        put?: never;
+        /** Record that an old authority meets every criterion and is retired */
+        post: operations["retireADCSAuthority"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/adcs-forests/programs/{id}/waves/{wave}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start every approved group of a wave inside its time window; groups of an unknown forest do not start */
+        post: operations["startADCSWave"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/adcs/ca-database": {
         parameters: {
             query?: never;
@@ -16391,6 +16651,19 @@ export interface components {
             observed_at: string;
             sequence: number;
         };
+        ADCSAuthorityRetirement: {
+            ca_config: string;
+            criteria: components["schemas"]["ADCSCriterion"][];
+            forest: string;
+            forest_id: string;
+            issued_since_retirement: number;
+            reach: components["schemas"]["ADCSReach"];
+            ready: boolean;
+            remaining: components["schemas"]["ADCSRemaining"][];
+            /** Format: date-time */
+            retired_at?: string;
+            retired_by?: string;
+        };
         ADCSComplianceDrift: {
             agent_id: string;
             changes: components["schemas"]["ADCSTemplateDriftChange"][];
@@ -16418,6 +16691,16 @@ export interface components {
             reference: components["schemas"]["ADCSAuditReference"];
             run_id: string;
             source_id: string;
+        };
+        ADCSCount: {
+            count: number;
+            name: string;
+        };
+        ADCSCriterion: {
+            detail: string;
+            met: boolean;
+            name: string;
+            step?: string;
         };
         ADCSDatabaseCollectRequest: {
             /** @description certsrv's own HOST\CA-Name identifier for the CA to read */
@@ -16542,6 +16825,27 @@ export interface components {
             approval_intent_digest: string;
             approval_request_id: string;
         };
+        ADCSDependencies: {
+            authorities: components["schemas"]["ADCSDependency"][];
+            forest: string;
+            reach: components["schemas"]["ADCSReach"];
+            trust_error?: string;
+            trusts: components["schemas"]["ADCSTrust"][];
+            /** Format: date-time */
+            trusts_read_at?: string;
+        };
+        ADCSDependency: {
+            applications: components["schemas"]["ADCSCount"][];
+            at_known_sites: number;
+            ca_config: string;
+            certificates: number;
+            enrolled_by: components["schemas"]["ADCSCount"][];
+            if_ended_today: string[];
+            moved: number;
+            sites: string[];
+            templates: components["schemas"]["ADCSForestTemplate"][];
+            unplaced: number;
+        };
         ADCSDriftHistory: {
             items: components["schemas"]["ADCSTemplateDrift"][];
         };
@@ -16647,9 +16951,178 @@ export interface components {
             /** @enum {string} */
             state: "complete" | "unresolved" | "read_failed" | "invalid_identity" | "non_security_group" | "membership_unconfirmed" | "incomplete_search" | "incomplete_attributes" | "ambiguous_identity" | "matching_rule_unconfirmed";
         };
+        ADCSEvidencePackage: {
+            format: string;
+            signed: string;
+            table: string;
+        };
+        ADCSExceptionRequest: {
+            ca_config: string;
+            forest_id: string;
+            reason: string;
+            serial: string;
+        };
         ADCSFindingEvidence: {
             attribute: string;
             observed: string;
+        };
+        ADCSForest: {
+            ca_configs: string[];
+            certificates?: number;
+            dns_name: string;
+            id: string;
+            /** Format: date-time */
+            last_read_at?: string;
+            name: string;
+            reach: components["schemas"]["ADCSReach"];
+            reading: boolean;
+            relay_id?: string;
+            rows_rejected?: number;
+            source_id: string;
+            trust_error?: string;
+            trusts?: components["schemas"]["ADCSTrust"][];
+        };
+        ADCSForestCertificate: {
+            ca_config: string;
+            common_name?: string;
+            domain: string;
+            enrolled_by?: string;
+            inventoried: boolean;
+            /** Format: date-time */
+            not_after: string;
+            places: string[];
+            request_id: number;
+            serial: string;
+            template?: string;
+        };
+        ADCSForestCertificateList: {
+            items: components["schemas"]["ADCSForestCertificate"][];
+            next_cursor?: string;
+        };
+        ADCSForestList: {
+            items: components["schemas"]["ADCSForest"][];
+            next_cursor?: string;
+        };
+        ADCSForestRequest: {
+            ca_configs: string[];
+            dns_name: string;
+            name: string;
+            source_id: string;
+        };
+        ADCSForestTemplate: {
+            certificates: number;
+            display_name?: string;
+            may_enroll: string[];
+            name: string;
+            /** Format: date-time */
+            observed_at?: string;
+        };
+        ADCSGroup: {
+            approver: string;
+            ca_config: string;
+            confirm_found_sites?: boolean;
+            connector?: string;
+            forest_id: string;
+            host_profile?: string;
+            id?: string;
+            issuer_id: string;
+            issuer_source: string;
+            name?: string;
+            owner_id?: string;
+            profile_name?: string;
+            verify_addresses?: {
+                [key: string]: string;
+            };
+            wave: number;
+        };
+        ADCSGroupDecisionRequest: {
+            approve: boolean;
+            digest: string;
+            reason?: string;
+        };
+        ADCSGroupPreview: {
+            approver: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            approver_person?: string;
+            ca_config: string;
+            can_start: boolean;
+            cannot_move: components["schemas"]["ADCSSite"][];
+            confirm_found_sites?: boolean;
+            connector?: string;
+            /** Format: date-time */
+            decided_at?: string;
+            decided_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            decided_by_person?: string;
+            digest: string;
+            forest: string;
+            forest_id: string;
+            held?: number;
+            host_profile?: string;
+            id: string;
+            issuer_id?: string;
+            issuer_source?: string;
+            moved: components["schemas"]["ADCSSite"][];
+            name: string;
+            owner_id?: string;
+            plan_note?: string;
+            planned: components["schemas"]["ADCSPlanSite"][];
+            profile_name?: string;
+            reach: components["schemas"]["ADCSReach"];
+            reason?: string;
+            shared_names?: string[];
+            state: string;
+            to_move: components["schemas"]["ADCSSite"][];
+            unplaced: number;
+            verify_addresses?: {
+                [key: string]: string;
+            };
+            wave: number;
+            why?: string;
+        };
+        ADCSGroupResult: {
+            detail?: string;
+            forest: string;
+            group: string;
+            group_id: string;
+            sites: number;
+            started: boolean;
+        };
+        ADCSGroupView: {
+            approver: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            approver_person?: string;
+            ca_config: string;
+            cannot_move: components["schemas"]["ADCSSite"][];
+            confirm_found_sites?: boolean;
+            connector?: string;
+            /** Format: date-time */
+            decided_at?: string;
+            decided_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            decided_by_person?: string;
+            digest: string;
+            forest: string;
+            forest_id: string;
+            held?: number;
+            host_profile?: string;
+            id: string;
+            issuer_id?: string;
+            issuer_source?: string;
+            moved: components["schemas"]["ADCSSite"][];
+            name: string;
+            owner_id?: string;
+            profile_name?: string;
+            reach: components["schemas"]["ADCSReach"];
+            reason?: string;
+            state: string;
+            to_move: components["schemas"]["ADCSSite"][];
+            unplaced: number;
+            verify_addresses?: {
+                [key: string]: string;
+            };
+            wave: number;
+            why?: string;
         };
         ADCSInventorySource: {
             /** Format: date-time */
@@ -16784,6 +17257,13 @@ export interface components {
             /** @description The CA held more pending requests than the read lists (it lists the newest 500). */
             truncated: boolean;
         };
+        ADCSPlanSite: {
+            key: string;
+            movable: boolean;
+            name: string;
+            place: string;
+            reason?: string;
+        };
         ADCSPosture: {
             critical: number;
             /** @description True when the bounded service view reaches 500 rows; additional services may exist. */
@@ -16795,6 +17275,71 @@ export interface components {
             observed: boolean;
             sources?: components["schemas"]["ADCSInventorySource"][];
             templates: components["schemas"]["ADCSTemplate"][];
+        };
+        ADCSProgram: {
+            /** Format: date-time */
+            created_at: string;
+            created_by: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            created_by_person?: string;
+            groups: components["schemas"]["ADCSGroupView"][];
+            id: string;
+            name: string;
+            windows: components["schemas"]["ADCSWindow"][];
+        };
+        ADCSProgramList: {
+            items: components["schemas"]["ADCSProgramSummary"][];
+            next_cursor?: string;
+        };
+        ADCSProgramPreview: {
+            groups: components["schemas"]["ADCSGroupPreview"][];
+            windows: components["schemas"]["ADCSWindow"][];
+        };
+        ADCSProgramRequest: {
+            groups: components["schemas"]["ADCSGroup"][];
+            name: string;
+            program_id?: string;
+            windows: components["schemas"]["ADCSWindow"][];
+        };
+        ADCSProgramSummary: {
+            /** Format: date-time */
+            created_at: string;
+            created_by: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            created_by_person?: string;
+            groups: number;
+            id: string;
+            name: string;
+        };
+        ADCSReach: {
+            /** Format: date-time */
+            as_of?: string;
+            known: boolean;
+            /** Format: date-time */
+            since?: string;
+            why?: string;
+        };
+        ADCSRemaining: {
+            accepted_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            accepted_by_person?: string;
+            accepted_reason?: string;
+            common_name?: string;
+            enrolled_by?: string;
+            /** Format: date-time */
+            not_after: string;
+            places: string[];
+            serial: string;
+        };
+        ADCSRetireRequest: {
+            ca_config: string;
+            forest_id: string;
+        };
+        ADCSRetirement: {
+            authorities: components["schemas"]["ADCSAuthorityRetirement"][];
+        };
+        ADCSRollbackRequest: {
+            reason: string;
         };
         ADCSRuleFinding: {
             evidence?: components["schemas"]["ADCSFindingEvidence"][];
@@ -16808,6 +17353,14 @@ export interface components {
             severity: "medium" | "high" | "critical";
             summary: string;
             template: string;
+        };
+        ADCSSite: {
+            detail?: string;
+            key: string;
+            move_id?: string;
+            name: string;
+            place: string;
+            state: string;
         };
         ADCSTemplate: {
             display_name?: string;
@@ -16867,6 +17420,23 @@ export interface components {
             now_dangerous?: boolean;
             template: string;
             was_dangerous?: boolean;
+        };
+        ADCSTrust: {
+            direction: string;
+            forest?: string;
+            kind: string;
+            partner: string;
+        };
+        ADCSWaveResult: {
+            groups: components["schemas"]["ADCSGroupResult"][];
+            wave: number;
+        };
+        ADCSWindow: {
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            until: string;
+            wave: number;
         };
         AIAnswer: {
             citations?: string[];
@@ -49250,6 +49820,865 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ACMEOperatorPlan"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listADCSForests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSForestList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addADCSForest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ADCSForestRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSForest"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getADCSForest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSForest"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeADCSForest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSForest"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listADCSForestCertificates: {
+        parameters: {
+            query?: {
+                /** @description page size, 1-500 (default 100) */
+                limit?: number;
+                /** @description the previous page's next_cursor */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSForestCertificateList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getADCSForestDependencies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSDependencies"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readADCSForest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSForest"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listADCSPrograms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSProgramList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveADCSProgram: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ADCSProgramRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSProgram"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getADCSProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSProgram"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeADCSProgram: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSProgram"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getADCSProgramEvidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSEvidencePackage"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    acceptADCSException: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ADCSExceptionRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSRetirement"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    continueADCSGroup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSProgram"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decideADCSGroup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ADCSGroupDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSProgram"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rollbackADCSGroup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ADCSRollbackRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSProgram"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewADCSProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSProgramPreview"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getADCSRetirement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSRetirement"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retireADCSAuthority: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ADCSRetireRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSRetirement"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startADCSWave: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+                /** @description wave number */
+                wave: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSWaveResult"];
                 };
             };
             /** @description client error */

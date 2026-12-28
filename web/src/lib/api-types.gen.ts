@@ -427,6 +427,19 @@ export interface ADCSAuditReference {
   sequence: number;
 }
 
+export interface ADCSAuthorityRetirement {
+  ca_config: string;
+  criteria: ADCSCriterion[];
+  forest: string;
+  forest_id: string;
+  issued_since_retirement: number;
+  reach: ADCSReach;
+  ready: boolean;
+  remaining: ADCSRemaining[];
+  retired_at?: string;
+  retired_by?: string;
+}
+
 export interface ADCSComplianceDrift {
   agent_id: string;
   changes: ADCSTemplateDriftChange[];
@@ -455,6 +468,18 @@ export interface ADCSComplianceObservation {
   reference: ADCSAuditReference;
   run_id: string;
   source_id: string;
+}
+
+export interface ADCSCount {
+  count: number;
+  name: string;
+}
+
+export interface ADCSCriterion {
+  detail: string;
+  met: boolean;
+  name: string;
+  step?: string;
 }
 
 export interface ADCSDatabaseCollectRequest {
@@ -547,6 +572,28 @@ export interface ADCSDecisionRequest {
 export interface ADCSDecisionStart {
   approval_intent_digest: string;
   approval_request_id: string;
+}
+
+export interface ADCSDependencies {
+  authorities: ADCSDependency[];
+  forest: string;
+  reach: ADCSReach;
+  trust_error?: string;
+  trusts: ADCSTrust[];
+  trusts_read_at?: string;
+}
+
+export interface ADCSDependency {
+  applications: ADCSCount[];
+  at_known_sites: number;
+  ca_config: string;
+  certificates: number;
+  enrolled_by: ADCSCount[];
+  if_ended_today: string[];
+  moved: number;
+  sites: string[];
+  templates: ADCSForestTemplate[];
+  unplaced: number;
 }
 
 export interface ADCSDriftHistory {
@@ -642,9 +689,176 @@ export interface ADCSEnrollmentTrustee {
   state: "complete" | "unresolved" | "read_failed" | "invalid_identity" | "non_security_group" | "membership_unconfirmed" | "incomplete_search" | "incomplete_attributes" | "ambiguous_identity" | "matching_rule_unconfirmed";
 }
 
+export interface ADCSEvidencePackage {
+  format: string;
+  signed: string;
+  table: string;
+}
+
+export interface ADCSExceptionRequest {
+  ca_config: string;
+  forest_id: string;
+  reason: string;
+  serial: string;
+}
+
 export interface ADCSFindingEvidence {
   attribute: string;
   observed: string;
+}
+
+export interface ADCSForest {
+  ca_configs: string[];
+  certificates?: number;
+  dns_name: string;
+  id: string;
+  last_read_at?: string;
+  name: string;
+  reach: ADCSReach;
+  reading: boolean;
+  relay_id?: string;
+  rows_rejected?: number;
+  source_id: string;
+  trust_error?: string;
+  trusts?: ADCSTrust[];
+}
+
+export interface ADCSForestCertificate {
+  ca_config: string;
+  common_name?: string;
+  domain: string;
+  enrolled_by?: string;
+  inventoried: boolean;
+  not_after: string;
+  places: string[];
+  request_id: number;
+  serial: string;
+  template?: string;
+}
+
+export interface ADCSForestCertificateList {
+  items: ADCSForestCertificate[];
+  next_cursor?: string;
+}
+
+export interface ADCSForestList {
+  items: ADCSForest[];
+  next_cursor?: string;
+}
+
+export interface ADCSForestRequest {
+  ca_configs: string[];
+  dns_name: string;
+  name: string;
+  source_id: string;
+}
+
+export interface ADCSForestTemplate {
+  certificates: number;
+  display_name?: string;
+  may_enroll: string[];
+  name: string;
+  observed_at?: string;
+}
+
+export interface ADCSGroup {
+  approver: string;
+  ca_config: string;
+  confirm_found_sites?: boolean;
+  connector?: string;
+  forest_id: string;
+  host_profile?: string;
+  id?: string;
+  issuer_id: string;
+  issuer_source: string;
+  name?: string;
+  owner_id?: string;
+  profile_name?: string;
+  verify_addresses?: Record<string, unknown>;
+  wave: number;
+}
+
+export interface ADCSGroupDecisionRequest {
+  approve: boolean;
+  digest: string;
+  reason?: string;
+}
+
+export interface ADCSGroupPreview {
+  approver: string;
+  approver_person?: string;
+  ca_config: string;
+  can_start: boolean;
+  cannot_move: ADCSSite[];
+  confirm_found_sites?: boolean;
+  connector?: string;
+  decided_at?: string;
+  decided_by?: string;
+  decided_by_person?: string;
+  digest: string;
+  forest: string;
+  forest_id: string;
+  held?: number;
+  host_profile?: string;
+  id: string;
+  issuer_id?: string;
+  issuer_source?: string;
+  moved: ADCSSite[];
+  name: string;
+  owner_id?: string;
+  plan_note?: string;
+  planned: ADCSPlanSite[];
+  profile_name?: string;
+  reach: ADCSReach;
+  reason?: string;
+  shared_names?: string[];
+  state: string;
+  to_move: ADCSSite[];
+  unplaced: number;
+  verify_addresses?: Record<string, unknown>;
+  wave: number;
+  why?: string;
+}
+
+export interface ADCSGroupResult {
+  detail?: string;
+  forest: string;
+  group: string;
+  group_id: string;
+  sites: number;
+  started: boolean;
+}
+
+export interface ADCSGroupView {
+  approver: string;
+  approver_person?: string;
+  ca_config: string;
+  cannot_move: ADCSSite[];
+  confirm_found_sites?: boolean;
+  connector?: string;
+  decided_at?: string;
+  decided_by?: string;
+  decided_by_person?: string;
+  digest: string;
+  forest: string;
+  forest_id: string;
+  held?: number;
+  host_profile?: string;
+  id: string;
+  issuer_id?: string;
+  issuer_source?: string;
+  moved: ADCSSite[];
+  name: string;
+  owner_id?: string;
+  profile_name?: string;
+  reach: ADCSReach;
+  reason?: string;
+  state: string;
+  to_move: ADCSSite[];
+  unplaced: number;
+  verify_addresses?: Record<string, unknown>;
+  wave: number;
+  why?: string;
 }
 
 export interface ADCSInventorySource {
@@ -761,6 +975,14 @@ export interface ADCSPendingRequests {
   truncated: boolean;
 }
 
+export interface ADCSPlanSite {
+  key: string;
+  movable: boolean;
+  name: string;
+  place: string;
+  reason?: string;
+}
+
 export interface ADCSPosture {
   critical: number;
   enrollment_service_limit_reached?: boolean;
@@ -773,6 +995,73 @@ export interface ADCSPosture {
   templates: ADCSTemplate[];
 }
 
+export interface ADCSProgram {
+  created_at: string;
+  created_by: string;
+  created_by_person?: string;
+  groups: ADCSGroupView[];
+  id: string;
+  name: string;
+  windows: ADCSWindow[];
+}
+
+export interface ADCSProgramList {
+  items: ADCSProgramSummary[];
+  next_cursor?: string;
+}
+
+export interface ADCSProgramPreview {
+  groups: ADCSGroupPreview[];
+  windows: ADCSWindow[];
+}
+
+export interface ADCSProgramRequest {
+  groups: ADCSGroup[];
+  name: string;
+  program_id?: string;
+  windows: ADCSWindow[];
+}
+
+export interface ADCSProgramSummary {
+  created_at: string;
+  created_by: string;
+  created_by_person?: string;
+  groups: number;
+  id: string;
+  name: string;
+}
+
+export interface ADCSReach {
+  as_of?: string;
+  known: boolean;
+  since?: string;
+  why?: string;
+}
+
+export interface ADCSRemaining {
+  accepted_by?: string;
+  accepted_by_person?: string;
+  accepted_reason?: string;
+  common_name?: string;
+  enrolled_by?: string;
+  not_after: string;
+  places: string[];
+  serial: string;
+}
+
+export interface ADCSRetireRequest {
+  ca_config: string;
+  forest_id: string;
+}
+
+export interface ADCSRetirement {
+  authorities: ADCSAuthorityRetirement[];
+}
+
+export interface ADCSRollbackRequest {
+  reason: string;
+}
+
 export interface ADCSRuleFinding {
   evidence?: ADCSFindingEvidence[];
   id: string;
@@ -783,6 +1072,15 @@ export interface ADCSRuleFinding {
   severity: "medium" | "high" | "critical";
   summary: string;
   template: string;
+}
+
+export interface ADCSSite {
+  detail?: string;
+  key: string;
+  move_id?: string;
+  name: string;
+  place: string;
+  state: string;
 }
 
 export interface ADCSTemplate {
@@ -836,6 +1134,24 @@ export interface ADCSTemplateLifecycleChange {
   now_dangerous?: boolean;
   template: string;
   was_dangerous?: boolean;
+}
+
+export interface ADCSTrust {
+  direction: string;
+  forest?: string;
+  kind: string;
+  partner: string;
+}
+
+export interface ADCSWaveResult {
+  groups: ADCSGroupResult[];
+  wave: number;
+}
+
+export interface ADCSWindow {
+  from: string;
+  until: string;
+  wave: number;
 }
 
 export interface AIAnswer {

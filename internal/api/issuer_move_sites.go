@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"trstctl.com/trstctl/internal/agent/discovery"
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector"
@@ -414,7 +415,7 @@ func (s *issuerScan) keyFiles(ctx context.Context, spkis []string) (map[agentKey
 	several := map[agentKey]bool{}
 	err := s.findings(ctx, store.DiscoveryFindingFilter{Kind: "private_key"}, spkis, func(row store.DiscoveryFinding) error {
 		agent, scan, known, err := s.reporter(ctx, row.SourceID)
-		if err != nil || !known || scan != "private_key" {
+		if err != nil || !known || scan != discovery.SourcePrivateKey {
 			return err
 		}
 		key := agentKey{agent.ID, row.Fingerprint}

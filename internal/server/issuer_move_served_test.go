@@ -202,7 +202,7 @@ func TestServedIssuerMoveMovesEverySiteThroughItsOwnBinding(t *testing.T) {
 			Provenance: "private-key:/srv/tls/" + name + ".key", Fingerprint: info.SPKISHA256,
 			Metadata: map[string]string{"material_class": "private-key", "key_algorithm": "ECDSA"}})
 	}
-	for kind, findings := range map[string][]transport.InventoryFinding{"filesystem": files, "private_key": keys} {
+	for kind, findings := range map[string][]transport.InventoryFinding{"filesystem": files, "private-key": keys} {
 		if out, err := h.client.ReportInventory(ctx, &transport.InventoryRequest{SourceKind: kind, Findings: findings}); err != nil || out.Recorded != 2 {
 			t.Fatalf("report %s inventory: %+v %v", kind, out, err)
 		}
@@ -360,6 +360,12 @@ func TestServedIssuerMoveMovesEverySiteThroughItsOwnBinding(t *testing.T) {
 		}
 	}
 	issued := runHostJobs(4, old)
+	// What a scan recorded without bytes now has them, so that putting it back can be checked.
+	for _, name := range []string{"hr.move.test", "wiki.move.test"} {
+		if adopted, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, old[name]); err != nil || len(adopted.CertificateDER) == 0 {
+			t.Fatalf("%s: the certificate the host replaced has no bytes: %v", name, err)
+		}
+	}
 	var done move
 	decode(call(operator, http.MethodGet, "/api/v1/lifecycle/issuer-moves/"+started.ID, nil, http.StatusOK), &done)
 	for _, s := range done.Sites {

@@ -173,6 +173,10 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		"exportPolicyReport", "previewPolicyRelease", "applyPolicyRelease", "refusePolicyRelease", "listPolicyExemptions",
 		"createPolicyExemption", "closePolicyExemption":
 		return runtimeDependency(a.policyFleet != nil, PolicyFleetUnlicensed)
+	case "listADCSForests", "addADCSForest", "getADCSForest", "removeADCSForest", "readADCSForest", "listADCSForestCertificates", "getADCSForestDependencies", "listADCSPrograms",
+		"saveADCSProgram", "getADCSProgram", "removeADCSProgram", "previewADCSProgram", "decideADCSGroup", "startADCSWave", "continueADCSGroup",
+		"rollbackADCSGroup", "getADCSRetirement", "acceptADCSException", "retireADCSAuthority", "getADCSProgramEvidence":
+		return runtimeDependency(a.adcsForests != nil, ADCSForestsUnlicensed)
 	case "searchPAMRecordings":
 		if a.pamRecordingSearch == nil {
 			return false, PAMRecordingSearchUnlicensed

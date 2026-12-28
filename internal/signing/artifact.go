@@ -92,6 +92,7 @@ var auditEvidenceKinds = map[string]bool{
 	jose.ArtifactAccessCampaignResult:   true,
 	jose.ArtifactPolicyOffer:            true,
 	jose.ArtifactPolicyReport:           true,
+	jose.ArtifactADCSForestsEvidence:    true,
 	jose.ArtifactCBOMCycloneDXJSF:       true,
 }
 

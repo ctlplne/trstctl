@@ -34,6 +34,7 @@ var namesNoPerson = map[string]string{
 	"certificate_subject": "the subject name in a certificate",
 	"consumer_subject":    "the subject of a cloud workload",
 	"delivered_by":        "the mechanism that delivers a secret",
+	"enrolled_by":         "an account of an Active Directory forest, not a sign-in of this installation",
 	"denied_by":           "the rule that denies access",
 	"ends_by":             "what ends an identity",
 	"held_by":             "who else holds a name, or the holder of a workload identity",

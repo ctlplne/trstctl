@@ -303,12 +303,14 @@ func (a *API) planIssuerMove(r *http.Request, tenantID string, req issuerMoveReq
 		Truncated: list.Truncated, Items: make([]issuerMovePlanSite, 0, len(list.Items))}
 	sites := make([]store.IssuerMoveSite, 0, len(list.Items))
 	names := map[string]bool{}
-	for i, found := range list.Items {
+	for _, found := range list.Items {
 		item := issuerMovePlanSite{issuerSite: found}
 		if found.Kind == issuerSiteFound {
 			item.Proof, item.ProofNote = issuerSiteProof(found, firstNonEmpty(choices[found.Key].Connector, req.Connector))
 		}
-		kept := store.IssuerMoveSite{Ordinal: i, Key: found.Key, Name: found.Name, Place: issuerSitePlace(found), CurrentKey: found.CurrentKey}
+		// A site's ordinal is its place in the stored move, which holds only the
+		// selected sites: what each site answers is recorded by that place.
+		kept := store.IssuerMoveSite{Ordinal: len(sites), Key: found.Key, Name: found.Name, Place: issuerSitePlace(found), CurrentKey: found.CurrentKey}
 		choice, named := choices[found.Key]
 		// A request that names sites moves those and no other.
 		if len(req.Sites) > 0 && !named {
@@ -451,24 +453,32 @@ func (a *API) startIssuerMove(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if req.PreviewDigest == "" {
-			return 0, nil, errStatus(http.StatusBadRequest, "preview_digest is required: preview the move, review it, then start that digest")
-		}
-		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
-		id := orchestrator.IssuerMoveID(tenantID, principal.Subject, req.PreviewDigest)
-		move, err := a.store.GetIssuerMove(ctx, tenantID, id)
-		if errors.Is(err, store.ErrIssuerMoveNotFound) {
-			move, err = a.recordIssuerMove(r.WithContext(ctx), tenantID, id, principal.Subject, req)
-		}
-		if err != nil {
-			return 0, nil, err
-		}
-		if err := a.advanceIssuerMove(ctx, tenantID, move, nil); err != nil {
-			return 0, nil, err
-		}
-		view, err := a.issuerMoveDetail(ctx, tenantID, id)
+		view, err := a.startReviewedIssuerMove(r.WithContext(ctx), tenantID, req)
 		return http.StatusCreated, view, err
 	})
+}
+
+// startReviewedIssuerMove records the reviewed move and runs what it can. The
+// move has the same identifier for the same person and review, so a second call
+// continues it.
+func (a *API) startReviewedIssuerMove(r *http.Request, tenantID string, req issuerMoveRequest) (issuerMoveView, error) {
+	ctx := r.Context()
+	if req.PreviewDigest == "" {
+		return issuerMoveView{}, errStatus(http.StatusBadRequest, "preview_digest is required: preview the move, review it, then start that digest")
+	}
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	id := orchestrator.IssuerMoveID(tenantID, principal.Subject, req.PreviewDigest)
+	move, err := a.store.GetIssuerMove(ctx, tenantID, id)
+	if errors.Is(err, store.ErrIssuerMoveNotFound) {
+		move, err = a.recordIssuerMove(r, tenantID, id, principal.Subject, req)
+	}
+	if err != nil {
+		return issuerMoveView{}, err
+	}
+	if err := a.advanceIssuerMove(ctx, tenantID, move, nil); err != nil {
+		return issuerMoveView{}, err
+	}
+	return a.issuerMoveDetail(ctx, tenantID, id)
 }
 
 func (a *API) recordIssuerMove(r *http.Request, tenantID, id, subject string, req issuerMoveRequest) (store.IssuerMove, error) {

@@ -255,6 +255,26 @@ Outside `ee/`:
 | `internal/api/openapi_policyfleet.go` | stays | The wire shapes of the routes, so that the contract and the clients are the same in every build. |
 | `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
 
+## migration across several Active Directory forests
+
+Feature `adcs_forests`, in Enterprise and Provider / MSP.
+
+Code under `ee/`:
+
+- `ee/adcsforests`
+
+Outside `ee/`:
+
+| Path | State | Why |
+| --- | --- | --- |
+| `internal/api/adcsforests.go` | stays | Routes and the refusal; the work is ee/adcsforests. |
+| `internal/api/openapi_adcsforests.go` | stays | The wire shapes of the routes, so that the contract and the clients are the same in every build. |
+| `internal/api/issuer_move_seam.go` | stays | The free moves between authorities, called in process with the person's own rights; it holds no forest logic. |
+| `internal/agent/relay/adcsforestread.go` | stays | The relay's read-only forest read. An agent holds no license; the control plane queues this job only where the installation has one. |
+| `internal/server/adcs_forest_pages.go` | stays | Checks a relay's page against its job; without the licensed recorder it refuses the page. |
+| `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
+| `internal/cli/adcsforests_verify.go` | stays | Checking an evidence package is free, for whoever receives one. |
+
 ## Provider plane
 
 Feature `provider_plane`, in Provider / MSP.

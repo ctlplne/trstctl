@@ -113,3 +113,9 @@ func (a *API) WriteError(w http.ResponseWriter, err error) { a.writeError(w, err
 func (a *API) WriteProblemUnauthorized(w http.ResponseWriter) {
 	a.writeProblem(w, problemUnauthorized())
 }
+
+// MutateDurable is Mutate for a licensed command that records its own steps and
+// waits for workers, so it holds no database transaction while it runs.
+func (a *API) MutateDurable(w http.ResponseWriter, r *http.Request, idempotencyKey string, fn func(ctx context.Context, tenantID string) (int, any, error)) {
+	a.mutateDurable(w, r, idempotencyKey, fn)
+}

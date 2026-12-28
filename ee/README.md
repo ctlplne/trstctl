@@ -87,6 +87,10 @@ What a customer needs to see, approve and end its provider's access stays in `we
   RPCs, the container format and the control plane's `pkcs11` wrapper kind, and
   the signer's tagged attach seam supplies the custody only when `FeatureBYOK`
   is licensed.
+- `ee/adcsforests`: migration across several Active Directory forests (`adcs_forests`):
+  forests read by their relays, dependencies, approved waves over the free moves between
+  authorities, retirement criteria and signed evidence. Core keeps the routes, the relay's
+  read and the offline check.
 - `ee/estate`: one CBOM across several installations (`estate_cbom`): the register
   of installations, sharing by consent, the consolidated picture and its signed
   evidence. Core keeps the routes and their refusal, and verifies the evidence.

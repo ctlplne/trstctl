@@ -114,6 +114,7 @@ PAID_EVENTS = {
     "federation.": "ha_support", "provider.tenant": "provider_plane", "scim.": "enterprise_sso",
     "estate.": "estate_cbom", "cmdb_sync.": "cmdb_sync", "pam.case.": "pam_cases",
     "access_campaign.": "access_campaigns", "policy_fleet.": "policy_fleet",
+    "adcs.forest.": "adcs_forests", "adcs.program.": "adcs_forests",
 }
 
 
@@ -282,6 +283,7 @@ def ee_only_routes() -> list[str]:
 
 # The feature behind each refusal that internal/api declares.
 REFUSALS = {
+    "ADCSForestsUnlicensed": "adcs_forests",
     "AccessCampaignsUnlicensed": "access_campaigns", "CMDBSyncUnlicensed": "cmdb_sync", "EstateUnlicensed": "estate_cbom",
     "PAMCasesUnlicensed": "pam_cases", "PAMRecordingSearchUnlicensed": "pam_recording_search",
     "PolicyFleetUnlicensed": "policy_fleet",

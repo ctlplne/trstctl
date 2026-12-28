@@ -332,6 +332,9 @@ const (
 	// ArtifactPolicyReport what the installation says of itself.
 	ArtifactPolicyOffer  = "trstctl.audit-evidence/policy-offer/v1"
 	ArtifactPolicyReport = "trstctl.audit-evidence/policy-report/v1"
+	// ArtifactADCSForestsEvidence signs the evidence of a migration across
+	// Active Directory forests.
+	ArtifactADCSForestsEvidence = "trstctl.audit-evidence/adcs-forests-evidence/v1"
 )
 
 // GenerateRSASigningKey generates a 2048-bit RSA signing key tagged with kid.

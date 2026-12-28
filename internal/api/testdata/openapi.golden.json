@@ -1779,6 +1779,58 @@
         ],
         "type": "object"
       },
+      "ADCSAuthorityRetirement": {
+        "properties": {
+          "ca_config": {
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSCriterion"
+            },
+            "type": "array"
+          },
+          "forest": {
+            "type": "string"
+          },
+          "forest_id": {
+            "type": "string"
+          },
+          "issued_since_retirement": {
+            "type": "integer"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/ADCSReach"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "remaining": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSRemaining"
+            },
+            "type": "array"
+          },
+          "retired_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "retired_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "forest_id",
+          "forest",
+          "ca_config",
+          "reach",
+          "criteria",
+          "ready",
+          "remaining",
+          "issued_since_retirement"
+        ],
+        "type": "object"
+      },
       "ADCSComplianceDrift": {
         "properties": {
           "agent_id": {
@@ -1901,6 +1953,43 @@
           "directory_verified",
           "inventory",
           "findings"
+        ],
+        "type": "object"
+      },
+      "ADCSCount": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "count"
+        ],
+        "type": "object"
+      },
+      "ADCSCriterion": {
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "met": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "met",
+          "detail"
         ],
         "type": "object"
       },
@@ -2326,6 +2415,104 @@
         "required": [
           "approval_request_id",
           "approval_intent_digest"
+        ],
+        "type": "object"
+      },
+      "ADCSDependencies": {
+        "properties": {
+          "authorities": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSDependency"
+            },
+            "type": "array"
+          },
+          "forest": {
+            "type": "string"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/ADCSReach"
+          },
+          "trust_error": {
+            "type": "string"
+          },
+          "trusts": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSTrust"
+            },
+            "type": "array"
+          },
+          "trusts_read_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "forest",
+          "reach",
+          "authorities",
+          "trusts"
+        ],
+        "type": "object"
+      },
+      "ADCSDependency": {
+        "properties": {
+          "applications": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSCount"
+            },
+            "type": "array"
+          },
+          "at_known_sites": {
+            "type": "integer"
+          },
+          "ca_config": {
+            "type": "string"
+          },
+          "certificates": {
+            "type": "integer"
+          },
+          "enrolled_by": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSCount"
+            },
+            "type": "array"
+          },
+          "if_ended_today": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "moved": {
+            "type": "integer"
+          },
+          "sites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSForestTemplate"
+            },
+            "type": "array"
+          },
+          "unplaced": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ca_config",
+          "certificates",
+          "at_known_sites",
+          "unplaced",
+          "moved",
+          "templates",
+          "enrolled_by",
+          "applications",
+          "sites",
+          "if_ended_today"
         ],
         "type": "object"
       },
@@ -2799,6 +2986,48 @@
         ],
         "type": "object"
       },
+      "ADCSEvidencePackage": {
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "signed": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "signed",
+          "table"
+        ],
+        "type": "object"
+      },
+      "ADCSExceptionRequest": {
+        "properties": {
+          "ca_config": {
+            "type": "string"
+          },
+          "forest_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "forest_id",
+          "ca_config",
+          "serial",
+          "reason"
+        ],
+        "type": "object"
+      },
       "ADCSFindingEvidence": {
         "properties": {
           "attribute": {
@@ -2811,6 +3040,575 @@
         "required": [
           "attribute",
           "observed"
+        ],
+        "type": "object"
+      },
+      "ADCSForest": {
+        "properties": {
+          "ca_configs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "certificates": {
+            "type": "integer"
+          },
+          "dns_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_read_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/ADCSReach"
+          },
+          "reading": {
+            "type": "boolean"
+          },
+          "relay_id": {
+            "type": "string"
+          },
+          "rows_rejected": {
+            "type": "integer"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "trust_error": {
+            "type": "string"
+          },
+          "trusts": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSTrust"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "dns_name",
+          "source_id",
+          "ca_configs",
+          "reach",
+          "reading"
+        ],
+        "type": "object"
+      },
+      "ADCSForestCertificate": {
+        "properties": {
+          "ca_config": {
+            "type": "string"
+          },
+          "common_name": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "enrolled_by": {
+            "type": "string"
+          },
+          "inventoried": {
+            "type": "boolean"
+          },
+          "not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "places": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "request_id": {
+            "type": "integer"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain",
+          "ca_config",
+          "request_id",
+          "serial",
+          "not_after",
+          "places",
+          "inventoried"
+        ],
+        "type": "object"
+      },
+      "ADCSForestCertificateList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSForestCertificate"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ADCSForestList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSForest"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ADCSForestRequest": {
+        "properties": {
+          "ca_configs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "dns_name": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "dns_name",
+          "source_id",
+          "ca_configs"
+        ],
+        "type": "object"
+      },
+      "ADCSForestTemplate": {
+        "properties": {
+          "certificates": {
+            "type": "integer"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "may_enroll": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "may_enroll",
+          "certificates"
+        ],
+        "type": "object"
+      },
+      "ADCSGroup": {
+        "properties": {
+          "approver": {
+            "type": "string"
+          },
+          "ca_config": {
+            "type": "string"
+          },
+          "confirm_found_sites": {
+            "type": "boolean"
+          },
+          "connector": {
+            "type": "string"
+          },
+          "forest_id": {
+            "type": "string"
+          },
+          "host_profile": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "issuer_id": {
+            "type": "string"
+          },
+          "issuer_source": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner_id": {
+            "type": "string"
+          },
+          "profile_name": {
+            "type": "string"
+          },
+          "verify_addresses": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "wave": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "forest_id",
+          "ca_config",
+          "issuer_source",
+          "issuer_id",
+          "approver",
+          "wave"
+        ],
+        "type": "object"
+      },
+      "ADCSGroupDecisionRequest": {
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approve",
+          "digest"
+        ],
+        "type": "object"
+      },
+      "ADCSGroupPreview": {
+        "properties": {
+          "approver": {
+            "type": "string"
+          },
+          "approver_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "ca_config": {
+            "type": "string"
+          },
+          "can_start": {
+            "type": "boolean"
+          },
+          "cannot_move": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSSite"
+            },
+            "type": "array"
+          },
+          "confirm_found_sites": {
+            "type": "boolean"
+          },
+          "connector": {
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_by": {
+            "type": "string"
+          },
+          "decided_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "forest": {
+            "type": "string"
+          },
+          "forest_id": {
+            "type": "string"
+          },
+          "held": {
+            "type": "integer"
+          },
+          "host_profile": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "issuer_id": {
+            "type": "string"
+          },
+          "issuer_source": {
+            "type": "string"
+          },
+          "moved": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSSite"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner_id": {
+            "type": "string"
+          },
+          "plan_note": {
+            "type": "string"
+          },
+          "planned": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSPlanSite"
+            },
+            "type": "array"
+          },
+          "profile_name": {
+            "type": "string"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/ADCSReach"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "shared_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          },
+          "to_move": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSSite"
+            },
+            "type": "array"
+          },
+          "unplaced": {
+            "type": "integer"
+          },
+          "verify_addresses": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "wave": {
+            "type": "integer"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approver",
+          "ca_config",
+          "can_start",
+          "cannot_move",
+          "digest",
+          "forest",
+          "forest_id",
+          "id",
+          "moved",
+          "name",
+          "planned",
+          "reach",
+          "state",
+          "to_move",
+          "unplaced",
+          "wave"
+        ],
+        "type": "object"
+      },
+      "ADCSGroupResult": {
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "forest": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "sites": {
+            "type": "integer"
+          },
+          "started": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "group_id",
+          "group",
+          "forest",
+          "started",
+          "sites"
+        ],
+        "type": "object"
+      },
+      "ADCSGroupView": {
+        "properties": {
+          "approver": {
+            "type": "string"
+          },
+          "approver_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "ca_config": {
+            "type": "string"
+          },
+          "cannot_move": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSSite"
+            },
+            "type": "array"
+          },
+          "confirm_found_sites": {
+            "type": "boolean"
+          },
+          "connector": {
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_by": {
+            "type": "string"
+          },
+          "decided_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "forest": {
+            "type": "string"
+          },
+          "forest_id": {
+            "type": "string"
+          },
+          "held": {
+            "type": "integer"
+          },
+          "host_profile": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "issuer_id": {
+            "type": "string"
+          },
+          "issuer_source": {
+            "type": "string"
+          },
+          "moved": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSSite"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner_id": {
+            "type": "string"
+          },
+          "profile_name": {
+            "type": "string"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/ADCSReach"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "to_move": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSSite"
+            },
+            "type": "array"
+          },
+          "unplaced": {
+            "type": "integer"
+          },
+          "verify_addresses": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "wave": {
+            "type": "integer"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approver",
+          "ca_config",
+          "cannot_move",
+          "digest",
+          "forest",
+          "forest_id",
+          "id",
+          "moved",
+          "name",
+          "reach",
+          "state",
+          "to_move",
+          "unplaced",
+          "wave"
         ],
         "type": "object"
       },
@@ -3288,6 +4086,32 @@
         ],
         "type": "object"
       },
+      "ADCSPlanSite": {
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "movable": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "place": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "place",
+          "movable"
+        ],
+        "type": "object"
+      },
       "ADCSPosture": {
         "properties": {
           "critical": {
@@ -3336,6 +4160,247 @@
           "high",
           "medium",
           "guidance"
+        ],
+        "type": "object"
+      },
+      "ADCSProgram": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSGroupView"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSWindow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created_by",
+          "created_at",
+          "windows",
+          "groups"
+        ],
+        "type": "object"
+      },
+      "ADCSProgramList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSProgramSummary"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ADCSProgramPreview": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSGroupPreview"
+            },
+            "type": "array"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSWindow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "windows",
+          "groups"
+        ],
+        "type": "object"
+      },
+      "ADCSProgramRequest": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSGroup"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "program_id": {
+            "type": "string"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSWindow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "groups",
+          "windows"
+        ],
+        "type": "object"
+      },
+      "ADCSProgramSummary": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "groups": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created_by",
+          "created_at",
+          "groups"
+        ],
+        "type": "object"
+      },
+      "ADCSReach": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "known": {
+            "type": "boolean"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "known"
+        ],
+        "type": "object"
+      },
+      "ADCSRemaining": {
+        "properties": {
+          "accepted_by": {
+            "type": "string"
+          },
+          "accepted_by_person": {
+            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "accepted_reason": {
+            "type": "string"
+          },
+          "common_name": {
+            "type": "string"
+          },
+          "enrolled_by": {
+            "type": "string"
+          },
+          "not_after": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "places": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "serial": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "serial",
+          "not_after",
+          "places"
+        ],
+        "type": "object"
+      },
+      "ADCSRetireRequest": {
+        "properties": {
+          "ca_config": {
+            "type": "string"
+          },
+          "forest_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "forest_id",
+          "ca_config"
+        ],
+        "type": "object"
+      },
+      "ADCSRetirement": {
+        "properties": {
+          "authorities": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSAuthorityRetirement"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "authorities"
+        ],
+        "type": "object"
+      },
+      "ADCSRollbackRequest": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
         ],
         "type": "object"
       },
@@ -3390,6 +4455,35 @@
           "summary",
           "remediation",
           "published"
+        ],
+        "type": "object"
+      },
+      "ADCSSite": {
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "move_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "place": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "place",
+          "state"
         ],
         "type": "object"
       },
@@ -3614,6 +4708,67 @@
         "required": [
           "template",
           "lifecycle"
+        ],
+        "type": "object"
+      },
+      "ADCSTrust": {
+        "properties": {
+          "direction": {
+            "type": "string"
+          },
+          "forest": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "partner": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "partner",
+          "direction",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ADCSWaveResult": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ADCSGroupResult"
+            },
+            "type": "array"
+          },
+          "wave": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wave",
+          "groups"
+        ],
+        "type": "object"
+      },
+      "ADCSWindow": {
+        "properties": {
+          "from": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "wave": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wave",
+          "from",
+          "until"
         ],
         "type": "object"
       },
@@ -99533,6 +100688,1328 @@
         ],
         "summary": "Preview tenant-bound ACME readiness, the exact next action, and recovery steps without effects",
         "x-trstctl-permission": "issuers:read"
+      }
+    },
+    "/api/v1/adcs-forests/forests": {
+      "get": {
+        "operationId": "listADCSForests",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSForestList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the Active Directory forests: whether each is known now, or unknown since when",
+        "x-trstctl-permission": "discovery:read"
+      },
+      "post": {
+        "operationId": "addADCSForest",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ADCSForestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSForest"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Add a forest from its AD CS discovery source and the authorities to read",
+        "x-trstctl-permission": "discovery:write"
+      }
+    },
+    "/api/v1/adcs-forests/forests/{id}": {
+      "delete": {
+        "operationId": "removeADCSForest",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSForest"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Stop reading a forest and forget what was read; the directory is not touched",
+        "x-trstctl-permission": "discovery:write"
+      },
+      "get": {
+        "operationId": "getADCSForest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSForest"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "One forest: authorities, templates, trusts and what was last read",
+        "x-trstctl-permission": "discovery:read"
+      }
+    },
+    "/api/v1/adcs-forests/forests/{id}/certificates": {
+      "get": {
+        "operationId": "listADCSForestCertificates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "page size, 1-500 (default 100)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the previous page's next_cursor",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSForestCertificateList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the unexpired certificates a forest's authorities issued, with template, requesting account and where each is installed",
+        "x-trstctl-permission": "certs:read"
+      }
+    },
+    "/api/v1/adcs-forests/forests/{id}/dependencies": {
+      "get": {
+        "operationId": "getADCSForestDependencies",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSDependencies"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Say what depends on each authority of a forest, and what would break if it ended today",
+        "x-trstctl-permission": "discovery:read"
+      }
+    },
+    "/api/v1/adcs-forests/forests/{id}/read": {
+      "post": {
+        "operationId": "readADCSForest",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSForest"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Ask the forest's relay to read its trusts and issued certificates now",
+        "x-trstctl-permission": "discovery:write"
+      }
+    },
+    "/api/v1/adcs-forests/programs": {
+      "get": {
+        "operationId": "listADCSPrograms",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSProgramList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List migration programs across forests",
+        "x-trstctl-permission": "discovery:read"
+      },
+      "post": {
+        "operationId": "saveADCSProgram",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ADCSProgramRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSProgram"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Create a migration program, or replace its plan of waves and groups",
+        "x-trstctl-permission": "discovery:write"
+      }
+    },
+    "/api/v1/adcs-forests/programs/{id}": {
+      "delete": {
+        "operationId": "removeADCSProgram",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSProgram"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Remove a program; moves that were started stay and can be taken back on their own page",
+        "x-trstctl-permission": "discovery:write"
+      },
+      "get": {
+        "operationId": "getADCSProgram",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSProgram"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "One program: its waves, each group's approval, move and state",
+        "x-trstctl-permission": "discovery:read"
+      }
+    },
+    "/api/v1/adcs-forests/programs/{id}/evidence": {
+      "get": {
+        "operationId": "getADCSProgramEvidence",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSEvidencePackage"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Get the signed evidence of a migration by forest, which verifies offline",
+        "x-trstctl-permission": "audit:read",
+        "x-trstctl-sensitive-response": true
+      }
+    },
+    "/api/v1/adcs-forests/programs/{id}/exceptions": {
+      "post": {
+        "operationId": "acceptADCSException",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ADCSExceptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSRetirement"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Accept, with a reason, a certificate that will be left at the old authority",
+        "x-trstctl-permission": "approvals:review"
+      }
+    },
+    "/api/v1/adcs-forests/programs/{id}/groups/{group}/continue": {
+      "post": {
+        "operationId": "continueADCSGroup",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSProgram"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Retry failed sites and carry approved ones on",
+        "x-trstctl-permission": "certs:issue"
+      }
+    },
+    "/api/v1/adcs-forests/programs/{id}/groups/{group}/decision": {
+      "post": {
+        "operationId": "decideADCSGroup",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ADCSGroupDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSProgram"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Approve or refuse a group as its named approver",
+        "x-trstctl-permission": "approvals:review"
+      }
+    },
+    "/api/v1/adcs-forests/programs/{id}/groups/{group}/rollback": {
+      "post": {
+        "operationId": "rollbackADCSGroup",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ADCSRollbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSProgram"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Put the certificates of one group back",
+        "x-trstctl-permission": "certs:issue"
+      }
+    },
+    "/api/v1/adcs-forests/programs/{id}/preview": {
+      "get": {
+        "operationId": "previewADCSProgram",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSProgramPreview"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Say what each group of a migration would move, what cannot move and why, and what waits",
+        "x-trstctl-permission": "discovery:read"
+      }
+    },
+    "/api/v1/adcs-forests/programs/{id}/retirement": {
+      "get": {
+        "operationId": "getADCSRetirement",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSRetirement"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Say for each old authority what still depends on it and what to do before it can be retired",
+        "x-trstctl-permission": "discovery:read"
+      },
+      "post": {
+        "operationId": "retireADCSAuthority",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ADCSRetireRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSRetirement"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Record that an old authority meets every criterion and is retired",
+        "x-trstctl-permission": "certs:issue"
+      }
+    },
+    "/api/v1/adcs-forests/programs/{id}/waves/{wave}/start": {
+      "post": {
+        "operationId": "startADCSWave",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "wave number",
+            "in": "path",
+            "name": "wave",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSWaveResult"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Start every approved group of a wave inside its time window; groups of an unknown forest do not start",
+        "x-trstctl-permission": "certs:issue"
       }
     },
     "/api/v1/adcs/ca-database": {

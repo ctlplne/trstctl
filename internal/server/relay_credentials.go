@@ -110,7 +110,7 @@ func (r *relayCredentialResolver) resolveJobCredential(
 			return redeemedMaterial{}, err
 		}
 		return r.resolveSourceReferenceNames(ctx, tenantID, command.SourceID, command.CredentialRefs())
-	case "adcs.inventory", "adcs.inventory.enrollment_groups", "adcs.inventory.endpoint_probe":
+	case "adcs.inventory", "adcs.inventory.enrollment_groups", "adcs.inventory.endpoint_probe", relay.KindADCSForestRead:
 		// F1: an AD CS inventory redeems a directory bind credential. Its
 		// payload is not a sealed connector deploy, so it resolves the
 		// secret:// references named in the job payload, under the source's

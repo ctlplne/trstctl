@@ -581,6 +581,23 @@ ADCSAuditReference = TypedDict(
     total=False,
 )
 
+ADCSAuthorityRetirement = TypedDict(
+    'ADCSAuthorityRetirement',
+    {
+        'ca_config': str,
+        'criteria': list[dict[str, Any]],
+        'forest': str,
+        'forest_id': str,
+        'issued_since_retirement': int,
+        'reach': dict[str, Any],
+        'ready': bool,
+        'remaining': list[dict[str, Any]],
+        'retired_at': str,
+        'retired_by': str,
+    },
+    total=False,
+)
+
 ADCSComplianceDrift = TypedDict(
     'ADCSComplianceDrift',
     {
@@ -619,6 +636,26 @@ ADCSComplianceObservation = TypedDict(
         'reference': dict[str, Any],
         'run_id': str,
         'source_id': str,
+    },
+    total=False,
+)
+
+ADCSCount = TypedDict(
+    'ADCSCount',
+    {
+        'count': int,
+        'name': str,
+    },
+    total=False,
+)
+
+ADCSCriterion = TypedDict(
+    'ADCSCriterion',
+    {
+        'detail': str,
+        'met': bool,
+        'name': str,
+        'step': str,
     },
     total=False,
 )
@@ -751,6 +788,36 @@ ADCSDecisionStart = TypedDict(
     {
         'approval_intent_digest': str,
         'approval_request_id': str,
+    },
+    total=False,
+)
+
+ADCSDependencies = TypedDict(
+    'ADCSDependencies',
+    {
+        'authorities': list[dict[str, Any]],
+        'forest': str,
+        'reach': dict[str, Any],
+        'trust_error': str,
+        'trusts': list[dict[str, Any]],
+        'trusts_read_at': str,
+    },
+    total=False,
+)
+
+ADCSDependency = TypedDict(
+    'ADCSDependency',
+    {
+        'applications': list[dict[str, Any]],
+        'at_known_sites': int,
+        'ca_config': str,
+        'certificates': int,
+        'enrolled_by': list[dict[str, Any]],
+        'if_ended_today': list[str],
+        'moved': int,
+        'sites': list[str],
+        'templates': list[dict[str, Any]],
+        'unplaced': int,
     },
     total=False,
 )
@@ -888,11 +955,230 @@ ADCSEnrollmentTrustee = TypedDict(
     total=False,
 )
 
+ADCSEvidencePackage = TypedDict(
+    'ADCSEvidencePackage',
+    {
+        'format': str,
+        'signed': str,
+        'table': str,
+    },
+    total=False,
+)
+
+ADCSExceptionRequest = TypedDict(
+    'ADCSExceptionRequest',
+    {
+        'ca_config': str,
+        'forest_id': str,
+        'reason': str,
+        'serial': str,
+    },
+    total=False,
+)
+
 ADCSFindingEvidence = TypedDict(
     'ADCSFindingEvidence',
     {
         'attribute': str,
         'observed': str,
+    },
+    total=False,
+)
+
+ADCSForest = TypedDict(
+    'ADCSForest',
+    {
+        'ca_configs': list[str],
+        'certificates': int,
+        'dns_name': str,
+        'id': str,
+        'last_read_at': str,
+        'name': str,
+        'reach': dict[str, Any],
+        'reading': bool,
+        'relay_id': str,
+        'rows_rejected': int,
+        'source_id': str,
+        'trust_error': str,
+        'trusts': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ADCSForestCertificate = TypedDict(
+    'ADCSForestCertificate',
+    {
+        'ca_config': str,
+        'common_name': str,
+        'domain': str,
+        'enrolled_by': str,
+        'inventoried': bool,
+        'not_after': str,
+        'places': list[str],
+        'request_id': int,
+        'serial': str,
+        'template': str,
+    },
+    total=False,
+)
+
+ADCSForestCertificateList = TypedDict(
+    'ADCSForestCertificateList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+ADCSForestList = TypedDict(
+    'ADCSForestList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+ADCSForestRequest = TypedDict(
+    'ADCSForestRequest',
+    {
+        'ca_configs': list[str],
+        'dns_name': str,
+        'name': str,
+        'source_id': str,
+    },
+    total=False,
+)
+
+ADCSForestTemplate = TypedDict(
+    'ADCSForestTemplate',
+    {
+        'certificates': int,
+        'display_name': str,
+        'may_enroll': list[str],
+        'name': str,
+        'observed_at': str,
+    },
+    total=False,
+)
+
+ADCSGroup = TypedDict(
+    'ADCSGroup',
+    {
+        'approver': str,
+        'ca_config': str,
+        'confirm_found_sites': bool,
+        'connector': str,
+        'forest_id': str,
+        'host_profile': str,
+        'id': str,
+        'issuer_id': str,
+        'issuer_source': str,
+        'name': str,
+        'owner_id': str,
+        'profile_name': str,
+        'verify_addresses': dict[str, Any],
+        'wave': int,
+    },
+    total=False,
+)
+
+ADCSGroupDecisionRequest = TypedDict(
+    'ADCSGroupDecisionRequest',
+    {
+        'approve': bool,
+        'digest': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+ADCSGroupPreview = TypedDict(
+    'ADCSGroupPreview',
+    {
+        'approver': str,
+        'approver_person': str,
+        'ca_config': str,
+        'can_start': bool,
+        'cannot_move': list[dict[str, Any]],
+        'confirm_found_sites': bool,
+        'connector': str,
+        'decided_at': str,
+        'decided_by': str,
+        'decided_by_person': str,
+        'digest': str,
+        'forest': str,
+        'forest_id': str,
+        'held': int,
+        'host_profile': str,
+        'id': str,
+        'issuer_id': str,
+        'issuer_source': str,
+        'moved': list[dict[str, Any]],
+        'name': str,
+        'owner_id': str,
+        'plan_note': str,
+        'planned': list[dict[str, Any]],
+        'profile_name': str,
+        'reach': dict[str, Any],
+        'reason': str,
+        'shared_names': list[str],
+        'state': str,
+        'to_move': list[dict[str, Any]],
+        'unplaced': int,
+        'verify_addresses': dict[str, Any],
+        'wave': int,
+        'why': str,
+    },
+    total=False,
+)
+
+ADCSGroupResult = TypedDict(
+    'ADCSGroupResult',
+    {
+        'detail': str,
+        'forest': str,
+        'group': str,
+        'group_id': str,
+        'sites': int,
+        'started': bool,
+    },
+    total=False,
+)
+
+ADCSGroupView = TypedDict(
+    'ADCSGroupView',
+    {
+        'approver': str,
+        'approver_person': str,
+        'ca_config': str,
+        'cannot_move': list[dict[str, Any]],
+        'confirm_found_sites': bool,
+        'connector': str,
+        'decided_at': str,
+        'decided_by': str,
+        'decided_by_person': str,
+        'digest': str,
+        'forest': str,
+        'forest_id': str,
+        'held': int,
+        'host_profile': str,
+        'id': str,
+        'issuer_id': str,
+        'issuer_source': str,
+        'moved': list[dict[str, Any]],
+        'name': str,
+        'owner_id': str,
+        'profile_name': str,
+        'reach': dict[str, Any],
+        'reason': str,
+        'state': str,
+        'to_move': list[dict[str, Any]],
+        'unplaced': int,
+        'verify_addresses': dict[str, Any],
+        'wave': int,
+        'why': str,
     },
     total=False,
 )
@@ -1059,6 +1345,18 @@ ADCSPendingRequests = TypedDict(
     total=False,
 )
 
+ADCSPlanSite = TypedDict(
+    'ADCSPlanSite',
+    {
+        'key': str,
+        'movable': bool,
+        'name': str,
+        'place': str,
+        'reason': str,
+    },
+    total=False,
+)
+
 ADCSPosture = TypedDict(
     'ADCSPosture',
     {
@@ -1075,6 +1373,113 @@ ADCSPosture = TypedDict(
     total=False,
 )
 
+ADCSProgram = TypedDict(
+    'ADCSProgram',
+    {
+        'created_at': str,
+        'created_by': str,
+        'created_by_person': str,
+        'groups': list[dict[str, Any]],
+        'id': str,
+        'name': str,
+        'windows': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ADCSProgramList = TypedDict(
+    'ADCSProgramList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+ADCSProgramPreview = TypedDict(
+    'ADCSProgramPreview',
+    {
+        'groups': list[dict[str, Any]],
+        'windows': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ADCSProgramRequest = TypedDict(
+    'ADCSProgramRequest',
+    {
+        'groups': list[dict[str, Any]],
+        'name': str,
+        'program_id': str,
+        'windows': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ADCSProgramSummary = TypedDict(
+    'ADCSProgramSummary',
+    {
+        'created_at': str,
+        'created_by': str,
+        'created_by_person': str,
+        'groups': int,
+        'id': str,
+        'name': str,
+    },
+    total=False,
+)
+
+ADCSReach = TypedDict(
+    'ADCSReach',
+    {
+        'as_of': str,
+        'known': bool,
+        'since': str,
+        'why': str,
+    },
+    total=False,
+)
+
+ADCSRemaining = TypedDict(
+    'ADCSRemaining',
+    {
+        'accepted_by': str,
+        'accepted_by_person': str,
+        'accepted_reason': str,
+        'common_name': str,
+        'enrolled_by': str,
+        'not_after': str,
+        'places': list[str],
+        'serial': str,
+    },
+    total=False,
+)
+
+ADCSRetireRequest = TypedDict(
+    'ADCSRetireRequest',
+    {
+        'ca_config': str,
+        'forest_id': str,
+    },
+    total=False,
+)
+
+ADCSRetirement = TypedDict(
+    'ADCSRetirement',
+    {
+        'authorities': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ADCSRollbackRequest = TypedDict(
+    'ADCSRollbackRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
 ADCSRuleFinding = TypedDict(
     'ADCSRuleFinding',
     {
@@ -1087,6 +1492,19 @@ ADCSRuleFinding = TypedDict(
         'severity': str,
         'summary': str,
         'template': str,
+    },
+    total=False,
+)
+
+ADCSSite = TypedDict(
+    'ADCSSite',
+    {
+        'detail': str,
+        'key': str,
+        'move_id': str,
+        'name': str,
+        'place': str,
+        'state': str,
     },
     total=False,
 )
@@ -1160,6 +1578,36 @@ ADCSTemplateLifecycleChange = TypedDict(
         'now_dangerous': bool,
         'template': str,
         'was_dangerous': bool,
+    },
+    total=False,
+)
+
+ADCSTrust = TypedDict(
+    'ADCSTrust',
+    {
+        'direction': str,
+        'forest': str,
+        'kind': str,
+        'partner': str,
+    },
+    total=False,
+)
+
+ADCSWaveResult = TypedDict(
+    'ADCSWaveResult',
+    {
+        'groups': list[dict[str, Any]],
+        'wave': int,
+    },
+    total=False,
+)
+
+ADCSWindow = TypedDict(
+    'ADCSWindow',
+    {
+        'from': str,
+        'until': str,
+        'wave': int,
     },
     total=False,
 )

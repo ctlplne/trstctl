@@ -442,6 +442,8 @@ type agentService struct {
 	// recordADCSDatabase records a relay's CA database counts (A162). The
 	// control plane never reads a CA database itself.
 	recordADCSDatabase func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error
+	// adcsForestPages is nil without the licensed forest migration.
+	adcsForestPages ADCSForestPageRecorder
 	// recordTicketSync turns mapped ServiceNow/Jira fields into issuance requests;
 	// it runs before the job is closed so a projection failure remains retryable.
 	recordTicketSync func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error

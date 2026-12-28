@@ -19,6 +19,7 @@ import (
 
 	_ "trstctl.com/trstctl/ee"
 	eeaccessreviews "trstctl.com/trstctl/ee/accessreviews"
+	eeadcsforests "trstctl.com/trstctl/ee/adcsforests"
 	eeauditcompliance "trstctl.com/trstctl/ee/auditcompliance"
 	eebilling "trstctl.com/trstctl/ee/billing"
 	eecmdbsync "trstctl.com/trstctl/ee/cmdbsync"
@@ -103,7 +104,7 @@ func eeLocalCommand(ctx context.Context, args []string, getenv func(string) stri
 // eeMigrationSources are the paid planes' own tables.
 func eeMigrationSources() []fs.FS {
 	return []fs.FS{eeprovider.MigrationsFS(), eeestate.MigrationsFS(), eecmdbsync.MigrationsFS(), eepamcases.MigrationsFS(),
-		eeaccessreviews.MigrationsFS(), eepolicyfleet.MigrationsFS()}
+		eeaccessreviews.MigrationsFS(), eepolicyfleet.MigrationsFS(), eeadcsforests.MigrationsFS()}
 }
 
 // attachEEProjectionOptions is the one-shot recovery twin of attachEE's
@@ -134,6 +135,9 @@ func attachEEProjectionOptions(
 	}
 	if lic != nil && lic.Has(license.FeaturePolicyFleet) && st != nil {
 		coreOptions = append(coreOptions, projections.WithEventProjection(eepolicyfleet.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeatureADCSForests) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eeadcsforests.NewProjection(st)))
 	}
 	if lic == nil || !lic.Has(license.FeatureProviderPlane) {
 		return coreOptions, nil
@@ -181,6 +185,7 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 	attachEEPAMCases(log, lic, deps)
 	attachEEAccessReviews(log, lic, deps)
 	attachEEPolicyFleet(log, lic, deps)
+	attachEEADCSForests(cfg, log, lic, deps)
 	if err := requireTenantAuthAttachment(cfg, deps); err != nil {
 		return err
 	}
@@ -1026,5 +1031,32 @@ func attachEEPolicyFleet(log *slog.Logger, lic *license.Manager, deps *server.De
 		})
 	if log != nil {
 		log.Info("Enterprise central policy attached", slog.String("feature", string(license.FeaturePolicyFleet)))
+	}
+}
+
+// attachEEADCSForests wires the migration across Active Directory forests.
+// After the license expires it stays attached, so that what exists is read,
+// finished, taken back and exported; the service starts nothing new then.
+func attachEEADCSForests(cfg *config.Config, log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeatureADCSForests) {
+		return
+	}
+	reader := &eeadcsforests.Reader{}
+	var claimable []string
+	if cfg != nil {
+		claimable = cfg.AgentChannel.ClaimableJobKinds
+	}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eeadcsforests.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, reader)
+	deps.ADCSForestPages = reader.RecordPage
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eeadcsforests.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Signer: d.ArtifactSigner,
+				Claimable: claimable, Logger: log, Mode: func() license.Mode { return lic.Mode(license.FeatureADCSForests) }}
+			reader.Use(service)
+			return []api.Option{api.WithADCSForests(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise forest migration attached", slog.String("feature", string(license.FeatureADCSForests)))
 	}
 }

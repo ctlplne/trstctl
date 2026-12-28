@@ -321,6 +321,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runCaseVerifyExport(rest[3:], stdout, stderr)
 	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"adcs-forests", "verify-evidence"}) {
+		if commandHelpRequested(rest[2:]) {
+			adcsForestsVerifyUsage(stdout)
+			return 0
+		}
+		return runADCSForestsVerifyEvidence(rest[2:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"estate", "verify-evidence"}) {
 		if commandHelpRequested(rest[2:]) {
 			estateVerifyUsage(stdout)

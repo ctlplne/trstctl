@@ -12,6 +12,7 @@ import (
 
 	enterprise "trstctl.com/trstctl/ee"
 	"trstctl.com/trstctl/ee/accessreviews"
+	"trstctl.com/trstctl/ee/adcsforests"
 	"trstctl.com/trstctl/ee/cmdbsync"
 	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
@@ -188,6 +189,17 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: policyfleet.EventExemptionMade, SchemaVersion: 1},
 		{EventType: policyfleet.EventExemptionExpired, SchemaVersion: 1},
 		{EventType: policyfleet.EventExemptionClosed, SchemaVersion: 1},
+		{EventType: adcsforests.EventForestSaved, SchemaVersion: 1},
+		{EventType: adcsforests.EventForestRemoved, SchemaVersion: 1},
+		{EventType: adcsforests.EventReadQueued, SchemaVersion: 1},
+		{EventType: adcsforests.EventReadPage, SchemaVersion: 1},
+		{EventType: adcsforests.EventProgramSaved, SchemaVersion: 1},
+		{EventType: adcsforests.EventProgramRemoved, SchemaVersion: 1},
+		{EventType: adcsforests.EventGroupDecided, SchemaVersion: 1},
+		{EventType: adcsforests.EventGroupStarting, SchemaVersion: 1},
+		{EventType: adcsforests.EventGroupOutcome, SchemaVersion: 1},
+		{EventType: adcsforests.EventExceptionAccepted, SchemaVersion: 1},
+		{EventType: adcsforests.EventAuthorityRetired, SchemaVersion: 1},
 		{EventType: estate.EventShareAllowed, SchemaVersion: 1},
 		{EventType: estate.EventShareEnded, SchemaVersion: 1},
 		{EventType: estate.EventShareFetched, SchemaVersion: 1},

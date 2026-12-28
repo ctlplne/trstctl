@@ -200,6 +200,7 @@ nav:
       - Observability and risk: features/observability-and-risk.md
       - Several installations: features/several-installations.md
       - Central policy: features/central-policy.md
+      - Forest migration: features/adcs-forest-migration.md
       - ServiceNow sync: features/servicenow-sync.md
       - Privileged access cases: features/privileged-access-cases.md
       - Recurring access reviews: features/recurring-access-reviews.md

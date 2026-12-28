@@ -2111,6 +2111,124 @@
    }
   ]
  },
+ "POST /api/v1/adcs-forests/forests": {
+  "schema": "ADCSForestRequest",
+  "fields": [
+   {
+    "name": "ca_configs",
+    "type": "array of string",
+    "required": true
+   },
+   {
+    "name": "dns_name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "source_id",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/adcs-forests/programs": {
+  "schema": "ADCSProgramRequest",
+  "fields": [
+   {
+    "name": "groups",
+    "type": "array of ADCSGroup",
+    "required": true
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "program_id",
+    "type": "string"
+   },
+   {
+    "name": "windows",
+    "type": "array of ADCSWindow",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/adcs-forests/programs/{id}/exceptions": {
+  "schema": "ADCSExceptionRequest",
+  "fields": [
+   {
+    "name": "ca_config",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "forest_id",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "serial",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/adcs-forests/programs/{id}/groups/{group}/decision": {
+  "schema": "ADCSGroupDecisionRequest",
+  "fields": [
+   {
+    "name": "approve",
+    "type": "boolean",
+    "required": true
+   },
+   {
+    "name": "digest",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "reason",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/adcs-forests/programs/{id}/groups/{group}/rollback": {
+  "schema": "ADCSRollbackRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/adcs-forests/programs/{id}/retirement": {
+  "schema": "ADCSRetireRequest",
+  "fields": [
+   {
+    "name": "ca_config",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "forest_id",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/adcs/ca-database/collect": {
   "schema": "ADCSDatabaseCollectRequest",
   "fields": [

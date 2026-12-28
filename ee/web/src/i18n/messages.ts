@@ -4,6 +4,463 @@
 // and `npm run i18n:check` in web/.
 
 export const messages = {
+  "adcsForests.accept": {
+    defaultMessage: "Leave it",
+    description: "Forest migration page.",
+  },
+  "adcsForests.accepted": {
+    defaultMessage: "Left behind by {who}: {reason}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.accounts": {
+    defaultMessage: "Accounts that enrolled: {list}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.add": {
+    defaultMessage: "Add a forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.addButton": {
+    defaultMessage: "Add forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.addGroup": {
+    defaultMessage: "Add another group",
+    description: "Forest migration page.",
+  },
+  "adcsForests.added": {
+    defaultMessage: "{name} is added. Its relay reads it within a minute.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.applications": {
+    defaultMessage: "Applications: {list}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.approve": {
+    defaultMessage: "Approve {group}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.approved": {
+    defaultMessage: "Approved.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.approver": {
+    defaultMessage: "Who approves this group (their sign-in name)",
+    description: "Forest migration page.",
+  },
+  "adcsForests.authorities": {
+    defaultMessage: "Authorities: {list}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.authority": {
+    defaultMessage: "Authority",
+    description: "Forest migration page.",
+  },
+  "adcsForests.caConfigs": {
+    defaultMessage: "Authorities, one per line, as HOST\\CA-Name",
+    description: "Forest migration page.",
+  },
+  "adcsForests.canStart": {
+    defaultMessage: "Can start.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.cannotMove": {
+    defaultMessage: "Cannot be moved from here:",
+    description: "Forest migration page.",
+  },
+  "adcsForests.cannotStart": {
+    defaultMessage: "Does not start: {why}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.certificates": {
+    defaultMessage: "Certificates of {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.certificatesOf": {
+    defaultMessage: "Certificates of {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.chooseAuthority": {
+    defaultMessage: "Choose an authority",
+    description: "Forest migration page.",
+  },
+  "adcsForests.chooseForest": {
+    defaultMessage: "Choose a forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.chooseIssuer": {
+    defaultMessage: "Choose an issuer",
+    description: "Forest migration page.",
+  },
+  "adcsForests.chooseSource": {
+    defaultMessage: "Choose a source",
+    description: "Forest migration page.",
+  },
+  "adcsForests.confirmRemove": {
+    defaultMessage: "Confirm: remove {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.connector": {
+    defaultMessage: "Service on hosts that only a scan found",
+    description: "Forest migration page.",
+  },
+  "adcsForests.connectorNone": {
+    defaultMessage: "None: move managed destinations only",
+    description: "Forest migration page.",
+  },
+  "adcsForests.continue": {
+    defaultMessage: "Continue {group}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.count": {
+    defaultMessage: "{count} certificates not expired.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.countUnknown": {
+    defaultMessage: "How many certificates it has is not known yet.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.dependencies": {
+    defaultMessage: "What depends on {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.description": {
+    defaultMessage:
+      "Move the certificates of several Active Directory forests to the issuers you choose, forest by forest. trstctl never changes a directory or a trust.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.dnsName": {
+    defaultMessage: "DNS name of the forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.enrolledBy": {
+    defaultMessage: "Enrolled by",
+    description: "Forest migration page.",
+  },
+  "adcsForests.evidence": {
+    defaultMessage: "Save signed evidence",
+    description: "Forest migration page.",
+  },
+  "adcsForests.evidenceSaved": {
+    defaultMessage: "The evidence file is saved.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.expires": {
+    defaultMessage: "Expires",
+    description: "Forest migration page.",
+  },
+  "adcsForests.failed": {
+    defaultMessage: "This could not be done",
+    description: "Forest migration page.",
+  },
+  "adcsForests.forest": {
+    defaultMessage: "Forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.forestName": {
+    defaultMessage: "Name",
+    description: "Forest migration page.",
+  },
+  "adcsForests.forests": {
+    defaultMessage: "Forests",
+    description: "Forest migration page.",
+  },
+  "adcsForests.from": {
+    defaultMessage: "The window opens",
+    description: "Forest migration page.",
+  },
+  "adcsForests.group": {
+    defaultMessage: "Group {number}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.groupLine": {
+    defaultMessage: "{forest}, {ca}. Approver: {approver}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.held": {
+    defaultMessage: "{count} more sites go with the next start, because one move takes 100.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.hosts": {
+    defaultMessage: "Installed at: {list}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.ifEnded": {
+    defaultMessage: "If {ca} ended today",
+    description: "Forest migration page.",
+  },
+  "adcsForests.installed": {
+    defaultMessage: "Installed at",
+    description: "Forest migration page.",
+  },
+  "adcsForests.issuedSince": {
+    defaultMessage: "{count} certificates were issued after this authority was retired.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.issuer": {
+    defaultMessage: "New issuer",
+    description: "Forest migration page.",
+  },
+  "adcsForests.known": {
+    defaultMessage: "Known, as read {time}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.lastRead": {
+    defaultMessage: "What is shown was read {time}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.leaveHead": {
+    defaultMessage: "Leave behind",
+    description: "Forest migration page.",
+  },
+  "adcsForests.leaveReason": {
+    defaultMessage: "Why {name} stays at the old authority",
+    description: "Forest migration page.",
+  },
+  "adcsForests.leftAt": {
+    defaultMessage: "Certificates not moved from {ca}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.loading": {
+    defaultMessage: "Loading",
+    description: "Forest migration page.",
+  },
+  "adcsForests.madeBy": {
+    defaultMessage: "Planned by {who}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.met": {
+    defaultMessage: "Met.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.more": {
+    defaultMessage: "Show more",
+    description: "Forest migration page.",
+  },
+  "adcsForests.moved": {
+    defaultMessage: "Sites of its moves:",
+    description: "Forest migration page.",
+  },
+  "adcsForests.name": {
+    defaultMessage: "Name",
+    description: "Forest migration page.",
+  },
+  "adcsForests.never": {
+    defaultMessage: "never",
+    description: "Forest migration page.",
+  },
+  "adcsForests.newProgram": {
+    defaultMessage: "Plan a migration",
+    description: "Forest migration page.",
+  },
+  "adcsForests.noCertificates": {
+    defaultMessage: "No certificates. A forest that has not been read shows none here; see its state above.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.noForests": {
+    defaultMessage: "No forest is added yet. Save an AD CS discovery source for each forest, then add the forest below.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.noPrograms": {
+    defaultMessage: "No migration is planned yet.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.noTrusts": {
+    defaultMessage: "No trust was read.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.notMet": {
+    defaultMessage: "Not met.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.notObserved": {
+    defaultMessage: "not observed by discovery",
+    description: "Forest migration page.",
+  },
+  "adcsForests.notStarted": {
+    defaultMessage: "{group} did not start: {why}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.open": {
+    defaultMessage: "Open {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.preview": {
+    defaultMessage: "Preview",
+    description: "Forest migration page.",
+  },
+  "adcsForests.programName": {
+    defaultMessage: "Name of the migration",
+    description: "Forest migration page.",
+  },
+  "adcsForests.programs": {
+    defaultMessage: "Migrations",
+    description: "Forest migration page.",
+  },
+  "adcsForests.readAsked": {
+    defaultMessage: "The read is queued. Reload to see the result.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.readNow": {
+    defaultMessage: "Read {name} now",
+    description: "Forest migration page.",
+  },
+  "adcsForests.reading": {
+    defaultMessage: "A read is running.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.reason": {
+    defaultMessage: "Reason for {group}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.refuse": {
+    defaultMessage: "Refuse {group}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.refused": {
+    defaultMessage: "Refused.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.reload": {
+    defaultMessage: "Reload",
+    description: "Forest migration page.",
+  },
+  "adcsForests.remove": {
+    defaultMessage: "Remove {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.retire": {
+    defaultMessage: "Retire {ca}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.retiredAt": {
+    defaultMessage: "Retired {time} by {who}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.retirement": {
+    defaultMessage: "Retiring the old authorities",
+    description: "Forest migration page.",
+  },
+  "adcsForests.rollback": {
+    defaultMessage: "Take back {group}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.save": {
+    defaultMessage: "Save plan",
+    description: "Forest migration page.",
+  },
+  "adcsForests.saved": {
+    defaultMessage: "{name} is saved. Each approver now approves their group.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.sharedNames": {
+    defaultMessage: "{list} One name is one managed identity: move the first forest, then add the other host as another server of it.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.site": {
+    defaultMessage: "{name} at {place}: {state}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.source": {
+    defaultMessage: "AD CS discovery source of this forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.startWave": {
+    defaultMessage: "Start wave {wave}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.started": {
+    defaultMessage: "{group} started for {sites} sites.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.approved": {
+    defaultMessage: "Approved.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.moved": {
+    defaultMessage: "Moved.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.moving": {
+    defaultMessage: "Moving.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.needs_attention": {
+    defaultMessage: "Needs attention.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.nothing_to_move": {
+    defaultMessage: "Nothing to move.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.refused": {
+    defaultMessage: "Refused.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.rolling_back": {
+    defaultMessage: "Being taken back.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.rolled_back": {
+    defaultMessage: "Taken back.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.waiting_approval": {
+    defaultMessage: "Waiting for approval.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.template": {
+    defaultMessage: "Template {name}: {count} certificates. May enroll: {who}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.templateHead": {
+    defaultMessage: "Template",
+    description: "Forest migration page.",
+  },
+  "adcsForests.title": {
+    defaultMessage: "Forest migration",
+    description: "Forest migration page.",
+  },
+  "adcsForests.toMove": {
+    defaultMessage: "To move:",
+    description: "Forest migration page.",
+  },
+  "adcsForests.trusts": {
+    defaultMessage: "Trusts: {list}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.trustsFailed": {
+    defaultMessage: "The trusts could not be read: {reason}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.unknown": {
+    defaultMessage: "Unknown since {time}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.unplaced": {
+    defaultMessage: "no known site",
+    description: "Forest migration page.",
+  },
+  "adcsForests.unplacedCount": {
+    defaultMessage: "{count} certificates of this authority were found at no site. Scan the hosts of this forest.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.until": {
+    defaultMessage: "The window closes",
+    description: "Forest migration page.",
+  },
+  "adcsForests.wave": {
+    defaultMessage: "Wave {wave}: from {from} until {until}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.waveNumber": {
+    defaultMessage: "Wave",
+    description: "Forest migration page.",
+  },
+  "adcsForests.willMove": {
+    defaultMessage: "will move",
+    description: "Forest migration page.",
+  },
   "policyFleet.title": { defaultMessage: "Central policy", description: "Central policy page." },
   "policyFleet.description": {
     defaultMessage:

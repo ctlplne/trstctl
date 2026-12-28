@@ -28965,6 +28965,7 @@ export const messages = {
     description: "Menu entry of the paid page for access reviews that come back on a schedule.",
   },
   "nav.item.accessCases": { defaultMessage: "Access cases", description: "Menu entry of the paid page for cases of privileged access." },
+  "nav.item.adcsForests": { defaultMessage: "Forest migration", description: "Menu entry of the paid page that migrates several Active Directory forests." },
   "nav.item.cmdbSync": { defaultMessage: "ServiceNow sync", description: "Menu entry of the paid page that keeps ServiceNow records right." },
   "nav.item.centralPolicy": { defaultMessage: "Central policy", description: "Menu entry of the paid page that brings rules to several installations." },
   "nav.item.estate": { defaultMessage: "Several installations", description: "Menu entry of the paid page for several installations." },

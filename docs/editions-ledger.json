@@ -34,7 +34,8 @@
         "continuous ServiceNow configuration database sync",
         "cases for privileged access",
         "recurring access reviews",
-        "central policy for several installations"
+        "central policy for several installations",
+        "migration across several Active Directory forests"
       ],
       "rights": [
         "self-host"
@@ -57,6 +58,7 @@
         "cases for privileged access",
         "recurring access reviews",
         "central policy for several installations",
+        "migration across several Active Directory forests",
         "Provider plane",
         "metering",
         "white label",
@@ -173,6 +175,15 @@
     {
       "feature": "policy_fleet",
       "name": "central policy for several installations",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "adcs_forests",
+      "name": "migration across several Active Directory forests",
       "tier": "enterprise",
       "editions": [
         "Enterprise",

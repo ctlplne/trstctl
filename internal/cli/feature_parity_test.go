@@ -545,9 +545,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// an emergency certificate makes 1109. The ServiceNow sync makes 1121,
 	// the cases for privileged access, with the offline check of an export, 1139,
 	// listing and revoking what is left of a move to another CA 1141, the recurring access
-	// reviews 1158, and central policy for several installations 1188.
-	if len(out) != 1188 {
-		t.Fatalf("CLI commands = %d, want 1188", len(out))
+	// reviews 1158, central policy for several installations 1188, and the migration
+	// across forests, with the offline check of its evidence, 1209.
+	if len(out) != 1209 {
+		t.Fatalf("CLI commands = %d, want 1209", len(out))
 	}
 	return out
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/ee/accessreviews"
+	"trstctl.com/trstctl/ee/adcsforests"
 	"trstctl.com/trstctl/ee/billing"
 	"trstctl.com/trstctl/ee/cmdbsync"
 	"trstctl.com/trstctl/ee/estate"
@@ -440,6 +441,45 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 				licensedPrivacyRule("/error", events.PrivacyFieldFreeTextClear),
 				licensedPrivacyRule("/decision/reason", events.PrivacyFieldFreeTextClear),
 			)),
+		// Migration across forests. Accounts that asked for certificates, planners,
+		// approvers and what they write are people.
+		entry(adcsforests.EventForestSaved, 1,
+			typedLicensedPrivacyPolicy[adcsforests.ForestSaved](
+				licensedPrivacyRule("/name", events.PrivacyFieldSubjectToken),
+			)),
+		entry(adcsforests.EventForestRemoved, 1, rejectingTypedLicensedPrivacyPolicy[adcsforests.ForestRef]()),
+		entry(adcsforests.EventReadQueued, 1, rejectingTypedLicensedPrivacyPolicy[adcsforests.ReadQueued]()),
+		entry(adcsforests.EventReadPage, 1,
+			typedLicensedPrivacyPolicy[adcsforests.ReadPage](
+				licensedPrivacyRule("/report/certificates/*/requester", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/certificates/*/common_name", events.PrivacyFieldSubjectToken),
+			)),
+		entry(adcsforests.EventProgramSaved, 1,
+			typedLicensedPrivacyPolicy[adcsforests.ProgramSaved](
+				licensedPrivacyRule("/name", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/plan/groups/*/name", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/plan/groups/*/approver", events.PrivacyFieldIdentityExact),
+			)),
+		entry(adcsforests.EventProgramRemoved, 1, rejectingTypedLicensedPrivacyPolicy[adcsforests.ProgramRef]()),
+		entry(adcsforests.EventGroupDecided, 1,
+			typedLicensedPrivacyPolicy[adcsforests.GroupDecided](
+				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(adcsforests.EventGroupStarting, 1, rejectingTypedLicensedPrivacyPolicy[adcsforests.GroupStarting]()),
+		entry(adcsforests.EventGroupOutcome, 1,
+			typedLicensedPrivacyPolicy[adcsforests.GroupOutcome](
+				licensedPrivacyRule("/detail", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(adcsforests.EventExceptionAccepted, 1,
+			typedLicensedPrivacyPolicy[adcsforests.ExceptionAccepted](
+				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(adcsforests.EventAuthorityRetired, 1,
+			typedLicensedPrivacyPolicy[adcsforests.AuthorityRetired](
+				licensedPrivacyRule("/criteria/*/detail", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/criteria/*/step", events.PrivacyFieldFreeTextClear),
+			)),
+
 		// One CBOM across installations. A reader is a person; an owner name may
 		// be one, and so may what a certificate names or a person typed.
 		entry(estate.EventShareAllowed, 1,

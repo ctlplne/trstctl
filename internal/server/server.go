@@ -367,13 +367,17 @@ type Deps struct {
 	LicensedOutboxFactory     LicensedOutboxFactory
 	// PQC host posture keeps migration logic outside the core agent channel.
 	// Nil callbacks refuse the job instead of accepting an unverifiable effect.
-	PQCPostureJobOpen                    func(context.Context, string, string, string, []byte) ([]byte, error)
-	PQCPostureJobResult                  func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
-	PQCCertificateJobResult              func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
-	PQCCertificateRenewalJobResult       func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
-	PQCCertificateRollbackJobResult      func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
-	PQCCertificateRollbackCandidates     func() []PQCRollbackLifecycleCandidate
-	LicensedBackgroundWorkers            []BackgroundWorker
+	PQCPostureJobOpen                func(context.Context, string, string, string, []byte) ([]byte, error)
+	PQCPostureJobResult              func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
+	PQCCertificateJobResult          func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
+	PQCCertificateRenewalJobResult   func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
+	PQCCertificateRollbackJobResult  func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
+	PQCCertificateRollbackCandidates func() []PQCRollbackLifecycleCandidate
+	LicensedBackgroundWorkers        []BackgroundWorker
+	// ADCSForestPages records one page of a forest read that a relay returned.
+	// Nil means this installation has no migration across forests, and a page is
+	// refused.
+	ADCSForestPages                      ADCSForestPageRecorder
 	LicensedProjectionOptions            []projections.Option
 	LicensedLeafSigner                   LicensedLeafSigner
 	PreparedSubjectLeafSigner            PreparedSubjectLeafSigner
@@ -3393,6 +3397,7 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		recordCMDBSyncFailure:                   s.recordCMDBSyncFailure,
 		recordMDMSync:                           s.recordMDMSync,
 		recordADCSDatabase:                      s.recordADCSDatabase,
+		adcsForestPages:                         d.ADCSForestPages,
 		recordSSHCollection:                     s.recordSSHCollection,
 		recordDiscoveryScan:                     s.recordDiscoveryScan,
 		recordTicketSync:                        s.recordTicketSync,

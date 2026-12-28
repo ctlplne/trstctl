@@ -19,6 +19,11 @@ export const paidConsole: PaidConsole = {
           default: page.ProviderRoute,
         })),
     },
+    {
+      path: "/adcs-forests",
+      plane: "shell",
+      load: () => import("./pages/AdcsForests").then((page) => ({ default: page.AdcsForests })),
+    },
     { path: "/cmdb-sync", plane: "shell", load: () => import("./pages/CmdbSync").then((page) => ({ default: page.CmdbSync })) },
     { path: "/admin/privileged-access/cases", plane: "shell", load: () => import("./pages/Cases").then((page) => ({ default: page.Cases })) },
     {
@@ -30,6 +35,18 @@ export const paidConsole: PaidConsole = {
     { path: "/estate", plane: "shell", load: () => import("./pages/Estate").then((page) => ({ default: page.Estate })) },
   ],
   navigation: [
+    {
+      space: "certificates",
+      group: "nav.group.issueAutomate",
+      item: {
+        to: "/adcs-forests",
+        under: "/migration",
+        labelKey: "nav.item.adcsForests",
+        icon: "certificate",
+        mode: "real",
+        featureIds: ["F6"],
+      },
+    },
     {
       space: "platform",
       group: "nav.group.infrastructure",

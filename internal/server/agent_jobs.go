@@ -143,6 +143,8 @@ var agentJobKindAllowlist = map[string]bool{
 	// A162: relay-executed AD CS CA database read. Counts return; rows stay
 	// on the domain-joined relay.
 	relay.KindADCSDatabase: true,
+	// One page of a forest read for a migration across forests.
+	relay.KindADCSForestRead: true,
 	// A162: AD CS revocation through certutil on the issuer's relay.
 	relay.KindADCSRevoke: true,
 	// N1: an approved decision on a pending AD CS request, on the issuer's relay.
@@ -1282,6 +1284,11 @@ func (a *agentService) ingestExecutedReport(
 			return errors.New("CA database result receiver is not configured")
 		}
 		return a.recordADCSDatabase(ctx, info.TenantID, info.CommonName, claim.IdempotencyKey, claim.Payload, req.Detail)
+	case relay.KindADCSForestRead:
+		if req.Outcome != transport.JobOutcomeExecuted {
+			return errors.New("a forest read result needs a terminal executed report")
+		}
+		return a.recordADCSForestPage(ctx, info.TenantID, info.CommonName, claim.Payload, req.Detail)
 	case relay.KindADCSRevoke:
 		// A162: the revocation's report is checked against its job before the
 		// job closes; the revocation's own delivery records it.
@@ -1720,6 +1727,11 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	if claim.Destination == relay.KindADCSDatabase {
 		permanent = true
 	}
+	// A failed forest page is answered, not retried: the forest shows as
+	// unknown and the next read starts again.
+	if claim.Destination == relay.KindADCSForestRead {
+		permanent = true
+	}
 	// A162: a failed AD CS revocation attempt is answered, not reclaimed; the
 	// revocation's own outbox delivery queues the next attempt on its backoff.
 	if claim.Destination == relay.KindADCSRevoke {
@@ -1980,7 +1992,18 @@ func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mt
 	}
 	// A pre-trstctl pair may already be in the inventory (discovered, or
 	// delivered to another target); the receipt names it without re-recording.
-	if _, err := a.store.GetCertificateByFingerprint(ctx, info.TenantID, fingerprint); err == nil {
+	if known, err := a.store.GetCertificateByFingerprint(ctx, info.TenantID, fingerprint); err == nil {
+		// A scan records a certificate without its bytes. Putting it back is checked
+		// against them, so keep the ones the host read from the files it replaced.
+		if len(known.CertificateDER) == 0 && a.orch != nil {
+			eventID := orchestrator.DiscoveryRelayEventID(info.TenantID, "host-adopted:"+intent.TargetID, "certificate-bytes:"+fingerprint)
+			if err := a.orch.RecordCertificateDERRecoveredWithEventID(ctx, info.TenantID, eventID, projections.CertificateDERRecovered{
+				CertificateID: known.ID, Fingerprint: fingerprint, Method: store.DERRecoveredFromEndpoint,
+				Evidence: "host-adopted:" + intent.TargetID, CertificateDER: der,
+			}); err != nil {
+				return "", fmt.Errorf("keep the adopted certificate's bytes: %w", err)
+			}
+		}
 		if intent.IdentityID != "" {
 			bound, err := a.adoptedFromStranger(ctx, info.TenantID, intent.IdentityID, fingerprint)
 			if err != nil {

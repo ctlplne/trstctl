@@ -26,6 +26,7 @@ func TestEESystemPoolProductionUseInventory(t *testing.T) {
 		"federation/checkpoints.go":         {1, "replication cursors are positions of the deployment, not rows of an organization"},
 		"governance/misuse/misuse.go":       {1, "a rebuild clears the whole findings read model before it replays"},
 		"accessreviews/events.go":           {1, "a rebuild clears the whole read model of the recurring access reviews before it replays"},
+		"adcsforests/events.go":             {1, "a rebuild clears the whole read model of the forest migration before it replays"},
 		"cmdbsync/events.go":                {1, "a rebuild clears the whole read model of the ServiceNow sync before it replays"},
 		"policyfleet/events.go":             {1, "a rebuild clears the whole read model of central policy before it replays"},
 		"estate/events.go":                  {1, "a rebuild clears the whole read model of the estate before it replays"},

@@ -111,6 +111,8 @@ func ClaimableKinds() []string {
 		// A162: the CA database read through certutil on a domain-joined
 		// Windows relay; counts return, rows stay on the relay.
 		KindADCSDatabase,
+		// One page of a forest read for a migration across forests.
+		KindADCSForestRead,
 		// A162: AD CS revocation through certutil on the issuer's relay.
 		KindADCSRevoke,
 		// N1: approve or deny a pending AD CS request through certutil on the
@@ -412,6 +414,10 @@ func dispatchJob(ctx context.Context, ch Channel, client *http.Client, hostProfi
 	// redeemed, so the read routes before the credential step.
 	if job.Kind == KindADCSDatabase {
 		return runADCSDatabase(ctx, ch, job)
+	}
+	// A forest read redeems its directory password itself, on its first page.
+	if job.Kind == KindADCSForestRead {
+		return runADCSForestRead(ctx, ch, job)
 	}
 	if job.Kind == KindADCSRevoke {
 		return runADCSRevoke(ctx, ch, job)

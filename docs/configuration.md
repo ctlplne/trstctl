@@ -5949,7 +5949,7 @@ trstctl ships as a single binary. [Install, renew and move a license](license-li
 says what to do, step by step.
 
 <!-- edition-ledger:begin enterprise-features -->
-Enterprise features are FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews and central policy for several installations.
+Enterprise features are FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews, central policy for several installations and migration across several Active Directory forests.
 <!-- edition-ledger:end enterprise-features -->
 
 Paid features unlock through an offline, no-phone-home license check: the
@@ -7197,7 +7197,7 @@ lists the estate-touching job kinds enrolled agents may lease and execute:
 `connector.deploy`, `connector.test`, `connector.rollback`, `endpoint.renew`,
 `endpoint.contain`, `endpoint.purge`, `connector.takedown`,
 `endpoint.verify`, `discovery.run`, `revocation.probe`, `adcs.inventory`,
-`adcs.ca_database`, `adcs.revoke`, `adcs.request.decide`, `trust.distribute`, `cmdb.sync`, `mdm.sync`,
+`adcs.ca_database`, `adcs.forest_read`, `adcs.revoke`, `adcs.request.decide`, `trust.distribute`, `cmdb.sync`, `mdm.sync`,
 `ticket.sync`, and `agent.upgrade`.
 Enabling `endpoint.contain` also enables `endpoint.recovery_check`, the
 read-only check of whether a stopped listener can come back that a replacement

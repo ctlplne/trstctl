@@ -146,6 +146,7 @@ type API struct {
 	pamCases           PAMCaseService
 	accessCampaigns    AccessCampaignService
 	policyFleet        PolicyFleetService
+	adcsForests        ADCSForestsService
 	supportCatalog     EnterpriseSupportCatalogSource
 	scim               *SCIMConfig
 
@@ -548,6 +549,7 @@ type config struct {
 	pamCases                    PAMCaseService
 	accessCampaigns             AccessCampaignService
 	policyFleet                 PolicyFleetService
+	adcsForests                 ADCSForestsService
 	supportCatalog              EnterpriseSupportCatalogSource
 	tsaCertificates             TSACertificateManager
 	featureObserver             func(feature, action, outcome string, seconds float64)
@@ -945,6 +947,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		pamCases:                    cfg.pamCases,
 		accessCampaigns:             cfg.accessCampaigns,
 		policyFleet:                 cfg.policyFleet,
+		adcsForests:                 cfg.adcsForests,
 		supportCatalog:              cfg.supportCatalog,
 		tsaCertificates:             cfg.tsaCertificates,
 	}
@@ -2220,6 +2223,7 @@ func (a *API) routes() []route {
 	routes = append(routes, a.pamCaseRoutes()...)             // see pamcases.go
 	routes = append(routes, a.accessCampaignRoutes()...)      // see access_campaigns.go
 	routes = append(routes, a.policyFleetRoutes()...)         // see policyfleet.go
+	routes = append(routes, a.adcsForestsRoutes()...)         // see adcsforests.go
 	routes = append(routes, a.pamAccountFlagRoutes()...)      // see pam_account_flags.go
 	routes = append(routes, a.nhiReviewResultRoutes()...)     // see nhi_access_review_generate.go
 	routes = append(routes, a.pamDiscoveryRoutes()...)        // see pam_discovery.go

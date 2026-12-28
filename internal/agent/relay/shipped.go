@@ -275,6 +275,14 @@ func ShippedJobKinds() []ShippedJobKind {
 			Roles: []string{mtls.AgentRoleNetwork},
 		},
 		{
+			// One page of a forest read: the trusts of the forest and the
+			// unexpired certificates of its authorities. The control plane
+			// queues it only for an installation that may migrate forests.
+			Kind:  KindADCSForestRead,
+			Flags: []string{"--relay-claim", "--adcs-certutil"},
+			Roles: []string{mtls.AgentRoleNetwork},
+		},
+		{
 			// A162: AD CS revocation. certutil revokes at the CA, publishes a
 			// new CRL and reads the row back, as the relay's own identity.
 			Kind:  KindADCSRevoke,

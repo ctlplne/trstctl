@@ -9,6 +9,7 @@
 !ee/**/*.go
 !ee/accessreviews/migrations/*.sql
 !ee/cmdbsync/migrations/*.sql
+!ee/adcsforests/migrations/*.sql
 !ee/estate/migrations/*.sql
 !ee/pamcases/migrations/*.sql
 !ee/policyfleet/migrations/*.sql
