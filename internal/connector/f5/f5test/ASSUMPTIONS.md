@@ -48,7 +48,7 @@ answers `normal`, the refusal does not protect that key: stop.
    `curl -su <account> https://<bigip>/mgmt/tm/sys/file/ssl-key/~Common~<name>.key` for one key of
    each kind.
 7. The `key` of a `certKeyChain` entry is the name of that `sys file ssl-key` object. No page read
-   says so for REST. If wrong: "the device has no key object of that name", and nothing changes.
+   says so for REST. If wrong: "the device shows nothing under the name that is set", and nothing changes.
 8. A key object in the card or in a network HSM reports `fips` or `nethsm` also after it was
    converted or imported there, and never `normal`. F5 bug notes and community reports mention a
    `password` key read back as `normal`, which is a software key either way; no page read says the

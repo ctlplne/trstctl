@@ -201,3 +201,17 @@ func (c *countsKeyReads) Request(req *http.Request) (*http.Response, error) {
 	}
 	return c.Requester.Request(req)
 }
+
+// A profile that the device does not show says nothing about the key behind it.
+func TestF5KeyOfAProfileThatIsNotShownIsUnknown(t *testing.T) {
+	srv, _, ops := boundTo(t, "normal")
+	c := f5.New(srv.URL(), "not-shown", f5.WithBasicAuthBytes(user, []byte(pass)))
+	_, err := connector.Run(context.Background(), c, ops, connector.NewDeployment("not-shown", sampleCert, sampleKey))
+	var refused *connector.KeyStorageError
+	if !errors.As(err, &refused) || refused.Reading.Storage != connector.KeyUnknown || refused.Reading.Why != connector.KeyReadNotFound {
+		t.Fatalf("delivery = %v, want unknown because the profile is not shown", err)
+	}
+	if made := srv.Changes(); len(made) != 0 {
+		t.Errorf("a refused delivery changed the device: %v", made)
+	}
+}

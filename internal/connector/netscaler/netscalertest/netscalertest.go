@@ -586,8 +586,9 @@ func (s *Server) listCertkeys(w http.ResponseWriter, only string) {
 	defer s.mu.Unlock()
 	var out []map[string]string
 	for name, b := range s.bindings {
-		// A certkey with no files yet stands for none at all.
-		if (only != "" && name != only) || b.Cert == "" {
+		// A certkey with no files yet is shown when it is asked for, and is not
+		// in the list.
+		if (only != "" && name != only) || (only == "" && b.Cert == "") {
 			continue
 		}
 		entry := map[string]string{"certkey": name, "cert": b.Cert, "key": b.Key, "linkcertkeyname": s.links[name]}

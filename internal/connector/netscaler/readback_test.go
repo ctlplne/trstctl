@@ -21,7 +21,7 @@ func TestNetScalerReadbackReportsTheCertkeyAndItsVserverBinding(t *testing.T) {
 	ops := connector.NewHTTPOps(srv.Client())
 	ctx := context.Background()
 
-	if got, err := connector.RunReadback(ctx, c, ops, certkey); err != nil || connector.ClassifyReadback(got, "") != connector.ReadbackAbsent {
+	if got, err := connector.RunReadback(ctx, c, ops, "no-such-certkey"); err != nil || connector.ClassifyReadback(got, "") != connector.ReadbackAbsent {
 		t.Fatalf("readback of a certkey that does not exist = %+v %v, want absent", got, err)
 	}
 	first := connector.NewDeployment(certkey, nsPredecessor, sampleKey)

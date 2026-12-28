@@ -205,6 +205,7 @@ BINDING_READS = {
     "connector.cisco": {ISE_NODE},
     "connector.fortigate": {FORTI_ADMIN},
 }
+FORTI_LOCAL = "/api/v2/cmdb/vpn.certificate/local/"
 
 
 def bound_name(value: str) -> bool:
@@ -236,9 +237,13 @@ class State:
 
     def binding_reply(self, path: str) -> bytes | None:
         """Only expose the named appliance object after authentication."""
-        if path not in BINDING_READS.get(self.entry_id, set()):
+        # The certificate that the setting names is in the table of local certificates.
+        named = self.entry_id == "connector.fortigate" and path == FORTI_LOCAL + self.active
+        if not named and path not in BINDING_READS.get(self.entry_id, set()):
             return None
         with self.lock:
+            if named:
+                return json.dumps({"status": "success", "results": [{"name": self.active}]}).encode()
             if not self.cert:
                 self.preview_reads.add(path)
             result = {

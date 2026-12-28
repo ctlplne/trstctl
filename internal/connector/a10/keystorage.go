@@ -42,6 +42,7 @@ func (s *session) keyStorage(template string) (connector.KeyReading, error) {
 	var status *statusError
 	switch {
 	case isStatus(err, http.StatusNotFound):
+		reading.Storage, reading.Why = connector.KeyUnknown, connector.KeyReadNotFound
 		return reading, nil
 	case errors.As(err, &status) && status.code == http.StatusForbidden:
 		reading.Storage, reading.Why = connector.KeyUnknown, connector.KeyReadForbidden

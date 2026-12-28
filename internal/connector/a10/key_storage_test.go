@@ -50,3 +50,15 @@ func TestA10NeverReplacesAKeyOfAnHSMTemplate(t *testing.T) {
 		})
 	}
 }
+
+// A template that the device does not show says nothing about its key.
+func TestA10KeyOfATemplateThatIsNotShownIsUnknown(t *testing.T) {
+	srv := a10test.New("admin", "secret", "web-ssl")
+	t.Cleanup(srv.Close)
+	c := a10.New(srv.URL(), "admin", []byte("secret"))
+	_, err := connector.Run(context.Background(), c, connector.NewHTTPOps(srv.Client()), connector.NewDeployment("no-such-template", a10Cert, a10Key))
+	var refused *connector.KeyStorageError
+	if !errors.As(err, &refused) || refused.Reading.Storage != connector.KeyUnknown || refused.Reading.Why != connector.KeyReadNotFound {
+		t.Fatalf("delivery = %v, want unknown because the template is not shown", err)
+	}
+}

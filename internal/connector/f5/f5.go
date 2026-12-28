@@ -104,6 +104,13 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 		chainName = base + chainSuffix
 	}
 	before, err := c.readProfile(ctx, sb, c.profile)
+	if errors.Is(err, errProfileMissing) && c.slot == "" {
+		err = connector.CheckKeyStorage(connector.KeyReading{Storage: connector.KeyUnknown, Why: connector.KeyReadNotFound,
+			Device: c.host, Binding: "the client SSL profile " + c.profile}, dep.SoftwareKeyAllowed)
+		if err == nil {
+			err = errProfileMissing
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("f5: inspect profile before upload: %w", err)
 	}

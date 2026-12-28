@@ -46,7 +46,8 @@ func (c *Connector) ReadKeyStorage(ctx context.Context, sb connector.Sandbox, ta
 	}
 	p, err := c.readProfile(ctx, sb, target)
 	if err == errProfileMissing && c.slot == "" {
-		return connector.KeyReading{Storage: connector.KeyNone, Device: c.host}, nil
+		return connector.KeyReading{Storage: connector.KeyUnknown, Why: connector.KeyReadNotFound, Device: c.host,
+			Binding: "the client SSL profile " + target}, nil
 	}
 	if err != nil {
 		return connector.KeyReading{}, err

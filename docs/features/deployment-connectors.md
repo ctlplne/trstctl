@@ -1474,7 +1474,11 @@ hardware option for the certificates that trstctl uploads.
 
 Where the device does not give a clear answer (the account may not read it, a value that is not
 documented, no value, or the key object is not there), nothing is changed unless an administrator
-allowed a software key for this destination. A key that is known to be in hardware is never replaced,
+allowed a software key for this destination. The same holds when a setting names something that the
+device does not show: a BIG-IP profile, a NetScaler certkey, an A10 template, or the certificate that
+a PAN-OS SSL/TLS service profile or a FortiGate setting names. A destination where nothing is bound
+yet needs no permission: a Key Vault certificate, a PAN-OS profile or a FortiGate object that the
+first delivery creates, or a profile or template without a certificate. A key that is known to be in hardware is never replaced,
 whatever anybody allowed.
 
 For Azure Key Vault there is a way to renew an HSM certificate that trstctl does not use yet: the
@@ -1505,7 +1509,7 @@ When the device does not tell, an administrator can allow a software key for exa
 destination, with a reason, on its page or with
 `trstctl connector target allow-software-key <id>`. Where changes of security need a second
 person, one must approve it. The permission records who and when, ends when the address, peer,
-profile or slot of the destination changes, and can be withdrawn. It never counts for a key that
+profile, slot or named object of the destination changes, and can be withdrawn. It never counts for a key that
 is known to be in hardware.
 
 **Other accounts** need to read what the table names. Give a Key Vault identity `keys/get` beside its

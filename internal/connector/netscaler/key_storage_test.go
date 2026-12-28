@@ -68,3 +68,19 @@ func TestNetScalerNeverReplacesAKeyInHardware(t *testing.T) {
 		})
 	}
 }
+
+// A delivery only changes a certkey that is there. One that is named and not
+// shown says nothing about its key.
+func TestNetScalerKeyOfACertkeyThatIsNotShownIsUnknown(t *testing.T) {
+	srv := netscalertest.New("nsroot", "secret", "web-vip")
+	t.Cleanup(srv.Close)
+	c := netscaler.New(srv.URL(), "nsroot", []byte("secret"))
+	_, err := connector.Run(context.Background(), c, connector.NewHTTPOps(srv.Client()), connector.NewDeployment("not-shown", sampleCert, sampleKey))
+	var refused *connector.KeyStorageError
+	if !errors.As(err, &refused) || refused.Reading.Storage != connector.KeyUnknown || refused.Reading.Why != connector.KeyReadNotFound {
+		t.Fatalf("delivery = %v, want unknown because the certkey is not shown", err)
+	}
+	if got := len(srv.Changes()); got != 0 {
+		t.Errorf("a refused delivery made %d changes", got)
+	}
+}

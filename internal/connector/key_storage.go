@@ -93,7 +93,7 @@ func (r KeyReading) Valid() bool {
 
 var keyReadWhy = map[string]string{
 	KeyReadForbidden:   "the account may not read it",
-	KeyReadNotFound:    "the device has no key object of that name",
+	KeyReadNotFound:    "the device shows nothing under the name that is set",
 	KeyReadNoField:     "the device's answer does not say where the key is",
 	KeyReadUnknownWord: "the device's answer uses a word that trstctl does not know",
 	KeyReadFailed:      "the device did not answer the read",

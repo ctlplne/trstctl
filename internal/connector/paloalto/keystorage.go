@@ -48,6 +48,11 @@ func (c *Connector) objectStorage(ctx context.Context, sb connector.Sandbox, rea
 		return reading, fmt.Errorf("paloalto: read where the key of %q is held: %w", name, err)
 	}
 	if !present {
+		// Without a profile the delivery creates the object. A profile that names
+		// one which the list does not show has a key somewhere.
+		if c.sslTLSProfile != "" {
+			reading.Storage, reading.Why, reading.Object = connector.KeyUnknown, connector.KeyReadNotFound, connector.PlainKeyName(name)
+		}
 		return reading, nil
 	}
 	reading.Object = connector.PlainKeyName(name)

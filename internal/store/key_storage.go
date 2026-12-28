@@ -39,7 +39,8 @@ type TargetKeyStorage struct {
 func (s TargetKeyStorage) SoftwareKeyAllowed() bool { return s.Permission != nil }
 
 // keyAddressFields are the settings of a destination that say which device,
-// which profile and which slot a delivery changes. A change of one of them ends
+// which profile and which slot a delivery changes; so does the setting that
+// names the object. A change of one of them ends
 // what was allowed for the destination and what was read about it.
 var keyAddressFields = []string{"endpoint", "peer_endpoint", "client_ssl_profile", "cert_key_chain_name",
 	"ssl_tls_profile", "vsys", "bind_to"}
@@ -51,7 +52,7 @@ func TargetKeyAddress(t DeploymentTarget) string { return keyAddress(t.Type, t.N
 func KeyAddressDigest(connectorName string, config json.RawMessage) string {
 	var fields map[string]any
 	_ = json.Unmarshal(config, &fields)
-	parts := []any{strings.TrimSpace(connectorName)}
+	parts := []any{strings.TrimSpace(connectorName), connector.RouteFromConfig(config)}
 	for _, name := range keyAddressFields {
 		value, _ := fields[name].(string)
 		parts = append(parts, strings.TrimRight(strings.TrimSpace(value), "/"))

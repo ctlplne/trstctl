@@ -106,6 +106,14 @@ func (s *Server) SeedHSM(name, field string) {
 	}
 }
 
+// SetBound points a setting at a name without putting anything under it, as a
+// setting names a certificate that the account is not shown.
+func (s *Server) SetBound(field, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.bound[field] = name
+}
+
 // Writes counts the requests that change something.
 func (s *Server) Writes() int {
 	s.mu.Lock()

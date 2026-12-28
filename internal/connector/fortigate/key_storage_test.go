@@ -51,3 +51,28 @@ func TestFortiGateNeverReplacesAnHSMCertificate(t *testing.T) {
 		})
 	}
 }
+
+// A setting that names a certificate which neither table shows says nothing
+// about where its key is.
+func TestFortiGateKeyOfACertificateThatIsNotShownIsUnknown(t *testing.T) {
+	ctx := context.Background()
+	srv := fortigatetest.New(apiToken)
+	t.Cleanup(srv.Close)
+	srv.SetBound("admin-server-cert", "not-shown")
+	c := fortigate.New(srv.URL(), apiToken, fortigate.WithBindTo(fortigate.BindAdmin))
+	ops := connector.NewHTTPOps(srv.Client())
+	certPEM, keyPEM := material(t)
+	dep := connector.NewDeployment("web-prod", certPEM, keyPEM)
+	_, err := connector.Run(ctx, c, ops, dep)
+	var refused *connector.KeyStorageError
+	if !errors.As(err, &refused) || refused.Reading.Storage != connector.KeyUnknown || refused.Reading.Why != connector.KeyReadNotFound {
+		t.Fatalf("delivery = %v, want unknown because the certificate is not shown", err)
+	}
+	if srv.Writes() != 0 {
+		t.Errorf("a refused change wrote to the appliance %d times", srv.Writes())
+	}
+	dep.SoftwareKeyAllowed = true
+	if _, err := connector.Run(ctx, c, ops, dep); err != nil {
+		t.Errorf("with a permission: %v", err)
+	}
+}

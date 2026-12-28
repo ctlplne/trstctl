@@ -2011,24 +2011,10 @@ func (o *Orchestrator) BindIdentityDeploymentTarget(ctx context.Context, tenantI
 func DeploymentRoute(target store.DeploymentTarget) string { return deploymentRoute(target) }
 
 func deploymentRoute(target store.DeploymentTarget) string {
-	if len(target.Config) == 0 {
-		return ""
-	}
-	var cfg map[string]any
-	if err := json.Unmarshal(target.Config, &cfg); err != nil {
-		return ""
-	}
 	// endpoint selects the management API. It is not the remote object that
 	// receives the certificate. Treating it as the deployment route makes HTTP
 	// connectors upload an object literally named after their own URL.
-	for _, key := range connector.RouteConfigKeys() {
-		if raw, ok := cfg[key]; ok {
-			if s, ok := raw.(string); ok && strings.TrimSpace(s) != "" {
-				return strings.TrimSpace(s)
-			}
-		}
-	}
-	return ""
+	return connector.RouteFromConfig(target.Config)
 }
 
 // RecordCertificate records a certificate.recorded event (keyed by fingerprint)

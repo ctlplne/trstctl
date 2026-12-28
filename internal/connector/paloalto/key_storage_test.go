@@ -5,6 +5,8 @@ package paloalto_test
 import (
 	"context"
 	"errors"
+	"net/url"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -87,4 +89,39 @@ func TestPANOSNeverReplacesAnHSMKeyOutsideARollout(t *testing.T) {
 			t.Errorf("a refused change wrote to the firewall")
 		}
 	})
+}
+
+// A profile that names a certificate which the list of objects does not show
+// may well have its key in the HSM: that is not "nothing is bound".
+func TestPANOSKeyOfACertificateThatIsNotShownIsUnknown(t *testing.T) {
+	ctx := context.Background()
+	srv := paloaltotest.New(testAPIKey)
+	defer srv.Close()
+	c := paloalto.New(srv.URL(), testAPIKey, paloalto.WithSSLTLSProfile("web-profile", "trstctl"))
+	t.Cleanup(c.Close)
+	ops := connector.NewHTTPOps(srv.Client())
+	cert, key := serverCertificate("web.example.test")
+	// The first delivery: the profile has no certificate yet.
+	first := connector.NewDeployment("web", cert, key)
+	if _, err := connector.Run(ctx, c, ops, first); err != nil {
+		t.Fatal(err)
+	}
+	bound := connector.DeployedObjectName("web", first.Fingerprint)
+	srv.Answer(func(q url.Values) bool {
+		return q.Get("action") == "get" && strings.HasSuffix(q.Get("xpath"), "/certificate/entry/@name")
+	}, []byte(`<response status="success"><result/></response>`))
+	nextCert, nextKey := serverCertificate("web.example.test")
+	next := connector.NewDeployment("web", nextCert, nextKey)
+	_, err := connector.Run(ctx, c, ops, next)
+	var refused *connector.KeyStorageError
+	if !errors.As(err, &refused) || refused.Reading.Storage != connector.KeyUnknown || refused.Reading.Why != connector.KeyReadNotFound {
+		t.Fatalf("delivery = %v, want unknown because the certificate is not shown", err)
+	}
+	if srv.ProfileCertificate("web-profile") != bound {
+		t.Errorf("a refused delivery changed the profile")
+	}
+	next.SoftwareKeyAllowed = true
+	if _, err := connector.Run(ctx, c, ops, next); err != nil {
+		t.Errorf("with a permission: %v", err)
+	}
 }

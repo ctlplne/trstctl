@@ -133,10 +133,14 @@ func (a *API) allowSoftwareKey(w http.ResponseWriter, r *http.Request) {
 			since = known.Permission.AllowedAt.UTC().Format(time.RFC3339Nano)
 		}
 		const resource, action = "software_key_permission", "allow"
+		object := connector.RouteFromConfig(target.Config)
+		if object != "" {
+			object = ", object " + object + ","
+		}
 		if err := a.decideGovernanceChange(ctx, tenantID, actor, "software-key\x00"+target.ID+"\x00"+idempotencyKey, governedChange{
 			Change: "destination.software_key", ResourceKind: resource, Action: action, ResourceID: target.ID, Name: target.Name,
 			From: "address:" + address + " since:" + since, Reason: reason,
-			Statement: []string{"Allow a software key on the destination " + target.Name + " where the device does not tell where the key in use lives. A key that is known to be in hardware is still never replaced."},
+			Statement: []string{"Allow a software key on the destination " + target.Name + object + " where the device does not tell where the key in use lives. A key that is known to be in hardware is still never replaced."},
 		}); err != nil {
 			return 0, nil, err
 		}

@@ -42,6 +42,9 @@ func (c *Connector) certkeyStorage(ctx context.Context, sb connector.Sandbox, to
 	var status *statusError
 	switch {
 	case errors.As(err, &status) && status.code == http.StatusNotFound:
+		// A delivery only changes a certkey that is there, so one that is named
+		// and not shown may be one the account cannot see.
+		reading.Storage, reading.Why = connector.KeyUnknown, connector.KeyReadNotFound
 		return reading, nil
 	case errors.As(err, &status) && status.code == http.StatusForbidden:
 		reading.Storage, reading.Why = connector.KeyUnknown, connector.KeyReadForbidden
@@ -63,6 +66,7 @@ func (c *Connector) certkeyStorage(ctx context.Context, sb connector.Sandbox, to
 		return reading, nil
 	}
 	if len(answer.Sslcertkey) == 0 {
+		reading.Storage, reading.Why = connector.KeyUnknown, connector.KeyReadNotFound
 		return reading, nil
 	}
 	held := answer.Sslcertkey[0]

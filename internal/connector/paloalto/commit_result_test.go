@@ -41,7 +41,10 @@ func TestProfileDeploymentChecksCommitAndActiveBinding(t *testing.T) {
 				case "import":
 				case "config":
 					switch q.Get("action") {
-					case "get": // no certificate object yet
+					case "get": // the certificate that the profile names is listed
+						if strings.HasSuffix(q.Get("xpath"), "/certificate/entry/@name") {
+							body = `<entry name="old"/><entry name="` + expected + `"/>`
+						}
 					case "set":
 					case "show":
 						reads.Add(1)

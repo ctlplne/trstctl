@@ -4,7 +4,7 @@
   ordered rollout), FortiGate (`certificate hsm-local`) and A10 (`hsm-type`, `template-hsm`) keys in hardware are no
   longer replaced by a software key. Give a Key Vault identity `keys/get`. Removing an installed certificate from a
   BIG-IP no longer deletes a key object that is not shown to be a software key, and trstctl reads a destination before it
-  orders its next certificate where a test can run. Cisco ISE and Kemp document no way to tell. Proven on stand-ins only.
+  orders its next certificate where a test can run. A setting that names something the device does not show holds the renewal. Cisco ISE and Kemp document no way to tell. Proven on stand-ins only.
 
 - Rolling an F5, NetScaler, Cisco or Palo Alto destination back to a key that the appliance had made failed with an
   internal error. It is queued and carried out now.

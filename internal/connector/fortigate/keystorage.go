@@ -55,6 +55,23 @@ func (c *Connector) ReadKeyStorage(ctx context.Context, sb connector.Sandbox, ta
 		if name, _ = answer.Results[c.bindTo.settingField()].(string); name == "" {
 			return reading, nil
 		}
+		// The setting names a certificate, so one of the tables has to show it.
+		held, err := c.certificateStorage(ctx, sb, reading, name)
+		if err != nil || held.Storage != connector.KeySoftware {
+			return held, err
+		}
+		status, _, err = c.get(ctx, sb, localCertPath+url.PathEscape(name))
+		switch {
+		case err != nil:
+			return reading, fmt.Errorf("fortigate: read certificate local: %w", err)
+		case status == http.StatusUnauthorized:
+			return reading, errors.New("fortigate: read certificate local: status 401 (response body redacted)")
+		case status == http.StatusNotFound:
+			held.Storage, held.Why = connector.KeyUnknown, connector.KeyReadNotFound
+		case status != http.StatusOK:
+			return unreadable(held, status), nil
+		}
+		return held, nil
 	}
 	return c.certificateStorage(ctx, sb, reading, name)
 }
