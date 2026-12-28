@@ -1,1 +1,0 @@
-import{A as r}from"./transport-Dtc2aPfT.js";var t=r();function e({children:r}){return(0,t.jsx)("p",{role:"note",className:"text-sm text-muted-foreground",children:r})}export{e as t};

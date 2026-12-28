@@ -79,10 +79,19 @@ export default defineConfig({
             },
             {
               name: "transport",
-              // Sign-in needs the transport. Audit selectors and file
-              // downloads are only used after authentication.
-              test: (id) => id.includes("/src/lib/apiTransport.ts"),
+              // Sign-in needs the transport and the calls of the start. The full
+              // client is built from those calls while it loads, so they must
+              // not lie in the start file, which may load the client itself.
+              test: (id) => ["/src/lib/apiTransport.ts", "/src/lib/bootstrapApi.ts"].some((modulePath) => id.includes(modulePath)),
               priority: 3,
+            },
+            {
+              // The frame opens dialogs of its own: an ended session, a change
+              // that somebody else made first.
+              name: "dialog",
+              test: (id) => id.includes("/src/components/Dialog.tsx"),
+              includeDependenciesRecursively: false,
+              priority: 2,
             },
             {
               name: "icons",
@@ -124,7 +133,6 @@ export default defineConfig({
                   "/src/components/CycloneDXVersionField.tsx",
                   "/src/components/DataGridToolbar.tsx",
                   "/src/components/DataGrid.tsx",
-                  "/src/components/Dialog.tsx",
                   "/src/components/SingleOperatorApproval.tsx",
                   "/src/components/wizard/StepShell.tsx",
                   "/src/lib/billingPeriod.ts",
