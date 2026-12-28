@@ -58,6 +58,8 @@ type DeployIntent struct {
 	// SoftwareKeyAllowed is an administrator's permission for this destination
 	// to replace a key whose place the device does not tell.
 	SoftwareKeyAllowed bool `json:"software_key_allowed,omitempty"`
+	// SoftwareKeyObject is the object that such a permission is for.
+	SoftwareKeyObject string `json:"software_key_object,omitempty"`
 	// NeedsApplianceHSM marks a job of a destination whose keys are made in the
 	// device's HSM, and ApplianceHSM is what the control plane allows it to do.
 	NeedsApplianceHSM bool               `json:"needs_appliance_hsm,omitempty"`
@@ -307,6 +309,7 @@ func Execute(ctx context.Context, client *http.Client, intent DeployIntent, mate
 		return connector.Stats{}, errSoftwareKeyToHSM
 	}
 
+	allowed, note := softwareKeyFor(intent.Connector, intent.TargetConfig, intent.SoftwareKeyAllowed, intent.SoftwareKeyObject, intent.Target)
 	dep := connector.Deployment{
 		Target:      intent.Target,
 		CertPEM:     certPEM,
@@ -314,7 +317,7 @@ func Execute(ctx context.Context, client *http.Client, intent DeployIntent, mate
 		Fingerprint: intent.Fingerprint,
 		Redelivery:  intent.Redelivery,
 
-		SoftwareKeyAllowed: intent.SoftwareKeyAllowed,
+		SoftwareKeyAllowed: allowed,
 	}
 	if err := connector.CheckDeployment(intent.Connector, dep, time.Now()); err != nil {
 		return connector.Stats{}, err
@@ -324,7 +327,21 @@ func Execute(ctx context.Context, client *http.Client, intent DeployIntent, mate
 		return connector.Stats{}, err
 	}
 	defer closeBuilt(built, nil)
-	return connector.Run(ctx, built, connector.NewHTTPOps(client), dep)
+	stats, err := connector.Run(ctx, built, connector.NewHTTPOps(client), dep)
+	note(err)
+	return stats, err
+}
+
+// softwareKeyFor keeps a permission for a software key only when the object that
+// the job changes is the one that the permission is for. A certificate keeps the
+// object it was bound to when its destination is changed. note adds both names to
+// a refusal that follows from this.
+func softwareKeyFor(family string, config json.RawMessage, allowed bool, permitted, changed string) (bool, func(error)) {
+	other := connector.OtherPermissionObject(family, config, permitted, changed)
+	if !allowed && permitted == "" {
+		other = "" // no permission is in effect, so there is nothing to explain
+	}
+	return allowed && other == "", func(err error) { connector.NoteOtherObject(err, other, changed) }
 }
 
 // RollbackIntent is an appliance re-bind or host-local restore an agent executes.
@@ -348,6 +365,7 @@ type RollbackIntent struct {
 	// PredecessorKeyObject names the appliance-generated predecessor key (A122).
 	PredecessorKeyObject string             `json:"predecessor_key_object,omitempty"`
 	SoftwareKeyAllowed   bool               `json:"software_key_allowed,omitempty"`
+	SoftwareKeyObject    string             `json:"software_key_object,omitempty"`
 	NeedsApplianceHSM    bool               `json:"needs_appliance_hsm,omitempty"`
 	ApplianceHSM         *connector.HSMPlan `json:"appliance_hsm,omitempty"`
 	SuccessorFingerprint string             `json:"successor_fingerprint,omitempty"`
@@ -420,14 +438,17 @@ func RollbackWithResult(ctx context.Context, client *http.Client, intent Rollbac
 		return connector.Stats{}, connector.RollbackResult{}, err
 	}
 	defer closeBuilt(built, nil)
-	return connector.RunRollbackWithResult(ctx, built, connector.NewHTTPOps(client), connector.Rollback{
+	allowed, note := softwareKeyFor(intent.Connector, intent.TargetConfig, intent.SoftwareKeyAllowed, intent.SoftwareKeyObject, intent.Target)
+	stats, result, err := connector.RunRollbackWithResult(ctx, built, connector.NewHTTPOps(client), connector.Rollback{
 		Target:                 intent.Target,
 		PredecessorFingerprint: intent.PredecessorFingerprint,
 		PredecessorKeyObject:   intent.PredecessorKeyObject,
 		Reason:                 intent.Reason,
 		AllowLegacyObject:      intent.AllowLegacyObject,
-		SoftwareKeyAllowed:     intent.SoftwareKeyAllowed,
+		SoftwareKeyAllowed:     allowed,
 	})
+	note(err)
+	return stats, result, err
 }
 
 // RollbackCapableKinds is the relay-side census: connectors this relay can both
@@ -453,8 +474,8 @@ func RollbackExecutableKinds() []string {
 	return out
 }
 
-// requireApplianceHTTPS (N0020) refuses a cleartext appliance management
-// endpoint on every relay path (execute, rollback, readback, renew, takedown):
+// requireApplianceHTTPS (N0020) refuses a cleartext appliance or cloud store
+// management endpoint on every relay path (execute, rollback, readback, renew, takedown):
 // the credential and the private key go to it. http is allowed only for a
 // literal loopback host.
 func requireApplianceHTTPS(target TargetConfig) error {
@@ -474,7 +495,7 @@ func requireApplianceHTTPS(target TargetConfig) error {
 		if strings.EqualFold(u.Scheme, "http") && (strings.EqualFold(u.Hostname(), "localhost") || ip != nil && ip.IsLoopback()) {
 			continue
 		}
-		return errors.New("relay: appliance endpoint must use https")
+		return errors.New("relay: the management endpoint of an appliance or cloud store must use https")
 	}
 	return nil
 }
@@ -487,11 +508,11 @@ func requireApplianceHTTPS(target TargetConfig) error {
 // runs in the WASM connector sandbox.
 func buildRelayConnector(name string, target TargetConfig, material Material) (connector.Connector, error) {
 	switch name {
-	case "f5", "netscaler", "a10", "kemp", "cisco", "fortigate", "paloalto":
+	case "f5", "netscaler", "a10", "kemp", "cisco", "fortigate", "paloalto",
+		"aws-acm", "azure-keyvault", "gcp-certificate-manager":
 		if err := requireApplianceHTTPS(target); err != nil {
 			return nil, err
 		}
-	case "aws-acm", "azure-keyvault", "gcp-certificate-manager":
 	case "envoy":
 		// A61: only reached for a target that declared the relay as its
 		// executor; the host agent keeps the co-resident loopback path.

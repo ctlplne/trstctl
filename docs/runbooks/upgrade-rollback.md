@@ -330,6 +330,11 @@ administrator [allow a software key](../features/deployment-connectors.md#a-key-
 for the destination. Upgrade the control plane first, then every network relay: the relay does the
 check, so a relay of an earlier release still replaces such a key.
 
+**Cloud certificate stores need `https`.** A relay no longer sends a key to AWS Certificate
+Manager, Azure Key Vault or Google Certificate Manager over `http`, except on its own loopback,
+as for appliances before. If a destination has an `http` endpoint, such as a local stand-in by
+name, give it `https` before you upgrade.
+
 **Other devices with keys in hardware.** NetScaler, PAN-OS, FortiGate, A10 and Azure Key Vault
 destinations now refuse to replace a key that the device says is in hardware
 ([what is read](../features/deployment-connectors.md#a-key-held-in-hardware-is-never-replaced)). Give

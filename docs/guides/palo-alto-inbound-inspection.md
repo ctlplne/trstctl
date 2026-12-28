@@ -143,7 +143,8 @@ whole way works with the keyboard.
    3. Give the printed `allow-service key-copy …` line to the administrator of the web server and have them run
       it there. It lists every name of the certificate and, after `--device`, the one place that may receive the
       key: the firewall's management address (the Panorama's, where it manages the firewall; both addresses of a
-      pair). Check that address before you run the line.
+      pair). Check that address before you run the line. For a further server that takes its key through Envoy,
+      the device also names Envoy's port on that server, such as `local/web2.example.com:443/envoy/9901`.
    4. On the web server, run the printed `key-copy check` line. It answers **Allowed**.
 5. **Check and timing.** The agent and address that look from a client's side (through the firewall, for
    example `shop.example.com:443`), the overlap in hours, and whether the old certificate is revoked.

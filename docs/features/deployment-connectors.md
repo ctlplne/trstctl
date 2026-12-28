@@ -1290,7 +1290,9 @@ Envoy uses its co-resident HTTP SDS endpoint and does not consume filesystem or 
 permissions, but it is still host-vantage work: the control plane never falls back to
 dialing a loopback Envoy endpoint on its own machine. The host executor accepts only
 `localhost` or a literal loopback IP, so an Envoy target cannot become arbitrary
-network egress from the agent host.
+network egress from the agent host. A server that gets a copy of a key in an ordered
+rollout takes it through Envoy only on the port that
+[its host's permission names](../custody.md#a-key-that-two-named-places-share).
 
 Envoy SDS endpoint security. Any endpoint that is not loopback (127.0.0.0/8, `::1`
 or `localhost`) must use `https`, on the control plane and on a network-vantage
@@ -1511,6 +1513,13 @@ destination, with a reason, on its page or with
 person, one must approve it. The permission records who and when, ends when the address, peer,
 profile, slot or named object of the destination changes, and can be withdrawn. It never counts for a key that
 is known to be in hardware.
+
+A certificate keeps the object that it was bound to (the certkey, vault certificate or template)
+when you change its destination to name another one: its renewals and deliveries still go to the
+old object. Except on a BIG-IP, the permission is for the object that the destination names now, so
+such a renewal gets none and its refusal names both objects. To move the certificate, bind it to
+the destination again; to keep it where it is, set the destination back and allow a software key
+there.
 
 **Other accounts** need to read what the table names. Give a Key Vault identity `keys/get` beside its
 certificate permissions. Without it, the policy of a certificate that was imported says which kind its key

@@ -29,6 +29,8 @@ type DeployPayload struct {
 	// SoftwareKeyAllowed is Deployment.SoftwareKeyAllowed: read by the worker
 	// for this attempt.
 	SoftwareKeyAllowed bool `json:"-"`
+	// SoftwareKeyObject is the object that a permission in effect is for.
+	SoftwareKeyObject string `json:"-"`
 	// MigrationRunID, MigrationWaveID and RequiredAgentID correlate an
 	// appliance member's successor deploy with the CA migration that licensed
 	// it (A33). They are public routing facts, carried outside the seal too,
@@ -539,6 +541,7 @@ func (r *Registry) Deploy(ctx context.Context, p DeployPayload) error {
 			Target: p.Target, CertPEM: p.CertPEM, KeyPEM: p.KeyPEM, Fingerprint: p.Fingerprint, Redelivery: p.Redelivery,
 			SoftwareKeyAllowed: p.SoftwareKeyAllowed,
 		})
+		NoteOtherObject(err, p.SoftwareKeyObject, p.Target)
 		return err
 	})
 }
@@ -618,6 +621,7 @@ func (r *Registry) Rollback(ctx context.Context, p DeployPayload, rb Rollback) (
 	err = traceExchange(ctx, ops, func(ctx context.Context, ops Ops) error {
 		var err error
 		_, result, err = RunRollbackWithResult(ctx, c, ops, rb)
+		NoteOtherObject(err, p.SoftwareKeyObject, rb.Target)
 		return err
 	})
 	return result, err

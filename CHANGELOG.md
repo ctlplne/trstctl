@@ -29,6 +29,8 @@ in the areas below.
 - **Check every appliance and Key Vault destination, before and after.** A renewal over a key in
   hardware is now refused. Give a Key Vault identity `keys/get` and the F5 account the right to read
   key objects, and upgrade network relays with the control plane. [Upgrade notes](docs/runbooks/upgrade-rollback.md#appliance-and-cloud-connectors-across-this-upgrade).
+- **A relay sends nothing to a cloud certificate store over `http`** any more, except on its own
+  loopback. Give such a destination an `https` endpoint. [Upgrade notes](docs/runbooks/upgrade-rollback.md#appliance-and-cloud-connectors-across-this-upgrade).
 - **Upgrade every agent within 90 days of your old installation's first start**, or it loses the
   control plane. Give the Kubernetes issuer controller a new token. [Upgrade notes](docs/runbooks/upgrade-rollback.md#agents-when-you-leave-075-or-earlier).
 - **trstctl now renews the certificates that it signs for itself.** The first start renews the

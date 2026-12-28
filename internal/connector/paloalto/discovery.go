@@ -198,8 +198,9 @@ func AssociateServers(rules []InspectionRule, seen []ServerCertificate, now time
 	var out []InspectedServer
 	for _, rule := range rules {
 		var atRule []ServerCertificate // servers that the rule's addresses cover
+		destinations := parseDestinations(rule.Destinations)
 		for _, s := range seen {
-			if covers(rule.Destinations, s.Address) {
+			if destinations.cover(s.Address) {
 				atRule = append(atRule, s)
 			}
 		}
@@ -250,9 +251,28 @@ func AssociateServers(rules []InspectionRule, seen []ServerCertificate, now time
 	return out
 }
 
-// covers reports whether one of the destinations of a rule is, or holds, the
-// address. "any" covers nothing here: it would assign every server to the rule.
-func covers(destinations []string, address string) bool {
+// ruleDestinations are the addresses and networks of a rule, read once for all
+// servers. "any" and object names are neither: they would assign every server to
+// the rule.
+type ruleDestinations struct {
+	addresses []netip.Addr
+	networks  []netip.Prefix
+}
+
+func parseDestinations(destinations []string) ruleDestinations {
+	var out ruleDestinations
+	for _, d := range destinations {
+		if one, err := netip.ParseAddr(d); err == nil {
+			out.addresses = append(out.addresses, one)
+		} else if network, err := netip.ParsePrefix(d); err == nil {
+			out.networks = append(out.networks, network)
+		}
+	}
+	return out
+}
+
+// cover reports whether one of the destinations is, or holds, the address.
+func (r ruleDestinations) cover(address string) bool {
 	ip, err := netip.ParseAddr(address)
 	if err != nil {
 		withPort, err := netip.ParseAddrPort(address)
@@ -261,13 +281,5 @@ func covers(destinations []string, address string) bool {
 		}
 		ip = withPort.Addr()
 	}
-	for _, d := range destinations {
-		if one, err := netip.ParseAddr(d); err == nil && one == ip {
-			return true
-		}
-		if network, err := netip.ParsePrefix(d); err == nil && network.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(r.addresses, ip) || slices.ContainsFunc(r.networks, func(n netip.Prefix) bool { return n.Contains(ip) })
 }

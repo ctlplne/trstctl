@@ -3,6 +3,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,10 +69,39 @@ func (a *agentService) withSoftwareKeyPermission(ctx context.Context, job store.
 		return nil, fmt.Errorf("server: read the destination's key permission: %w", err)
 	}
 	delete(fields, "software_key_allowed")
-	if known.SoftwareKeyAllowed() {
+	delete(fields, "software_key_object")
+	// A test changes nothing and says what work on the object of the settings
+	// would get.
+	allowed := known.SoftwareKeyAllowed()
+	if allowed && known.Object != "" && job.Destination != "connector.test" {
+		allowed = known.SoftwareKeyAllowedFor(jobObject(job.Destination, fields))
+		object, err := json.Marshal(known.Object)
+		if err != nil {
+			return nil, err
+		}
+		fields["software_key_object"] = object
+	}
+	if allowed {
 		fields["software_key_allowed"] = json.RawMessage("true")
 	}
 	return json.Marshal(fields)
+}
+
+// jobObject is the object of the device that a claimed job changes: its
+// "target", or for a step of an ordered rollout the one that the destination's
+// settings name, else its name.
+func jobObject(kind string, fields map[string]json.RawMessage) string {
+	var name string
+	if kind == orderedrollout.JobStep {
+		var target struct {
+			Name   string          `json:"target_name"`
+			Config json.RawMessage `json:"config"`
+		}
+		_ = json.Unmarshal(fields["target"], &target)
+		return cmp.Or(connector.RouteFromConfig(target.Config), target.Name)
+	}
+	_ = json.Unmarshal(fields["target"], &name)
+	return name
 }
 
 // softwareKeyNote is what a delivery's record says about a permission that was
@@ -105,7 +135,8 @@ func (d *issuanceDispatcher) previewKeyStorage(ctx context.Context, m orchestrat
 	if err := d.controlPlaneDeliveryKey(ctx, &p); err != nil {
 		return "", err
 	}
-	if connector.CheckKeyStorage(*installed.Key, p.SoftwareKeyAllowed) != nil {
+	// The test names the destination, not the object that a delivery changes.
+	if connector.CheckKeyStorage(*installed.Key, p.SoftwareKeyAllowed || p.SoftwareKeyObject != "") != nil {
 		return installed.Key.Words(), nil
 	}
 	return "", nil
@@ -151,7 +182,10 @@ func (d *issuanceDispatcher) controlPlaneDeliveryKey(ctx context.Context, p *con
 		return errors.New("server: " + connector.SoftwareKeyToHSMRefusal)
 	}
 	known, err := d.store.TargetKeyStorage(ctx, p.TenantID, p.TargetID)
-	p.SoftwareKeyAllowed = known.SoftwareKeyAllowed()
+	p.SoftwareKeyAllowed, p.SoftwareKeyObject = known.SoftwareKeyAllowedFor(p.Target), ""
+	if known.SoftwareKeyAllowed() {
+		p.SoftwareKeyObject = known.Object
+	}
 	return err
 }
 

@@ -65,6 +65,10 @@ type KeyReading struct {
 	Device  string `json:"device,omitempty"`
 	Binding string `json:"binding,omitempty"`
 	Object  string `json:"object,omitempty"`
+	// AllowedFor and BoundTo are set when a permission for a software key is in
+	// effect for another object than the one that the work changes.
+	AllowedFor string `json:"allowed_for,omitempty"`
+	BoundTo    string `json:"bound_to,omitempty"`
 }
 
 var keyReadingName = regexp.MustCompile(`^[A-Za-z0-9_.:/~()\[\] -]{0,255}$`)
@@ -88,7 +92,12 @@ func (r KeyReading) Valid() bool {
 	default:
 		return false
 	}
-	return keyReadingName.MatchString(r.Device) && keyReadingName.MatchString(r.Binding) && keyReadingName.MatchString(r.Object)
+	for _, name := range []string{r.Device, r.Binding, r.Object, r.AllowedFor, r.BoundTo} {
+		if !keyReadingName.MatchString(name) {
+			return false
+		}
+	}
+	return true
 }
 
 var keyReadWhy = map[string]string{
@@ -133,11 +142,56 @@ func (r KeyReading) Words() string {
 		if why == "" {
 			why = keyReadWhy[KeyReadFailed]
 		}
+		if r.AllowedFor != "" {
+			return "trstctl could not read whether " + r.subject() + ", is held in hardware: " + why + ". Nothing was changed. " +
+				"A software key is allowed for the object " + r.AllowedFor + " only, and this certificate is bound to the object " +
+				r.BoundTo + ". Bind the certificate to the destination again, or set the destination back to " + r.BoundTo +
+				" and allow a software key there."
+		}
 		return "trstctl could not read whether " + r.subject() + ", is held in hardware: " + why + ". Nothing was changed. " +
 			"Let the account read key objects and test the destination again, or have an administrator allow a software key " +
 			"for this destination."
 	}
 	return ""
+}
+
+// PermissionObject is the object that a permission for a software key of a
+// destination is for: the one that its settings name, else its own name. A
+// BIG-IP is addressed by profile and slot, which are settings, so there it is
+// empty: any work of the destination changes the same place.
+func PermissionObject(family string, config json.RawMessage, destinationName string) string {
+	if family == "f5" {
+		return ""
+	}
+	if route := RouteFromConfig(config); route != "" {
+		return route
+	}
+	return strings.TrimSpace(destinationName)
+}
+
+// OtherPermissionObject returns the object that a permission is for when it is
+// not the object that the work changes, and "" when the permission may count.
+// permitted is what the control plane says it is for; the settings of the work
+// are checked beside it.
+func OtherPermissionObject(family string, config json.RawMessage, permitted, changed string) string {
+	if family == "f5" {
+		return ""
+	}
+	for _, object := range []string{strings.TrimSpace(permitted), RouteFromConfig(config)} {
+		if object != "" && object != strings.TrimSpace(changed) {
+			return object
+		}
+	}
+	return ""
+}
+
+// NoteOtherObject adds to a refusal for a key that cannot be read that a
+// permission is in effect for another object.
+func NoteOtherObject(err error, permitted, changed string) {
+	var refusal *KeyStorageError
+	if permitted != "" && permitted != changed && errors.As(err, &refusal) && refusal.Reading.Storage == KeyUnknown {
+		refusal.Reading.AllowedFor, refusal.Reading.BoundTo = PlainKeyName(permitted), PlainKeyName(changed)
+	}
 }
 
 // ErrKeyStorageRefused is matched by every refusal because of where the key in

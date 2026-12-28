@@ -3,6 +3,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -41,6 +42,9 @@ func (s *Store) RenewalBlockFor(ctx context.Context, tenantID string, identity I
 		Source   string `json:"issuing_authority_source"`
 		Issuer   string `json:"issuing_authority_id"`
 		Profile  string `json:"profile_name"`
+		// The object the certificate was bound to, as its work names it.
+		Route string `json:"deployment_route"`
+		Bound string `json:"target"`
 	}
 	if identity.Kind != KindX509Certificate || len(identity.Attributes) == 0 || json.Unmarshal(identity.Attributes, &attrs) != nil {
 		return none, nil
@@ -60,7 +64,8 @@ func (s *Store) RenewalBlockFor(ctx context.Context, tenantID string, identity I
 		if block, err := s.agentBlock(ctx, tenantID, target); err != nil || block.Blocked() {
 			return block, err
 		}
-		if block, err := s.keyStorageBlock(ctx, tenantID, target); err != nil || block.Blocked() {
+		bound := cmp.Or(strings.TrimSpace(attrs.Route), strings.TrimSpace(attrs.Bound), target.Name)
+		if block, err := s.keyStorageBlock(ctx, tenantID, target, bound); err != nil || block.Blocked() {
 			return block, err
 		}
 	}

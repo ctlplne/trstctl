@@ -136,12 +136,14 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 		return false
 	}
 	ops := connector.NewHTTPOps(client)
+	allowed, note := softwareKeyFor(intent.Connector, intent.TargetConfig, intent.SoftwareKeyAllowed, intent.SoftwareKeyObject, intent.Target)
 
 	key, stats, err := connector.RunApplianceKey(ctx, built, ops, connector.ApplianceKeyRequest{
 		ObjectName: object, CommonName: intent.SubjectCommonName,
 		DNSNames: intent.SubjectDNSNames, IPAddresses: intent.SubjectIPAddresses,
-		Reference: job.ApplianceReference, Target: intent.Target, SoftwareKeyAllowed: intent.SoftwareKeyAllowed,
+		Reference: job.ApplianceReference, Target: intent.Target, SoftwareKeyAllowed: allowed,
 	})
+	note(err)
 	if stats.Denied > 0 {
 		report(ctx, ch, job, OutcomeFailed, "connector attempted an operation outside its declared capabilities")
 		return false
@@ -197,12 +199,13 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 	installIntent := intent
 	installIntent.Fingerprint = fingerprint
 	install := connector.Deployment{Target: intent.Target, CertPEM: servingPEM, Fingerprint: fingerprint,
-		SoftwareKeyAllowed: intent.SoftwareKeyAllowed}
+		SoftwareKeyAllowed: allowed}
 	if err := connector.CheckDeployment(intent.Connector, install, time.Now()); err != nil {
 		failDeploy(ctx, ch, job, intent, DeployStepConnector, "the issued certificate could not be assembled for installation", err, nil)
 		return false
 	}
 	stats, err = connector.RunApplianceInstall(ctx, built, ops, install, key)
+	note(err)
 	if stats.Denied > 0 {
 		report(ctx, ch, job, OutcomeFailed, "connector attempted an operation outside its declared capabilities")
 		return false

@@ -33,6 +33,9 @@ type TargetKeyStorage struct {
 	// Permission is nil unless one is in effect for the destination as it is
 	// addressed now.
 	Permission *SoftwareKeyPermission
+	// Object is the object that a permission is for, as the settings name it
+	// now, and empty where every work of the destination changes the same place.
+	Object string
 }
 
 // SoftwareKeyAllowed reports whether a permission is in effect.
@@ -44,6 +47,12 @@ func (s TargetKeyStorage) SoftwareKeyAllowed() bool { return s.Permission != nil
 // what was allowed for the destination and what was read about it.
 var keyAddressFields = []string{"endpoint", "peer_endpoint", "client_ssl_profile", "cert_key_chain_name",
 	"ssl_tls_profile", "vsys", "bind_to"}
+
+// SoftwareKeyAllowedFor reports whether the permission in effect counts for work
+// that changes this object.
+func (s TargetKeyStorage) SoftwareKeyAllowedFor(object string) bool {
+	return s.SoftwareKeyAllowed() && (s.Object == "" || s.Object == strings.TrimSpace(object))
+}
 
 // TargetKeyAddress is keyAddress of a destination.
 func TargetKeyAddress(t DeploymentTarget) string { return keyAddress(t.Type, t.Name, t.Config) }
@@ -102,6 +111,7 @@ func (s *Store) TargetKeyStorage(ctx context.Context, tenantID, targetID string)
 	if err != nil {
 		return out, err
 	}
+	out.Object = connector.PermissionObject(connectorName, config, targetName)
 	if storage != "" && readAt != nil {
 		reading.Storage = connector.KeyStorage(storage)
 		out.Reading, out.ReadAt = &reading, *readAt
@@ -139,7 +149,7 @@ func (s *Store) ApplySoftwareKeyWithdrawnTx(ctx context.Context, tx pgx.Tx, tena
 
 // keyStorageBlock holds a renewal whose delivery the key in use would stop, so
 // that no certificate is ordered again and again for it.
-func (s *Store) keyStorageBlock(ctx context.Context, tenantID string, target DeploymentTarget) (RenewalBlock, error) {
+func (s *Store) keyStorageBlock(ctx context.Context, tenantID string, target DeploymentTarget, bound string) (RenewalBlock, error) {
 	if !connector.KeyStorageFamily(target.Type) {
 		return RenewalBlock{}, nil
 	}
@@ -149,8 +159,20 @@ func (s *Store) keyStorageBlock(ctx context.Context, tenantID string, target Dep
 		return s.applianceHSMBlock(ctx, tenantID, target)
 	}
 	known, err := s.TargetKeyStorage(ctx, tenantID, target.ID)
-	if err != nil || known.Reading == nil || connector.CheckKeyStorage(*known.Reading, known.SoftwareKeyAllowed()) == nil {
+	if err != nil || known.Reading == nil {
 		return RenewalBlock{}, err
+	}
+	allowed := known.SoftwareKeyAllowedFor(bound)
+	refused := connector.CheckKeyStorage(*known.Reading, allowed)
+	if refused == nil {
+		return RenewalBlock{}, nil
+	}
+	if known.SoftwareKeyAllowed() && !allowed {
+		connector.NoteOtherObject(refused, known.Object, bound)
+		var refusal *connector.KeyStorageError
+		if errors.As(refused, &refusal) {
+			known.Reading = &refusal.Reading
+		}
 	}
 	code := BlockKeyInHardware
 	if known.Reading.Storage == connector.KeyUnknown {

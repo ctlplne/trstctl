@@ -304,8 +304,12 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 		if !ExecutesOnHost(name) && !Executes(name) {
 			return refuseRollout(ctx, ch, job, ref, "this agent cannot work with a destination of type "+name)
 		}
+		var permission struct {
+			Object string `json:"software_key_object"`
+		}
+		_ = decodeJobPayload(job.Payload, &permission)
 		server := &serverDestination{profile: profile, ledger: hostRollback, client: client, target: payload.Target,
-			credentials: credentials, job: job, softwareKeyAllowed: payload.SoftwareKeyAllowed}
+			credentials: credentials, job: job, softwareKeyAllowed: payload.SoftwareKeyAllowed, softwareKeyObject: permission.Object}
 		server.copiesTo = append(server.copiesTo, payload.Recipients...)
 		if identity != nil {
 			server.tenantID = identity.TenantID()

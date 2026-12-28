@@ -4,6 +4,7 @@ package relay
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -29,6 +30,7 @@ import (
 type serverDestination struct {
 	// softwareKeyAllowed is the permission the step was claimed with.
 	softwareKeyAllowed bool
+	softwareKeyObject  string
 	profile            connector.LocalOpsConfig
 	ledger             *HostRollbackStore
 	client             *http.Client
@@ -76,11 +78,17 @@ func (d *serverDestination) Run(ctx context.Context, _ connector.Sandbox, reques
 	return orderedrollout.Answer{Units: []orderedrollout.Unit{unit}}, nil
 }
 
+// object is what a step changes at the destination: the object that its settings name, else
+// its own name, as for every other delivery.
+func (d *serverDestination) object() string {
+	return cmp.Or(connector.RouteFromConfig(d.target.Config), d.target.TargetName)
+}
+
 func (d *serverDestination) intent(fingerprint string) DeployIntent {
-	return DeployIntent{Connector: d.target.Connector, Target: d.target.TargetName, TargetID: d.target.TargetID,
+	return DeployIntent{Connector: d.target.Connector, Target: d.object(), TargetID: d.target.TargetID,
 		Revision: d.target.TargetRevision, TargetConfig: d.target.Config, CredentialRefs: d.target.CredentialRefs,
 		Fingerprint: fingerprint, VerifyAddress: d.target.VerifyAddress, VerifyServerName: d.target.VerifyName,
-		SoftwareKeyAllowed: d.softwareKeyAllowed}
+		SoftwareKeyAllowed: d.softwareKeyAllowed, SoftwareKeyObject: d.softwareKeyObject}
 }
 
 func refusedUnit(unit *orderedrollout.Unit, why, next string) {
@@ -356,10 +364,10 @@ func (d *serverDestination) undo(ctx context.Context, request orderedrollout.Req
 			return nil
 		}
 	} else {
-		stats, err := Rollback(ctx, d.client, RollbackIntent{Connector: d.target.Connector, Target: d.target.TargetName,
+		stats, err := Rollback(ctx, d.client, RollbackIntent{Connector: d.target.Connector, Target: d.object(),
 			TargetID: d.target.TargetID, TargetConfig: d.target.Config, CredentialRefs: d.target.CredentialRefs,
 			PredecessorFingerprint: old, SuccessorFingerprint: newFingerprint, AllowLegacyObject: true,
-			SoftwareKeyAllowed: d.softwareKeyAllowed}, d.credentials)
+			SoftwareKeyAllowed: d.softwareKeyAllowed, SoftwareKeyObject: d.softwareKeyObject}, d.credentials)
 		if err != nil || stats.Denied > 0 {
 			log.Printf("trstctl-agent: job %d: rollout way back at %s was not taken", d.job.JobID, d.target.TargetName)
 			failedUnit(unit, loadBalancerRefusal(err, "the load balancer did not bind the old certificate again"), "Bind it on the device, then retry.")

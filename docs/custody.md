@@ -512,6 +512,12 @@ it installs it. A certificate with one more name is not installed.
 | AWS Certificate Manager | host and port, then `/region/access-key-id` |
 | Google Certificate Manager | host and port, then `/project/location` |
 | A server that the agent installs on its own host | `local/` and the listener's host and port, such as `local/web2.example.com:443` |
+| A server that takes the key through Envoy on its own host | the same, then `/envoy/` and Envoy's loopback port, such as `local/web2.example.com:443/envoy/9901` (`/envoy/localhost:9901` when the destination names another loopback name than `127.0.0.1`) |
+
+A device is always reached with TLS, except on the host's own loopback: an address
+with `http://` to anything else gets no permission, and no relay sends a key there.
+The Envoy address of a destination that gets a copy has nothing after its port,
+because a path would choose what behind that port gets the key.
 
 The preview of the order (`host_permissions`) and the check step of a run show the
 whole entry. Read the device before you allow it: the preview and the step come
