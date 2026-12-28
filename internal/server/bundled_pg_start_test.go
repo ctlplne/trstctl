@@ -90,6 +90,34 @@ func TestBundledPostgresOfflinePreflightUsesLocalArchive(t *testing.T) {
 	}
 }
 
+// A machine that ran a release which kept no archive has none when the next one checks its
+// backup, so the check may get it. A folder that the operator names is the only source.
+func TestPreflightDownloadsPostgreSQLOnlyWhereNoneIsHereAndNoneIsNamed(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("TMPDIR", root)
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
+	t.Setenv("TRSTCTL_BUNDLED_PG_CACHE_ROOT", "")
+	t.Setenv("TRSTCTL_BUNDLED_PG_ARCHIVE_DIR", "")
+	if sources, here := bundledPGPreflightSources("child"); here {
+		t.Fatalf("an empty computer has the archive in %v", sources)
+	}
+	kept := filepath.Join(root, "trstctl-pg-archives", "child")
+	if err := os.MkdirAll(kept, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundledPGCacheArchive(kept), []byte("an archive, checked later"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, here := bundledPGPreflightSources("child"); !here {
+		t.Fatal("the archive that an earlier start kept is not used")
+	}
+	t.Setenv("TRSTCTL_BUNDLED_PG_ARCHIVE_DIR", t.TempDir())
+	if sources, here := bundledPGPreflightSources("child"); !here || len(sources) != 1 {
+		t.Fatalf("beside a named folder the check looks in %v, download %v", sources, !here)
+	}
+}
+
 func TestBundledPostgresCacheRootOverrideStillChecksAnchor(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("TRSTCTL_BUNDLED_PG_CACHE_ROOT", root)

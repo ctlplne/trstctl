@@ -203,8 +203,11 @@ During [standalone upgrade checks](disaster-recovery.md#offline-evaluation-backu
 trstctl first checks the private restore for the pinned archive. If absent,
 it reads the explicit archive directory when set. Otherwise it checks the
 local cache for this platform, version and digest, then the older
-`trstctl-pg-bin` location. Preflight verifies the selected bytes and copies
-them only into the private restore. It never downloads PostgreSQL.
+`trstctl-pg-bin` location. When no archive is on the computer, as after 0.7.5,
+which kept none, and you named no directory, the check downloads it as the
+first start of the service does. With `TRSTCTL_BUNDLED_PG_ARCHIVE_DIR` set it
+never downloads. Either way it verifies the bytes and copies them only into the
+private restore.
 
 ### External datastores
 

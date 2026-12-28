@@ -134,6 +134,9 @@ cd "$root/rehearsal"
 TRSTCTL_REHEARSAL_COPY=true TRSTCTL_BUNDLED_PG_CACHE_ROOT="$root/rehearsal" "$root/bin/trstctl"
 ```
 
+The copy gets PostgreSQL into its own folder first, as the first start of an installation does. Without internet, name
+the folder that holds the archive, as [offline bundled PostgreSQL](configuration.md#offline-bundled-postgresql) says.
+
 Open the `https://localhost:<port>` address that the log names, and sign in with your
 passphrase or an access key. The port is a free one; to choose it, set
 `TRSTCTL_REHEARSAL_COPY_ADDR=127.0.0.1:8445`. Compare what you know: certificates, owners, people,
@@ -211,6 +214,11 @@ sudo apt install ./trstctl_<version>_amd64.deb
 sudo trstctl-service restore /path/to/<backup>.trstctl --key-file /path/to/recovery.key
 sudo systemctl start trstctl
 ```
+
+The backup holds your state and one settings file, `/etc/trstctl/trstctl.env`. Keep every other
+file that it names yourself, beside the backup: a configuration file such as `/etc/trstctl/trstctl.json`,
+key and passphrase files, your license. Put them back under the same paths, with the same owner and
+mode, before the start; without them the service stops with `no such file or directory`.
 
 The restore also puts the backed-up settings file in place and keeps the one that
 was there as `trstctl.env.before-restore`. Agents reconnect by themselves when the

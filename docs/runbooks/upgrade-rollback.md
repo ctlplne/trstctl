@@ -260,9 +260,9 @@ pipelines on a test installation first.
   of 0.7.5 cannot do either for such an installation
   ([packages](upgrade-packages.md), [one program](upgrade-standalone.md)).
 - **A packaged server needs PostgreSQL once more.** 0.7.5 downloaded it at every start. The new
-  release keeps it in `/var/cache/trstctl` after its own first run, so that run needs the internet,
-  or the archive in place as [offline bundled
-  PostgreSQL](../configuration.md#offline-bundled-postgresql) says.
+  release keeps it in `/var/cache/trstctl` after its own first run. The check before the upgrade and
+  that first run each download it, so both need the internet, or the archive in place as [offline
+  bundled PostgreSQL](../configuration.md#offline-bundled-postgresql) says.
 - **A full backup is encrypted throughout.** The two history files are `events.jsonl.enc` and
   `postgres-state.jsonl.enc`, so a script that reads `events.jsonl` out of a backup has to
   change. A backup of a database that 0.7.5 left, taken before the upgrade, still has the old

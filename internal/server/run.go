@@ -151,6 +151,13 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 		return err
 	}
 	if cfg.RehearsalCopy.Enabled {
+		// The PostgreSQL that the copy runs is no outside system of the installation. A new
+		// release may not have it yet, so it is fetched before the way out closes.
+		if cfg.Postgres.Mode == config.PostgresBundled {
+			if err := fetchBundledPostgres(); err != nil {
+				return err
+			}
+		}
 		netsec.SetProcessEgressPolicy(rehearsalEgress{})
 		defer netsec.SetProcessEgressPolicy(nil)
 		logger.Warn("this is a rehearsal copy: it serves the console only where it says below, takes no agents or protocol clients, "+
