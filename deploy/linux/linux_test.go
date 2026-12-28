@@ -263,3 +263,23 @@ func TestUpgradeGuardIsShippedConsentedAndRemoved(t *testing.T) {
 		"no official agent release key", "git grep -qF", "upgrade-keys")
 	requireAll(t, "release.yml", read(t, "../../.github/workflows/release.yml"), "TRSTCTL_REQUIRE_AGENT_KEY=1")
 }
+
+// For a service that runs without CAP_SYS_ADMIN, systemd sets NoNewPrivileges by itself when one
+// of these is on (systemd.exec(5)), and sudo then refuses to run. The drop-in for a host without
+// polkit has to lift each one that the unit sets.
+func TestTheSudoDropInLiftsEveryLimitThatStopsSudo(t *testing.T) {
+	unit := read(t, "systemd/trstctl-agent.service")
+	_, dropin, _ := strings.Cut(read(t, "scripts/agent-allow-service.sh"), "cat >\"$sudo_dropin\" <<'DROPIN'\n")
+	dropin, _, found := strings.Cut(dropin, "\nDROPIN\n")
+	if !found {
+		t.Fatal("the drop-in for sudo is not in the script")
+	}
+	dropin += "\n"
+	for _, limit := range []string{"NoNewPrivileges", "SystemCallFilter", "SystemCallArchitectures", "SystemCallLog", "RestrictAddressFamilies", "RestrictNamespaces",
+		"RestrictFileSystems", "PrivateDevices", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs", "ProtectClock", "ProtectHostname",
+		"MemoryDenyWriteExecute", "RestrictRealtime", "RestrictSUIDSGID", "DynamicUser", "LockPersonality"} {
+		if strings.Contains(unit, "\n"+limit+"=") && !strings.Contains(dropin, "\n"+limit+"=no\n") && !strings.Contains(dropin, "\n"+limit+"=\n") {
+			t.Errorf("%s stays on, so sudo cannot start the check and the reload", limit)
+		}
+	}
+}

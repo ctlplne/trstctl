@@ -431,7 +431,8 @@ else
 	mv -f "$sudoers.new" "$sudoers"
 	: >"$records/$service.sudo"
 	chmod 0644 "$records/$service.sudo"
-	# sudo does not work under the unit's usual limits.
+	# sudo does not work under the unit's usual limits: for an account without CAP_SYS_ADMIN,
+	# each of these sets NoNewPrivileges by itself.
 	cat >"$sudo_dropin" <<'DROPIN'
 # Written by /usr/lib/trstctl-agent/allow-service, because this host has no polkit.
 # sudo needs these limits lifted. With polkit installed, run allow-service again.
@@ -449,6 +450,7 @@ ProtectKernelTunables=no
 ProtectKernelModules=no
 ProtectKernelLogs=no
 ProtectClock=no
+ProtectHostname=no
 DROPIN
 fi
 remove_sudo_dropin
