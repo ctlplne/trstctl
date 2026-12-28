@@ -34,7 +34,7 @@ func (a *agentService) nameTicketDecider(ctx context.Context, job store.AgentJob
 	if names[subject] == "" {
 		return job.Payload, nil
 	}
-	text := intent.Text[:found[2]] + ticketintake.NoteSafeText(names[subject]) + intent.Text[found[3]:]
+	text := intent.Text[:found[2]] + store.PersonWords(subject, ticketintake.NoteSafeText(names[subject])) + intent.Text[found[3]:]
 	if len(text) > ticketintake.MaxNoteText {
 		return job.Payload, nil
 	}

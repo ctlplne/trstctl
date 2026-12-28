@@ -92,6 +92,8 @@ func TestEveryAnswerThatNamesAPersonCarriesTheName(t *testing.T) {
 			sent := slices.ContainsFunc(sentByACaller, func(suffix string) bool { return strings.HasSuffix(path+name, suffix) })
 			switch {
 			case sent:
+			// A signed record stays as it was signed; its envelope repeats who to name.
+			case operation == "getCertificateAssuranceRecord" && strings.HasPrefix(path, "record."):
 			case one || many:
 				named++
 			case namesNoPerson[name] != "":

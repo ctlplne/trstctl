@@ -12,6 +12,7 @@ import (
 	"os"
 
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/switchkit"
 )
 
@@ -95,7 +96,12 @@ func runSwitchingImport(ctx context.Context, args []string, env Env, stdout, std
 			_, _ = fmt.Fprintf(stderr, "error: column map: %v\n", err)
 			return 2
 		}
-		if err := json.Unmarshal(raw, &mapping); err != nil {
+		// The keys are the column names of the operator's own export.
+		err = inputtext.OneKey(raw)
+		if err == nil {
+			err = json.Unmarshal(raw, &mapping)
+		}
+		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "error: column map: %s is not a JSON object of column names to fields: %v\n", *columnMap, err)
 			return 2
 		}

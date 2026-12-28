@@ -8,14 +8,26 @@ import (
 	"strings"
 )
 
+// sshFingerprint is a key's fingerprint as ssh-keygen prints it. It is public, a person
+// compares it whole, and it looks drawn at random.
+var sshFingerprint = regexp.MustCompile(`SHA256:[A-Za-z0-9+/]{43}=?(?:$|[^A-Za-z0-9+/=_-])`)
+
 // ShownRedactor is the second net under a text that a person of the installation reads before
 // deciding: it strips what has the shape of a key or a token, and keeps what the person has to
 // compare, the digests, serial numbers, names, paths and addresses.
 func ShownRedactor(text string) string {
 	// The scheme of a reference to a stored secret reads like an assignment and is none.
 	const reference, held = "secret://", "\x00ref\x00"
-	out := LocalRedactor(strings.ReplaceAll(text, reference, held))
+	var fingerprints []string
+	out := sshFingerprint.ReplaceAllStringFunc(strings.ReplaceAll(text, reference, held), func(found string) string {
+		fingerprints = append(fingerprints, found)
+		return "\x00fp" + strconv.Itoa(len(fingerprints)-1) + "\x00"
+	})
+	out = LocalRedactor(out)
 	out = sweepRuns(out, longBase64URL, func(run string) bool { return mixedClasses(run) && looksDrawn(run) })
+	for i, fingerprint := range fingerprints {
+		out = strings.ReplaceAll(out, "\x00fp"+strconv.Itoa(i)+"\x00", fingerprint)
+	}
 	return strings.ReplaceAll(out, held, reference)
 }
 

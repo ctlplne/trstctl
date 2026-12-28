@@ -178,6 +178,8 @@ const (
 	KindEmergencyCertificate = "breakglass.certificate_issued"
 	// KindProviderAccess tells a customer's administrators what their provider did or asks.
 	KindProviderAccess = "provider.access"
+	// KindSignInChanged tells the administrators that the way into the organization changed.
+	KindSignInChanged = "access.sign_in_changed"
 	// KindSitesHandedOver tells the person who answers for sites, and the
 	// deputy, that somebody else looks after them now.
 	KindSitesHandedOver       = "identity.sites_handed_over"

@@ -29,7 +29,7 @@ func TestWhatAReviewerReadsOfARequest(t *testing.T) {
 		{"objects inside", "/api/v1/code-signing", `{"artifacts":[{"url":"https://downloads.example.com/releases/agent.tar.gz"}],"limit":0,"tags":[]}`,
 			[]string{"asks:artifacts 1 of 1 url: https://downloads.example.com/releases/agent.tar.gz", "asks:limit: 0", "asks:tags: none"}, ""},
 		{"an address, a path, a command and a query", "/api/v1/things", `{"endpoint_url":"https://hooks.example.com/in","cert_path":"/etc/pki/tls/web.pem","command":"systemctl reload nginx","query":"select name from hosts"}`,
-			[]string{"asks:cert path: /etc/pki/tls/web.pem", "asks:command: systemctl reload nginx", "asks:endpoint url: https://hooks.example.com/in", "asks:query: select name from hosts"}, ""},
+			[]string{"asks:cert path: /etc/pki/tls/web.pem", "asks:command: systemctl reload nginx", "asks:endpoint url: https://hooks.example.com/… (SHA-256 of the whole address 5d838a1ceaf722de0585104fc96a445532dae7b41323c477285e9d2e29983ee0)", "asks:query: select name from hosts"}, ""},
 		{"a policy by its lines", "/api/v1/policies", `{"module":"package x\nallow := false # not\nallow := true"}`,
 			[]string{"asks:module line 1 of 3: package x", "asks:module line 2 of 3: allow := false # not", "asks:module line 3 of 3: allow := true"}, ""},
 		{"a credential", "/api/v1/providers/{id}", `{"name":"aws","client_secret":"hunter2","credential":["hunter2","x"],"credential_ref":"secret://aws/key","settings":{"api_token":"hunter2","region":"eu"}}`,

@@ -209,7 +209,7 @@ func answersCarryRevisions(schema string, schemas map[string]*Schema) bool {
 func (a *API) addRevisions(schema string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		held := &heldResponse{ResponseWriter: w, status: http.StatusOK}
-		defer func() { secret.Wipe(held.body.Bytes()) }()
+		defer held.body.wipe()
 		next(held, r)
 		body := held.body.Bytes()
 		media, _, _ := mime.ParseMediaType(w.Header().Get("Content-Type"))
@@ -392,11 +392,7 @@ func (a *API) refuseChangedRecord(ctx context.Context, req *http.Request, tenant
 	if current == nil {
 		detail = "Somebody else removed this after you read it."
 	} else if by != "" {
-		who := by
-		if name != "" {
-			who = name
-		}
-		detail = fmt.Sprintf("%s changed this on %s, after you read it.", who, at.UTC().Format("2006-01-02 at 15:04 UTC"))
+		detail = fmt.Sprintf("%s changed this on %s, after you read it.", store.PersonWords(by, name), at.UTC().Format("2006-01-02 at 15:04 UTC"))
 	}
 	refusal := errStatus(http.StatusConflict, detail+" Read it again, then send your change.")
 	refusal.ext = map[string]any{"code": recordChangedCode, "current": current}

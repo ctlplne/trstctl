@@ -16,10 +16,12 @@ import (
 	"strings"
 	"time"
 
+	"bytes"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/dynsecret"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // Vault-path dynamic credentials over the native leases (A203). A stock Vault
@@ -396,7 +398,16 @@ func vaultDynamicParams(r *http.Request) (map[string]string, error) {
 		return params, nil
 	}
 	var raw map[string]any
-	decoder := json.NewDecoder(io.LimitReader(r.Body, defaultRESTJSONBodyLimit))
+	// The names are those of the role's own parameters.
+	sent, err := io.ReadAll(io.LimitReader(r.Body, defaultRESTJSONBodyLimit))
+	defer secret.Wipe(sent)
+	if err != nil {
+		return nil, errors.New("request body must be a JSON object")
+	}
+	if err := inputtext.OneKey(sent); err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(sent))
 	decoder.UseNumber()
 	if err := decoder.Decode(&raw); err != nil {
 		if errors.Is(err, io.EOF) {
@@ -598,7 +609,12 @@ type vaultLeaseRequest struct {
 func readVaultLeaseRequest(r *http.Request) (vaultLeaseRequest, error) {
 	var req vaultLeaseRequest
 	if r.Body != nil {
-		decoder := json.NewDecoder(io.LimitReader(r.Body, defaultRESTJSONBodyLimit))
+		raw, err := readOneSpelling(r.Body, &req, defaultRESTJSONBodyLimit)
+		defer secret.Wipe(raw)
+		if err != nil {
+			return req, err
+		}
+		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
 		if err := decoder.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 			return req, errors.New("request body must be a JSON object")

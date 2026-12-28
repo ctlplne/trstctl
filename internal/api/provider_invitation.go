@@ -19,6 +19,9 @@ import (
 type ProviderInvitationService interface {
 	InviteCustomerAdministrator(ctx context.Context, tenantID, operator, username, idempotencyKey string) (CustomerAdministratorLink, error)
 	WithdrawCustomerAdministratorInvitation(ctx context.Context, tenantID, operator, id, idempotencyKey string) error
+	// SwitchOnCustomerSignIn switches a customer's sign-in on after the customer's people
+	// agreed where they have to.
+	SwitchOnCustomerSignIn(ctx context.Context, tenantID, operator string, switchOn func(context.Context, int) error) error
 }
 
 // CustomerAdministratorLink is the link, shown once. Link holds the secret in its fragment,

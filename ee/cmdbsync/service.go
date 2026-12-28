@@ -4,6 +4,7 @@ package cmdbsync
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"log/slog"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"trstctl.com/trstctl/internal/crypto"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -77,8 +79,36 @@ func (s *Service) instance(ctx context.Context, tenantID, id string) (Instance, 
 
 // credentialAAD binds a sealed credential to where it is sent and as whom, so
 // that a changed address never receives it.
+// The password opens only for the destination that it was given for: the address, the
+// sign-in, and also the certificate authority and the private networks, by which somebody
+// could put a server of their own behind the same address.
 func credentialAAD(tenantID, instanceID string, s Settings) []byte {
-	return []byte(strings.Join([]string{"cmdb-sync", tenantID, instanceID, s.URL, s.Auth, s.Username}, "\x00"))
+	bound := []string{"cmdb-sync", tenantID, instanceID, s.URL, s.Auth, s.Username}
+	if s.CAPEM != "" || len(s.PrivateEgress) > 0 {
+		bound = append(bound, s.CAPEM, strings.Join(s.PrivateEgress, ","))
+	}
+	return []byte(strings.Join(bound, "\x00"))
+}
+
+// destinationChanged reports that the password would go somewhere else than it was given for.
+func destinationChanged(had, want Settings) bool {
+	return !slices.Equal(credentialAAD("", "", had), credentialAAD("", "", want))
+}
+
+// authorityWords names each certificate that the connection trusts.
+func authorityWords(caPEM string) string {
+	var out []string
+	for rest := []byte(caPEM); ; {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		rest = next
+		if words, ok := crypto.DescribePublicPEM(block); ok {
+			out = append(out, words)
+		}
+	}
+	return strings.Join(out, "; ")
 }
 
 type connection struct {
@@ -204,7 +234,7 @@ func (s *Service) Save(ctx context.Context, tenantID, id string, req SaveRequest
 	case !create && (previous.Settings.Class != settings.Class || previous.Settings.Mode != settings.Mode) && len(previous.Counts) > 0:
 		return Instance{}, refuseAs(http.StatusConflict, "trstctl already follows records of %s with this class and mode. Add another instance instead, or remove this one first.", previous.Settings.Name)
 	}
-	needsCredential := create || previous.Settings.URL != settings.URL || previous.Settings.Auth != settings.Auth || previous.Settings.Username != settings.Username
+	needsCredential := create || destinationChanged(previous.Settings, settings)
 	if needsCredential && len(req.Credential) == 0 {
 		return Instance{}, refuse("Give the password, API key or token of the integration user.")
 	}
@@ -433,6 +463,12 @@ func (s *Service) ReadyToEnable(ctx context.Context, tenantID, id string) (Insta
 		"certificates: " + i.Settings.Scope.words() + "; on renewal " + i.Settings.Mode,
 		"fields: " + strings.Join(fields, ", "),
 		"settings: " + i.Settings.digest(),
+	}
+	if i.Settings.CAPEM != "" {
+		lines = append(lines, "trusts for this address only: "+authorityWords(i.Settings.CAPEM))
+	}
+	if len(i.Settings.PrivateEgress) > 0 {
+		lines = append(lines, "reaches the private networks: "+strings.Join(i.Settings.PrivateEgress, ", "))
 	}
 	for n := range lines {
 		lines[n] = approvalresource.AskedPrefix + lines[n]

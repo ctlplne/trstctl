@@ -49028,6 +49028,10 @@ export const messages = {
     defaultMessage: "Renewal request · event {sequence}",
     description: "Audit reference for a renewal transition.",
   },
+  "certificates.assurance.requester": {
+    defaultMessage: "Approved on the request of {who}",
+    description: "Credential assurance record (A179): Who asked for the issuance that a second person approved.",
+  },
   "certificates.assurance.recording": {
     defaultMessage: "Certificate recorded · event {sequence}",
     description: "Audit reference for the recorded certificate.",

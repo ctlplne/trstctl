@@ -315,6 +315,26 @@ var providerWorkOutlives = map[string]string{ // #nosec G101 -- names of operati
 	"acceptPolicyCenter":             "a center whose offers this installation takes",
 	"createOrderedRollout":           "an order that gives copies of a private key to named agents at every renewal",
 	"updateOrderedRollout":           "an order that gives copies of a private key to named agents at every renewal",
+	"createConnectorTarget":          "a deployment target, to which every renewal delivers",
+	"updateConnectorTarget":          "a deployment target, to which every renewal delivers",
+	"registerPAMTarget":              "a system that later sessions open with a stored password",
+	"updatePAMTarget":                "a system that later sessions open with a stored password",
+	"createACMEDNS01ProviderConfig":  "a DNS provider that every renewal signs in to",
+	"updateACMEDNS01ProviderConfig":  "a DNS provider that every renewal signs in to",
+	"putMDMPollSchedule":             "a schedule that signs in to a device service",
+	"putCMDBReconcileSchedule":       "a schedule that signs in to an inventory service",
+	"putTicketIntakeSchedule":        "a schedule that signs in to a ticket service",
+}
+
+// refuseSelfDeliveryInWorkSession refuses, in a work session, a secret sync that goes on
+// sending by itself after the session ends.
+func refuseSelfDeliveryInWorkSession(ctx context.Context, mode string) error {
+	principal, err := requestAuthzPrincipal(ctx)
+	if err != nil || !principal.ProviderWork || mode != "auto" {
+		return nil
+	}
+	return errStatus(http.StatusForbidden, "a provider's work session cannot set up a secret sync that runs by itself, "+
+		"because it would go on working after the session ends; choose the manual mode or ask one of the customer's administrators")
 }
 
 // providerWorkRefusalFor is what a work session is told when it calls this operation, or ""

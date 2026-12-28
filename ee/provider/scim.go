@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/ee/enterpriseauth/scim"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 const providerSCIMMaxBody = 1 << 20
@@ -579,6 +580,12 @@ func readProviderSCIMBody(w http.ResponseWriter, r *http.Request) ([]byte, bool)
 	if len(raw) > providerSCIMMaxBody {
 		secret.Wipe(raw)
 		writeProviderSCIMError(w, http.StatusRequestEntityTooLarge, "tooLarge", "SCIM body exceeds 1 MiB")
+		return nil, false
+	}
+	// SCIM attribute names do not depend on letter case (RFC 7643, section 2.1).
+	if err := inputtext.OneSpelling(raw); errors.Is(err, inputtext.ErrSecondSpelling) {
+		secret.Wipe(raw)
+		writeProviderSCIMError(w, http.StatusBadRequest, "invalidSyntax", err.Error())
 		return nil, false
 	}
 	return raw, true

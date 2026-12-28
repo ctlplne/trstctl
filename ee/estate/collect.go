@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/tenantseal"
+	"trstctl.com/trstctl/internal/tenantturns"
 )
 
 const (
@@ -47,14 +48,28 @@ func (c *Collector) Use(s *Service) {
 // Name implements server.BackgroundWorker.
 func (c *Collector) Name() string { return "estate_collector" }
 
-// Run collects until ctx ends.
+// Run collects until ctx ends. Collecting and reading each have a loop of their own: a slow
+// address holds up no export that waits to be read.
 func (c *Collector) Run(ctx context.Context) error {
+	var group sync.WaitGroup
+	for _, job := range []func(*Service, context.Context) error{(*Service).CollectDue, (*Service).ReadUploads} {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			c.every(ctx, job)
+		}()
+	}
+	group.Wait()
+	return nil
+}
+
+func (c *Collector) every(ctx context.Context, job func(*Service, context.Context) error) {
 	ticker := time.NewTicker(collectInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		case <-ticker.C:
 		}
 		c.mu.Lock()
@@ -63,16 +78,14 @@ func (c *Collector) Run(ctx context.Context) error {
 		if s == nil {
 			continue
 		}
-		if err := errors.Join(s.CollectDue(ctx), s.ReadUploads(ctx)); err != nil && s.Logger != nil && ctx.Err() == nil {
+		if err := job(s, ctx); err != nil && s.Logger != nil && ctx.Err() == nil {
 			s.Logger.Warn("estate collection could not finish", slog.String("error", err.Error()))
 		}
 	}
 }
 
-type due struct{ tenantID, installationID string }
-
-// CollectDue collects from every installation that is due, a few at a time. A
-// lapsed license collects nothing.
+// CollectDue collects from every installation that is due, a few at a time and the
+// organizations in turn. A lapsed license collects nothing.
 func (s *Service) CollectDue(ctx context.Context) error {
 	if s.Mode != nil && s.Mode() != license.ModeEnabled {
 		return nil
@@ -81,8 +94,11 @@ func (s *Service) CollectDue(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var waiting []due
+	var failures []error
+	var organizations []string
+	waiting := map[string][]string{}
 	for _, t := range tenants {
+		organizations = append(organizations, t.TenantID)
 		if err := s.Store.WithTenant(ctx, t.TenantID, func(tx pgx.Tx) error {
 			rows, err := tx.Query(ctx, `SELECT installation_id FROM estate_installations
 				WHERE tenant_id = $1 AND method = 'network' AND removed_at IS NULL AND next_collect_at <= $2
@@ -93,35 +109,25 @@ func (s *Service) CollectDue(ctx context.Context) error {
 			}
 			defer rows.Close()
 			for rows.Next() {
-				d := due{tenantID: t.TenantID}
-				if err := rows.Scan(&d.installationID); err != nil {
+				var id string
+				if err := rows.Scan(&id); err != nil {
 					return err
 				}
-				waiting = append(waiting, d)
+				waiting[t.TenantID] = append(waiting[t.TenantID], id)
 			}
 			return rows.Err()
 		}); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	slots := make(chan struct{}, collectAtOnce)
-	var group sync.WaitGroup
 	var mu sync.Mutex
-	var failures []error
-	for _, d := range waiting {
-		slots <- struct{}{}
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			defer func() { <-slots }()
-			if err := s.Collect(ctx, d.tenantID, d.installationID); err != nil {
-				mu.Lock()
-				failures = append(failures, err)
-				mu.Unlock()
-			}
-		}()
-	}
-	group.Wait()
+	tenantturns.Run(ctx, organizations, waiting, collectAtOnce, collectTimeout, func(ctx context.Context, tenantID, installationID string) {
+		if err := s.Collect(ctx, tenantID, installationID); err != nil {
+			mu.Lock()
+			failures = append(failures, err)
+			mu.Unlock()
+		}
+	})
 	return errors.Join(failures...)
 }
 

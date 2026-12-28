@@ -133,16 +133,37 @@ type component struct {
 	Properties []property `json:"properties"`
 }
 
+// propertyParts says, for each property that the free export writes on an entry, which agreed
+// part lets it out: any one of them. A property that is not named here is never sent, and a
+// test fails for one that the export can write and nobody decided about. An empty list is the
+// decision to keep it.
+var propertyParts = map[string][]string{
+	"asset_kind": {DataInventory}, "algorithm": {DataInventory}, "key_bits": {DataInventory},
+	"strength": {DataInventory}, "quantum_vulnerable": {DataInventory}, "out_of_policy": {DataInventory},
+	"unknown_algorithm": {DataInventory}, "migration_target": {DataInventory}, "encrypted": {DataInventory},
+	"status": {DataInventory}, "evidence": {DataInventory}, "first_seen": {DataInventory},
+	"last_observed": {DataInventory}, "key_exchange_group": {DataInventory},
+	"certificate_fingerprint": {DataCertificates}, "serial": {DataCertificates},
+	"public_key_fingerprint": {DataCertificates, DataHostKeys},
+	// Which software a host runs, also in the words of a reason.
+	"library": {DataSoftware}, "product_version": {DataSoftware}, "reason": {DataSoftware},
+	"pq_hybrid": {DataSoftware}, "pq_hybrid_x25519mlkem768": {DataSoftware},
+	"owner": {DataOwners}, "application": {DataOwners}, "business_unit": {DataOwners}, "environment": {DataOwners},
+	// Names of hosts, agents and files.
+	"config_source": {DataLocations}, "observer": {DataLocations}, "observed_by": {DataLocations},
+	"supplier_source": {}, "supplier_fingerprint_sha256": {}, "supplier_input_sha256": {},
+}
+
 // partOf says which agreed part a component belongs to.
 func partOf(c *cbom.CycloneDXAssetJS) string {
 	for _, p := range c.Properties {
 		if p.Name == "trstctl:asset_kind" {
 			switch p.Value {
-			case "certificate":
+			case "certificate", string(cbom.AssetImportedCertificate):
 				return DataCertificates
 			case "host-key":
 				return DataHostKeys
-			case "crypto-library", "observed-handshake":
+			case "crypto-library", string(cbom.AssetImportedLibrary), "observed-handshake":
 				return DataSoftware
 			}
 		}
@@ -197,15 +218,14 @@ func (p *packer) add(components []cbom.CycloneDXAssetJS) error {
 			}
 			p.certificates[c.BOMRef] = true
 		}
-		if !agreed(DataOwners) {
-			c.Properties = slices.Clone(c.Properties)
-			for j := len(c.Properties) - 1; j >= 0; j-- {
-				switch c.Properties[j].Name {
-				case "trstctl:owner", "trstctl:application", "trstctl:business_unit", "trstctl:environment":
-					c.Properties = slices.Delete(c.Properties, j, j+1)
-				}
+		kept := c.Properties[:0:0]
+		for _, p := range c.Properties {
+			name, ours := strings.CutPrefix(p.Name, "trstctl:")
+			if ours && slices.ContainsFunc(propertyParts[name], agreed) {
+				kept = append(kept, p)
 			}
 		}
+		c.Properties = kept
 		if !agreed(DataLocations) {
 			c.Evidence.Occurrences = nil
 		}

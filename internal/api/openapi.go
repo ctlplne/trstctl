@@ -132,6 +132,8 @@ type Schema struct {
 	ApprovalActions map[string][]string `json:"x-trstctl-approval-actions,omitempty"`
 	// namesField is the field whose person this field names (person_names.go).
 	namesField string
+	// signedAsIs marks a part of an answer that is signed: nothing is written into it.
+	signedAsIs bool
 	// revisedFields are the fields of an editable record that edit_revision covers (record_revision.go).
 	revisedFields []string
 }
@@ -5382,12 +5384,14 @@ func componentSchemas() map[string]*Schema {
 		"independently_observed": stageList(), "recorded_only": stageList(), "absent": stageList(),
 		"truncated": {Type: "array", Items: str()},
 	}, "format", "tenant_id", "generated_at", "credential", "discovery", "issuance", "deployments", "verifications", "external_observations", "renewals", "audit", "independently_observed", "recorded_only", "absent", "truncated")
+	assuranceRecord.signedAsIs = true
 	certificateAssuranceRecord := object(map[string]*Schema{
 		"record":        ref("AssuranceRecord"),
 		"signed_record": {Type: "string", Description: "Compact JWS over the record's exact bytes under the trstctl.audit-evidence/credential-assurance-record/v1 artifact domain; verify it with the audit JWK set you pinned"},
 		"record_sha256": str(),
 		"public_jwks":   {Type: "object", Description: "The signer's public JWK set, for convenience; an offline verifier pins its own copy"},
 		"rendering":     {Type: "string", Description: "Markdown rendering of the signed record"},
+		"requester":     {Type: "string", Description: "Who asked for the issuance that was approved, for a reader; it repeats record.issuance.approval.requester outside the signed record"},
 	}, "record", "signed_record", "record_sha256", "public_jwks", "rendering")
 	observerRequest := object(map[string]*Schema{
 		"name":           {Type: "string", Description: "letters, digits, spaces, dots, dashes or underscores; unique in the tenant"},

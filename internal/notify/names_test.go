@@ -106,10 +106,10 @@ var alertsByKind = []struct {
 	{Alert{Kind: KindEmergencyAccess, Subject: "ssh/web-01", Detail: anaSubject + " opened emergency access to ssh/web-01 as root without approval: outage."}, []string{"Ana Lopez"}},
 	{Alert{Kind: KindSigningKeyStopped, Subject: "release-key", Detail: anaSubject + " switched off signing key release-key."}, []string{"Ana Lopez", "release-key"}},
 	{Alert{Kind: KindEmergencyRespondersChanged, Subject: "emergency/responders", Detail: anaSubject + " replaced the emergency responder list with: " + benSubject + ", " + anaSubject + "."}, []string{"Ana Lopez", "Ben Okafor"}},
-	{Alert{Kind: KindSessionRiskAlert, Subject: "ssh/web-01", RecordingPath: "/admin/access?session=" + sessionID, Detail: benSubject + " ran rm on ssh/web-01 in privileged session " + sessionID + ", matching command rule r1."}, []string{"Ben Okafor", "of Ana Lopez"}},
-	{Alert{Kind: KindRecordingIncomplete, Subject: "session/" + sessionID, RecordingPath: "/admin/access?session=" + sessionID}, []string{"session of Ana Lopez <ana@example.com> on ssh/web-01"}},
+	{Alert{Kind: KindSessionRiskAlert, Subject: "ssh/web-01", RecordingPath: "/admin/access?session=" + sessionID, Detail: benSubject + " ran rm on ssh/web-01 in privileged session " + sessionID + ", matching command rule r1."}, []string{"Ben Okafor", "of " + anaSubject + " · Ana Lopez"}},
+	{Alert{Kind: KindRecordingIncomplete, Subject: "session/" + sessionID, RecordingPath: "/admin/access?session=" + sessionID}, []string{"session of " + anaSubject + " · Ana Lopez <ana@example.com> on ssh/web-01"}},
 	{Alert{Kind: KindCheckoutRotationBlocked, Subject: "postgres/orders", Detail: "The check-out of postgres/orders, shown to " + anaSubject + ", has ended (check-out " + noRecordID + ")."}, []string{"Ana Lopez", "postgres/orders"}},
-	{Alert{Kind: KindSessionAccountRotationBlocked, Subject: "ssh/web-01", Detail: "A web console session to ssh/web-01 ended (session " + sessionID + ")."}, []string{"of Ana Lopez"}},
+	{Alert{Kind: KindSessionAccountRotationBlocked, Subject: "ssh/web-01", Detail: "A web console session to ssh/web-01 ended (session " + sessionID + ")."}, []string{"of " + anaSubject + " · Ana Lopez"}},
 	{Alert{Kind: KindCAHorizon, Subject: "Example Root CA"}, []string{"Example Root CA"}},
 	{Alert{Kind: KindCAValidityCompression, Subject: "Example Issuing CA"}, []string{"Example Issuing CA"}},
 	{Alert{Kind: KindRevocationHealth, CertificateID: certID, Subject: "shop.example.com", EndpointAddress: "http://crl.example.com"}, []string{"shop.example.com"}},
@@ -119,6 +119,7 @@ var alertsByKind = []struct {
 	{Alert{Kind: KindOwnershipHandoff, Detail: "2 stale NHI(s) were handed to you (leaver): " + identityID + ", " + certID + "."}, []string{"shop.example.com", "api.example.com and 1 more name"}},
 	{Alert{Kind: KindOwnershipRoleRequest, Detail: anaSubject + " named you responsible for shop.example.com."}, []string{"Ana Lopez"}},
 	{Alert{Kind: KindSitesHandedOver, Detail: anaSubject + " handed over 2 sites of Payments to Platform."}, []string{"Ana Lopez"}},
+	{Alert{Kind: KindSignInChanged, Subject: "The sign-in of your organization", Detail: anaSubject + " switched on another way to sign in."}, []string{"Ana Lopez"}},
 	{Alert{Kind: KindProviderAccess, Detail: "Your provider (Northwind) made an access token for " + anaSubject + " on its host."}, []string{"Ana Lopez"}},
 	{Alert{Kind: KindComplianceReportReady, Subject: "Monthly pack", Detail: "Signed. Download it with GET /api/v1/compliance/report-runs/" + noRecordID + "/artifact.",
 		Report: &AlertReport{RunID: noRecordID, DownloadPath: "/api/v1/compliance/report-runs/" + noRecordID + "/artifact"}}, []string{"trstctl-cli compliance report-runs download " + noRecordID}},
@@ -167,7 +168,8 @@ func TestNoMessageNamesAThingByItsIDAlone(t *testing.T) {
 				}
 			}
 			// An ID that no record names stays only behind the word for what it is.
-			left := strings.NewReplacer("(check-out "+noRecordID+")", "").Replace(prose(text))
+			// A person stands as their ID with the name behind it; neither alone.
+			left := strings.NewReplacer("(check-out "+noRecordID+")", "", anaSubject+" · ", "", benSubject+" · ", "").Replace(prose(text))
 			if id := anyUUID.FindString(left); id != "" {
 				t.Errorf("%s by %s shows %s without a name:\n%s", row.alert.Kind, channel, id, text)
 			}

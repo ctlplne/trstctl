@@ -3,9 +3,12 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // Every operation that changes something is either refused for a provider's work session or
@@ -62,12 +65,12 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			"takedownRogueCertificate submitCertificateTransparency retryFirstIssuance createDiscoverySource " +
 			"updateDiscoverySource createDiscoverySegment createDiscoverySchedule resumeDiscoverySchedule " +
 			"startDiscoveryRun retryDiscoveryRun runWeakKeyAudit updateCTMonitoring claimDiscoveryFinding " +
-			"resolveDiscoveryFinding createConnectorTarget updateConnectorTarget testConnectorTarget " +
+			"resolveDiscoveryFinding testConnectorTarget " +
 			"deployConnectorTarget rollbackConnectorTarget bindIdentityConnectorTarget " +
 			"proveEnrollmentDiagnosticFixed retryHostDelivery createEndpointBinding executeIncident " +
 			"startFleetReissuance createServiceNowTicket dispatchResponseIntegrations resumeFleetReissuance " +
 			"rollbackFleetReissuance runRemediationPlaybook acceptOwnerRemediationAction updateOwnProfile " +
-			"registerPAMTarget updatePAMTarget checkPAMTargetHealth requestPAMSession openPAMSession " +
+			"checkPAMTargetHealth requestPAMSession openPAMSession " +
 			"placePAMSessionRecordingLegalHold releasePAMSessionRecordingLegalHold createProfile " +
 			"restoreProfileVersion enforcePrivacyRetention attestPrivacyArchiveErasure " +
 			"requestEventProtection startCryptoReadinessAction startMigrationRun resumeMigrationRun " +
@@ -87,7 +90,7 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			"writePAMTerminalInput resizePAMTerminal runPAMQuery requestPAMCheckout revealPAMCheckout " +
 			"checkInPAMCheckout openPAMEmergencyCheckout savePAMDiscoverySource runPAMDiscovery " +
 			"requestPAMDiscoveryImport applyPAMDiscoveryImport savePAMGatewayPool openPAMEmergencySession " +
-			"probeRevocationHealth createACMEDNS01ProviderConfig updateACMEDNS01ProviderConfig preflightACMEDNS01 " +
+			"probeRevocationHealth preflightACMEDNS01 " +
 			"runACMEDNS01Qualification retryACMEDNS01QualificationCleanup startBreakglassIssueCeremony " +
 			"issueBreakglass startBreakglassRotationCeremony rotateBreakglass startBreakglassCrossSignCeremony " +
 			"crossSignBreakglass reconcileBreakglass createCACeremony createRootCA importOfflineRootCA " +
@@ -103,8 +106,8 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 			"createNotificationRoutingPolicy updateNotificationRoutingPolicy markNotificationRead " +
 			"acceptExpiryNotice resolveExpiryNotice handOffExpiryNotice requeueNotification " +
 			"recordObservation answerOwnerRole askOwnerRoles changeExpiryCoverage importOwnership " +
-			"resolveOwnershipConflict putCMDBReconcileSchedule runCMDBReconcileNow openIssuanceRequest " +
-			"putTicketIntakeSchedule prepareIssuanceRequest completeIssuanceRequest putMDMPollSchedule " +
+			"resolveOwnershipConflict runCMDBReconcileNow openIssuanceRequest " +
+			"prepareIssuanceRequest completeIssuanceRequest " +
 			"openAgentUpgradeCampaign resumeAgentUpgradeCampaign assignAgentUpgradeRing " +
 			"autoAssignAgentUpgradeRings migrateTenantKeyDomain sealTenantKeyDomain rotateTenantKeyDomain " +
 			"unsealTenantKeyDomain rotateDeploymentKEK modernizeADCSTemplate ingestADCSDatabase " +
@@ -138,5 +141,20 @@ func TestEveryChangeAnswersForAProviderWorkSession(t *testing.T) {
 		if !seen[operation] {
 			t.Errorf("%s is listed for a work session but changes nothing any more", operation)
 		}
+	}
+}
+
+// A secret sync that runs by itself goes on sending after a work session ended.
+func TestAWorkSessionSetsUpNoSyncThatRunsByItself(t *testing.T) {
+	ctx := context.WithValue(t.Context(), principalCtxKey, authz.Principal{TenantID: "t", Subject: "provider:p", ProviderWork: true})
+	if err := refuseSelfDeliveryInWorkSession(ctx, "auto"); err == nil {
+		t.Error("a work session set up a sync that runs by itself")
+	}
+	if err := refuseSelfDeliveryInWorkSession(ctx, "manual"); err != nil {
+		t.Errorf("manual mode: %v", err)
+	}
+	own := context.WithValue(t.Context(), principalCtxKey, authz.Principal{TenantID: "t", Subject: "admin"})
+	if err := refuseSelfDeliveryInWorkSession(own, "auto"); err != nil {
+		t.Errorf("the customer's own administrator: %v", err)
 	}
 }

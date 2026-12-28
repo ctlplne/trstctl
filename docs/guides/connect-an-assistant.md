@@ -388,7 +388,10 @@ more names". The request shows:
   `settings region`. A long text, such as a policy, keeps its line numbers and comes
   with its length and SHA-256 digest; up to 4,000 characters of it are shown.
 - every name in a certificate request, and certificates and public keys by their
-  subject, issuer, end and fingerprint. IDs come with the names of their objects.
+  subject, issuer, end and fingerprint, and the options of an SSH key. A text is described this
+  way only when it is nothing but that. IDs come with the names of their objects.
+- the address of a webhook by its scheme, host, first path step and the digest of the whole
+  address, because whoever knows it can post there.
 - "given, not shown" and the reason for what may hold a secret: secret values,
   passwords, passphrases, seeds, one-time codes, tokens, private and sealed keys,
   cookies, plaintext, ciphertext, attestation evidence and terminal input. A long

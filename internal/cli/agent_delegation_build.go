@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/agentid/agentstack"
 	"trstctl.com/trstctl/internal/agentid/delegation"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // "agent-delegation build" turns a small description of a delegation chain into
@@ -136,6 +137,9 @@ func buildDelegation(path string, now time.Time) ([]byte, error) {
 	specRaw, err := read(filepath.Base(path))
 	if err != nil {
 		return nil, err
+	}
+	if err := inputtext.OneSpelling(specRaw); errors.Is(err, inputtext.ErrSecondSpelling) {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	var spec delegationSpec
 	decoder := json.NewDecoder(bytes.NewReader(specRaw))

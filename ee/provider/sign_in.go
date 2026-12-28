@@ -337,7 +337,7 @@ func (s *SignIns) save(ctx context.Context, tenantID string, in tenantsignin.Set
 
 // switchOn makes the tested draft live. own limits the caller to the customer's own identity
 // provider, which is all that the customer itself may change.
-func (s *SignIns) switchOn(ctx context.Context, tenantID, key string, own bool, audit AuditEvent) error {
+func (s *SignIns) switchOn(ctx context.Context, tenantID string, version int, key string, own bool, audit AuditEvent) error {
 	if err := s.writable(ctx, tenantID); err != nil {
 		return err
 	}
@@ -352,7 +352,8 @@ func (s *SignIns) switchOn(ctx context.Context, tenantID, key string, own bool, 
 		if own && (state.Draft.Kind != tenantsignin.KindOwn || state.Live != nil && state.Live.Kind != tenantsignin.KindOwn) {
 			return errProvidersGroup
 		}
-		if !state.Tested {
+		// The draft that was saved after the decision was not the one decided.
+		if !state.Tested || state.DraftVersion != version {
 			return tenantsignin.ErrNotTested
 		}
 		if err := s.apart(ctx, tenantID, *state.Draft); err != nil {
@@ -392,8 +393,8 @@ func (s *SignIns) Save(ctx context.Context, tenantID string, in tenantsignin.Set
 }
 
 // SwitchOn implements tenantsignin.Source.
-func (s *SignIns) SwitchOn(ctx context.Context, tenantID, by, key string) error {
-	return s.switchOn(ctx, tenantID, key, true, AuditEvent{Subject: by})
+func (s *SignIns) SwitchOn(ctx context.Context, tenantID string, version int, by, key string) error {
+	return s.switchOn(ctx, tenantID, version, key, true, AuditEvent{Subject: by})
 }
 
 // SwitchOff implements tenantsignin.Source.

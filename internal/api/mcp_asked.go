@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 
 	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/notify"
 )
 
 // The approval of an assistant's request is a person's only look at it, so everything that was
@@ -66,6 +68,27 @@ var mcpSecretArguments = map[string]string{
 	"attestations": hiddenEvidence, "attestation_credential_json": hiddenEvidence, "smartcard_hsm_attestation": hiddenEvidence,
 	"authenticated_request": hiddenEvidence, "device_cvc": hiddenEvidence, "dica_cvc": hiddenEvidence,
 	"pkcs11_attestation_chain_der": hiddenEvidence, "payload_base64": hiddenEvidence, "task_envelope_base64": hiddenEvidence,
+}
+
+// mcpSealedAddresses are the arguments that hold an address which the product stores sealed
+// and shows redacted, because whoever knows it can post there. A request names such an
+// address by where it goes and by a digest, never whole. A test walks every place that seals
+// or redacts and wants its argument here or in mcpSecretArguments.
+var mcpSealedAddresses = map[string]bool{"endpoint_url": true}
+
+// shownSealedAddress is the scheme, the host, the first step of a longer path and a digest of
+// the whole address, by which two addresses can be told apart.
+func shownSealedAddress(raw string) string {
+	raw = strings.TrimSpace(raw)
+	shown := notify.RedactEndpoint(raw)
+	if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
+		steps := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
+		// A path of one step can be the key itself.
+		if len(steps) > 1 {
+			shown = u.Scheme + "://" + u.Host + "/" + aimodel.ShownRedactor(steps[0]) + "/…"
+		}
+	}
+	return mcpCleanText(shown, mcpAskedValueSize) + " (SHA-256 of the whole address " + crypto.SHA256Hex([]byte(raw)) + ")"
 }
 
 // mcpSecretShaped finds a name that may hold a secret. An argument that no list names and that
@@ -211,13 +234,6 @@ func (w *mcpAsking) body(body []byte) error {
 		return w.value("body", "body", document)
 	}
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
-		// A certificate request of the whole call reads by its names alone.
-		if text, ok := fields[name].(string); ok {
-			if csr, ok := w.a.askedCertificateRequest(text); ok {
-				w.lines = append(w.lines, csr...)
-				continue
-			}
-		}
 		if err := w.value(askedName(name), name, fields[name]); err != nil {
 			return err
 		}
@@ -244,6 +260,10 @@ func anyList(values []string) []any {
 func (w *mcpAsking) value(name, key string, value any) error {
 	// An ID names nothing by itself, also where names are restricted.
 	text, _ := value.(string)
+	if mcpSealedAddresses[strings.ToLower(key)] && strings.TrimSpace(text) != "" {
+		w.add(name, shownSealedAddress(text))
+		return nil
+	}
 	_, isID := mcpPublicUUID(text)
 	if reason := mcpHiddenReason(w.path, key); reason != "" && !emptyArgument(value) && (!isID || reason != hiddenRestrictedName) {
 		if _, yesNo := value.(bool); !yesNo {
@@ -386,6 +406,8 @@ func (w *mcpAsking) text(name, key, value string) error {
 	return nil
 }
 
+func withoutSpace(b []byte) []byte { return bytes.Join(bytes.Fields(b), nil) }
+
 // public writes certificates, certificate requests and public keys by what identifies them.
 func (w *mcpAsking) public(name, key, value string) bool {
 	if words, ok := crypto.DescribeSSHPublicKey(value); ok {
@@ -404,6 +426,7 @@ func (w *mcpAsking) public(name, key, value string) bool {
 		return false
 	}
 	var found []string
+	var written []byte
 	rest := []byte(value)
 	for {
 		block, next := pem.Decode(rest)
@@ -411,6 +434,10 @@ func (w *mcpAsking) public(name, key, value string) bool {
 			break
 		}
 		rest = next
+		if len(block.Headers) != 0 {
+			return false
+		}
+		written = append(written, pem.EncodeToMemory(block)...)
 		if strings.HasSuffix(block.Type, "PRIVATE KEY") {
 			found = append(found, mcpNotShown+": it is a private key")
 		} else if words, ok := crypto.DescribePublicPEM(block); ok {
@@ -423,8 +450,9 @@ func (w *mcpAsking) public(name, key, value string) bool {
 			return false
 		}
 	}
-	// Text beside the blocks would be approved unread.
-	if len(bytes.TrimSpace(rest)) != 0 {
+	// Text beside or between the blocks would be approved unread: pem.Decode passes over
+	// it. The blocks written again hold nothing but themselves.
+	if !bytes.Equal(withoutSpace([]byte(value)), withoutSpace(written)) {
 		return false
 	}
 	for i, words := range found {

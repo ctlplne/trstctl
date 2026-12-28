@@ -712,6 +712,11 @@ func readSCIMBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "SCIM body contains unsafe text")
 		return nil, false
 	}
+	if err := inputtext.OneSpelling(raw); errors.Is(err, inputtext.ErrSecondSpelling) {
+		secret.Wipe(raw)
+		writeSCIMError(w, http.StatusBadRequest, "invalidSyntax", err.Error())
+		return nil, false
+	}
 	return raw, true
 }
 

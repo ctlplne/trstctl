@@ -23,9 +23,10 @@ const askedPrefix = approvalresource.AskedPrefix
 const mcpQuotedValueSize = 256
 
 // askedCertificateRequest reads a certificate request among the arguments. It is public, and
-// the names in it, not the object that it is sent for, are what the approval certifies.
+// the names in it, not the object that it is sent for, are what the approval certifies. A
+// value that is more than exactly one request is not read as one: the rest would go unread.
 func (a *API) askedCertificateRequest(value string) ([]string, bool) {
-	if !strings.Contains(value, "CERTIFICATE REQUEST-----") {
+	if _, err := crypto.PublicCSRDER([]byte(value)); err != nil {
 		return nil, false
 	}
 	_, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(value), a.inspectSubjectCSR())

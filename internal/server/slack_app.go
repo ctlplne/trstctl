@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/slackapp"
@@ -518,7 +519,7 @@ func (a *slackAppServer) interactions(w http.ResponseWriter, r *http.Request) {
 	}
 	form, err := url.ParseQuery(string(body))
 	var in slackInteraction
-	if err != nil || json.Unmarshal([]byte(form.Get("payload")), &in) != nil || (in.Type != "view_submission" && (in.Type != "block_actions" || len(in.Actions) != 1)) {
+	if err != nil || inputtext.OneKey([]byte(form.Get("payload"))) != nil || json.Unmarshal([]byte(form.Get("payload")), &in) != nil || (in.Type != "view_submission" && (in.Type != "block_actions" || len(in.Actions) != 1)) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -710,13 +711,13 @@ func (a *slackAppServer) decide(ctx context.Context, d slackDecision, tenantID, 
 	return ""
 }
 
-// calledBy is the name of the person with this sign-in subject, else the subject.
+// calledBy is the person with this sign-in subject: the subject, then the name when known.
 func (a *slackAppServer) calledBy(ctx context.Context, tenantID, subject string) string {
 	names, err := a.s.store.SubjectNames(ctx, tenantID, []string{subject})
-	if err != nil || names[subject] == "" {
+	if err != nil {
 		return subject
 	}
-	return names[subject]
+	return store.PersonWords(subject, names[subject])
 }
 
 // decisionText says who decided what, for the message that carried the buttons.

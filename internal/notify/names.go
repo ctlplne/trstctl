@@ -222,7 +222,7 @@ func named(a Alert, things, people map[string]string) Alert {
 	person := func(id string) string {
 		if name := strings.TrimSpace(flattenText(people[id])); name != "" {
 			note(id, name)
-			return name
+			return store.PersonWords(id, name)
 		}
 		return ""
 	}

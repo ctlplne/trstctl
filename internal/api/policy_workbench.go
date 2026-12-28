@@ -22,6 +22,9 @@ type policyDryRunRequest struct {
 	TraceLimit int            `json:"trace_limit,omitempty"`
 }
 
+// The names inside input are those of the policy's own input.
+func (policyDryRunRequest) freeKeys() []string { return []string{"input"} }
+
 type policyDryRunResponse struct {
 	policy.DryRunResult
 	InputSummary   policyDryRunInputSummary `json:"input_summary"`

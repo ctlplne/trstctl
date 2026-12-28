@@ -206,12 +206,13 @@ func (d *DNSNames) Ask(ctx context.Context, tenantID, name, by, idempotencyKey s
 		if waiting >= maxDNSNameRequests {
 			return tenantnames.ErrTooManyRequests
 		}
-		if err := d.conflict(ctx, tenantID, name); err != nil {
-			return err
-		}
-		// The customer's own request needs the proof; only its provider may do without.
+		// The customer's own request needs the proof; only its provider may do without. The
+		// proof comes first: whether a name belongs to somebody else is for who runs it.
 		if !proven {
 			return errors.Join(lookupErr, unproven(tenantID, name))
+		}
+		if err := d.conflict(ctx, tenantID, name); err != nil {
+			return err
 		}
 		return d.append(ctx, EventDNSNameRequested, tenantID, name, idempotencyKey, AuditEvent{Subject: by})
 	})

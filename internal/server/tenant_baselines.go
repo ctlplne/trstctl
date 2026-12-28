@@ -109,3 +109,11 @@ func (d *deferredTenantServices) WithdrawCustomerAdministratorInvitation(ctx con
 	}
 	return a.WithdrawCustomerAdministratorInvitation(ctx, tenantID, operator, id, idempotencyKey)
 }
+
+func (d *deferredTenantServices) SwitchOnCustomerSignIn(ctx context.Context, tenantID, operator string, switchOn func(context.Context, int) error) error {
+	a := d.api.Load()
+	if a == nil {
+		return errTenantServicesUnassembled
+	}
+	return a.SwitchOnCustomerSignIn(ctx, tenantID, operator, switchOn)
+}

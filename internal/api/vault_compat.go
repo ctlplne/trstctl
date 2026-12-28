@@ -585,6 +585,9 @@ type vaultKVWriteRequest struct {
 	Options map[string]json.RawMessage `json:"options,omitempty"`
 }
 
+// The names inside data are the caller's own.
+func (vaultKVWriteRequest) freeKeys() []string { return []string{"data"} }
+
 type vaultKVMetadata struct {
 	CreatedTime  string         `json:"created_time"`
 	DeletionTime string         `json:"deletion_time"`

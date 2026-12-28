@@ -45,9 +45,10 @@ func TestAReviewerReadsEveryNameOfACertificateRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"asks:common name: sso-admin.example.internal", "asks:key algorithm: ECDSA"}
+	// The names stand under the argument that carries the request.
+	want := []string{"asks:subject csr pem common name: sso-admin.example.internal", "asks:subject csr pem key algorithm: ECDSA"}
 	for i, name := range names {
-		want = append(want, fmt.Sprintf("asks:DNS name %d of %d: %s", i+1, len(names), name))
+		want = append(want, fmt.Sprintf("asks:subject csr pem DNS name %d of %d: %s", i+1, len(names), name))
 	}
 	for _, line := range want {
 		if !slices.Contains(got, line) {

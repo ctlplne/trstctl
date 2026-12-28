@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
@@ -94,6 +96,9 @@ func Verify(document []byte, keys *jose.JWKSet) (Verified, error) {
 		// Compare meaning, not bytes: a tool that re-indents or reorders the
 		// saved file changes nothing signed, while any changed value differs.
 		saved, err := decodeRecord(signed.Record)
+		if name, added := addedName(err); added {
+			return Verified{}, fmt.Errorf("assurance: the saved file holds %q inside \"record\", a name that was added after signing; take that line out of the file and check it again", name)
+		}
 		if err != nil {
 			return Verified{}, fmt.Errorf("assurance: decode record: %w", err)
 		}
@@ -117,6 +122,21 @@ func Verify(document []byte, keys *jose.JWKSet) (Verified, error) {
 		return Verified{}, errors.New("assurance: record_sha256 differs from the signed record")
 	}
 	return Verified{Record: record, KeyID: kid, RecordSHA256: digest}, nil
+}
+
+// addedName reports a field that holds the name of a person: some releases wrote one
+// beside the requester, inside the record that had been signed.
+func addedName(err error) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	quoted, found := strings.CutPrefix(err.Error(), "json: unknown field ")
+	name, quoteErr := strconv.Unquote(quoted)
+	added := strings.HasSuffix(name, "_person") || strings.HasSuffix(name, "_people")
+	if !found || quoteErr != nil || !added {
+		return "", false
+	}
+	return name, true
 }
 
 func decodeRecord(raw []byte) (Record, error) {

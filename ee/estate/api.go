@@ -13,8 +13,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"bytes"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 var idSpace = uuid.MustParse("b0a3f3c2-6a51-4b0e-9d2e-6f1f8a4f7c11")
@@ -192,9 +194,13 @@ func (s *Service) ServeEstate(a *api.API, op string, w http.ResponseWriter, r *h
 	case "importEstateBundle":
 		a.MutateWithBodyLimit(w, r, r.Header.Get("Idempotency-Key"), maxBundleBytes+(1<<20), func(ctx context.Context, tenantID string) (int, any, error) {
 			var bundle Bundle
-			decoder := json.NewDecoder(io.LimitReader(r.Body, maxBundleBytes+(1<<20)))
+			raw, err := io.ReadAll(io.LimitReader(r.Body, maxBundleBytes+(1<<20)))
+			if err == nil {
+				err = inputtext.OneSpelling(raw)
+			}
+			decoder := json.NewDecoder(bytes.NewReader(raw))
 			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(&bundle); err != nil {
+			if err != nil || decoder.Decode(&bundle) != nil {
 				return 0, nil, api.ErrStatus(http.StatusBadRequest, "This is not an estate export. Choose the file that the installation saved, at most 64 MiB.")
 			}
 			out, err := s.Receive(ctx, tenantID, id, bundle, MethodFile)

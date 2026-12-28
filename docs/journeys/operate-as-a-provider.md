@@ -105,8 +105,10 @@ This is the order. Each step links to the detail further down.
    another customer. A draft, a wrong setting or `sign-in switch-off` signs nobody out. The
    customer's administrator may later change its own identity provider
    (`tenant sign-in`); a group of yours only you change. Once the customer's own people hold it,
-   you can save or switch on a sign-in only if they allow you to `enroll`, because a sign-in
-   decides who becomes an administrator. Lines in `auth.oidc.tenant_mappings`
+   you can save, switch on or switch off a sign-in only if they allow you to `enroll`, because a sign-in
+   decides who becomes an administrator. Where the customer requires two people, switching on a
+   sign-in whose groups give a role that decides or administers also waits for one of their people to
+   approve it; run the command again afterwards. Lines in `auth.oidc.tenant_mappings`
    keep working and are shown as fixed. SAML, LDAP and Windows sign-in per customer are still set
    in the settings file.
 
@@ -465,7 +467,7 @@ a core registration.
 Acting for one customer, issue a certificate for a real endpoint, deploy it
 through that customer's connector, verify it on the wire, and renew it: the same
 journey as [Keep your existing CA](preserve-existing-ca.md), inside the customer's
-boundary. The customer's endpoint is served by the customer's own agent, enrolled
+boundary. One of the customer's administrators makes the deployment target first. The customer's endpoint is served by the customer's own agent, enrolled
 with a token minted in the customer tenant, never by the provider's agent; in the
 partner lab that is the customer listener on port 10449
 (`deploy/demo/lab/README.md`). Then pull the customer's metering (`/provider/v1/tenants/{id}/quota` and
@@ -958,7 +960,10 @@ token made on the provider's host is refused the same things once the customer's
 hold the workspace. Ask one of the customer's administrators to do them.
 
 A work session also cannot set up anything that would go on sending after it ends: an audit
-stream, an observer, a notification channel or a scheduled report delivery, each with its key.
+stream, an observer, a notification channel or a scheduled report delivery, each with its key;
+a deployment target, a privileged access target, a DNS provider, a schedule that signs in to a
+device, inventory or ticket service, and a secret sync that runs by itself. The customer's
+administrators set these up, and the session then works with them.
 Certificates that the session issues are part of the allowed work. They stay valid until they
 expire or somebody revokes them.
 

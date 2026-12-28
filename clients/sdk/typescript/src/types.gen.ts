@@ -16512,7 +16512,7 @@ export interface components {
             /** Format: date-time */
             set_at?: string;
             set_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             set_by_person?: string;
         };
         ACMECAAPolicyInput: {
@@ -16887,7 +16887,7 @@ export interface components {
             /** Format: date-time */
             retired_at?: string;
             retired_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             retired_by_person?: string;
         };
         ADCSComplianceDrift: {
@@ -16997,7 +16997,7 @@ export interface components {
             reason: string;
             request_id: number;
             requested_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             serial?: string;
             /** @enum {string} */
@@ -17035,7 +17035,7 @@ export interface components {
                 reason: string;
                 request_id: number;
                 requested_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 requested_by_person?: string;
                 serial?: string;
                 /** @enum {string} */
@@ -17268,7 +17268,7 @@ export interface components {
         };
         ADCSGroupPreview: {
             approver: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approver_person?: string;
             ca_config: string;
             can_start: boolean;
@@ -17278,7 +17278,7 @@ export interface components {
             /** Format: date-time */
             decided_at?: string;
             decided_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             decided_by_person?: string;
             digest: string;
             forest: string;
@@ -17316,7 +17316,7 @@ export interface components {
         };
         ADCSGroupView: {
             approver: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approver_person?: string;
             ca_config: string;
             cannot_move: components["schemas"]["ADCSSite"][];
@@ -17325,7 +17325,7 @@ export interface components {
             /** Format: date-time */
             decided_at?: string;
             decided_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             decided_by_person?: string;
             digest: string;
             forest: string;
@@ -17471,7 +17471,7 @@ export interface components {
                 held_issuance: boolean;
                 request_id: number;
                 requester?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 requester_person?: string;
                 template?: string;
             }[];
@@ -17506,7 +17506,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             groups: components["schemas"]["ADCSGroupView"][];
             id: string;
@@ -17531,7 +17531,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             groups: number;
             id: string;
@@ -17547,7 +17547,7 @@ export interface components {
         };
         ADCSRemaining: {
             accepted_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             accepted_by_person?: string;
             accepted_reason?: string;
             common_name?: string;
@@ -17715,7 +17715,7 @@ export interface components {
             /** @description The operating-system user who ran the host command that made the token; empty for a token made any other way. */
             made_on_host_by?: string;
             minted_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             minted_by_person?: string;
             /**
              * @description Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one).
@@ -17738,11 +17738,11 @@ export interface components {
             /** Format: date-time */
             revoked_at?: string;
             revoked_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             revoked_by_person?: string;
             scopes: string[];
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             /** Format: uuid */
             tenant_id: string;
@@ -17778,7 +17778,7 @@ export interface components {
             made_on_host?: string;
             made_on_host_by?: string;
             minted_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             minted_by_person?: string;
             /** @enum {string} */
             origin?: "api" | "host_cli";
@@ -17787,7 +17787,7 @@ export interface components {
             profile_name?: string;
             scopes: string[];
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             /** Format: uuid */
             tenant_id: string;
@@ -17973,7 +17973,7 @@ export interface components {
             filters: {
                 bundle?: string;
                 principal?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 q?: string;
             };
@@ -17983,7 +17983,7 @@ export interface components {
                 /** @enum {string} */
                 action: "saved" | "deleted" | "granted" | "ungranted" | "run_issued" | "run_revoked" | "run_used" | "standing_approval_granted" | "standing_approval_revoked" | "standing_approval_used";
                 actor?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 actor_person?: string;
                 /** Format: date-time */
                 at: string;
@@ -17992,7 +17992,7 @@ export interface components {
                 detail?: string;
                 grant_id?: string;
                 principal?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 run_id?: string;
             }[];
@@ -18005,7 +18005,7 @@ export interface components {
                 /** @enum {string} */
                 action: "saved" | "deleted" | "granted" | "ungranted" | "run_issued" | "run_revoked" | "run_used" | "standing_approval_granted" | "standing_approval_revoked" | "standing_approval_used";
                 actor?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 actor_person?: string;
                 /** Format: date-time */
                 at: string;
@@ -18014,7 +18014,7 @@ export interface components {
                 detail?: string;
                 grant_id?: string;
                 principal?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 run_id?: string;
             }[];
@@ -18036,19 +18036,19 @@ export interface components {
                 /** Format: date-time */
                 granted_at: string;
                 granted_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 granted_by_person?: string;
                 id: string;
                 live: boolean;
                 principal: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 /** @enum {string} */
                 principal_type: "user" | "machine";
                 /** Format: date-time */
                 removed_at?: string;
                 removed_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 removed_by_person?: string;
                 removed_reason?: string;
             }[];
@@ -18063,14 +18063,14 @@ export interface components {
                 }[];
             }[];
             principal: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             principal_person?: string;
             runs: {
                 bundle_ids: string[];
                 bundle_names: string[];
                 chain: {
                     actor: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     actor_person?: string;
                     /** Format: date-time */
                     at: string;
@@ -18086,17 +18086,17 @@ export interface components {
                 /** Format: date-time */
                 issued_at: string;
                 issued_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 issued_by_person?: string;
                 label?: string;
                 permissions: string[];
                 principal: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 /** Format: date-time */
                 revoked_at?: string;
                 revoked_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 revoked_by_person?: string;
                 /** @enum {string} */
                 status: "active" | "no_authority" | "expired" | "revoked";
@@ -18115,7 +18115,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             description: string;
             /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
@@ -18127,19 +18127,19 @@ export interface components {
                 /** Format: date-time */
                 granted_at: string;
                 granted_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 granted_by_person?: string;
                 id: string;
                 live: boolean;
                 principal: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 /** @enum {string} */
                 principal_type: "user" | "machine";
                 /** Format: date-time */
                 removed_at?: string;
                 removed_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 removed_by_person?: string;
                 removed_reason?: string;
             }[];
@@ -18154,7 +18154,7 @@ export interface components {
                 bundle_names: string[];
                 chain: {
                     actor: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     actor_person?: string;
                     /** Format: date-time */
                     at: string;
@@ -18170,17 +18170,17 @@ export interface components {
                 /** Format: date-time */
                 issued_at: string;
                 issued_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 issued_by_person?: string;
                 label?: string;
                 permissions: string[];
                 principal: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 /** Format: date-time */
                 revoked_at?: string;
                 revoked_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 revoked_by_person?: string;
                 /** @enum {string} */
                 status: "active" | "no_authority" | "expired" | "revoked";
@@ -18214,19 +18214,19 @@ export interface components {
                     /** Format: date-time */
                     granted_at: string;
                     granted_by: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     granted_by_person?: string;
                     id: string;
                     live: boolean;
                     principal: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     principal_person?: string;
                     /** @enum {string} */
                     principal_type: "user" | "machine";
                     /** Format: date-time */
                     removed_at?: string;
                     removed_by?: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     removed_by_person?: string;
                     removed_reason?: string;
                 }[];
@@ -18241,14 +18241,14 @@ export interface components {
                     }[];
                 }[];
                 principal: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 runs: {
                     bundle_ids: string[];
                     bundle_names: string[];
                     chain: {
                         actor: string;
-                        /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                        /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                         actor_person?: string;
                         /** Format: date-time */
                         at: string;
@@ -18264,17 +18264,17 @@ export interface components {
                     /** Format: date-time */
                     issued_at: string;
                     issued_by: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     issued_by_person?: string;
                     label?: string;
                     permissions: string[];
                     principal: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     principal_person?: string;
                     /** Format: date-time */
                     revoked_at?: string;
                     revoked_by?: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     revoked_by_person?: string;
                     /** @enum {string} */
                     status: "active" | "no_authority" | "expired" | "revoked";
@@ -18287,19 +18287,19 @@ export interface components {
                 /** Format: date-time */
                 granted_at: string;
                 granted_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 granted_by_person?: string;
                 id: string;
                 live: boolean;
                 principal: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 /** @enum {string} */
                 principal_type: "user" | "machine";
                 /** Format: date-time */
                 removed_at?: string;
                 removed_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 removed_by_person?: string;
                 removed_reason?: string;
             };
@@ -18325,7 +18325,7 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 created_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 created_by_person?: string;
                 description: string;
                 /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
@@ -18337,19 +18337,19 @@ export interface components {
                     /** Format: date-time */
                     granted_at: string;
                     granted_by: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     granted_by_person?: string;
                     id: string;
                     live: boolean;
                     principal: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     principal_person?: string;
                     /** @enum {string} */
                     principal_type: "user" | "machine";
                     /** Format: date-time */
                     removed_at?: string;
                     removed_by?: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     removed_by_person?: string;
                     removed_reason?: string;
                 }[];
@@ -18364,7 +18364,7 @@ export interface components {
                     bundle_names: string[];
                     chain: {
                         actor: string;
-                        /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                        /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                         actor_person?: string;
                         /** Format: date-time */
                         at: string;
@@ -18380,17 +18380,17 @@ export interface components {
                     /** Format: date-time */
                     issued_at: string;
                     issued_by: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     issued_by_person?: string;
                     label?: string;
                     permissions: string[];
                     principal: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     principal_person?: string;
                     /** Format: date-time */
                     revoked_at?: string;
                     revoked_by?: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     revoked_by_person?: string;
                     /** @enum {string} */
                     status: "active" | "no_authority" | "expired" | "revoked";
@@ -18424,7 +18424,7 @@ export interface components {
             /** Format: date-time */
             granted_at: string;
             granted_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             granted_by_person?: string;
             id: string;
             /** Format: date-time */
@@ -18434,7 +18434,7 @@ export interface components {
             /** Format: date-time */
             revoked_at?: string;
             revoked_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             revoked_by_person?: string;
             role: string;
             /** @description granted by the tenant's only operator: it may approve the granter's own run while single-operator mode holds */
@@ -18454,7 +18454,7 @@ export interface components {
                 /** Format: date-time */
                 granted_at: string;
                 granted_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 granted_by_person?: string;
                 id: string;
                 /** Format: date-time */
@@ -18464,7 +18464,7 @@ export interface components {
                 /** Format: date-time */
                 revoked_at?: string;
                 revoked_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 revoked_by_person?: string;
                 role: string;
                 /** @description granted by the tenant's only operator: it may approve the granter's own run while single-operator mode holds */
@@ -18499,7 +18499,7 @@ export interface components {
                 /** Format: date-time */
                 granted_at: string;
                 granted_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 granted_by_person?: string;
                 id: string;
                 /** Format: date-time */
@@ -18509,7 +18509,7 @@ export interface components {
                 /** Format: date-time */
                 revoked_at?: string;
                 revoked_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 revoked_by_person?: string;
                 role: string;
                 /** @description granted by the tenant's only operator: it may approve the granter's own run while single-operator mode holds */
@@ -18530,7 +18530,7 @@ export interface components {
             /** Format: date-time */
             next_start?: string;
             requested_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             rounds?: components["schemas"]["AccessRoundSummary"][];
             /** Format: date-time */
@@ -18555,7 +18555,7 @@ export interface components {
         };
         AccessChangeDecision: {
             approver_subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approver_subject_person?: string;
             /** Format: date-time */
             decided_at: string;
@@ -18597,7 +18597,7 @@ export interface components {
             /** @enum {string} */
             requested_action: "grant" | "modify" | "revoke" | "rotate" | "deploy" | "break_glass";
             requester_subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requester_subject_person?: string;
             required_approvals: number;
             resource: string;
@@ -18653,7 +18653,7 @@ export interface components {
         AccessDelegation: {
             active: boolean;
             created_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             delegate: string;
             /** Format: date-time */
@@ -18663,7 +18663,7 @@ export interface components {
             id: string;
             reason: string;
             reviewer: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             reviewer_person?: string;
             /** Format: date-time */
             until: string;
@@ -18695,7 +18695,7 @@ export interface components {
             /** Format: date-time */
             granted_at: string;
             granted_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             granted_by_person?: string;
             id: string;
             item_id: string;
@@ -18718,7 +18718,7 @@ export interface components {
             access_ref: string;
             by_default?: boolean;
             carried_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             carried_by_person?: string;
             change: string;
             /** Format: date-time */
@@ -18726,7 +18726,7 @@ export interface components {
             /** Format: date-time */
             decided_at?: string;
             decided_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             decided_by_person?: string;
             /** @enum {string} */
             decision?: "keep" | "withdraw" | "exception";
@@ -18746,7 +18746,7 @@ export interface components {
             reason?: string;
             resource: string;
             reviewer?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             reviewer_person?: string;
             reviewer_rule: string;
             /** @enum {string} */
@@ -18767,7 +18767,7 @@ export interface components {
             by_default?: boolean;
             campaign_name: string;
             carried_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             carried_by_person?: string;
             change: string;
             /** Format: date-time */
@@ -18775,7 +18775,7 @@ export interface components {
             /** Format: date-time */
             decided_at?: string;
             decided_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             decided_by_person?: string;
             /** @enum {string} */
             decision?: "keep" | "withdraw" | "exception";
@@ -18797,7 +18797,7 @@ export interface components {
             reason?: string;
             resource: string;
             reviewer?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             reviewer_person?: string;
             reviewer_rule: string;
             /** @enum {string} */
@@ -18830,7 +18830,7 @@ export interface components {
             /** Format: date-time */
             closed_at?: string;
             closed_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             closed_by_person?: string;
             counts?: components["schemas"]["AccessRoundCounts"];
             /** Format: date-time */
@@ -18867,7 +18867,7 @@ export interface components {
             /** Format: date-time */
             closed_at?: string;
             closed_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             closed_by_person?: string;
             counts?: components["schemas"]["AccessRoundCounts"];
             /** Format: date-time */
@@ -18884,7 +18884,7 @@ export interface components {
             bundle_names: string[];
             chain: {
                 actor: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 actor_person?: string;
                 /** Format: date-time */
                 at: string;
@@ -18900,17 +18900,17 @@ export interface components {
             /** Format: date-time */
             issued_at: string;
             issued_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             issued_by_person?: string;
             label?: string;
             permissions: string[];
             principal: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             principal_person?: string;
             /** Format: date-time */
             revoked_at?: string;
             revoked_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             revoked_by_person?: string;
             /** @enum {string} */
             status: "active" | "no_authority" | "expired" | "revoked";
@@ -18934,7 +18934,7 @@ export interface components {
                 bundle_names: string[];
                 chain: {
                     actor: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     actor_person?: string;
                     /** Format: date-time */
                     at: string;
@@ -18950,17 +18950,17 @@ export interface components {
                 /** Format: date-time */
                 issued_at: string;
                 issued_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 issued_by_person?: string;
                 label?: string;
                 permissions: string[];
                 principal: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 /** Format: date-time */
                 revoked_at?: string;
                 revoked_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 revoked_by_person?: string;
                 /** @enum {string} */
                 status: "active" | "no_authority" | "expired" | "revoked";
@@ -18973,7 +18973,7 @@ export interface components {
                 bundle_names: string[];
                 chain: {
                     actor: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     actor_person?: string;
                     /** Format: date-time */
                     at: string;
@@ -18989,17 +18989,17 @@ export interface components {
                 /** Format: date-time */
                 issued_at: string;
                 issued_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 issued_by_person?: string;
                 label?: string;
                 permissions: string[];
                 principal: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 /** Format: date-time */
                 revoked_at?: string;
                 revoked_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 revoked_by_person?: string;
                 /** @enum {string} */
                 status: "active" | "no_authority" | "expired" | "revoked";
@@ -19077,7 +19077,7 @@ export interface components {
             /** Format: date-time */
             offboarded_at?: string;
             offboarded_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             offboarded_by_person?: string;
             presence: components["schemas"]["AgentPresence"];
             relay_capabilities: components["schemas"]["AgentRelayCapability"][];
@@ -19775,7 +19775,7 @@ export interface components {
             /** Format: date-time */
             reviewed_at: string;
             reviewer: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             reviewer_person?: string;
         };
         ApplicationEstate: {
@@ -19957,7 +19957,7 @@ export interface components {
             approval_count: number;
             approvals: number;
             approver: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approver_person?: string;
             /** Format: uuid */
             id: string;
@@ -19973,7 +19973,7 @@ export interface components {
             approval_count: number;
             approvals: number;
             approver: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approver_person?: string;
             /** Format: uuid */
             id: string;
@@ -20018,7 +20018,7 @@ export interface components {
             /** Format: date-time */
             placed_at: string;
             placed_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             placed_by_person?: string;
             reason: string;
             /** Format: date-time */
@@ -20044,8 +20044,6 @@ export interface components {
             intent_digest: string;
             request_id: string;
             requester: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
-            requester_person?: string;
             required_approvals: number;
         };
         AssuranceAuditReference: {
@@ -20257,7 +20255,7 @@ export interface components {
             method: string;
             selectors: string[];
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             /** Format: date-time */
             verified_at: string;
@@ -20315,7 +20313,7 @@ export interface components {
             recovery_steps: string[];
             requested_ttl_seconds: number;
             requester: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requester_person?: string;
             required_permission: string;
             steps: string[];
@@ -20451,7 +20449,7 @@ export interface components {
             actor?: {
                 roles?: string[];
                 subject?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
             };
             data?: Record<string, never>;
@@ -20572,7 +20570,7 @@ export interface components {
             actor?: {
                 roles?: string[];
                 subject?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
             };
             data?: Record<string, never>;
@@ -20642,7 +20640,7 @@ export interface components {
             request_digest: string;
             rotation?: components["schemas"]["BreakglassRotation"];
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             /** Format: uuid */
             tenant_id: string;
@@ -20737,7 +20735,7 @@ export interface components {
             requested_ttl_seconds: number;
             required_permission: string;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             verification_steps: string[];
         };
@@ -20752,7 +20750,7 @@ export interface components {
             request_digest: string;
             request_id: string;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             /** Format: uuid */
             tenant_id: string;
@@ -20768,7 +20766,7 @@ export interface components {
             reason: string;
             request_id: string;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             ttl_seconds?: number;
         };
@@ -20788,13 +20786,13 @@ export interface components {
             request_id: string;
             requester: string;
             requester_named: boolean;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requester_person?: string;
             revocation_note?: string;
             /** Format: date-time */
             revocation_requested_at?: string;
             revocation_requested_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             revocation_requested_by_person?: string;
             serial?: string;
             subject: string;
@@ -20867,14 +20865,14 @@ export interface components {
             /** @description the attested subject, or a pattern with * that a person registered */
             subject: string;
             subject_pattern: boolean;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             /** @description the ID of the trust source whose keys verified the workload, the one platform the ID is bound to; empty until the next proof for a binding made before sources were kept */
             trust_source: string;
             /** Format: date-time */
             updated_at?: string;
             updated_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             updated_by_person?: string;
         };
         BrokerAgentIdentity: {
@@ -20973,7 +20971,7 @@ export interface components {
             recovery_steps: string[];
             requested_ttl_seconds: number;
             requester: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requester_person?: string;
             required_permission: string;
             scopes: string[];
@@ -21090,12 +21088,12 @@ export interface components {
             owner_id: string;
             /** @description the authenticated principal that asked for this identity (Q4); absent on older issuances */
             requested_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             requested_ttl_seconds: number;
             scopes: string[];
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             task_envelope_digest?: string;
         };
@@ -21496,7 +21494,7 @@ export interface components {
             /** Format: date-time */
             closed_at?: string;
             closed_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             closed_by_person?: string;
             /** Format: date-time */
             created_at: string;
@@ -21529,7 +21527,7 @@ export interface components {
                 parent?: string;
                 permitted_dns_domains: string[];
                 principal?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 principal_person?: string;
                 public_key_sha256?: string;
                 /** @description The words of the person who opened the ceremony. Everything else is read from what the approval covers. */
@@ -21714,7 +21712,7 @@ export interface components {
             ceremony_approved_by_people?: string[];
             ceremony_id: string;
             ceremony_opened_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             ceremony_opened_by_person?: string;
             /** Format: uuid */
             certificate_id: string;
@@ -21737,7 +21735,7 @@ export interface components {
             signed_at: string;
             standing_approval_id?: string;
             standing_approval_principal?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             standing_approval_principal_person?: string;
             /** @enum {string} */
             status: "active" | "ended" | "revoked";
@@ -21780,20 +21778,20 @@ export interface components {
             /** Format: date-time */
             granted_at: string;
             granted_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             granted_by_person?: string;
             /** Format: uuid */
             id: string;
             /** Format: date-time */
             last_signed_at?: string;
             principal: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             principal_person?: string;
             revoke_reason?: string;
             /** Format: date-time */
             revoked_at?: string;
             revoked_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             revoked_by_person?: string;
             /** @description How many CA CSRs were signed under the approval; each is in the audit trail. */
             signings: number;
@@ -22142,7 +22140,7 @@ export interface components {
             /** Format: date-time */
             enabled_at?: string;
             enabled_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             enabled_by_person?: string;
             id: string;
             last_error?: string;
@@ -22653,6 +22651,10 @@ export interface components {
             record_sha256: string;
             /** @description Markdown rendering of the signed record */
             rendering: string;
+            /** @description Who asked for the issuance that was approved, for a reader; it repeats record.issuance.approval.requester outside the signed record */
+            requester?: string;
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
+            requester_person?: string;
             /** @description Compact JWS over the record's exact bytes under the trstctl.audit-evidence/credential-assurance-record/v1 artifact domain; verify it with the audit JWK set you pinned */
             signed_record: string;
         };
@@ -23572,7 +23574,7 @@ export interface components {
             intent: components["schemas"]["CloudMachineChangeIntent"];
             intent_digest: string;
             requested_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             result?: components["schemas"]["CloudMachineChangeResult"];
             /** @enum {string} */
@@ -23589,7 +23591,7 @@ export interface components {
             name: string;
             sequence: number;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             /** Format: date-time */
             verified_at: string;
@@ -23765,7 +23767,7 @@ export interface components {
             operation_id: string;
             request_hash: string;
             requested_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             status: string;
             /** @enum {string} */
@@ -23797,7 +23799,7 @@ export interface components {
             /** Format: date-time */
             attached_at?: string;
             attached_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             attached_by_person?: string;
             chain_pem: string;
             code_signing_eku: boolean;
@@ -23877,7 +23879,7 @@ export interface components {
             /** Format: date-time */
             disabled_at?: string;
             disabled_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             disabled_by_person?: string;
             disabled_reason?: string;
             key_id: string;
@@ -23886,7 +23888,7 @@ export interface components {
             /** @description signer for a key held in the isolated signer, or the name of the HSM or KMS provider that holds it */
             location: string;
             replaced_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             replaced_by_person?: string;
             replaces?: string;
             /** Format: date-time */
@@ -24081,7 +24083,7 @@ export interface components {
                 /** Format: date-time */
                 at: string;
                 by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 by_person?: string;
                 reason: string;
                 storage?: {
@@ -24131,7 +24133,7 @@ export interface components {
             /** Format: date-time */
             next_run_at: string;
             recipient_ref?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             recipient_ref_person?: string;
             /** @enum {string} */
             report_type: "framework_evidence_pack" | "inventory_snapshot" | "cbom_posture" | "audit_summary" | "nhi_compliance_mapping" | "crypto_risk" | "customer_assurance" | "lifecycle_evidence" | "access_evidence" | "rotation_evidence" | "incident_response_evidence" | "qualification_evidence";
@@ -24186,7 +24188,7 @@ export interface components {
         CompromiseDeclaration: {
             count: number;
             decided_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             decided_by_person?: string;
             /** Format: date-time */
             declared_at: string;
@@ -24345,7 +24347,7 @@ export interface components {
             /** @enum {string} */
             severity: "critical" | "high" | "medium" | "low";
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             weak_crypto_context: number;
             workload_blast_radius: number;
@@ -24391,7 +24393,7 @@ export interface components {
             /** Format: date-time */
             set_at?: string;
             set_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             set_by_person?: string;
             /**
              * @description registration: a new tenant starts off; upgrade: a tenant that predates the switch, decided once from its own use; operator: a change with a reason.
@@ -24435,7 +24437,7 @@ export interface components {
             score: number;
             sensitivity: number;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
         };
         CredentialRiskList: {
@@ -24695,7 +24697,7 @@ export interface components {
                     reason?: string;
                     status: string;
                     subject: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     subject_person?: string;
                     via?: string;
                 }[];
@@ -24711,7 +24713,7 @@ export interface components {
                     id: string;
                     site?: string;
                     subject: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     subject_person?: string;
                     to?: string;
                 }[];
@@ -24971,7 +24973,7 @@ export interface components {
             trigger_path?: string;
             /** @description the first program that opened the file, with its host */
             trigger_subject?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             trigger_subject_person?: string;
             /** Format: date-time */
             triggered_at?: string;
@@ -25007,7 +25009,7 @@ export interface components {
             trigger_path?: string;
             /** @description the first principal that read the decoy's value */
             trigger_subject?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             trigger_subject_person?: string;
             /** Format: date-time */
             triggered_at?: string;
@@ -25267,7 +25269,7 @@ export interface components {
                 /** Format: date-time */
                 moved_at: string;
                 moved_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 moved_by_person?: string;
                 reference: string;
                 secret_name: string;
@@ -25279,10 +25281,10 @@ export interface components {
             /** Format: uuid */
             tenant_id: string;
             triage_actor?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             triage_actor_person?: string;
             triage_assignee?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             triage_assignee_person?: string;
             /** Format: date-time */
             triage_due_at?: string;
@@ -25461,7 +25463,7 @@ export interface components {
             id: string;
             rejected: number;
             requested_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             /** Format: uuid */
             required_agent_id?: string;
@@ -25603,7 +25605,7 @@ export interface components {
             /** @enum {string} */
             kind: "segment_never_swept" | "segment_stale" | "segment_excluded" | "segment_read_failed" | "class_unobservable" | "inventory_unobserved" | "addresses_outside_segments" | "source_never_run" | "source_failed" | "source_stale" | "source_time_conflict";
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
         };
         DistrustedRootRemovalRequest: {
@@ -25664,10 +25666,10 @@ export interface components {
             source_id: string;
             source_name: string;
             triage_actor?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             triage_actor_person?: string;
             triage_assignee?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             triage_assignee_person?: string;
             /** Format: date-time */
             triage_due_at?: string;
@@ -25740,7 +25742,7 @@ export interface components {
             refusals?: number;
             /** @description The subject whose request opened the lease; absent for a lease from before it was recorded. */
             requested_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             /** @description While revocation_status is pending: how often the provider was tried. */
             revocation_attempts?: number;
@@ -25916,7 +25918,7 @@ export interface components {
             permitted_dns_domains: string[];
             /** @description the delegation that renewed this one */
             renewed_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             renewed_by_person?: string;
             /** @description the delegation this one renewed */
             renewed_from?: string;
@@ -26378,7 +26380,7 @@ export interface components {
             /** Format: date-time */
             requested_at: string;
             requested_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             serving_fingerprint?: string;
             /**
@@ -26614,7 +26616,7 @@ export interface components {
             id: string;
             scopes: string[];
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             /** Format: uuid */
             tenant_id: string;
@@ -26641,7 +26643,7 @@ export interface components {
             required_permission: string;
             scopes: string[];
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             token_data_handling: string;
             verification_steps: string[];
@@ -26660,7 +26662,7 @@ export interface components {
             approval_count: number;
             approvals: number;
             approver: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approver_person?: string;
             /** Format: uuid */
             id: string;
@@ -26733,7 +26735,7 @@ export interface components {
             request_permission: string;
             requested_ttl_seconds: number;
             requester: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requester_person?: string;
             required_approvals: number;
             steps: string[];
@@ -26811,7 +26813,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             by_person?: string;
             reason: string;
             value: string;
@@ -26970,7 +26972,7 @@ export interface components {
         EstateShare: {
             active: boolean;
             agreed_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             agreed_by_person?: string;
             card?: components["schemas"]["EstateCard"];
             center: string;
@@ -27023,7 +27025,7 @@ export interface components {
             /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
             edit_revision?: string;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
         };
         EstateViewerList: {
@@ -27085,7 +27087,7 @@ export interface components {
             /** Format: date-time */
             closed_at?: string;
             closed_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             closed_by_person?: string;
             covers: {
                 kind: string;
@@ -27096,7 +27098,7 @@ export interface components {
             /** Format: date-time */
             declared_at: string;
             declared_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             declared_by_person?: string;
             id: string;
             reason: string;
@@ -27139,7 +27141,7 @@ export interface components {
         ExpiryCoverage: {
             /** @description Interim responder owner ID, empty when no responder is configured. This does not assign certificates. */
             responder_id: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             responder_id_person?: string;
             /** @description Reviewed revision. Empty before the first assignment. */
             revision: string;
@@ -27166,7 +27168,7 @@ export interface components {
             /** Format: date-time */
             accepted_at?: string;
             actor?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             actor_person?: string;
             assigned_to_you?: boolean;
             /** Format: date-time */
@@ -27196,7 +27198,7 @@ export interface components {
                 successor_id: string;
             };
             responder?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             responder_person?: string;
             shared_recovery?: {
                 applications: {
@@ -27377,7 +27379,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             delegation_id: string;
             device_attestation_roots_pem?: string[];
@@ -27410,7 +27412,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             delegation_id: string;
             device_attestation_roots_pem?: string[];
@@ -27429,7 +27431,7 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 created_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 created_by_person?: string;
                 delegation_id: string;
                 device_attestation_roots_pem?: string[];
@@ -27677,7 +27679,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             evidence_bundle?: string;
             evidence_bundle_format?: string;
@@ -28438,7 +28440,7 @@ export interface components {
                     warnings: string[];
                 };
                 subject: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
             }[];
             served?: {
@@ -28679,7 +28681,7 @@ export interface components {
             identity_name: string;
             key_plan?: {
                 consent_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 consent_by_person?: string;
                 /** Format: uuid */
                 consent_check_id?: string;
@@ -28765,7 +28767,7 @@ export interface components {
             /** Format: date-time */
             closed_at: string;
             closed_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             closed_by_person?: string;
             incident_id: string;
             resolution: string;
@@ -28778,13 +28780,13 @@ export interface components {
             /** Format: date-time */
             at: string;
             decided_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             decided_by_person?: string;
             event: string;
             event_id: string;
             section: string;
             subject?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
         };
         IncidentDeclareRequest: {
@@ -28801,7 +28803,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             evidence_bundle?: string;
             evidence_bundle_format?: string;
@@ -28840,7 +28842,7 @@ export interface components {
             /** Format: date-time */
             closed_at?: string;
             closed_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             closed_by_person?: string;
             covers: {
                 kind: string;
@@ -28851,7 +28853,7 @@ export interface components {
             /** Format: date-time */
             declared_at: string;
             declared_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             declared_by_person?: string;
             id: string;
             /** Format: date-time */
@@ -28908,7 +28910,7 @@ export interface components {
             /** Format: date-time */
             requested_at: string;
             requested_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             server_name: string;
             /**
@@ -29001,7 +29003,7 @@ export interface components {
             csr_supplied?: boolean;
             decided_at?: string;
             decided_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             decided_by_person?: string;
             decision_reason?: string;
             expires_at: string;
@@ -29022,14 +29024,14 @@ export interface components {
             issue_covered_by?: {
                 decided_at: string;
                 decided_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 decided_by_person?: string;
                 issuance_request_id: string;
                 single_operator?: boolean;
             };
             issued_at?: string;
             issued_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             issued_by_person?: string;
             issuer?: components["schemas"]["IssuanceRequestIssuer"];
             justification?: string;
@@ -29044,13 +29046,13 @@ export interface components {
             /** @description Current requested certificate lifetime for a pending or approved request: the pinned rule's default lifetime, or 30 days, before a signing policy limit. The request deadline is expires_at. */
             requested_ttl_seconds?: number;
             requester: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requester_person?: string;
             sole_operator?: boolean;
             /** @enum {string} */
             status: "requested" | "approved" | "denied" | "expired" | "cancelled" | "issued";
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             /** Format: uuid */
             tenant_id: string;
@@ -29134,11 +29136,11 @@ export interface components {
             /** @description Lifetime the selected rule asks for: its default lifetime, or 30 days. */
             requested_ttl_seconds?: number;
             requester: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requester_person?: string;
             steps: string[];
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             submission_effects: string[];
             warnings: string[];
@@ -29190,7 +29192,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             id: string;
             issuer_name: string;
@@ -29253,7 +29255,7 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 created_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 created_by_person?: string;
                 failed: number;
                 id: string;
@@ -29540,7 +29542,7 @@ export interface components {
             /** Format: date-time */
             requested_at: string;
             requested_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             resource_id: string;
             revoked: boolean;
@@ -29561,7 +29563,7 @@ export interface components {
                 /** Format: date-time */
                 requested_at: string;
                 requested_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 requested_by_person?: string;
                 resource_id: string;
                 revoked: boolean;
@@ -29709,7 +29711,7 @@ export interface components {
             trigger_path?: string;
             /** @description the first reader: the principal that read the Secret, or the client that used the token, with its address */
             trigger_subject?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             trigger_subject_person?: string;
             /** Format: date-time */
             triggered_at?: string;
@@ -29768,7 +29770,7 @@ export interface components {
             trigger_path?: string;
             /** @description the first reader: the principal that read the Secret, or the client that used the token, with its address */
             trigger_subject?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             trigger_subject_person?: string;
             /** Format: date-time */
             triggered_at?: string;
@@ -30135,7 +30137,7 @@ export interface components {
             queued_at: string;
             reason: string;
             requested_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             /** @enum {string} */
             status: "queued" | "checked_in" | "failed";
@@ -30170,7 +30172,7 @@ export interface components {
                 queued_at: string;
                 reason: string;
                 requested_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 requested_by_person?: string;
                 /** @enum {string} */
                 status: "queued" | "checked_in" | "failed";
@@ -30196,7 +30198,7 @@ export interface components {
             queued_at: string;
             reason: string;
             requested_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
         };
         MDMCheckInWaveApproval: {
@@ -30229,7 +30231,7 @@ export interface components {
                 queued_at: string;
                 reason: string;
                 requested_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 requested_by_person?: string;
             }[];
         };
@@ -30489,7 +30491,7 @@ export interface components {
             exchange_audiences?: {
                 audiences?: string[];
                 subject?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
             }[];
             /** @description how many token exchanges (POST /oauth2/token) one subject token of the method may make before it expires (M4-L4), 2 to 10; absent means one. */
@@ -30570,7 +30572,7 @@ export interface components {
             expires_at: string;
             method: string;
             principal: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             principal_person?: string;
             /** @description The earlier session the request named in replaces was ended. */
             replaced?: boolean;
@@ -30587,12 +30589,12 @@ export interface components {
             issued_at: string;
             method: string;
             principal: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             principal_person?: string;
             /** Format: date-time */
             revoked_at?: string;
             revoked_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             revoked_by_person?: string;
             scopes?: string[];
             session_id?: string;
@@ -30629,7 +30631,7 @@ export interface components {
             action: "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize";
             approvals: number;
             approver: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approver_person?: string;
             resource: string;
         };
@@ -30809,7 +30811,7 @@ export interface components {
             /** Format: uuid */
             provider_tenant_id: string;
             provisioned_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             provisioned_by_person?: string;
             region?: string;
             slo_tier?: string;
@@ -30849,7 +30851,7 @@ export interface components {
             /** Format: date-time */
             offboarded_at?: string;
             offboarded_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             offboarded_by_person?: string;
             roles: string[];
             scim_identity?: {
@@ -30912,7 +30914,7 @@ export interface components {
             /** Format: uuid */
             request_id: string;
             requester: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requester_person?: string;
             required_approvals: number;
             resource_id: string;
@@ -31660,10 +31662,10 @@ export interface components {
             name: string;
             pending_count: number;
             requested_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             reviewer_subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             reviewer_subject_person?: string;
             revoked_count: number;
             scope: string;
@@ -31736,7 +31738,7 @@ export interface components {
             /** Format: date-time */
             decided_at?: string;
             decision_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             decision_by_person?: string;
             decision_evidence_refs?: string[];
             decision_reason?: string;
@@ -31887,7 +31889,7 @@ export interface components {
             /** Format: date-time */
             assigned_at: string;
             assigned_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             assigned_by_person?: string;
             items: components["schemas"]["NHIStaleHandoffItem"][];
             notice_queued: boolean;
@@ -32280,7 +32282,7 @@ export interface components {
             /** Format: uuid */
             finding_id: string;
             principal?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             principal_person?: string;
             /** @enum {string} */
             provider: "okta" | "microsoft" | "google";
@@ -32324,7 +32326,7 @@ export interface components {
             group?: string;
             roles?: string[];
             subject?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             /** Format: uuid */
             tenant_id: string;
@@ -32412,7 +32414,7 @@ export interface components {
                 certificate_requests?: {
                     id: string;
                     subject: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     subject_person?: string;
                 }[];
                 /** @description Emergency responder entries this call removed. */
@@ -32879,7 +32881,7 @@ export interface components {
             /** Format: date-time */
             ownership_verified_at?: string;
             ownership_verified_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             ownership_verified_by_person?: string;
             service?: string;
             /** Format: uuid */
@@ -33037,7 +33039,7 @@ export interface components {
             asset_names?: string[];
             assets: number;
             assigned_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             assigned_by_person?: string;
             /** @enum {string} */
             mail: "mail" | "console_only";
@@ -33107,7 +33109,7 @@ export interface components {
                 asset_names?: string[];
                 assets: number;
                 assigned_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 assigned_by_person?: string;
                 /** @description The deputy of an owner, or the owner of a deputy. */
                 other?: string;
@@ -33137,7 +33139,7 @@ export interface components {
             /** Format: date-time */
             assigned_at: string;
             assigned_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             assigned_by_person?: string;
             /** Format: uuid */
             owner_id: string;
@@ -33228,7 +33230,7 @@ export interface components {
             /** Format: date-time */
             granted_at: string;
             granted_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             granted_by_person?: string;
             /** Format: uuid */
             id: string;
@@ -33239,7 +33241,7 @@ export interface components {
             /** Format: date-time */
             revoked_at?: string;
             revoked_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             revoked_by_person?: string;
         };
         OwnershipExceptionList: {
@@ -33287,7 +33289,7 @@ export interface components {
             /** Format: date-time */
             saved_at: string;
             saved_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             saved_by_person?: string;
             web_sign_in?: components["schemas"]["PAMWebSignIn"];
         };
@@ -33363,7 +33365,7 @@ export interface components {
             /** Format: date-time */
             actioned_at?: string;
             actioned_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             actioned_by_person?: string;
             /** Format: uuid */
             approval_request_id?: string;
@@ -33400,7 +33402,7 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             target_id: string;
             /** @enum {string} */
@@ -33422,7 +33424,7 @@ export interface components {
             /** Format: date-time */
             saved_at: string;
             saved_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             saved_by_person?: string;
             /** @description the rule may approve its own author's requests, but only while single-operator mode holds for the author (checked at each use; refused under regulated governance) */
             single_operator?: boolean;
@@ -33487,14 +33489,14 @@ export interface components {
             /** Format: date-time */
             opened_at: string;
             opened_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             opened_by_person?: string;
             people: components["schemas"]["PAMCasePerson"][];
             reason?: string;
             reopen_reason?: string;
             review_comment?: string;
             reviewed_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             reviewed_by_person?: string;
             revision: number;
             sessions: components["schemas"]["PAMCaseSession"][];
@@ -33509,7 +33511,7 @@ export interface components {
             /** Format: date-time */
             added_at: string;
             added_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             added_by_person?: string;
             bytes: number;
             chunks: number;
@@ -33540,7 +33542,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             by_person?: string;
             held_now: boolean;
             meaning: string;
@@ -33563,7 +33565,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             by_person?: string;
             read: string[];
             refused: string[];
@@ -33597,12 +33599,12 @@ export interface components {
             /** Format: date-time */
             added_at: string;
             added_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             added_by_person?: string;
             cannot_read?: string[];
             role: string;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
         };
         PAMCasePersonRequest: {
@@ -33628,11 +33630,11 @@ export interface components {
             /** Format: date-time */
             linked_at: string;
             linked_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             linked_by_person?: string;
             recording?: string;
             requested_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             /** Format: date-time */
             started_at?: string;
@@ -33672,7 +33674,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             by_person?: string;
             kind: string;
             session_id?: string;
@@ -33688,7 +33690,7 @@ export interface components {
             /** Format: date-time */
             ended_at?: string;
             ended_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             ended_by_person?: string;
             /** Format: date-time */
             expires_at: string;
@@ -33697,7 +33699,7 @@ export interface components {
             /** Format: uuid */
             request_id: string;
             requested_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             /** Format: date-time */
             revealed_at: string;
@@ -34139,7 +34141,7 @@ export interface components {
             removed: number;
             /** @description the principal who ran it, or scheduler */
             requested_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             /** Format: date-time */
             started_at: string;
@@ -34171,7 +34173,7 @@ export interface components {
                 removed: number;
                 /** @description the principal who ran it, or scheduler */
                 requested_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 requested_by_person?: string;
                 /** Format: date-time */
                 started_at: string;
@@ -34183,7 +34185,7 @@ export interface components {
             /** Format: date-time */
             saved_at: string;
             saved_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             saved_by_person?: string;
         };
         PAMDiscoverySourceDeleted: {
@@ -34218,7 +34220,7 @@ export interface components {
             opened_at: string;
             reason: string;
             responder: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             responder_person?: string;
             review: {
                 notes?: string;
@@ -34227,7 +34229,7 @@ export interface components {
                 /** Format: date-time */
                 reviewed_at?: string;
                 reviewer?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 reviewer_person?: string;
                 /** @description the responder reviewed their own emergency access as the tenant's only operator (single-operator mode) */
                 sole_operator?: boolean;
@@ -34282,7 +34284,7 @@ export interface components {
             /** Format: date-time */
             saved_at: string;
             saved_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             saved_by_person?: string;
             /** @description registered targets in the folder */
             targets: number;
@@ -34358,7 +34360,7 @@ export interface components {
             /** Format: date-time */
             saved_at: string;
             saved_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             saved_by_person?: string;
         };
         PAMGatewayPoolDeleted: {
@@ -34392,7 +34394,7 @@ export interface components {
             /** Format: date-time */
             imported_at: string;
             imported_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             imported_by_person?: string;
             key: string;
             kind: string;
@@ -34540,7 +34542,7 @@ export interface components {
              */
             source: "command" | "sql" | "result" | "output" | "index" | "request";
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             target_id: string;
             target_type: string;
@@ -34581,7 +34583,7 @@ export interface components {
             certificate: string;
             key_id: string;
             principal: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             principal_person?: string;
             serial: number;
             /** Format: date-time */
@@ -34592,7 +34594,7 @@ export interface components {
             binding_digest: string;
             latest_scan?: components["schemas"]["PAMServiceDependentScanHead"];
             saved_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             saved_by_person?: string;
             /** Format: date-time */
             updated_at: string;
@@ -34629,7 +34631,7 @@ export interface components {
         };
         PAMServiceDependentReview: {
             actor: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             actor_person?: string;
             /** Format: int64 */
             entry_count: number;
@@ -34721,7 +34723,7 @@ export interface components {
         };
         PAMServiceDependentRotation: {
             actor: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             actor_person?: string;
             /** Format: uuid */
             command_id: string;
@@ -34824,7 +34826,7 @@ export interface components {
             /** Format: date-time */
             queued_at: string;
             queued_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             queued_by_person?: string;
             /** Format: uuid */
             queued_event_id: string;
@@ -34934,7 +34936,7 @@ export interface components {
             postgres?: components["schemas"]["PAMPostgresCredential"];
             reason?: string;
             requested_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             /** Format: date-time */
             revocation_failed_at?: string;
@@ -34943,7 +34945,7 @@ export interface components {
             /** Format: date-time */
             revocation_requested_at?: string;
             revocation_requested_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             revocation_requested_by_person?: string;
             role: string;
             ssh?: components["schemas"]["PAMSSHCredential"];
@@ -34951,7 +34953,7 @@ export interface components {
             started_at: string;
             status: string;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             target_id: string;
             target_type: string;
@@ -35070,7 +35072,7 @@ export interface components {
             /** Format: date-time */
             disabled_at?: string;
             disabled_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             disabled_by_person?: string;
             disabled_reason?: string;
             /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
@@ -35115,7 +35117,7 @@ export interface components {
             /** Format: date-time */
             registered_at?: string;
             registered_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             registered_by_person?: string;
             /** @description how many times a registered target was saved; a change names it */
             revision?: number;
@@ -35333,7 +35335,7 @@ export interface components {
             /** Format: date-time */
             queued_at: string;
             queued_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             queued_by_person?: string;
             /** Format: uuid */
             queued_event_id: string;
@@ -35549,7 +35551,7 @@ export interface components {
             name: string;
             observed_traffic_window_seconds?: number;
             requested_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requested_by_person?: string;
             require_observed_traffic?: boolean;
             signed_report?: {
@@ -35656,7 +35658,7 @@ export interface components {
             covered_by?: {
                 decided_at: string;
                 decided_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 decided_by_person?: string;
                 issuance_request_id: string;
                 single_operator?: boolean;
@@ -35683,7 +35685,7 @@ export interface components {
             own_request?: boolean;
             reason?: string;
             requester: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requester_person?: string;
             required_approvals: number;
             resource_id: string;
@@ -35773,13 +35775,13 @@ export interface components {
             /** Format: date-time */
             accepted_at: string;
             agreed_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             agreed_by_person?: string;
             approved_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approved_by_person?: string;
             created_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             drift: components["schemas"]["PolicyRef"][];
             /** Format: date-time */
@@ -35842,12 +35844,12 @@ export interface components {
         PolicyDryRunInputSummary: {
             action?: string;
             actor?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             actor_person?: string;
             permission?: string;
             profile?: string;
             subject?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             /** Format: uuid */
             tenant_id: string;
@@ -35874,13 +35876,13 @@ export interface components {
         };
         PolicyExemption: {
             accountable_owner: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             accountable_owner_person?: string;
             center_id: string;
             /** Format: date-time */
             closed_at?: string;
             closed_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             closed_by_person?: string;
             closure_evidence?: string;
             compensating_control: string;
@@ -35890,7 +35892,7 @@ export interface components {
             /** Format: date-time */
             granted_at: string;
             granted_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             granted_by_person?: string;
             id: string;
             object: components["schemas"]["PolicyRef"];
@@ -35931,7 +35933,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             decided_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             decided_by_person?: string;
             reason: string;
             site_id: string;
@@ -35974,13 +35976,13 @@ export interface components {
             /** Format: date-time */
             approved_at?: string;
             approved_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approved_by_person?: string;
             change_set: components["schemas"]["ChangeSet"];
             /** Format: date-time */
             created_at: string;
             created_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             description?: string;
             digest: string;
@@ -36001,7 +36003,7 @@ export interface components {
         };
         PolicyReportedExemption: {
             accountable_owner: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             accountable_owner_person?: string;
             closed: boolean;
             compensating_control: string;
@@ -36021,7 +36023,7 @@ export interface components {
             /** Format: date-time */
             started_at: string;
             started_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             started_by_person?: string;
             /** @enum {string} */
             state: "running" | "paused" | "halted" | "completed" | "taken_back";
@@ -36069,7 +36071,7 @@ export interface components {
             changed: {
                 action: string;
                 actor?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 actor_person?: string;
                 /** Format: date-time */
                 at: string;
@@ -36077,7 +36079,7 @@ export interface components {
                 names: string[];
                 reason?: string;
                 subject?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
                 was_allowed: boolean;
                 would_allow: boolean;
@@ -36107,7 +36109,7 @@ export interface components {
             /** Format: date-time */
             activated_at?: string;
             activated_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             activated_by_person?: string;
             active: boolean;
             audit_event?: string;
@@ -36115,7 +36117,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             description?: string;
             evidence_refs: string[];
@@ -36384,7 +36386,7 @@ export interface components {
             };
             ssh_keys?: Record<string, never>[];
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             subject_ref: string;
             tenant_id: string;
@@ -36406,7 +36408,7 @@ export interface components {
         Profile: {
             active?: boolean;
             created_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             /** @description True when the active rule has reached its end date and issues nothing. */
             ended?: boolean;
@@ -36450,7 +36452,7 @@ export interface components {
         };
         ProfileEditApprovalDecision: {
             approver: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approver_person?: string;
             /** Format: date-time */
             at: string;
@@ -36485,7 +36487,7 @@ export interface components {
             profile_id?: string;
             profile_name: string;
             requester: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requester_person?: string;
             required_approvals: number;
             resource: string;
@@ -36544,7 +36546,7 @@ export interface components {
             grant_id: string;
             reason?: string;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
         };
         ProviderAccessConsentInput: {
@@ -36560,7 +36562,7 @@ export interface components {
                 grant_id: string;
                 reason?: string;
                 subject: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
             }[];
         };
@@ -36575,7 +36577,7 @@ export interface components {
             /** Format: date-time */
             set_at?: string;
             set_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             set_by_person?: string;
         };
         ProviderAccessPolicyInput: {
@@ -36612,14 +36614,14 @@ export interface components {
                 /** Format: date-time */
                 at: string;
                 by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 by_person?: string;
                 /** Format: date-time */
                 expires_at?: string;
                 reason: string;
                 scopes?: string[];
                 subject: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
             }[];
             /** @description The longest a token made on the deployment host for this tenant may live once its own people hold it. */
@@ -36637,7 +36639,7 @@ export interface components {
             /** Format: date-time */
             set_at: string;
             set_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             set_by_person?: string;
             /** @description The newest work sessions of the provider's staff. */
             work: components["schemas"]["ProviderWorkSession"][];
@@ -36669,7 +36671,7 @@ export interface components {
             /** Format: date-time */
             ended_at?: string;
             ended_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             ended_by_person?: string;
             /** Format: date-time */
             expires_at: string;
@@ -36686,9 +36688,9 @@ export interface components {
             opened_at: string;
             operator: string;
             operator_id: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             operator_id_person?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             operator_person?: string;
             reason: string;
             role: string;
@@ -36751,7 +36753,7 @@ export interface components {
             /** Format: date-time */
             started_at: string;
             started_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             started_by_person?: string;
             /** @enum {string} */
             status: "running" | "completed";
@@ -36797,7 +36799,7 @@ export interface components {
                 /** Format: date-time */
                 started_at: string;
                 started_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 started_by_person?: string;
                 /** @enum {string} */
                 status: "running" | "completed";
@@ -36820,7 +36822,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             data_set: {
                 failure?: {
@@ -36861,7 +36863,7 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 created_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 created_by_person?: string;
                 data_set: {
                     failure?: {
@@ -37008,7 +37010,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             evidence_refs: string[];
             /** Format: uuid */
@@ -37142,7 +37144,7 @@ export interface components {
             /** Format: date-time */
             acknowledged_at?: string;
             acknowledged_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             acknowledged_by_person?: string;
             /** Format: date-time */
             cut_at?: string;
@@ -37344,7 +37346,7 @@ export interface components {
                 how: "itself" | "chain" | "issuer_key_id" | "issuer_name";
                 reason?: string;
                 subject?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
             };
             dns_names?: string[];
@@ -37658,7 +37660,7 @@ export interface components {
         SSHAttestedUserCert: {
             /** @description Authenticated issuer subject recorded for this certificate, not an independently approved identity. */
             approver: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approver_person?: string;
             attestation: components["schemas"]["Attestation"];
             certificate: string;
@@ -37674,7 +37676,7 @@ export interface components {
         SSHAttestedUserCertPreview: {
             /** @description Authenticated issuer subject that this request will record; this is not a separate two-person approval. */
             approver: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approver_person?: string;
             /** @enum {string} */
             attestation_verification: "execution_only";
@@ -37940,7 +37942,7 @@ export interface components {
             /** @description SHA-256 of the release list; a reset signs it */
             release_sha256: string;
             reset_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             reset_by_person?: string;
             /**
              * Format: date-time
@@ -38012,7 +38014,7 @@ export interface components {
             krl: components["schemas"]["SSHStatus"];
             release_sha256: string;
             reset_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             reset_by_person?: string;
             /** Format: date-time */
             reset_not_after: string;
@@ -38167,7 +38169,7 @@ export interface components {
             plan: components["schemas"]["SSHTrustFleetPlan"];
             plan_digest: string;
             requester: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             requester_person?: string;
             /**
              * @description attention_required whenever a host failed or refused, even with other hosts still queued past the window; execution_window_expired only when hosts are queued past it and none failed. window_expired reports the expiry on its own.
@@ -38252,7 +38254,7 @@ export interface components {
         };
         SSOPersonSessionsEnded: {
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
         };
         ScaleBackpressureRule: {
@@ -38399,7 +38401,7 @@ export interface components {
             roles: string[];
             secret: string;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             surfaces: {
                 allowed: boolean;
@@ -38464,7 +38466,7 @@ export interface components {
             approval_count: number;
             approvals: number;
             approver: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             approver_person?: string;
             /** Format: uuid */
             id: string;
@@ -38527,7 +38529,7 @@ export interface components {
                 written_at: string;
                 /** @description the subject that wrote the version; absent for a version from before it was kept */
                 written_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 written_by_person?: string;
                 /**
                  * @description by what the version was written; absent for a version from before it was kept
@@ -38577,18 +38579,18 @@ export interface components {
                 read: string[];
                 secrets: string[];
                 subject: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
             }[];
             /** Format: date-time */
             created_at: string;
             created_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             /** Format: date-time */
             cut_over_at?: string;
             cut_over_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             cut_over_by_person?: string;
             digest: string;
             id: string;
@@ -38659,7 +38661,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             environments?: {
                 /** @enum {string} */
@@ -38686,7 +38688,7 @@ export interface components {
                 /** Format: date-time */
                 granted_at: string;
                 granted_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 granted_by_person?: string;
                 /**
                  * @description present when a tenant administrator made the grant for a project that had no administrator
@@ -38698,7 +38700,7 @@ export interface components {
                 /** @enum {string} */
                 role: "viewer" | "developer" | "admin";
                 subject: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
             }[];
             name?: string;
@@ -38763,7 +38765,7 @@ export interface components {
             /** Format: date-time */
             granted_at: string;
             granted_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             granted_by_person?: string;
             /**
              * @description present when a tenant administrator made the grant for a project that had no administrator
@@ -38775,7 +38777,7 @@ export interface components {
             /** @enum {string} */
             role: "viewer" | "developer" | "admin";
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
         };
         SecretProjectMemberRequest: {
@@ -39192,7 +39194,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             defined_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             defined_by_person?: string;
             delete_scope: string;
             destination_prefix?: string;
@@ -39350,7 +39352,7 @@ export interface components {
             result_version: number;
             retire_after_seconds?: number;
             retire_approved_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             retire_approved_by_person?: string;
             /** Format: date-time */
             retire_not_before?: string;
@@ -39567,7 +39569,7 @@ export interface components {
             status: "ready" | "active" | "disabled" | "offline_disabled" | "exchange_failed";
             status_reason: string;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
             target_id: string;
             target_scope: string;
@@ -39771,7 +39773,7 @@ export interface components {
             /** Format: date-time */
             set_at: string;
             set_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             set_by_person?: string;
             /** @description True when the caller currently has sole-operator standing for every kind of request they can decide (see kinds for each one). Each approval still checks its required permission and tenant membership at decision time. */
             sole_operator_standing?: boolean;
@@ -39798,7 +39800,7 @@ export interface components {
             /** Format: date-time */
             installed_at?: string;
             installed_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             installed_by_person?: string;
             team_id?: string;
             team_name?: string;
@@ -39834,7 +39836,7 @@ export interface components {
                 linked_at: string;
                 slack_user_id: string;
                 subject: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
             }[];
         };
@@ -39871,7 +39873,7 @@ export interface components {
             fingerprint_sha256: string;
             renewal_route: string;
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
         };
         SwitchingImport: {
@@ -39889,7 +39891,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             format: string;
             gap_counts: {
@@ -39913,7 +39915,7 @@ export interface components {
                 /** Format: date-time */
                 requested_at?: string;
                 requested_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 requested_by_person?: string;
                 round: number;
             };
@@ -39934,7 +39936,7 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 created_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 created_by_person?: string;
                 format: string;
                 gap_counts: {
@@ -39958,7 +39960,7 @@ export interface components {
                     /** Format: date-time */
                     requested_at?: string;
                     requested_by?: string;
-                    /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                     requested_by_person?: string;
                     round: number;
                 };
@@ -40099,7 +40101,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             created_by_person?: string;
             id: string;
             import_id: string;
@@ -40112,7 +40114,7 @@ export interface components {
             /** Format: date-time */
             rolled_back_at?: string;
             rolled_back_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             rolled_back_by_person?: string;
             rows: {
                 identity_id: string;
@@ -40137,7 +40139,7 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 created_by: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 created_by_person?: string;
                 id: string;
                 import_id: string;
@@ -40150,7 +40152,7 @@ export interface components {
                 /** Format: date-time */
                 rolled_back_at?: string;
                 rolled_back_by?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 rolled_back_by_person?: string;
                 rows: {
                     identity_id: string;
@@ -40416,7 +40418,7 @@ export interface components {
             failure_code?: string;
             generation?: number;
             last_transition_actor?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             last_transition_actor_person?: string;
             /** Format: date-time */
             last_transition_at?: string;
@@ -40514,7 +40516,7 @@ export interface components {
                 group?: string;
                 roles?: string[];
                 subject?: string;
-                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
                 tenant_id: string;
             }[];
@@ -41011,7 +41013,7 @@ export interface components {
             /** Format: date-time */
             released_at?: string;
             released_by?: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             released_by_person?: string;
             /** @description Outcome-uncertain markers cleared (or, while pending, that this request covers). */
             released_markers: number;
@@ -41462,7 +41464,7 @@ export interface components {
             reason: string;
             selectors: string[];
             subject: string;
-            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
             subject_person?: string;
         };
         WorkloadCertificate: {

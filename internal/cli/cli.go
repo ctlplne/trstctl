@@ -35,6 +35,7 @@ import (
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/lifetime"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/secretjson"
@@ -1263,12 +1264,27 @@ func splitArgs(args, queryNames []string) (positionals []string, query url.Value
 	return positionals, query, bodyFile, force, nil
 }
 
-// readBody reads a request body from a file, or stdin when the path is "-".
-func readBody(path string, stdin io.Reader) ([]byte, error) {
+// readBody reads a request body from a file, or stdin when the path is "-". A field that
+// stands twice in a JSON file is refused here, before a command rewrites the body.
+func readBody(path string, stdin io.Reader) (body []byte, err error) {
 	if path == "-" {
-		return io.ReadAll(stdin)
+		body, err = io.ReadAll(stdin)
+	} else {
+		body, err = os.ReadFile(path) // #nosec G304 -- operator-passed local file argument on their own command line (CWE-22)
 	}
-	return os.ReadFile(path) // #nosec G304 -- operator-passed local file argument on their own command line (CWE-22)
+	if err != nil || !startsJSON(body) {
+		return body, err
+	}
+	// The names under values, data and input are the operator's own.
+	if err := inputtext.OneSpelling(body, "values", "data", "input"); errors.Is(err, inputtext.ErrSecondSpelling) {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return body, nil
+}
+
+func startsJSON(body []byte) bool {
+	body = bytes.TrimSpace(body)
+	return len(body) > 0 && (body[0] == '{' || body[0] == '[')
 }
 
 // do performs the HTTP request and returns the status and response body.

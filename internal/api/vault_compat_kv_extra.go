@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"bytes"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -314,7 +315,11 @@ func (a *API) vaultCapabilitiesSelf(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req vaultCapabilitiesSelfRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+	raw, err := readOneSpelling(http.MaxBytesReader(w, r.Body, 1<<16), &req, 1<<16)
+	if err == nil {
+		err = json.NewDecoder(bytes.NewReader(raw)).Decode(&req)
+	}
+	if err != nil {
 		writeVaultError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}

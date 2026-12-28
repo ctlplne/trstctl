@@ -137,8 +137,9 @@ func (s *Service) claim(ctx context.Context, tenantID string) (installationID, s
 	return installationID, source, raw, err
 }
 
-// ReadUploads works off every waiting export, one after another. Once the license
-// has ended, what waits stays as it is.
+// ReadUploads works off every waiting export, one of each organization in turn, so that an
+// organization that keeps on uploading holds up no other. Once the license has ended, what
+// waits stays as it is.
 func (s *Service) ReadUploads(ctx context.Context) error {
 	if s.writable() != nil {
 		return nil
@@ -148,18 +149,22 @@ func (s *Service) ReadUploads(ctx context.Context) error {
 		return err
 	}
 	var failures []error
-	for _, t := range tenants {
-		for ctx.Err() == nil {
+	for len(tenants) > 0 && ctx.Err() == nil {
+		waiting := tenants[:0]
+		for _, t := range tenants {
+			if ctx.Err() != nil {
+				break
+			}
 			id, source, raw, err := s.claim(ctx, t.TenantID)
-			if err != nil || id == "" {
-				failures = append(failures, err)
-				break
+			if err == nil && id != "" {
+				err = s.readUpload(ctx, t.TenantID, id, source, raw)
+				if err == nil {
+					waiting = append(waiting, t)
+				}
 			}
-			if err := s.readUpload(ctx, t.TenantID, id, source, raw); err != nil {
-				failures = append(failures, err)
-				break
-			}
+			failures = append(failures, err)
 		}
+		tenants = waiting
 	}
 	return errors.Join(failures...)
 }

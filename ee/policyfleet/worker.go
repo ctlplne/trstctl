@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"sync"
 	"time"
+	"trstctl.com/trstctl/internal/tenantturns"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -272,8 +273,6 @@ func (r *Runner) Round(ctx context.Context, s *Service) error {
 	if err != nil {
 		return err
 	}
-	slots := make(chan struct{}, checksAtOnce)
-	var group sync.WaitGroup
 	var mu sync.Mutex
 	var failures []error
 	fail := func(err error) {
@@ -283,6 +282,8 @@ func (r *Runner) Round(ctx context.Context, s *Service) error {
 			mu.Unlock()
 		}
 	}
+	var organizations []string
+	waiting := map[string][]string{}
 	for _, tenant := range tenants {
 		fail(s.ExpireExemptions(ctx, tenant.TenantID))
 		centers, err := s.Centers(ctx, tenant.TenantID)
@@ -290,21 +291,18 @@ func (r *Runner) Round(ctx context.Context, s *Service) error {
 			fail(err)
 			continue
 		}
+		organizations = append(organizations, tenant.TenantID)
 		for _, c := range centers {
-			if c.EndedAt != nil || !r.due(tenant.TenantID+"/"+c.ID, s.now()) {
-				continue
+			if c.EndedAt == nil && r.due(tenant.TenantID+"/"+c.ID, s.now()) {
+				waiting[tenant.TenantID] = append(waiting[tenant.TenantID], c.ID)
 			}
-			slots <- struct{}{}
-			group.Add(1)
-			go func() {
-				defer group.Done()
-				defer func() { <-slots }()
-				_, err := s.Check(ctx, tenant.TenantID, c.ID)
-				fail(err)
-			}()
 		}
 	}
-	group.Wait()
+	// No budget: each center that is due is marked as tried, so none of them is put off.
+	tenantturns.Run(ctx, organizations, waiting, checksAtOnce, 0, func(ctx context.Context, tenantID, centerID string) {
+		_, err := s.Check(ctx, tenantID, centerID)
+		fail(err)
+	})
 	return errors.Join(failures...)
 }
 

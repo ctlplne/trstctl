@@ -25,6 +25,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/orchestrator"
 	corestore "trstctl.com/trstctl/internal/store"
@@ -441,6 +442,10 @@ func (h *handler) serveIdempotentMutation(w http.ResponseWriter, r *http.Request
 	}
 	if len(body) > maxProviderMutationBody {
 		writeProviderError(w, operatorInput(errors.New("provider: mutation body exceeds 2 MiB")))
+		return
+	}
+	if err := inputtext.OneSpelling(body); errors.Is(err, inputtext.ErrSecondSpelling) {
+		writeProviderError(w, operatorInput(fmt.Errorf("provider: %w", err)))
 		return
 	}
 	op, ok := h.operatorForMutation(r)

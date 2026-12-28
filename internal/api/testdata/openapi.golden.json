@@ -349,7 +349,7 @@
             "type": "string"
           },
           "set_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -1819,7 +1819,7 @@
             "type": "string"
           },
           "retired_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -2218,7 +2218,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "serial": {
@@ -2351,7 +2351,7 @@
                   "type": "string"
                 },
                 "requested_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "serial": {
@@ -3326,7 +3326,7 @@
             "type": "string"
           },
           "approver_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "ca_config": {
@@ -3355,7 +3355,7 @@
             "type": "string"
           },
           "decided_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "digest": {
@@ -3499,7 +3499,7 @@
             "type": "string"
           },
           "approver_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "ca_config": {
@@ -3525,7 +3525,7 @@
             "type": "string"
           },
           "decided_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "digest": {
@@ -4057,7 +4057,7 @@
                   "type": "string"
                 },
                 "requester_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "template": {
@@ -4177,7 +4177,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "groups": {
@@ -4285,7 +4285,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "groups": {
@@ -4335,7 +4335,7 @@
             "type": "string"
           },
           "accepted_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "accepted_reason": {
@@ -4931,7 +4931,7 @@
             "type": "string"
           },
           "minted_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "origin": {
@@ -4971,7 +4971,7 @@
             "type": "string"
           },
           "revoked_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "scopes": {
@@ -4984,7 +4984,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -5076,7 +5076,7 @@
             "type": "string"
           },
           "minted_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "origin": {
@@ -5103,7 +5103,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -5747,7 +5747,7 @@
                 "type": "string"
               },
               "principal_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "q": {
@@ -5782,7 +5782,7 @@
                   "type": "string"
                 },
                 "actor_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "at": {
@@ -5811,7 +5811,7 @@
                   "type": "string"
                 },
                 "principal_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "run_id": {
@@ -5874,7 +5874,7 @@
                   "type": "string"
                 },
                 "actor_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "at": {
@@ -5903,7 +5903,7 @@
                   "type": "string"
                 },
                 "principal_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "run_id": {
@@ -5977,7 +5977,7 @@
                   "type": "string"
                 },
                 "granted_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "id": {
@@ -5990,7 +5990,7 @@
                   "type": "string"
                 },
                 "principal_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "principal_type": {
@@ -6008,7 +6008,7 @@
                   "type": "string"
                 },
                 "removed_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "removed_reason": {
@@ -6073,7 +6073,7 @@
             "type": "string"
           },
           "principal_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "runs": {
@@ -6098,7 +6098,7 @@
                         "type": "string"
                       },
                       "actor_person": {
-                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "at": {
@@ -6154,7 +6154,7 @@
                   "type": "string"
                 },
                 "issued_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "label": {
@@ -6170,7 +6170,7 @@
                   "type": "string"
                 },
                 "principal_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "revoked_at": {
@@ -6181,7 +6181,7 @@
                   "type": "string"
                 },
                 "revoked_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "status": {
@@ -6291,7 +6291,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "description": {
@@ -6319,7 +6319,7 @@
                   "type": "string"
                 },
                 "granted_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "id": {
@@ -6332,7 +6332,7 @@
                   "type": "string"
                 },
                 "principal_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "principal_type": {
@@ -6350,7 +6350,7 @@
                   "type": "string"
                 },
                 "removed_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "removed_reason": {
@@ -6413,7 +6413,7 @@
                         "type": "string"
                       },
                       "actor_person": {
-                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "at": {
@@ -6469,7 +6469,7 @@
                   "type": "string"
                 },
                 "issued_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "label": {
@@ -6485,7 +6485,7 @@
                   "type": "string"
                 },
                 "principal_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "revoked_at": {
@@ -6496,7 +6496,7 @@
                   "type": "string"
                 },
                 "revoked_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "status": {
@@ -6630,7 +6630,7 @@
                       "type": "string"
                     },
                     "granted_by_person": {
-                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "id": {
@@ -6643,7 +6643,7 @@
                       "type": "string"
                     },
                     "principal_person": {
-                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "principal_type": {
@@ -6661,7 +6661,7 @@
                       "type": "string"
                     },
                     "removed_by_person": {
-                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "removed_reason": {
@@ -6726,7 +6726,7 @@
                 "type": "string"
               },
               "principal_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "runs": {
@@ -6751,7 +6751,7 @@
                             "type": "string"
                           },
                           "actor_person": {
-                            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                             "type": "string"
                           },
                           "at": {
@@ -6807,7 +6807,7 @@
                       "type": "string"
                     },
                     "issued_by_person": {
-                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "label": {
@@ -6823,7 +6823,7 @@
                       "type": "string"
                     },
                     "principal_person": {
-                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "revoked_at": {
@@ -6834,7 +6834,7 @@
                       "type": "string"
                     },
                     "revoked_by_person": {
-                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "status": {
@@ -6893,7 +6893,7 @@
                 "type": "string"
               },
               "granted_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "id": {
@@ -6906,7 +6906,7 @@
                 "type": "string"
               },
               "principal_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "principal_type": {
@@ -6924,7 +6924,7 @@
                 "type": "string"
               },
               "removed_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "removed_reason": {
@@ -7043,7 +7043,7 @@
                   "type": "string"
                 },
                 "created_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "description": {
@@ -7071,7 +7071,7 @@
                         "type": "string"
                       },
                       "granted_by_person": {
-                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "id": {
@@ -7084,7 +7084,7 @@
                         "type": "string"
                       },
                       "principal_person": {
-                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "principal_type": {
@@ -7102,7 +7102,7 @@
                         "type": "string"
                       },
                       "removed_by_person": {
-                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "removed_reason": {
@@ -7165,7 +7165,7 @@
                               "type": "string"
                             },
                             "actor_person": {
-                              "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                              "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                               "type": "string"
                             },
                             "at": {
@@ -7221,7 +7221,7 @@
                         "type": "string"
                       },
                       "issued_by_person": {
-                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "label": {
@@ -7237,7 +7237,7 @@
                         "type": "string"
                       },
                       "principal_person": {
-                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "revoked_at": {
@@ -7248,7 +7248,7 @@
                         "type": "string"
                       },
                       "revoked_by_person": {
-                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "status": {
@@ -7415,7 +7415,7 @@
             "type": "string"
           },
           "granted_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -7439,7 +7439,7 @@
             "type": "string"
           },
           "revoked_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "role": {
@@ -7517,7 +7517,7 @@
                   "type": "string"
                 },
                 "granted_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "id": {
@@ -7541,7 +7541,7 @@
                   "type": "string"
                 },
                 "revoked_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "role": {
@@ -7684,7 +7684,7 @@
                 "type": "string"
               },
               "granted_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "id": {
@@ -7708,7 +7708,7 @@
                 "type": "string"
               },
               "revoked_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "role": {
@@ -7796,7 +7796,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "rounds": {
@@ -7888,7 +7888,7 @@
             "type": "string"
           },
           "approver_subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "decided_at": {
@@ -8029,7 +8029,7 @@
             "type": "string"
           },
           "requester_subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -8249,7 +8249,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "delegate": {
@@ -8273,7 +8273,7 @@
             "type": "string"
           },
           "reviewer_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "until": {
@@ -8371,7 +8371,7 @@
             "type": "string"
           },
           "granted_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -8457,7 +8457,7 @@
             "type": "string"
           },
           "carried_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "change": {
@@ -8475,7 +8475,7 @@
             "type": "string"
           },
           "decided_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "decision": {
@@ -8541,7 +8541,7 @@
             "type": "string"
           },
           "reviewer_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "reviewer_rule": {
@@ -8625,7 +8625,7 @@
             "type": "string"
           },
           "carried_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "change": {
@@ -8643,7 +8643,7 @@
             "type": "string"
           },
           "decided_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "decision": {
@@ -8713,7 +8713,7 @@
             "type": "string"
           },
           "reviewer_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "reviewer_rule": {
@@ -8842,7 +8842,7 @@
             "type": "string"
           },
           "closed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "counts": {
@@ -8972,7 +8972,7 @@
             "type": "string"
           },
           "closed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "counts": {
@@ -9032,7 +9032,7 @@
                   "type": "string"
                 },
                 "actor_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "at": {
@@ -9088,7 +9088,7 @@
             "type": "string"
           },
           "issued_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "label": {
@@ -9104,7 +9104,7 @@
             "type": "string"
           },
           "principal_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "revoked_at": {
@@ -9115,7 +9115,7 @@
             "type": "string"
           },
           "revoked_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "status": {
@@ -9217,7 +9217,7 @@
                       "type": "string"
                     },
                     "actor_person": {
-                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "at": {
@@ -9273,7 +9273,7 @@
                 "type": "string"
               },
               "issued_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "label": {
@@ -9289,7 +9289,7 @@
                 "type": "string"
               },
               "principal_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "revoked_at": {
@@ -9300,7 +9300,7 @@
                 "type": "string"
               },
               "revoked_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "status": {
@@ -9365,7 +9365,7 @@
                         "type": "string"
                       },
                       "actor_person": {
-                        "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                        "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                         "type": "string"
                       },
                       "at": {
@@ -9421,7 +9421,7 @@
                   "type": "string"
                 },
                 "issued_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "label": {
@@ -9437,7 +9437,7 @@
                   "type": "string"
                 },
                 "principal_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "revoked_at": {
@@ -9448,7 +9448,7 @@
                   "type": "string"
                 },
                 "revoked_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "status": {
@@ -9744,7 +9744,7 @@
             "type": "string"
           },
           "offboarded_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "presence": {
@@ -12314,7 +12314,7 @@
             "type": "string"
           },
           "reviewer_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -13003,7 +13003,7 @@
             "type": "string"
           },
           "approver_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -13113,7 +13113,7 @@
             "type": "string"
           },
           "approver_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -13260,7 +13260,7 @@
             "type": "string"
           },
           "placed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "reason": {
@@ -13344,10 +13344,6 @@
             "type": "string"
           },
           "requester": {
-            "type": "string"
-          },
-          "requester_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -14100,7 +14096,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "verified_at": {
@@ -14283,7 +14279,7 @@
             "type": "string"
           },
           "requester_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_permission": {
@@ -14767,7 +14763,7 @@
                 "type": "string"
               },
               "subject_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               }
             },
@@ -15195,7 +15191,7 @@
                 "type": "string"
               },
               "subject_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               }
             },
@@ -15409,7 +15405,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -15758,7 +15754,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "verification_steps": {
@@ -15828,7 +15824,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -15887,7 +15883,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "ttl_seconds": {
@@ -15954,7 +15950,7 @@
             "type": "boolean"
           },
           "requester_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "revocation_note": {
@@ -15968,7 +15964,7 @@
             "type": "string"
           },
           "revocation_requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "serial": {
@@ -16216,7 +16212,7 @@
             "type": "boolean"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "trust_source": {
@@ -16231,7 +16227,7 @@
             "type": "string"
           },
           "updated_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -16545,7 +16541,7 @@
             "type": "string"
           },
           "requester_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_permission": {
@@ -16983,7 +16979,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "requested_ttl_seconds": {
@@ -16999,7 +16995,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "task_envelope_digest": {
@@ -18392,7 +18388,7 @@
             "type": "string"
           },
           "closed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "created_at": {
@@ -18486,7 +18482,7 @@
                 "type": "string"
               },
               "principal_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "public_key_sha256": {
@@ -18999,7 +18995,7 @@
             "type": "string"
           },
           "ceremony_opened_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "certificate_id": {
@@ -19063,7 +19059,7 @@
             "type": "string"
           },
           "standing_approval_principal_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "status": {
@@ -19202,7 +19198,7 @@
             "type": "string"
           },
           "granted_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -19217,7 +19213,7 @@
             "type": "string"
           },
           "principal_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "revoke_reason": {
@@ -19231,7 +19227,7 @@
             "type": "string"
           },
           "revoked_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "signings": {
@@ -20376,7 +20372,7 @@
             "type": "string"
           },
           "enabled_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -22112,6 +22108,14 @@
           },
           "rendering": {
             "description": "Markdown rendering of the signed record",
+            "type": "string"
+          },
+          "requester": {
+            "description": "Who asked for the issuance that was approved, for a reader; it repeats record.issuance.approval.requester outside the signed record",
+            "type": "string"
+          },
+          "requester_person": {
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "signed_record": {
@@ -25362,7 +25366,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "result": {
@@ -25421,7 +25425,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "verified_at": {
@@ -26048,7 +26052,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "status": {
@@ -26161,7 +26165,7 @@
             "type": "string"
           },
           "attached_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "chain_pem": {
@@ -26392,7 +26396,7 @@
             "type": "string"
           },
           "disabled_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "disabled_reason": {
@@ -26413,7 +26417,7 @@
             "type": "string"
           },
           "replaced_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "replaces": {
@@ -27034,7 +27038,7 @@
                 "type": "string"
               },
               "by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "reason": {
@@ -27218,7 +27222,7 @@
             "type": "string"
           },
           "recipient_ref_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "report_type": {
@@ -27482,7 +27486,7 @@
             "type": "string"
           },
           "decided_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "declared_at": {
@@ -28087,7 +28091,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "weak_crypto_context": {
@@ -28243,7 +28247,7 @@
             "type": "string"
           },
           "set_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "source": {
@@ -28387,7 +28391,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -29316,7 +29320,7 @@
                       "type": "string"
                     },
                     "subject_person": {
-                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "via": {
@@ -29363,7 +29367,7 @@
                       "type": "string"
                     },
                     "subject_person": {
-                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "to": {
@@ -30164,7 +30168,7 @@
             "type": "string"
           },
           "trigger_subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "triggered_at": {
@@ -30263,7 +30267,7 @@
             "type": "string"
           },
           "trigger_subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "triggered_at": {
@@ -31139,7 +31143,7 @@
                 "type": "string"
               },
               "moved_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "reference": {
@@ -31176,14 +31180,14 @@
             "type": "string"
           },
           "triage_actor_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "triage_assignee": {
             "type": "string"
           },
           "triage_assignee_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "triage_due_at": {
@@ -31861,7 +31865,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_agent_id": {
@@ -32403,7 +32407,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -32612,14 +32616,14 @@
             "type": "string"
           },
           "triage_actor_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "triage_assignee": {
             "type": "string"
           },
           "triage_assignee_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "triage_due_at": {
@@ -32816,7 +32820,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "revocation_attempts": {
@@ -33466,7 +33470,7 @@
             "type": "string"
           },
           "renewed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "renewed_from": {
@@ -35000,7 +35004,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "serving_fingerprint": {
@@ -35836,7 +35840,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -35945,7 +35949,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "token_data_handling": {
@@ -36029,7 +36033,7 @@
             "type": "string"
           },
           "approver_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -36277,7 +36281,7 @@
             "type": "string"
           },
           "requester_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -36610,7 +36614,7 @@
             "type": "string"
           },
           "by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "reason": {
@@ -37183,7 +37187,7 @@
             "type": "string"
           },
           "agreed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "card": {
@@ -37370,7 +37374,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -37617,7 +37621,7 @@
             "type": "string"
           },
           "closed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "covers": {
@@ -37652,7 +37656,7 @@
             "type": "string"
           },
           "declared_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -37827,7 +37831,7 @@
             "type": "string"
           },
           "responder_id_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "revision": {
@@ -37905,7 +37909,7 @@
             "type": "string"
           },
           "actor_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "assigned_to_you": {
@@ -37998,7 +38002,7 @@
             "type": "string"
           },
           "responder_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "shared_recovery": {
@@ -38634,7 +38638,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "delegation_id": {
@@ -38752,7 +38756,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "delegation_id": {
@@ -38820,7 +38824,7 @@
                   "type": "string"
                 },
                 "created_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "delegation_id": {
@@ -39731,7 +39735,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "evidence_bundle": {
@@ -42354,7 +42358,7 @@
                   "type": "string"
                 },
                 "subject_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -43185,7 +43189,7 @@
                 "type": "string"
               },
               "consent_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "consent_check_id": {
@@ -43452,7 +43456,7 @@
             "type": "string"
           },
           "closed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "incident_id": {
@@ -43494,7 +43498,7 @@
             "type": "string"
           },
           "decided_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "event": {
@@ -43510,7 +43514,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -43561,7 +43565,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "evidence_bundle": {
@@ -43688,7 +43692,7 @@
             "type": "string"
           },
           "closed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "covers": {
@@ -43723,7 +43727,7 @@
             "type": "string"
           },
           "declared_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -43929,7 +43933,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "server_name": {
@@ -44205,7 +44209,7 @@
             "type": "string"
           },
           "decided_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "decision_reason": {
@@ -44251,7 +44255,7 @@
                 "type": "string"
               },
               "decided_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "issuance_request_id": {
@@ -44275,7 +44279,7 @@
             "type": "string"
           },
           "issued_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "issuer": {
@@ -44310,7 +44314,7 @@
             "type": "string"
           },
           "requester_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "sole_operator": {
@@ -44331,7 +44335,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -44631,7 +44635,7 @@
             "type": "string"
           },
           "requester_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "steps": {
@@ -44644,7 +44648,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "submission_effects": {
@@ -44847,7 +44851,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -45080,7 +45084,7 @@
                   "type": "string"
                 },
                 "created_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "failed": {
@@ -46045,7 +46049,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "resource_id": {
@@ -46112,7 +46116,7 @@
                   "type": "string"
                 },
                 "requested_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "resource_id": {
@@ -46577,7 +46581,7 @@
             "type": "string"
           },
           "trigger_subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "triggered_at": {
@@ -46732,7 +46736,7 @@
             "type": "string"
           },
           "trigger_subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "triggered_at": {
@@ -47941,7 +47945,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "status": {
@@ -48061,7 +48065,7 @@
                   "type": "string"
                 },
                 "requested_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "status": {
@@ -48157,7 +48161,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -48278,7 +48282,7 @@
                   "type": "string"
                 },
                 "requested_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -49197,7 +49201,7 @@
                   "type": "string"
                 },
                 "subject_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -49498,7 +49502,7 @@
             "type": "string"
           },
           "principal_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "replaced": {
@@ -49549,7 +49553,7 @@
             "type": "string"
           },
           "principal_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "revoked_at": {
@@ -49560,7 +49564,7 @@
             "type": "string"
           },
           "revoked_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "scopes": {
@@ -49689,7 +49693,7 @@
             "type": "string"
           },
           "approver_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "resource": {
@@ -50355,7 +50359,7 @@
             "type": "string"
           },
           "provisioned_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "region": {
@@ -50458,7 +50462,7 @@
             "type": "string"
           },
           "offboarded_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "roles": {
@@ -50668,7 +50672,7 @@
             "type": "string"
           },
           "requester_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -53446,14 +53450,14 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "reviewer_subject": {
             "type": "string"
           },
           "reviewer_subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "revoked_count": {
@@ -53687,7 +53691,7 @@
             "type": "string"
           },
           "decision_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "decision_evidence_refs": {
@@ -54217,7 +54221,7 @@
             "type": "string"
           },
           "assigned_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "items": {
@@ -55532,7 +55536,7 @@
             "type": "string"
           },
           "principal_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "provider": {
@@ -55687,7 +55691,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -55960,7 +55964,7 @@
                       "type": "string"
                     },
                     "subject_person": {
-                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                       "type": "string"
                     }
                   },
@@ -57595,7 +57599,7 @@
             "type": "string"
           },
           "ownership_verified_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "service": {
@@ -58150,7 +58154,7 @@
             "type": "string"
           },
           "assigned_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "mail": {
@@ -58391,7 +58395,7 @@
                   "type": "string"
                 },
                 "assigned_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "other": {
@@ -58500,7 +58504,7 @@
             "type": "string"
           },
           "assigned_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "owner_id": {
@@ -58786,7 +58790,7 @@
             "type": "string"
           },
           "granted_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -58811,7 +58815,7 @@
             "type": "string"
           },
           "revoked_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -58968,7 +58972,7 @@
             "type": "string"
           },
           "saved_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "web_sign_in": {
@@ -59182,7 +59186,7 @@
             "type": "string"
           },
           "actioned_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "approval_request_id": {
@@ -59298,7 +59302,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "target_id": {
@@ -59393,7 +59397,7 @@
             "type": "string"
           },
           "saved_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "single_operator": {
@@ -59633,7 +59637,7 @@
             "type": "string"
           },
           "opened_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "people": {
@@ -59655,7 +59659,7 @@
             "type": "string"
           },
           "reviewed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "revision": {
@@ -59719,7 +59723,7 @@
             "type": "string"
           },
           "added_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "bytes": {
@@ -59831,7 +59835,7 @@
             "type": "string"
           },
           "by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "held_now": {
@@ -59915,7 +59919,7 @@
             "type": "string"
           },
           "by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "read": {
@@ -60053,7 +60057,7 @@
             "type": "string"
           },
           "added_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "cannot_read": {
@@ -60069,7 +60073,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -60155,7 +60159,7 @@
             "type": "string"
           },
           "linked_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "recording": {
@@ -60165,7 +60169,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "started_at": {
@@ -60307,7 +60311,7 @@
             "type": "string"
           },
           "by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "kind": {
@@ -60352,7 +60356,7 @@
             "type": "string"
           },
           "ended_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "expires_at": {
@@ -60373,7 +60377,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "revealed_at": {
@@ -62248,7 +62252,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "started_at": {
@@ -62355,7 +62359,7 @@
                 "type": "string"
               },
               "requested_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "started_at": {
@@ -62398,7 +62402,7 @@
             "type": "string"
           },
           "saved_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -62513,7 +62517,7 @@
             "type": "string"
           },
           "responder_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "review": {
@@ -62536,7 +62540,7 @@
                 "type": "string"
               },
               "reviewer_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "sole_operator": {
@@ -62725,7 +62729,7 @@
             "type": "string"
           },
           "saved_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "targets": {
@@ -63117,7 +63121,7 @@
             "type": "string"
           },
           "saved_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -63220,7 +63224,7 @@
             "type": "string"
           },
           "imported_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "key": {
@@ -63706,7 +63710,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "target_id": {
@@ -63842,7 +63846,7 @@
             "type": "string"
           },
           "principal_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "serial": {
@@ -63877,7 +63881,7 @@
             "type": "string"
           },
           "saved_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "updated_at": {
@@ -64010,7 +64014,7 @@
             "type": "string"
           },
           "actor_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "entry_count": {
@@ -64317,7 +64321,7 @@
             "type": "string"
           },
           "actor_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "command_id": {
@@ -64637,7 +64641,7 @@
             "type": "string"
           },
           "queued_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "queued_event_id": {
@@ -64975,7 +64979,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "revocation_failed_at": {
@@ -64996,7 +65000,7 @@
             "type": "string"
           },
           "revocation_requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "role": {
@@ -65016,7 +65020,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "target_id": {
@@ -65380,7 +65384,7 @@
             "type": "string"
           },
           "disabled_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "disabled_reason": {
@@ -65497,7 +65501,7 @@
             "type": "string"
           },
           "registered_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "revision": {
@@ -66138,7 +66142,7 @@
             "type": "string"
           },
           "queued_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "queued_event_id": {
@@ -66934,7 +66938,7 @@
             "type": "string"
           },
           "requested_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "require_observed_traffic": {
@@ -67358,7 +67362,7 @@
                 "type": "string"
               },
               "decided_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "issuance_request_id": {
@@ -67428,7 +67432,7 @@
             "type": "string"
           },
           "requester_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -67985,21 +67989,21 @@
             "type": "string"
           },
           "agreed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "approved_by": {
             "type": "string"
           },
           "approved_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "created_by": {
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "drift": {
@@ -68272,7 +68276,7 @@
             "type": "string"
           },
           "actor_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "permission": {
@@ -68285,7 +68289,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "tenant_id": {
@@ -68370,7 +68374,7 @@
             "type": "string"
           },
           "accountable_owner_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "center_id": {
@@ -68384,7 +68388,7 @@
             "type": "string"
           },
           "closed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "closure_evidence": {
@@ -68408,7 +68412,7 @@
             "type": "string"
           },
           "granted_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -68570,7 +68574,7 @@
             "type": "string"
           },
           "decided_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "reason": {
@@ -68737,7 +68741,7 @@
             "type": "string"
           },
           "approved_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "change_set": {
@@ -68751,7 +68755,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "description": {
@@ -68846,7 +68850,7 @@
             "type": "string"
           },
           "accountable_owner_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "closed": {
@@ -68918,7 +68922,7 @@
             "type": "string"
           },
           "started_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "state": {
@@ -69136,7 +69140,7 @@
                   "type": "string"
                 },
                 "actor_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "at": {
@@ -69162,7 +69166,7 @@
                   "type": "string"
                 },
                 "subject_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "was_allowed": {
@@ -69260,7 +69264,7 @@
             "type": "string"
           },
           "activated_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "active": {
@@ -69280,7 +69284,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "description": {
@@ -70337,7 +70341,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "subject_ref": {
@@ -70412,7 +70416,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "ended": {
@@ -70537,7 +70541,7 @@
             "type": "string"
           },
           "approver_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "at": {
@@ -70643,7 +70647,7 @@
             "type": "string"
           },
           "requester_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "required_approvals": {
@@ -70885,7 +70889,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -70934,7 +70938,7 @@
                   "type": "string"
                 },
                 "subject_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -70981,7 +70985,7 @@
             "type": "string"
           },
           "set_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -71090,7 +71094,7 @@
                   "type": "string"
                 },
                 "by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "expires_at": {
@@ -71110,7 +71114,7 @@
                   "type": "string"
                 },
                 "subject_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -71170,7 +71174,7 @@
             "type": "string"
           },
           "set_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "work": {
@@ -71274,7 +71278,7 @@
             "type": "string"
           },
           "ended_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "expires_at": {
@@ -71320,11 +71324,11 @@
             "type": "string"
           },
           "operator_id_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "operator_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "reason": {
@@ -71551,7 +71555,7 @@
             "type": "string"
           },
           "started_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "status": {
@@ -71718,7 +71722,7 @@
                   "type": "string"
                 },
                 "started_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "status": {
@@ -71816,7 +71820,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "data_set": {
@@ -71972,7 +71976,7 @@
                   "type": "string"
                 },
                 "created_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "data_set": {
@@ -72577,7 +72581,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "evidence_refs": {
@@ -73011,7 +73015,7 @@
             "type": "string"
           },
           "acknowledged_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "cut_at": {
@@ -73675,7 +73679,7 @@
                 "type": "string"
               },
               "subject_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               }
             },
@@ -74678,7 +74682,7 @@
             "type": "string"
           },
           "approver_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "attestation": {
@@ -74735,7 +74739,7 @@
             "type": "string"
           },
           "approver_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "attestation_verification": {
@@ -75747,7 +75751,7 @@
             "type": "string"
           },
           "reset_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "reset_not_after": {
@@ -75967,7 +75971,7 @@
             "type": "string"
           },
           "reset_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "reset_not_after": {
@@ -76492,7 +76496,7 @@
             "type": "string"
           },
           "requester_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "state": {
@@ -76772,7 +76776,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -77356,7 +77360,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "surfaces": {
@@ -77633,7 +77637,7 @@
             "type": "string"
           },
           "approver_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -77848,7 +77852,7 @@
                   "type": "string"
                 },
                 "written_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "written_via": {
@@ -78014,7 +78018,7 @@
                   "type": "string"
                 },
                 "subject_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -78037,7 +78041,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "cut_over_at": {
@@ -78048,7 +78052,7 @@
             "type": "string"
           },
           "cut_over_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "digest": {
@@ -78324,7 +78328,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "environments": {
@@ -78419,7 +78423,7 @@
                   "type": "string"
                 },
                 "granted_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "granted_via": {
@@ -78445,7 +78449,7 @@
                   "type": "string"
                 },
                 "subject_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -78684,7 +78688,7 @@
             "type": "string"
           },
           "granted_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "granted_via": {
@@ -78710,7 +78714,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -80126,7 +80130,7 @@
             "type": "string"
           },
           "defined_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "delete_scope": {
@@ -80631,7 +80635,7 @@
             "type": "string"
           },
           "retire_approved_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "retire_not_before": {
@@ -81347,7 +81351,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "target_id": {
@@ -82103,7 +82107,7 @@
             "type": "string"
           },
           "set_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "sole_operator_standing": {
@@ -82177,7 +82181,7 @@
             "type": "string"
           },
           "installed_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "team_id": {
@@ -82286,7 +82290,7 @@
                   "type": "string"
                 },
                 "subject_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 }
               },
@@ -82419,7 +82423,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },
@@ -82474,7 +82478,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "format": {
@@ -82539,7 +82543,7 @@
                 "type": "string"
               },
               "requested_by_person": {
-                "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                 "type": "string"
               },
               "round": {
@@ -82619,7 +82623,7 @@
                   "type": "string"
                 },
                 "created_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "format": {
@@ -82684,7 +82688,7 @@
                       "type": "string"
                     },
                     "requested_by_person": {
-                      "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                      "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                       "type": "string"
                     },
                     "round": {
@@ -83219,7 +83223,7 @@
             "type": "string"
           },
           "created_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "id": {
@@ -83254,7 +83258,7 @@
             "type": "string"
           },
           "rolled_back_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "rows": {
@@ -83350,7 +83354,7 @@
                   "type": "string"
                 },
                 "created_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "id": {
@@ -83385,7 +83389,7 @@
                   "type": "string"
                 },
                 "rolled_back_by_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "rows": {
@@ -84302,7 +84306,7 @@
             "type": "string"
           },
           "last_transition_actor_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "last_transition_at": {
@@ -84613,7 +84617,7 @@
                   "type": "string"
                 },
                 "subject_person": {
-                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
                   "type": "string"
                 },
                 "tenant_id": {
@@ -86209,7 +86213,7 @@
             "type": "string"
           },
           "released_by_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           },
           "released_markers": {
@@ -87827,7 +87831,7 @@
             "type": "string"
           },
           "subject_person": {
-            "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
             "type": "string"
           }
         },

@@ -63,6 +63,11 @@ func decodeJSONWithLimitOptionsEmpty(r *http.Request, v any, limit int64, strict
 	if err := inputtext.ValidateJSONStrings(body); err != nil {
 		return errStatus(http.StatusBadRequest, "JSON body contains unsafe text: "+err.Error())
 	}
+	// Before anything is made of the request: of a field that stands twice, a reader of the
+	// decoded document sees the second copy, and encoding/json adds it to the first.
+	if err := oneSpelling(v, body); err != nil {
+		return errStatus(http.StatusBadRequest, "invalid JSON body: "+err.Error())
+	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if strict {
 		dec.DisallowUnknownFields()
@@ -85,10 +90,49 @@ func decodeJSONWithLimitOptionsEmpty(r *http.Request, v any, limit int64, strict
 	return nil
 }
 
+// freeKeyRequest is a request with members whose keys are the sender's own names, such as
+// the names of secrets. Below them two keys in different letter case are two entries.
+type freeKeyRequest interface{ freeKeys() []string }
+
+// otherSenderDocument is a document of another program that carries its names at any depth,
+// such as the labels of a cluster object.
+type otherSenderDocument interface{ namesOfItsOwn() }
+
+// oneSpelling refuses a request in which a field stands twice. What is not JSON is left to
+// the decoder, which says what is wrong with it.
+func oneSpelling(v any, body []byte) error {
+	var err error
+	switch document := v.(type) {
+	case otherSenderDocument:
+		err = inputtext.OneKey(body)
+	case freeKeyRequest:
+		err = inputtext.OneSpelling(body, document.freeKeys()...)
+	default:
+		err = inputtext.OneSpelling(body)
+	}
+	if errors.Is(err, inputtext.ErrSecondSpelling) {
+		return err
+	}
+	return nil
+}
+
+// readOneSpelling reads at most limit bytes of a body for a handler with a decoder of its
+// own and refuses a field that stands twice in it. The caller wipes what it gets.
+func readOneSpelling(body io.Reader, v any, limit int64) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, limit))
+	if err == nil {
+		err = oneSpelling(v, raw)
+	}
+	return raw, err
+}
+
 // decodeStrictRaw decodes a body that a handler read whole first, to look for inline
 // secrets or to see which fields were written. It refuses a field v does not have, as
 // decodeJSON does: encoding/json ignores DisallowUnknownFields for a raw message.
 func decodeStrictRaw(ctx context.Context, raw []byte, v any) error {
+	if err := oneSpelling(v, raw); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)

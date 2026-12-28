@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"trstctl.com/trstctl/internal/buildinfo"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // mcp serve — the Model Context Protocol stdio transport for trstctl.
@@ -124,6 +125,12 @@ func (s *mcpStdioServer) serve(stdin io.Reader) int {
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
+			continue
+		}
+		// The bridge rewrites a call before it sends it, and the server cannot see a field
+		// that stood twice before that.
+		if err := inputtext.OneSpelling([]byte(line)); errors.Is(err, inputtext.ErrSecondSpelling) {
+			s.reply(jsonRPCResponse{JSONRPC: "2.0", ID: requestID([]byte(line)), Error: &jsonRPCError{Code: -32600, Message: err.Error()}})
 			continue
 		}
 		var req jsonRPCRequest
@@ -368,4 +375,13 @@ func problemSummary(body []byte) string {
 		s = s[:240] + "…"
 	}
 	return s
+}
+
+// requestID is the ID to answer a refused line with, or null.
+func requestID(line []byte) json.RawMessage {
+	var req jsonRPCRequest
+	if json.Unmarshal(line, &req) != nil || len(req.ID) == 0 {
+		return json.RawMessage("null")
+	}
+	return req.ID
 }

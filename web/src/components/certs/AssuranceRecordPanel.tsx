@@ -8,6 +8,7 @@ import { useCan } from "@/components/rbac";
 import { Button } from "@/components/ui/button";
 import { translateNow } from "@/i18n/I18nProvider";
 import { api, type AssuranceRecord, type CertificateAssuranceRecord } from "@/lib/api";
+import { who } from "@/lib/people";
 
 type Stage = AssuranceRecord["absent"][number];
 
@@ -46,6 +47,7 @@ export function AssuranceRecordPanel({ certificateId }: { certificateId: string 
           <StageLine label="certificates.assurance.observed" stages={record.independently_observed} tone="text-status-success" />
           <StageLine label="certificates.assurance.recorded" stages={record.recorded_only} tone="text-muted-foreground" />
           <StageLine label="certificates.assurance.absent" stages={record.absent} tone="text-status-warning" />
+          {signed.requester ? <p>{translateNow("certificates.assurance.requester", { who: who(signed.requester, signed.requester_person) })}</p> : null}
           <IssuanceHistory references={record.audit} />
           <p className="text-xs text-muted-foreground">{translateNow("certificates.assurance.signed", { digest: signed.record_sha256 })}</p>
           <Button type="button" variant="outline" size="sm" onClick={() => saveRecord(signed, certificateId)}>

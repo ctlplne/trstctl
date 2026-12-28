@@ -3,9 +3,9 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"mime"
 	"net/http"
 	"strings"
@@ -19,6 +19,10 @@ import (
 // something, the name and address that the sign-in brought: "actor" gets "actor_person",
 // "approvers" gets "approvers_people". The names are added here, after the handler and after
 // the recorder of repeated commands, so no second copy of them exists that an erasure would miss.
+//
+// The names are written into the bytes of the answer. Nothing else of it is decoded or
+// written anew: an answer can carry a new key or a leased password, which stays in bytes
+// that are wiped, and a signed part stays byte for byte as it was signed.
 
 // signInFields are the field names under which an answer carries the subject of somebody.
 var signInFields = map[string]bool{
@@ -51,6 +55,12 @@ func addPersonFields(routes []route, schemas map[string]*Schema) {
 			visitSchema(schemas[r.reqSchema], schemas, sent, func(*Schema) {})
 		}
 	}
+	// What is signed gets no name: it stays as it was signed.
+	for _, schema := range schemas {
+		if schema.signedAsIs {
+			visitSchema(schema, schemas, sent, func(*Schema) {})
+		}
+	}
 	seen := map[*Schema]bool{}
 	for _, schema := range schemas {
 		visitSchema(schema, schemas, seen, func(s *Schema) {
@@ -65,7 +75,7 @@ func addPersonFields(routes []route, schemas map[string]*Schema) {
 				switch {
 				case property.Type == "string":
 					s.Properties[name+"_person"] = &Schema{Type: "string", namesField: name,
-						Description: "The name and address that this person's sign-in brought. Present when known and the caller may read people."}
+						Description: "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people."}
 				case property.Type == "array" && property.Items != nil && property.Items.Type == "string":
 					s.Properties[name+"_people"] = &Schema{Type: "array", Items: str(), namesField: name,
 						Description: "Names and addresses in the order of " + name + "; empty where unknown. Present when known and the caller may read people."}
@@ -125,7 +135,7 @@ func (a *API) namePeople(schema string, next http.HandlerFunc) http.HandlerFunc 
 			return
 		}
 		held := &heldResponse{ResponseWriter: w, status: http.StatusOK}
-		defer func() { secret.Wipe(held.body.Bytes()) }()
+		defer held.body.wipe()
 		next(held, r)
 		body := held.body.Bytes()
 		media, _, _ := mime.ParseMediaType(w.Header().Get("Content-Type"))
@@ -155,32 +165,47 @@ func (a *API) mayReadPeople(r *http.Request, principal authz.Principal) bool {
 type heldResponse struct {
 	http.ResponseWriter
 	status int
-	body   bytes.Buffer
+	body   wipedBuffer
 }
 
 func (h *heldResponse) WriteHeader(status int)      { h.status = status }
 func (h *heldResponse) Write(b []byte) (int, error) { return h.body.Write(b) }
 
+// wipedBuffer is a growing buffer that wipes what it moves away from.
+type wipedBuffer struct{ b []byte }
+
+func (w *wipedBuffer) Write(p []byte) (int, error) {
+	if len(p) > cap(w.b)-len(w.b) {
+		grown := make([]byte, len(w.b), 2*cap(w.b)+len(p))
+		copy(grown, w.b)
+		secret.Wipe(w.b)
+		w.b = grown
+	}
+	w.b = append(w.b, p...)
+	return len(p), nil
+}
+
+func (w *wipedBuffer) Bytes() []byte { return w.b }
+func (w *wipedBuffer) wipe()         { secret.Wipe(w.b) }
+
 // namedField is one field of an answer that waits for its name.
 type namedField struct {
-	object       map[string]any
-	field, named string
+	at       int    // where the object that holds the field closes
+	named    string // the field that the name goes into
+	subjects []string
+	list     bool
 }
 
 // withNames returns body with the names added, or nil when nobody in it has a known name.
 // It asks the store once, whatever the number of rows.
 func (a *API) withNames(ctx context.Context, tenantID string, schema *Schema, body []byte) ([]byte, error) {
-	var answer any
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	if err := decoder.Decode(&answer); err != nil {
+	fields, err := a.personFields(schema, body)
+	if err != nil {
 		return nil, err
 	}
-	var fields []namedField
-	a.personFieldsIn(schema, answer, &fields)
 	var subjects []string
 	for _, f := range fields {
-		for _, subject := range subjectsOf(f.object[f.field]) {
+		for _, subject := range f.subjects {
 			if subject != "" {
 				subjects = append(subjects, subject)
 			}
@@ -193,71 +218,204 @@ func (a *API) withNames(ctx context.Context, tenantID string, schema *Schema, bo
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
-	for _, f := range fields {
-		if _, one := f.object[f.field].(string); one {
-			if name := names[subjectsOf(f.object[f.field])[0]]; name != "" {
-				f.object[f.named] = name
-			}
+	return withNamesAt(body, fields, names)
+}
+
+// withNamesAt writes each known name into the object that asks for it.
+func withNamesAt(body []byte, fields []namedField, names map[string]string) ([]byte, error) {
+	added := make([][]byte, len(fields))
+	size := len(body)
+	for i, f := range fields {
+		var value any
+		known := false
+		list := make([]string, len(f.subjects))
+		for j, subject := range f.subjects {
+			list[j] = names[subject]
+			known = known || list[j] != ""
+		}
+		switch {
+		case !known:
+			continue
+		case f.list:
+			value = list
+		default:
+			value = list[0]
+		}
+		member, err := json.Marshal(map[string]any{f.named: value})
+		if err != nil {
+			return nil, err
+		}
+		// The member alone, after the ones that the object holds.
+		added[i] = append([]byte{','}, member[1:len(member)-1]...)
+		size += len(added[i])
+	}
+	// One buffer of the full size: growing it would leave copies behind.
+	out := make([]byte, 0, size)
+	done := 0
+	for i, f := range fields {
+		if added[i] == nil {
 			continue
 		}
-		list, known := []string{}, false
-		for _, subject := range subjectsOf(f.object[f.field]) {
-			list, known = append(list, names[subject]), known || names[subject] != ""
-		}
-		if known {
-			f.object[f.named] = list
-		}
+		out = append(append(out, body[done:f.at]...), added[i]...)
+		done = f.at
 	}
-	return json.Marshal(answer)
+	return append(out, body[done:]...), nil
 }
 
-func (a *API) personFieldsIn(s *Schema, value any, out *[]namedField) {
-	if s == nil {
-		return
+// personFields finds, in the order in which their objects close, the fields of body that
+// wait for a name. It decodes the keys and the subjects, and no other value.
+func (a *API) personFields(schema *Schema, body []byte) ([]namedField, error) {
+	if !json.Valid(body) {
+		return nil, errors.New("api: the answer is not one JSON value")
 	}
-	if s.Ref != "" {
-		s = a.spec.Components.Schemas[refName(s)]
-		if s == nil {
+	s := &nameScan{a: a, body: body}
+	s.value(s.skipSpace(0), []*Schema{schema})
+	return s.fields, s.err
+}
+
+type nameScan struct {
+	a      *API
+	body   []byte
+	fields []namedField
+	err    error
+}
+
+func (s *nameScan) skipSpace(i int) int {
+	for i < len(s.body) && strings.IndexByte(" \t\r\n", s.body[i]) >= 0 {
+		i++
+	}
+	return i
+}
+
+// shapes resolves references and alternatives to the schemas that a value can have.
+func (s *nameScan) shapes(in []*Schema) []*Schema {
+	var out []*Schema
+	var add func(*Schema, int)
+	add = func(one *Schema, depth int) {
+		if one != nil && one.Ref != "" {
+			one = s.a.spec.Components.Schemas[refName(one)]
+		}
+		if one == nil || one.signedAsIs || depth > 8 {
 			return
 		}
-	}
-	for _, one := range s.OneOf {
-		a.personFieldsIn(one, value, out)
-	}
-	switch typed := value.(type) {
-	case []any:
-		for _, item := range typed {
-			a.personFieldsIn(s.Items, item, out)
+		out = append(out, one)
+		for _, alternative := range one.OneOf {
+			add(alternative, depth+1)
 		}
-	case map[string]any:
-		for name, property := range s.Properties {
-			if property.namesField != "" {
-				if typed[property.namesField] != nil {
-					*out = append(*out, namedField{object: typed, field: property.namesField, named: name})
+	}
+	for _, one := range in {
+		add(one, 0)
+	}
+	return out
+}
+
+// text is the string that starts at i, and where it ends.
+func (s *nameScan) text(i int) (string, int) {
+	end := i + 1
+	for s.body[end] != '"' {
+		if s.body[end] == '\\' {
+			end++
+		}
+		end++
+	}
+	var out string
+	if err := json.Unmarshal(s.body[i:end+1], &out); err != nil {
+		s.err = err
+	}
+	return out, end + 1
+}
+
+// skip passes over the value at i without reading it.
+func (s *nameScan) skip(i int) int {
+	for depth := 0; ; {
+		switch s.body[i] {
+		case '"':
+			for i++; s.body[i] != '"'; i++ {
+				if s.body[i] == '\\' {
+					i++
 				}
-				continue
 			}
-			a.personFieldsIn(property, typed[name], out)
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
 		}
-		if s.AdditionalProperties != nil {
-			for _, item := range typed {
-				a.personFieldsIn(s.AdditionalProperties, item, out)
-			}
+		i++
+		if depth == 0 && (i == len(s.body) || strings.IndexByte(",}] \t\r\n", s.body[i]) >= 0) {
+			return i
 		}
 	}
 }
 
-// subjectsOf reads a string or a list of strings.
-func subjectsOf(value any) []string {
-	switch typed := value.(type) {
-	case string:
-		return []string{typed}
-	case []any:
-		out := make([]string, len(typed))
-		for i, item := range typed {
-			out[i], _ = item.(string)
-		}
-		return out
+// value walks the value at i, which has one of the given schemas, and returns its end.
+func (s *nameScan) value(i int, schemas []*Schema) int {
+	shapes := s.shapes(schemas)
+	if len(shapes) == 0 || (s.body[i] != '{' && s.body[i] != '[') {
+		return s.skip(i)
 	}
-	return nil
+	if s.body[i] == '[' {
+		var items []*Schema
+		for _, shape := range shapes {
+			items = append(items, shape.Items)
+		}
+		for i = s.skipSpace(i + 1); s.body[i] != ']'; i = s.skipSpace(i) {
+			if s.body[i] == ',' {
+				i++
+				continue
+			}
+			i = s.value(i, items)
+		}
+		return i + 1
+	}
+	var found []namedField
+	var waiting []string // the field that each of found names
+	has := map[string]bool{}
+	for i = s.skipSpace(i + 1); s.body[i] != '}'; i = s.skipSpace(i) {
+		if s.body[i] == ',' {
+			i++
+			continue
+		}
+		key, after := s.text(i)
+		i = s.skipSpace(s.skipSpace(after) + 1) // past the colon
+		has[key] = true
+		var inner []*Schema
+		for _, shape := range shapes {
+			property := shape.Properties[key]
+			if property == nil {
+				property = shape.AdditionalProperties
+			}
+			inner = append(inner, property)
+			for name, beside := range shape.Properties {
+				if beside.namesField == key {
+					if f, ok := s.subjects(i, name); ok {
+						found, waiting = append(found, f), append(waiting, name)
+					}
+				}
+			}
+		}
+		i = s.value(i, inner)
+	}
+	for n, f := range found {
+		if !has[waiting[n]] {
+			f.at, has[waiting[n]] = i, true
+			s.fields = append(s.fields, f)
+		}
+	}
+	return i + 1
+}
+
+// subjects reads the string or list of strings at i, which says who did something.
+func (s *nameScan) subjects(i int, named string) (namedField, bool) {
+	switch s.body[i] {
+	case '"':
+		subject, _ := s.text(i)
+		return namedField{named: named, subjects: []string{subject}}, true
+	case '[':
+		out := namedField{named: named, list: true}
+		if err := json.Unmarshal(s.body[i:s.skip(i)], &out.subjects); err != nil {
+			return namedField{}, false
+		}
+		return out, len(out.subjects) > 0
+	}
+	return namedField{}, false
 }

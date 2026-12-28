@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"runtime"
 
+	"bytes"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/secretjson"
 )
@@ -76,7 +77,15 @@ func DecodeSignInBody(w http.ResponseWriter, r *http.Request, v any) error {
 		return errors.New("content type must be application/json")
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSignInBodyBytes)
-	dec := json.NewDecoder(r.Body)
+	raw, err := io.ReadAll(r.Body)
+	defer secret.Wipe(raw)
+	if err != nil {
+		return err
+	}
+	if err := oneSpelling(v, raw); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return err

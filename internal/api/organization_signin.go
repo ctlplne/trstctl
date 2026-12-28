@@ -311,7 +311,9 @@ func (a *API) putTenantSignIn(w http.ResponseWriter, r *http.Request) {
 func (a *API) switchOnTenantSignIn(w http.ResponseWriter, r *http.Request) {
 	key := r.Header.Get("Idempotency-Key")
 	a.mutateDurable(w, r, key, a.tenantSignInChange(func(ctx context.Context, tenantID, by string) error {
-		return a.signInSource.SwitchOn(ctx, tenantID, by, key)
+		return a.switchOnSignIn(ctx, tenantID, by, func(ctx context.Context, version int) error {
+			return a.signInSource.SwitchOn(ctx, tenantID, version, by, key)
+		})
 	}))
 }
 

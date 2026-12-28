@@ -36,12 +36,13 @@ var credentialDecisions = func() map[string]string {
 			"registerKMIPClient issueKMIPClientEnrollment createMDMSCEPPolicy updateMDMSCEPPolicy mintEdgeDelegation " +
 			"putAuditFeed registerObserver updateObserver createNotificationChannel updateNotificationChannel " +
 			"createComplianceReportSchedule applyChangeSet setPAMTargetFolder " +
-			"revokeAccessBundleStandingApproval putTenantSignIn approveCACeremony",
+			"revokeAccessBundleStandingApproval putTenantSignIn approveCACeremony " +
+			"registerPAMTarget updatePAMTarget putTicketIntakeSchedule putMDMPollSchedule putCMDBReconcileSchedule",
 		endsWithSession: "createEnrollmentToken openPAMSession openPAMEmergencySession",
 		"answers without a new secret: it previews, ends or narrows": "previewAuditFeed planChangeSet createPolicyRelease " +
 			"previewComplianceReportSchedule previewMDMSCEPPolicy previewMDMSCEPPolicyUpdate previewSSHCertificate " +
 			"previewAttestedSSHUserCert revokePAMSession terminatePAMSession disablePAMTarget checkPAMTargetHealth " +
-			"registerPAMTarget updatePAMTarget " +
+			"" +
 			"revokeDynamicSecretLease retireAWSHoneyToken revokeEdgeDelegation revokeCAAuthority checkInPAMCheckout",
 		"issues a certificate, which is the work the customer allowed the role for; it expires on its own and can be revoked": "" +
 			"issueBrokerAgentIdentity issueHierarchyLeaf issueEphemeralCredential resumeExternalCAHeldIssue issueExternalCA " +
@@ -55,7 +56,7 @@ var credentialDecisions = func() map[string]string {
 		"takes a public certificate and no secret": "ingestCertificate publishSPIFFEUpstreamJWTKey createIssuer " +
 			"createCACeremony cancelCACeremony",
 		"calls a system that the deployment already permits": "createServiceNowTicket dispatchResponseIntegrations closeIncidentExecution " +
-			"putTicketIntakeSchedule putMDMPollSchedule putCMDBReconcileSchedule testNotificationChannel " +
+			"testNotificationChannel " +
 			"receiveSecretRepositoryWebhook ingestThirdPartySecretScan",
 		"carries its own credential and cannot be called with a session": "machineLogin callMCPTool",
 	} {

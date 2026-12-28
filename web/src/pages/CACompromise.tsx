@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { who } from "@/lib/people";
 import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
@@ -369,7 +370,7 @@ function reportCSV(run: FleetReissuanceRun, evidence: EvidenceReport): string {
   );
   table(
     ["decided_at", "person", "decision", "about"],
-    (evidence.decisions ?? []).map((item) => [item.at, item.decided_by_person || item.decided_by, item.action, item.subject]),
+    (evidence.decisions ?? []).map((item) => [item.at, who(item.decided_by, item.decided_by_person), item.action, item.subject]),
   );
   table(
     ["incident", "declared_at", "declared_by", "covers"],

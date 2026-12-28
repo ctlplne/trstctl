@@ -74,8 +74,10 @@ type Source interface {
 	// Save records a draft; SwitchOn makes the tested draft live; SwitchOff removes the
 	// live one. by names the person, and a repeat with the same idempotency key does nothing
 	// more. Only the organization's own identity provider may be changed through these.
+	// SwitchOn takes the version of the draft that was decided; a draft saved since then is
+	// refused.
 	Save(ctx context.Context, tenantID string, s Settings, by, idempotencyKey string) error
-	SwitchOn(ctx context.Context, tenantID, by, idempotencyKey string) error
+	SwitchOn(ctx context.Context, tenantID string, version int, by, idempotencyKey string) error
 	SwitchOff(ctx context.Context, tenantID, by, idempotencyKey string) error
 	// Tested records that a test sign-in of the draft let an administrator in.
 	Tested(ctx context.Context, tenantID string, version int) error

@@ -2358,7 +2358,6 @@ export interface AssuranceApproval {
   intent_digest: string;
   request_id: string;
   requester: string;
-  requester_person?: string;
   required_approvals: number;
 }
 
@@ -4394,6 +4393,8 @@ export interface CertificateAssuranceRecord {
   record: AssuranceRecord;
   record_sha256: string;
   rendering: string;
+  requester?: string;
+  requester_person?: string;
   signed_record: string;
 }
 

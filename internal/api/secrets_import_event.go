@@ -30,6 +30,9 @@ import (
 
 var applicationSecretImportNamespace = googleuuid.MustParse("7bd2f615-651c-51f4-9c37-31a562b0e60d")
 
+// The names inside values are the names of the secrets.
+func (secretImportRequest) freeKeys() []string { return []string{"values"} }
+
 // Reject duplicate JSON keys before a map assignment can drop an earlier
 // secret byte slice. It also prevents an operator review of one name/value
 // from silently executing the last spelling of a duplicated name (AN-8).

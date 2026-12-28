@@ -24,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/bodylimit"
 	"trstctl.com/trstctl/internal/protocols/spiffe"
@@ -227,6 +228,9 @@ func readSSHJSON(r *http.Request, v any) error {
 	}
 	if err != nil {
 		return api.ProtocolRequestError(http.StatusBadRequest, "ssh: cannot read body")
+	}
+	if err := inputtext.OneSpelling(body); errors.Is(err, inputtext.ErrSecondSpelling) {
+		return api.ProtocolRequestError(http.StatusBadRequest, "ssh: "+err.Error())
 	}
 	if err := json.Unmarshal(body, v); err != nil {
 		return api.ProtocolRequestError(http.StatusBadRequest, "ssh: malformed request")

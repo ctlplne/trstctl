@@ -194,10 +194,12 @@ func TestEstateConsolidatesAndKeepsSources(t *testing.T) {
 	}
 
 	p := w.picture(all, "")
-	if p.Total.Certificates != 2 || p.Total.Items != 3 || p.Total.AtRisk != 1 || p.Total.Conflicts != 1 {
+	// The lab did not agree to certificates: its certificate keys are uses of an algorithm,
+	// without the fingerprint that would join them to another installation's certificate.
+	if p.Total.Certificates != 1 || p.Total.Items != 4 || p.Total.AtRisk != 1 || p.Total.Conflicts != 1 {
 		t.Fatalf("total = %+v %s", p.Total, groups(p))
 	}
-	if got := groups(w.picture(all, "owner")); got != "conflicting=1,unknown=2" {
+	if got := groups(w.picture(all, "owner")); got != "conflicting=1,unknown=3" {
 		t.Fatalf("owners = %s", got)
 	}
 	if got := groups(w.picture(all, "business_unit")); got != "americas=1,emea=2,secret-unit=2" {
@@ -245,7 +247,7 @@ func TestEstateConsolidatesAndKeepsSources(t *testing.T) {
 	if err != nil || decided.Open || decided.Decision == nil {
 		t.Fatalf("decide = %+v %v", decided, err)
 	}
-	if got := groups(w.picture(all, "owner")); got != "team-de=1,unknown=2" {
+	if got := groups(w.picture(all, "owner")); got != "team-de=1,unknown=3" {
 		t.Fatalf("owners after the decision = %s", got)
 	}
 	var said int

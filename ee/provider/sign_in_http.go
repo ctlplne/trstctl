@@ -5,6 +5,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -106,8 +107,8 @@ func (h *handler) serveTakeOn(w http.ResponseWriter, r *http.Request, tenantID, 
 			return
 		}
 		ctx, audit, err = h.svc.changeCustomerSetup(r.Context(), op, tenantID)
-		if err == nil && part == "sign-in" && r.Method != http.MethodDelete {
-			// Deciding who gets in makes administrators. Once the customer's own people
+		if err == nil && part == "sign-in" {
+			// Deciding who gets in, or that nobody does this way, is one right. Once the customer's own people
 			// hold it, the provider may do that only if they allow it to enroll.
 			err = h.svc.checkCustomerPermission(ctx, op, tenantID, ClassEnroll, true)
 		}
@@ -129,7 +130,9 @@ func (h *handler) serveTakeOn(w http.ResponseWriter, r *http.Request, tenantID, 
 			out, err = h.svc.customerSignIn(ctx, tenantID)
 		}
 	case part == "sign-in" && r.Method == http.MethodPost && rest == "switch-on":
-		if err = h.svc.signIns.switchOn(ctx, tenantID, key, false, audit); err == nil {
+		if err = h.svc.invitations.SwitchOnCustomerSignIn(ctx, tenantID, operatorName(audit), func(ctx context.Context, version int) error {
+			return h.svc.signIns.switchOn(ctx, tenantID, version, key, false, audit)
+		}); err == nil {
 			out, err = h.svc.customerSignIn(ctx, tenantID)
 		}
 	case part == "sign-in" && r.Method == http.MethodDelete && rest == "":
@@ -173,6 +176,8 @@ func operatorName(audit AuditEvent) string {
 func takeOnRefusal(err error) error {
 	conflict, invalid := api.CustomerInvitationRefusal(err)
 	switch {
+	case api.DecisionPending(err):
+		return fmt.Errorf("%w: %v", ErrForbidden, err)
 	case invalid, errors.Is(err, tenantsignin.ErrInvalid):
 		return operatorInput(err)
 	case conflict, errors.Is(err, tenantsignin.ErrTaken), errors.Is(err, tenantsignin.ErrNotTested),

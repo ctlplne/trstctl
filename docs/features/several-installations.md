@@ -32,7 +32,9 @@ trstctl token create --claimed --subject estate-hq --scopes estate:export
 
 Then record the agreement. `center` is the name the center uses for itself. `data` names what goes
 out besides algorithms, protocols and key sizes: `certificates`, `host_keys`, `software` (libraries
-and observed handshakes), `owners` (needs `certificates`) and `locations`. You can share only what
+and observed handshakes), `owners` (needs `certificates`) and `locations`. Versions of installed
+packages belong to `software`, fingerprints of certificates to `certificates`, and the names of
+files, hosts and agents to `locations`. You can share only what
 your own role lets you read.
 
 ```sh

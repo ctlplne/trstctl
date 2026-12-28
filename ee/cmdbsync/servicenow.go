@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The calls follow ServiceNow's public documentation of the Table API
@@ -108,14 +110,10 @@ func (c *client) failure(response *http.Response, raw []byte) error {
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(raw, &body)
-	said := strings.TrimSpace(strings.Trim(body.Error.Message+": "+body.Error.Detail, ": "))
+	said := bounded(strings.Trim(body.Error.Message+": "+body.Error.Detail, ": "), saidLimit)
 	if said == "" {
 		said = http.StatusText(response.StatusCode)
 	}
-	if len(said) > 500 {
-		said = said[:500]
-	}
-	said = strings.ToValidUTF8(said, "")
 	e := &callError{status: response.StatusCode, words: fmt.Sprintf("ServiceNow answered %d: %s", response.StatusCode, said)}
 	switch {
 	case response.StatusCode == http.StatusTooManyRequests:
@@ -156,10 +154,30 @@ func text(v any) string {
 	return ""
 }
 
+// What ServiceNow sends goes into events, notifications and pages: it is one line of a
+// bounded length, and an ID that is none is none.
+const (
+	saidLimit  = 500
+	valueLimit = 1000
+)
+
+func bounded(value string, limit int) string {
+	value = strings.Join(strings.FieldsFunc(strings.ToValidUTF8(value, ""), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.In(r, unicode.Cf)
+	}), " ")
+	if utf8.RuneCountInString(value) > limit {
+		value = string([]rune(value)[:limit]) + "…"
+	}
+	return value
+}
+
 func flatten(in map[string]any) map[string]string {
 	out := make(map[string]string, len(in))
 	for k, v := range in {
-		out[k] = text(v)
+		out[k] = bounded(text(v), valueLimit)
+	}
+	if !sysIDValue.MatchString(out["sys_id"]) {
+		out["sys_id"] = ""
 	}
 	return out
 }
@@ -238,7 +256,7 @@ func (c *client) write(ctx context.Context, sysID string, values map[string]stri
 		return "", err
 	}
 	if out.Status == "failure" {
-		return "", &callError{words: "ServiceNow refused: " + strings.Trim(out.Error.Message+": "+out.Error.Detail, ": ")}
+		return "", &callError{words: "ServiceNow refused: " + bounded(strings.Trim(out.Error.Message+": "+out.Error.Detail, ": "), saidLimit)}
 	}
 	id := out.Result.SysID
 	if c.settings.API == APIInstance {

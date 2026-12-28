@@ -337,6 +337,9 @@ func (a *API) defineSecretScopedSync(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
+		if err := refuseSelfDeliveryInWorkSession(ctx, req.Mode); err != nil {
+			return 0, nil, err
+		}
 		def, err := a.checkScopedSyncDefinition(ctx, tenantID, req, "")
 		if err != nil {
 			return 0, nil, err
@@ -472,6 +475,10 @@ func (a *API) replaceSecretScopedSync(w http.ResponseWriter, r *http.Request) {
 		}
 		if next.Mode == "" {
 			next.Mode = current.Mode
+		}
+		// A replaced sync that runs by itself sends to what the replacement names.
+		if err := refuseSelfDeliveryInWorkSession(ctx, next.Mode); err != nil {
+			return 0, nil, err
 		}
 		if strings.TrimSpace(req.ReconcileInterval) == "" {
 			// A237-L7: an interval left out stays, as a mode does.
@@ -694,6 +701,9 @@ func (a *API) setSecretScopedSyncMode(w http.ResponseWriter, r *http.Request) {
 		}
 		if !validScopedSyncMode(req.Mode) {
 			return 0, nil, errStatus(http.StatusBadRequest, "mode is manual, auto or approved")
+		}
+		if err := refuseSelfDeliveryInWorkSession(ctx, req.Mode); err != nil {
+			return 0, nil, err
 		}
 		d, err := a.loadScopedSync(ctx, tenantID, r.PathValue("id"))
 		if err != nil {

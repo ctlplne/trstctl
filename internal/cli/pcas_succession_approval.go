@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/succession/minter"
@@ -141,6 +142,9 @@ func readPCASApprovalIntent(path, tenant string) (pcasApprovalIntent, signing.Mi
 	raw, err := readPCASApprovalFile(path, 64<<10)
 	if err != nil {
 		return pcasApprovalIntent{}, signing.MintRequest{}, err
+	}
+	if err := inputtext.OneSpelling(raw); errors.Is(err, inputtext.ErrSecondSpelling) {
+		return pcasApprovalIntent{}, signing.MintRequest{}, fmt.Errorf("decode intent: %w", err)
 	}
 	var intent pcasApprovalIntent
 	decoder := json.NewDecoder(bytes.NewReader(raw))

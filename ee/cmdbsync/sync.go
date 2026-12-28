@@ -365,7 +365,7 @@ func (s *Service) verify(ctx context.Context, c *client, w wanted, item Item, va
 	item.Digest = w.Digest
 	if len(differs) > 0 {
 		sort.Strings(differs)
-		return item, &callError{words: "ServiceNow accepted the write but kept something else: " + strings.Join(differs, "; ") +
+		return item, &callError{words: "ServiceNow accepted the write but kept something else: " + bounded(strings.Join(differs, "; "), saidLimit) +
 			". A rule of the instance or a missing field right changed it."}
 	}
 	item.SyncedAt = ptr(s.now())

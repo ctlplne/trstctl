@@ -139,32 +139,38 @@ func administratorRoles() []string {
 }
 
 // SubjectNames returns "name <address>" for each of these subjects that has a known name, in
-// one query. What the sign-in brought wins over the member record. An erased person has
-// neither row any more.
+// one query, cleaned and bounded. What the sign-in brought wins over the member record. A
+// name that the member entered themselves says so. An erased person has neither row any more.
 func (s *Store) SubjectNames(ctx context.Context, tenantID string, subjects []string) (map[string]string, error) {
 	out := map[string]string{}
-	err := s.tenantQuery(ctx, tenantID, `SELECT DISTINCT ON (subject) subject, display_name, email FROM (
-		  SELECT subject, display_name, email, 0 AS source FROM sso_people WHERE tenant_id = $1 AND subject = ANY($2)
+	err := s.tenantQuery(ctx, tenantID, `SELECT DISTINCT ON (subject) subject, display_name, email, by_self FROM (
+		  SELECT subject, display_name, email, false AS by_self, 0 AS source FROM sso_people WHERE tenant_id = $1 AND subject = ANY($2)
 		  UNION ALL
-		  SELECT subject, display_name, email, 1 FROM tenant_members WHERE tenant_id = $1 AND subject = ANY($2)
+		  SELECT subject, display_name, email, coalesce(name_by_self, false), 1 FROM tenant_members WHERE tenant_id = $1 AND subject = ANY($2)
 		) known
 		WHERE display_name NOT IN ('', subject) OR email NOT IN ('', subject)
 		ORDER BY subject, source`, []any{tenantID, subjects}, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var subject, name, email string
-			if err := rows.Scan(&subject, &name, &email); err != nil {
+			var bySelf bool
+			if err := rows.Scan(&subject, &name, &email, &bySelf); err != nil {
 				return err
 			}
 			if name == subject {
 				name = ""
 			}
+			name, email = cleanName(name, personNameLimit), cleanName(email, personAddressLimit)
 			switch {
 			case name != "" && email != "" && name != email:
-				out[subject] = name + " <" + email + ">"
-			case name != "":
+				name += " <" + email + ">"
+			case name == "":
+				name = email
+			}
+			if name != "" && bySelf {
+				name += NameSetBySelf
+			}
+			if name != "" {
 				out[subject] = name
-			default:
-				out[subject] = email
 			}
 		}
 		return rows.Err()

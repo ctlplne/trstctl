@@ -53,6 +53,26 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   fetches the verification keys.
 - A new discovery source, `tls_inspection`, reads which decryption rules of a Palo Alto firewall hold which
   certificates and which server each belongs to; a certificate's page lists the firewalls that hold it too.
+- A request that names a field twice, also in another letter case, is now refused (HTTP API, assistant,
+  Vault, ACME, SCIM and provider routes, and the command line's files). Send each field once.
+- Where two people are required, switching on a sign-in whose groups give a role that decides or administers
+  waits for a second person, and the other administrators are told.
+- Approvals of an assistant's requests show a webhook's address by its host, its first path step and a digest,
+  and show every text, also one that looks like a certificate request or ends with a key. **If an earlier approval
+  holds the full address of a webhook, make a new address at the receiving service and save it on the
+  notification channel:** the old one stays in the history, its exports and backups.
+- Wherever a person's name stands beside their ID, the ID now comes first, and a name that the person entered
+  themselves says so.
+- A signed assurance record verifies again when somebody who may read people saved it. A file saved earlier with a
+  `requester_person` line inside `record` verifies after you take that line out.
+- The saved ServiceNow password is asked again when the certificate authority or the private networks change,
+  and the approver reads both.
+- A provider's work session can no longer make a deployment or privileged access target, a DNS provider, a
+  sign-in schedule or a secret sync that runs by itself. Switching a customer's sign-in off needs the same
+  permission as switching it on.
+- A shared inventory sends only what the agreement names: imported libraries, package versions and certificate
+  fingerprints need their part.
+- One organization's slow addresses or many exports no longer hold up the estate and policy rounds of the others.
 - Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
   [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
   license it needs and what stays when a license ends. The support status now says what is offered,

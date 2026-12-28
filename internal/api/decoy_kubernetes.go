@@ -242,6 +242,9 @@ type kubernetesAuditEventList struct {
 	Items []kubernetesAuditEvent `json:"items"`
 }
 
+// An audit event carries the object that was sent, with its own labels and annotations.
+func (kubernetesAuditEventList) namesOfItsOwn() {}
+
 type kubernetesAuditEvent struct {
 	AuditID    string `json:"auditID"`
 	Stage      string `json:"stage"`

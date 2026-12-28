@@ -42,6 +42,8 @@ type TenantMember struct {
 	OffboardedBy   string
 	OffboardReason string
 	EventSequence  uint64
+	// NameBySelf says that the member made this change of the record themselves.
+	NameBySelf bool
 }
 
 // ShouldApplyTenantMemberEventTx locks the member projection and rejects an
@@ -98,10 +100,13 @@ func (s *Store) ApplyTenantMemberUpsertedTx(ctx context.Context, tx pgx.Tx, m Te
 	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO tenant_members
-		        (tenant_id, subject, subject_ref, display_name, email, roles, source, status, created_at, updated_at, scim_identity, last_event_sequence)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8, $9, $10, $11::bigint)
+		        (tenant_id, subject, subject_ref, display_name, email, roles, source, status, created_at, updated_at, scim_identity, last_event_sequence, name_by_self)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8, $9, $10, $11::bigint, $12)
 		 ON CONFLICT (tenant_id, subject) DO UPDATE
 		    SET subject_ref = EXCLUDED.subject_ref,
+		        -- Whoever last changed the name or the address wrote it.
+		        name_by_self = CASE WHEN tenant_members.display_name = EXCLUDED.display_name AND tenant_members.email = EXCLUDED.email
+		          THEN tenant_members.name_by_self ELSE EXCLUDED.name_by_self END,
 		        display_name = EXCLUDED.display_name,
 		        email = EXCLUDED.email,
 		        roles = EXCLUDED.roles,
@@ -115,7 +120,7 @@ func (s *Store) ApplyTenantMemberUpsertedTx(ctx context.Context, tx pgx.Tx, m Te
 		        last_event_sequence = EXCLUDED.last_event_sequence
 		  WHERE tenant_members.last_event_sequence < EXCLUDED.last_event_sequence
 		     OR (tenant_members.last_event_sequence = 0 AND EXCLUDED.last_event_sequence = 0)`,
-		m.TenantID, m.Subject, privacy.SubjectRef(m.TenantID, m.Subject), m.DisplayName, m.Email, roles, m.Source, m.CreatedAt, m.UpdatedAt, m.SCIM, strconv.FormatUint(m.EventSequence, 10))
+		m.TenantID, m.Subject, privacy.SubjectRef(m.TenantID, m.Subject), m.DisplayName, m.Email, roles, m.Source, m.CreatedAt, m.UpdatedAt, m.SCIM, strconv.FormatUint(m.EventSequence, 10), m.NameBySelf)
 	return err
 }
 

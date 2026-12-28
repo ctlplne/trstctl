@@ -10895,7 +10895,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.ApplyTenantMemberUpsertedTx(ctx, tx, store.TenantMember{
 			TenantID: e.TenantID, Subject: pl.Subject, DisplayName: pl.DisplayName, SCIM: normalizedSCIMIdentity(pl.SCIM),
 			Email: pl.Email, Roles: pl.Roles, Source: source, Status: "active",
-			CreatedAt: e.Time, UpdatedAt: e.Time, EventSequence: e.Sequence,
+			// The record of the change says who made it: a member who made it wrote their own name.
+			NameBySelf: actorSubject(e) == pl.Subject,
+			CreatedAt:  e.Time, UpdatedAt: e.Time, EventSequence: e.Sequence,
 		})
 	case EventTenantMemberLoginSourceBound:
 		var pl TenantMemberLoginSourceBound

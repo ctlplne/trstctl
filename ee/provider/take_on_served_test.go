@@ -309,7 +309,11 @@ func TestProviderSetsUpCustomerSignInWithoutARestart(t *testing.T) {
 	if tenant, _ := again.tenant(); tenant != acme {
 		t.Fatal("a draft replaced the live sign-in")
 	}
-	lab.provider(http.MethodDelete, path(acme), nil, http.StatusOK)
+	// Nor does it switch the sign-in off: that is the same right. Acme's administrator does.
+	lab.provider(http.MethodDelete, path(acme), nil, http.StatusForbidden)
+	if err := lab.signIns.SwitchOff(t.Context(), acme, "alice", "own-off"); err != nil {
+		t.Fatal(err)
+	}
 	if tenant, _ := alice.tenant(); tenant != acme {
 		t.Fatal("switching the sign-in off signed a person out")
 	}

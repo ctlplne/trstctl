@@ -5,6 +5,7 @@ package crypto
 import (
 	"bytes"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"strings"
 	"time"
@@ -42,10 +43,22 @@ func DescribePublicPEM(block *pem.Block) (string, bool) {
 }
 
 // DescribeSSHPublicKey reads one line in the authorized_keys form and says its type, its
-// fingerprint as ssh-keygen prints it, and its comment.
+// fingerprint as ssh-keygen prints it, its options and its comment. It reports false for any
+// text that is more than that one line: the parser of the SSH library skips lines that it
+// cannot read and a word that stands where the type belongs.
 func DescribeSSHPublicKey(line string) (string, bool) {
-	key, comment, _, rest, err := ssh.ParseAuthorizedKey([]byte(line))
+	line = strings.TrimSpace(line)
+	if strings.ContainsAny(line, "\r\n") {
+		return "", false
+	}
+	key, comment, options, rest, err := ssh.ParseAuthorizedKey([]byte(line))
 	if err != nil || len(bytes.TrimSpace(rest)) != 0 {
+		return "", false
+	}
+	before, after, found := strings.Cut(line, base64.StdEncoding.EncodeToString(key.Marshal()))
+	before, typed := strings.CutSuffix(strings.TrimSpace(before), key.Type())
+	named := strings.Join(options, ",")
+	if !found || !typed || strings.TrimSpace(before) != named || strings.TrimSpace(after) != comment {
 		return "", false
 	}
 	what := "SSH public key "
@@ -53,6 +66,9 @@ func DescribeSSHPublicKey(line string) (string, bool) {
 		what = "SSH certificate "
 	}
 	words := what + key.Type() + ", " + ssh.FingerprintSHA256(key)
+	if named != "" {
+		words += ", options " + named
+	}
 	if comment != "" {
 		words += ", comment " + comment
 	}
