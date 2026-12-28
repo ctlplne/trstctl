@@ -12946,6 +12946,7 @@
               "redirect",
               "enable",
               "approve",
+              "allow",
               "publish",
               "advance",
               "resume",
@@ -13056,6 +13057,7 @@
               "redirect",
               "enable",
               "approve",
+              "allow",
               "publish",
               "advance",
               "resume",
@@ -30786,6 +30788,93 @@
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "key_storage": {
+            "properties": {
+              "binding": {
+                "type": "string"
+              },
+              "device": {
+                "type": "string"
+              },
+              "object": {
+                "type": "string"
+              },
+              "read_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "said": {
+                "enum": [
+                  "fips",
+                  "nethsm",
+                  "hsm"
+                ],
+                "type": "string"
+              },
+              "software_key_permission": {
+                "properties": {
+                  "allowed_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "allowed_by": {
+                    "type": "string"
+                  },
+                  "allowed_by_person": {
+                    "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
+                    "type": "string"
+                  },
+                  "approved_by": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "approved_by_people": {
+                    "description": "Names and addresses in the order of approved_by; empty where unknown. Present when known and the caller may read people.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "allowed_by",
+                  "reason",
+                  "allowed_at"
+                ],
+                "type": "object"
+              },
+              "stops": {
+                "description": "Why nothing that carries a software key is delivered here, and what to do.",
+                "type": "string"
+              },
+              "storage": {
+                "description": "Where the device says the key in use lives. Absent until the device has been asked: test the destination.",
+                "enum": [
+                  "software",
+                  "hardware",
+                  "unknown",
+                  "none"
+                ],
+                "type": "string"
+              },
+              "why": {
+                "enum": [
+                  "forbidden",
+                  "not_found",
+                  "no_field",
+                  "unknown_word",
+                  "read_failed"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
           },
           "name": {
             "type": "string"
@@ -67475,6 +67564,7 @@
               "redirect",
               "enable",
               "approve",
+              "allow",
               "publish",
               "advance",
               "resume",
@@ -67644,6 +67734,7 @@
               "audit_feed",
               "cmdb_sync_instance",
               "ordered_rollout",
+              "software_key_permission",
               "policy_release",
               "policy_rollout",
               "identity",
@@ -67850,6 +67941,9 @@
           ],
           "secret_scoped_sync": [
             "apply"
+          ],
+          "software_key_permission": [
+            "allow"
           ],
           "ssh_krl_adoption": [
             "adopt"
@@ -82627,6 +82721,18 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "SoftwareKeyPermissionRequest": {
+        "properties": {
+          "reason": {
+            "description": "Why this destination may take a software key although the device does not tell where the key in use lives. Kept in the history with your name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
         ],
         "type": "object"
       },
@@ -117659,6 +117765,148 @@
         ],
         "summary": "Queue restoration of a deployment target's proven predecessor",
         "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/connectors/targets/{id}/software-key-permission": {
+      "delete": {
+        "operationId": "withdrawSoftwareKey",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentTarget"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Withdraw the permission to use a software key for one destination",
+        "x-trstctl-permission": "*"
+      },
+      "post": {
+        "operationId": "allowSoftwareKey",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SoftwareKeyPermissionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentTarget"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Allow a software key for one destination whose device does not tell where the key in use lives (administrator only)",
+        "x-trstctl-permission": "*"
       }
     },
     "/api/v1/connectors/targets/{id}/test": {

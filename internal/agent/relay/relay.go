@@ -55,6 +55,9 @@ type DeployIntent struct {
 	Fingerprint    string          `json:"fingerprint,omitempty"`
 	TargetConfig   json.RawMessage `json:"target_config,omitempty"`
 	CredentialRefs []string        `json:"credential_refs,omitempty"`
+	// SoftwareKeyAllowed is an administrator's permission for this destination
+	// to replace a key whose place the device does not tell.
+	SoftwareKeyAllowed bool `json:"software_key_allowed,omitempty"`
 	// Rollout makes this renewal the key step of an ordered rollout: the agent
 	// seals copies of the new key for the named receivers, and installs only
 	// when the control plane hands the certificate over.
@@ -296,6 +299,8 @@ func Execute(ctx context.Context, client *http.Client, intent DeployIntent, mate
 		KeyPEM:      keyPEM,
 		Fingerprint: intent.Fingerprint,
 		Redelivery:  intent.Redelivery,
+
+		SoftwareKeyAllowed: intent.SoftwareKeyAllowed,
 	}
 	if err := connector.CheckDeployment(intent.Connector, dep, time.Now()); err != nil {
 		return connector.Stats{}, err
@@ -328,6 +333,7 @@ type RollbackIntent struct {
 	PredecessorFingerprint string `json:"predecessor_fingerprint"`
 	// PredecessorKeyObject names the appliance-generated predecessor key (A122).
 	PredecessorKeyObject string `json:"predecessor_key_object,omitempty"`
+	SoftwareKeyAllowed   bool   `json:"software_key_allowed,omitempty"`
 	SuccessorFingerprint string `json:"successor_fingerprint,omitempty"`
 	// PredecessorSerial is carried for the operator-facing receipt only; the
 	// restore selects by fingerprint.
@@ -398,6 +404,7 @@ func RollbackWithResult(ctx context.Context, client *http.Client, intent Rollbac
 		PredecessorKeyObject:   intent.PredecessorKeyObject,
 		Reason:                 intent.Reason,
 		AllowLegacyObject:      intent.AllowLegacyObject,
+		SoftwareKeyAllowed:     intent.SoftwareKeyAllowed,
 	})
 }
 

@@ -50,6 +50,8 @@ type Rollback struct {
 	// the fingerprint; empty means the key was installed by a deploy under the
 	// fingerprint-derived name.
 	PredecessorKeyObject string
+	// SoftwareKeyAllowed is as in Deployment.
+	SoftwareKeyAllowed bool `json:",omitempty"`
 	// Reason is operator-facing context recorded with the transcript. It never
 	// reaches the appliance.
 	Reason string

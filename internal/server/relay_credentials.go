@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/hostaccounts"
 	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -545,8 +546,11 @@ func (r *relayCredentialResolver) resolveHostRenewalReferences(ctx context.Conte
 	if err := json.Unmarshal(job.Payload, &intent); err != nil || intent.TargetID == "" || intent.Revision == "" {
 		return redeemedMaterial{}, errors.New("host management credentials require a reviewed target revision")
 	}
+	// A122: where the appliance makes the key, the renewal is carried out by the
+	// relay the destination pins, which needs the appliance's login.
+	appliance := custody.TargetGeneratesKeyOnAppliance(intent.Connector, intent.TargetConfig)
 	vantage, known := connector.ShippedTargetVantage(intent.Connector)
-	if !known || vantage != connector.VantageHostAgent || job.RequiredAgentID == "" {
+	if !known || (!appliance && vantage != connector.VantageHostAgent) || job.RequiredAgentID == "" {
 		return redeemedMaterial{}, errors.New("management credential job has no exact host target")
 	}
 	target, err := r.store.GetDeploymentTargetRevision(ctx, tenantID, intent.TargetID, intent.Revision)
@@ -559,7 +563,7 @@ func (r *relayCredentialResolver) resolveHostRenewalReferences(ctx context.Conte
 		return redeemedMaterial{}, errors.New("host management credential target does not match its reviewed revision")
 	}
 	assigned, err := connector.TargetHostAgentID(target.Config)
-	if err != nil || assigned != job.RequiredAgentID || !targetExecutorIsAgent(target.Config) {
+	if err != nil || assigned != job.RequiredAgentID || (!appliance && !targetExecutorIsAgent(target.Config)) {
 		return redeemedMaterial{}, errors.New("host management credential assignment differs from its reviewed revision")
 	}
 	current, err := r.store.GetDeploymentTarget(ctx, tenantID, intent.TargetID)
@@ -567,7 +571,7 @@ func (r *relayCredentialResolver) resolveHostRenewalReferences(ctx context.Conte
 		return redeemedMaterial{}, errors.New("host management credential target is unavailable or disabled")
 	}
 	currentAgent, err := connector.TargetHostAgentID(current.Config)
-	if err != nil || currentAgent != assigned || current.Type != target.Type || !targetExecutorIsAgent(current.Config) {
+	if err != nil || currentAgent != assigned || current.Type != target.Type || (!appliance && !targetExecutorIsAgent(current.Config)) {
 		return redeemedMaterial{}, errors.New("host management credential target was reassigned")
 	}
 	refs := collectSecretRefs(target.Config)

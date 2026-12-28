@@ -964,7 +964,9 @@ type Server struct {
 	outboxGC         *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
 	// blockedRenewalsSeen is where the last sweep over the renewals under way stopped.
 	blockedRenewalsSeen atomic.Pointer[store.UnfinishedRenewal]
-	obHandler           orchestrator.Handler
+	// readDestination queues the read-only test of a destination.
+	readDestination api.ConnectorTestEnqueuer
+	obHandler       orchestrator.Handler
 
 	tenantPrivateEgressCeiling []string
 	allowTestCTLogLoopbackHTTP bool
@@ -2579,8 +2581,8 @@ func (s *Server) appendOperationalReadModels(d Deps, defaults *[]api.Option) {
 	// local answer rather than queueing work nothing will claim.
 	*defaults = append(*defaults, api.WithADCSPosture(s.adcsPostureView))
 	*defaults = append(*defaults, api.WithADCSDrift(s.adcsDriftView))
-	*defaults = append(*defaults, api.WithConnectorTestEnqueuer(
-		s.connectorTestEnqueuer(AgentClaimableJobKinds(d.AgentClaimableJobKinds))))
+	s.readDestination = s.connectorTestEnqueuer(AgentClaimableJobKinds(d.AgentClaimableJobKinds))
+	*defaults = append(*defaults, api.WithConnectorTestEnqueuer(s.readDestination))
 	// B-5: the console's system readout reuses the same probes as /readyz, so
 	// the two can never disagree about whether the spine can serve trustworthy
 	// projected state.
@@ -5550,6 +5552,9 @@ func (s *Server) queueLifecycleRenewal(ctx context.Context, tenant string, candi
 	// A renewal that nothing can carry out is not started: the owner hears why.
 	if block, err := s.renewalBlock(ctx, tenant, ident); err != nil || block.Blocked() {
 		if err == nil {
+			if store.IsKeyStorageBlock(block.Code) {
+				s.readKeyStorageAgain(ctx, tenant, ident, time.Now())
+			}
 			err = s.warnBlockedRenewal(ctx, tenant, ident, servedCertificate, block)
 		}
 		return false, err

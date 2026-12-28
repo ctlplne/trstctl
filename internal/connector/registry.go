@@ -26,6 +26,9 @@ type DeployPayload struct {
 	// Redelivery is Deployment.Redelivery: set by the worker for this attempt,
 	// never stored in the queued message.
 	Redelivery bool `json:"-"`
+	// SoftwareKeyAllowed is Deployment.SoftwareKeyAllowed: read by the worker
+	// for this attempt.
+	SoftwareKeyAllowed bool `json:"-"`
 	// MigrationRunID, MigrationWaveID and RequiredAgentID correlate an
 	// appliance member's successor deploy with the CA migration that licensed
 	// it (A33). They are public routing facts, carried outside the seal too,
@@ -534,6 +537,7 @@ func (r *Registry) Deploy(ctx context.Context, p DeployPayload) error {
 	return traceExchange(ctx, ops, func(ctx context.Context, ops Ops) error {
 		_, err := Run(ctx, c, ops, Deployment{
 			Target: p.Target, CertPEM: p.CertPEM, KeyPEM: p.KeyPEM, Fingerprint: p.Fingerprint, Redelivery: p.Redelivery,
+			SoftwareKeyAllowed: p.SoftwareKeyAllowed,
 		})
 		return err
 	})

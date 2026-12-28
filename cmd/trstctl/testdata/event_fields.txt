@@ -184,6 +184,8 @@ auth.local.signin_failures_summary v1: /from=opaque_exact /kind=opaque_exact /to
 auth.local.signin_succeeded v1: /at=opaque_exact /subject=identity_exact
 auth.rejected v1: /claim=opaque_exact /issuer=opaque_exact /method=opaque_exact /reference=opaque_exact /subject=subject_token
 auth.session.issued v1: /method=opaque_exact /principal=identity_exact
+auth.sso.provider_refused v1: /at=opaque_exact /method=opaque_exact /reason=opaque_exact /subject=identity_exact
+auth.sso.roles_changed v1: /at=opaque_exact /method=opaque_exact /roles=opaque_exact /subject=identity_exact
 auth.sso.sessions_ended v1: /at=opaque_exact /subject=identity_exact
 auth.sso.signin_succeeded v1: /at=opaque_exact /display_name=subject_token /email=identity_exact /method=opaque_exact /roles=opaque_exact /roles_from=opaque_exact /subject=identity_exact
 authz.decision v1: /actor=identity_exact /decision=opaque_exact /permission=opaque_exact /reason=free_text_clear /resource=opaque_exact /roles=subject_token /target=identity_exact
@@ -319,11 +321,14 @@ connector.delivery.recorded v2: /adopted_predecessor_fingerprint=none /connector
 connector.delivery.recorded v3: /adopted_predecessor_fingerprint=none /connector=none /destination=none /detail=none /fingerprint=none /id=none /idempotency_key=none /identity_id=none /reason=none /receiver_attempt_id=none /remediation_run_id=none /rollback_ref=none /status=none /target=none
 connector.delivery.recorded v4: /adopted_predecessor_fingerprint=none /bound_target_id=none /command_queued_at=none /connector=none /destination=none /detail=none /fingerprint=none /id=none /idempotency_key=none /identity_id=none /reason=none /receiver_attempt_id=none /remediation_run_id=none /rollback_ref=none /status=none /target=none
 connector.host_retry.requested v1: /fingerprint=opaque_exact /identity_id=opaque_exact /receipt_id=opaque_exact /target_id=opaque_exact /target_revision=opaque_exact
+connector.key_storage_read v1: /binding=subject_token /device=subject_token /object=subject_token /said=opaque_exact /source=opaque_exact /storage=opaque_exact /target_id=opaque_exact /why=opaque_exact
 connector.listener_sessions.observed v1: /fingerprint=opaque_exact /id=opaque_exact /identity_id=opaque_exact /target=opaque_exact /target_id=opaque_exact
 connector.plugin_denied v1: /connector=opaque_exact /detail=free_text_clear /fingerprint=opaque_exact /target=subject_token
 connector.plugin_deployed v1: /connector=opaque_exact /detail=free_text_clear /fingerprint=opaque_exact /target=subject_token
 connector.plugin_failed v1: /connector=opaque_exact /detail=free_text_clear /fingerprint=opaque_exact /target=subject_token
 connector.rollback.requested v1: /connector=opaque_exact /identity_id=opaque_exact /predecessor_fingerprint=opaque_exact /predecessor_serial=opaque_exact /reason=free_text_clear /requested_by=identity_exact /required_agent_id=opaque_exact /required_agent_role=opaque_exact /successor_fingerprint=opaque_exact /target=subject_token /target_id=opaque_exact
+connector.software_key_allowed v1: /address_sha256=opaque_exact /allowed_by=identity_exact /approved_by=identity_exact /reason=free_text_clear /target_id=opaque_exact
+connector.software_key_withdrawn v1: /target_id=opaque_exact
 connector.takedown.requested v1: /connector=opaque_exact /fingerprint=opaque_exact /idempotency_key=opaque_exact /identity_id=opaque_exact /reason=free_text_clear /receipt_id=opaque_exact /requested_by=identity_exact /target=subject_token /target_id=opaque_exact /target_revision=opaque_exact
 connector.takedown.requested v2: /connector=opaque_exact /fingerprint=opaque_exact /idempotency_key=opaque_exact /identity_id=opaque_exact /reason=free_text_clear /receipt_id=opaque_exact /requested_by=identity_exact /target=subject_token /target_id=opaque_exact /target_revision=opaque_exact
 credential.usage_gap v1: /from=none /to=none
@@ -683,7 +688,7 @@ observer.updated v1: /credential_ref=none /events_url=none /id=none /name=none
 ordered_rollout.ended v1: /by=identity_exact /id=opaque_exact /reason=free_text_clear
 ordered_rollout.held v1: /id=opaque_exact /why=free_text_clear
 ordered_rollout.key_copy_recorded v1: /agent_id=opaque_exact /destination_id=opaque_exact /fingerprint=opaque_exact /offer_sha256=opaque_exact /rollout_id=opaque_exact /run_id=opaque_exact /sealed_sha256=opaque_exact
-ordered_rollout.run_recorded v1: /by=identity_exact /happened=opaque_exact /left_out/*/by=identity_exact /left_out/*/destination_id=opaque_exact /left_out/*/reason=free_text_clear /left_out/*/unit_id=opaque_exact /reason=free_text_clear /run_id=opaque_exact
+ordered_rollout.run_recorded v1: /by=identity_exact /happened=opaque_exact /kept_units=opaque_exact /left_out/*/by=identity_exact /left_out/*/destination_id=opaque_exact /left_out/*/reason=free_text_clear /left_out/*/unit_id=opaque_exact /reason=free_text_clear /run_id=opaque_exact
 ordered_rollout.saved v1: /by=identity_exact /id=opaque_exact /identity_id=opaque_exact /name=free_text_clear
 outbox.reconciliation_conflict.recorded v1: /candidate_destination=none /candidate_effect_lane=none /candidate_payload_sha256=none /candidate_required_agent_id=none /candidate_required_agent_role=none /existing_destination=none /existing_effect_lane=none /existing_payload_sha256=none /existing_required_agent_id=none /existing_required_agent_role=none /idempotency_key=none /reason=none /source_event_id=none /source_event_type=none /status=none
 outbox.reconciliation_conflict.recorded v2: /candidate_destination=none /candidate_effect_lane=none /candidate_payload_sha256=none /candidate_required_agent_id=none /candidate_required_agent_role=none /existing_destination=none /existing_effect_lane=none /existing_payload_sha256=none /existing_required_agent_id=none /existing_required_agent_role=none /idempotency_key=none /reason=none /source_event_id=none /source_event_type=none /status=none
@@ -1147,6 +1152,7 @@ tenant.provider_work.ended v1: /action=opaque_exact /at=opaque_exact /ended_by=i
 tenant.provider_work.opened v1: /action=opaque_exact /at=opaque_exact /ended_by=identity_exact /expires_at=opaque_exact /id=opaque_exact /operator=identity_exact /operator_id=identity_exact /path=opaque_exact /reason=opaque_exact /role=opaque_exact
 tenant.registered v1: /control_plane_keygen/reason=none /control_plane_keygen/set_at=none /control_plane_keygen/set_by=none /control_plane_keygen/source=none /managed_offering/data_residency=none /managed_offering/deployment_model=none /managed_offering/plan=none /managed_offering/provider_tenant_id=none /managed_offering/provisioned_at=none /managed_offering/provisioned_by=none /managed_offering/region=none /managed_offering/slo_tier=none /managed_offering/support_tier=none /name=none
 tenant.renamed v1: /name=free_text_clear
+tenant.sign_in_checks.set v1: /set_at=opaque_exact /set_by=identity_exact
 tenant.single_operator.set v1: /reason=free_text_clear /set_at=opaque_exact /set_by=identity_exact
 ticket.intake.configured v1: /instance_url=none /jira_project=none /justification_field=none /private_egress_cidrs=none /profile_field=none /query=none /requester_field=none /sn_table=none /subject_field=none /system=none /token_ref=none
 ticket.intake.configured v2: /instance_url=none /jira_project=none /justification_field=none /name=none /owner_field=none /private_egress_cidrs=none /profile_field=none /query=none /requester_field=none /sn_table=none /subject_field=none /system=none /token_ref=none

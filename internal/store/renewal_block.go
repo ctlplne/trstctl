@@ -25,6 +25,8 @@ const (
 	BlockAgentRemoved       = "agent_removed"
 	BlockAuthorityRetired   = "authority_retired"
 	BlockRuleRetired        = "rule_retired"
+	BlockKeyInHardware      = "key_in_hardware"
+	BlockKeyStorageUnknown  = "key_storage_unknown"
 )
 
 // RenewalBlockFor reads what a renewal of the identity would need and returns the
@@ -56,6 +58,9 @@ func (s *Store) RenewalBlockFor(ctx context.Context, tenantID string, identity I
 				"Switch the destination on, or bind the site to another one"}, nil
 		}
 		if block, err := s.agentBlock(ctx, tenantID, target); err != nil || block.Blocked() {
+			return block, err
+		}
+		if block, err := s.keyStorageBlock(ctx, tenantID, target); err != nil || block.Blocked() {
 			return block, err
 		}
 	}

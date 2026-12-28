@@ -1046,7 +1046,10 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 }
 
 func applianceFailurePhrase(err error, fallback string) string {
+	var refusal *connector.KeyStorageError
 	switch {
+	case errors.As(err, &refusal):
+		return connector.KeyRefusalDetail(refusal.Reading)
 	case errors.Is(err, connector.ErrSaveUnconfirmed):
 		return transport.DeviceSaveUnconfirmed
 	case errors.Is(err, connector.ErrSaveBlocked):

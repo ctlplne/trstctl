@@ -98,6 +98,10 @@ func TestBindingConflictsAndFalseAcknowledgments(t *testing.T) {
 			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method {
 				case http.MethodGet:
+					if strings.HasPrefix(r.URL.Path, "/mgmt/tm/sys/file/ssl-key/") {
+						_, _ = io.WriteString(w, `{"securityType":"normal"}`)
+						return
+					}
 					w.Header().Set("ETag", `"profile-4"`)
 					body := pairBody
 					if reads.Add(1) == 2 && mode == "drift" {

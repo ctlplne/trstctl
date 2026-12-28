@@ -1765,6 +1765,9 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 				return err
 			}
 		}
+		if err := d.controlPlaneDeliveryKey(ctx, &p); err != nil {
+			return err
+		}
 		var reason, why string
 		effect := func(ctx context.Context) ([]byte, error) {
 			derr := connector.CheckDelivery(p, time.Now())
@@ -1777,6 +1780,11 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 				return nil, err
 			}
 			receipt.Detail = "delivered by served native connector registry"
+			note, err := softwareKeyNote(ctx, d.store, m.TenantID, p.TargetID)
+			if err != nil {
+				return nil, err
+			}
+			receipt.Detail += note
 			receipt.RollbackRef = "restore previous certificate for " + p.Target
 			if err := d.recordConnectorDelivery(ctx, m.TenantID, receipt, "delivered", "native_delivered"); err != nil {
 				return nil, err
@@ -1976,6 +1984,10 @@ func (d *issuanceDispatcher) failNativeDelivery(ctx context.Context, tenantID st
 	}
 	reason, detail, unchanged := "native_delivery_failed", why, false
 	uncontacted, notContacted := connector.NotContacted(cause)
+	if err := d.recordControlPlaneRefusal(ctx, tenantID, receipt.BoundTargetID, receipt.IdempotencyKey, cause); err != nil {
+		return reason, why, err
+	}
+	var keyRefusal *connector.KeyStorageError
 	switch refusal, refused := connector.RefusedTargetConfig(cause); {
 	case notContacted && refused:
 		reason, unchanged = store.DeliveryReasonConfigRefused, true
@@ -1985,6 +1997,10 @@ func (d *issuanceDispatcher) failNativeDelivery(ctx context.Context, tenantID st
 		reason, unchanged = store.DeliveryReasonNotContacted, true
 		why = "the target could not be reached: " + uncontacted
 		detail = "the delivery stopped before contacting the target, so nothing changed there and it is retried: " + uncontacted
+	case errors.As(cause, &keyRefusal):
+		reason, unchanged = store.DeliveryReasonRefused, true
+		why = keyRefusal.Reading.Words()
+		detail = "nothing changed at the target: " + why
 	case connector.Unchanged(cause):
 		reason, unchanged = store.DeliveryReasonRefused, true
 		detail = "nothing changed at the target: " + why + again

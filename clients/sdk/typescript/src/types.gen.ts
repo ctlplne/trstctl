@@ -6240,6 +6240,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/connectors/targets/{id}/software-key-permission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Allow a software key for one destination whose device does not tell where the key in use lives (administrator only) */
+        post: operations["allowSoftwareKey"];
+        /** Withdraw the permission to use a software key for one destination */
+        delete: operations["withdrawSoftwareKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/connectors/targets/{id}/test": {
         parameters: {
             query?: never;
@@ -19988,7 +20006,7 @@ export interface components {
         };
         Approval: {
             /** @enum {string} */
-            action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -20004,7 +20022,7 @@ export interface components {
         };
         ApprovalDecision: {
             /** @enum {string} */
-            action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             approvals: number;
             approver: string;
@@ -25212,6 +25230,35 @@ export interface components {
             enabled: boolean;
             /** Format: uuid */
             id: string;
+            key_storage?: {
+                binding?: string;
+                device?: string;
+                object?: string;
+                /** Format: date-time */
+                read_at?: string;
+                /** @enum {string} */
+                said?: "fips" | "nethsm" | "hsm";
+                software_key_permission?: {
+                    /** Format: date-time */
+                    allowed_at: string;
+                    allowed_by: string;
+                    /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
+                    allowed_by_person?: string;
+                    approved_by?: string[];
+                    /** @description Names and addresses in the order of approved_by; empty where unknown. Present when known and the caller may read people. */
+                    approved_by_people?: string[];
+                    reason: string;
+                };
+                /** @description Why nothing that carries a software key is delivered here, and what to do. */
+                stops?: string;
+                /**
+                 * @description Where the device says the key in use lives. Absent until the device has been asked: test the destination.
+                 * @enum {string}
+                 */
+                storage?: "software" | "hardware" | "unknown" | "none";
+                /** @enum {string} */
+                why?: "forbidden" | "not_found" | "no_field" | "unknown_word" | "read_failed";
+            };
             name: string;
             renewal_paused_identities?: string[];
             revision_id: string;
@@ -35745,7 +35792,7 @@ export interface components {
         };
         PendingApprovalRequest: {
             /** @enum {string} */
-            action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+            action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
             approval_count: number;
             /** @description What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown. */
             asked?: {
@@ -35788,7 +35835,7 @@ export interface components {
             required_approvals: number;
             resource_id: string;
             /** @enum {string} */
-            resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "cmdb_sync_instance" | "ordered_rollout" | "policy_release" | "policy_rollout" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account" | "profile_edit";
+            resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "cmdb_sync_instance" | "ordered_rollout" | "software_key_permission" | "policy_release" | "policy_rollout" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account" | "profile_edit";
             resource_name: string;
             /** @enum {string} */
             status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
@@ -39986,6 +40033,10 @@ export interface components {
                 /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
                 subject_person?: string;
             }[];
+        };
+        SoftwareKeyPermissionRequest: {
+            /** @description Why this destination may take a software key although the device does not tell where the key in use lives. Kept in the history with your name. */
+            reason: string;
         };
         SwitchingExport: {
             certificates: components["schemas"]["SwitchingExportCertificate"][];
@@ -60538,6 +60589,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectorDelivery"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    allowSoftwareKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SoftwareKeyPermissionRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentTarget"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    withdrawSoftwareKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentTarget"];
                 };
             };
             /** @description client error */

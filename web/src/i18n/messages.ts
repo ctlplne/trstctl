@@ -27744,6 +27744,14 @@ export const messages = {
     defaultMessage: "Installations of the open stages can apply the release again.",
     description: "Approval queue consequence.",
   },
+  "approvals.design.action.allowSoftwareKey": {
+    defaultMessage: "Allow a software key on destination {resource}",
+    description: "Approval queue: name of the request.",
+  },
+  "approvals.design.consequence.allowSoftwareKey": {
+    defaultMessage: "A renewal may replace a key whose place the device does not tell. A key known to be in hardware stays.",
+    description: "Approval queue: what approving does.",
+  },
   "approvals.design.action.enableCmdbSync": {
     defaultMessage: "Let trstctl keep writing to ServiceNow instance {resource}",
     description: "Approval inbox title for switching on continuous ServiceNow sync.",
@@ -52665,6 +52673,54 @@ export const messages = {
   "connectors.renewal.pausedOnTarget": {
     defaultMessage: "Automatic renewal is paused here for {count} identities after an operator rollback. Resume it from each identity's detail view.",
     description: "Target detail: identities whose automatic renewal an operator rollback holds on this target.",
+  },
+  "connectors.keyInUse.title": {
+    defaultMessage: "Key in use",
+    description: "Destination detail: heading over where the key the device serves is held.",
+  },
+  "connectors.keyInUse.software": {
+    defaultMessage: "The device says that the key in use is a software key.",
+    description: "Destination detail: the key is a file on the device.",
+  },
+  "connectors.keyInUse.hardware": {
+    defaultMessage: "The device says that the key in use is held in hardware.",
+    description: "Destination detail: the key is in a hardware security module.",
+  },
+  "connectors.keyInUse.unknown": {
+    defaultMessage: "The device did not say where the key in use is held.",
+    description: "Destination detail: the key location could not be read.",
+  },
+  "connectors.keyInUse.none": {
+    defaultMessage: "No key is bound at this destination yet.",
+    description: "Destination detail: nothing is bound.",
+  },
+  "connectors.keyInUse.notRead": {
+    defaultMessage: "Not read yet. Test the destination to read it.",
+    description: "Destination detail: the device has not been asked.",
+  },
+  "connectors.keyInUse.readAt": {
+    defaultMessage: "Read on {time}.",
+    description: "Destination detail: when the key location was read.",
+  },
+  "connectors.keyInUse.allowed": {
+    defaultMessage: "A software key is allowed where the device does not say. Allowed by {name} on {time}: {reason}",
+    description: "Destination detail: the permission in effect.",
+  },
+  "connectors.keyInUse.withdraw": {
+    defaultMessage: "Withdraw this permission",
+    description: "Button that ends the permission to use a software key.",
+  },
+  "connectors.keyInUse.reason": {
+    defaultMessage: "Why may this destination take a software key?",
+    description: "Label of the reason field for the permission.",
+  },
+  "connectors.keyInUse.allow": {
+    defaultMessage: "Allow a software key",
+    description: "Button that gives the permission.",
+  },
+  "connectors.keyInUse.askAdministrator": {
+    defaultMessage: "An administrator can allow a software key for this destination.",
+    description: "Shown to somebody who may not give the permission.",
   },
   "migration.design.predecessorIssuer": {
     defaultMessage: "Current leaf issued by",

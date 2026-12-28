@@ -9,6 +9,7 @@ import { CredentialChip } from "@/components/CredentialChip";
 import { Num } from "@/components/typography";
 import { PageHeader } from "@/components/PageHeader";
 import { useCan } from "@/components/rbac";
+import { KeyInUsePanel } from "@/pages/connectors/KeyInUsePanel";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -110,6 +111,7 @@ export function Connectors() {
   // rollback holds on this target.
   const [targetRevision, refreshTarget] = useReducer((revision: number) => revision + 1, 0);
   const [targetRenewalPaused, setTargetRenewalPaused] = useState<string[]>([]);
+  const [targetDetail, setTargetDetail] = useState<DeploymentTarget | null>(null);
   const [targetActionBusy, setTargetActionBusy] = useState<"bind" | "test" | "deploy" | "rollback" | "cancel" | null>(null);
   const [targetName, setTargetName] = useState("");
   const [connectorName, setConnectorName] = useState("nginx");
@@ -293,6 +295,7 @@ export function Connectors() {
     let cancelled = false;
     setTargetReadiness(undefined);
     setTargetRenewalPaused([]);
+    setTargetDetail(null);
     if (!selectedTarget) return;
     void (async () => {
       try {
@@ -303,6 +306,7 @@ export function Connectors() {
           return;
         }
         setTargetRenewalPaused(detail.renewal_paused_identities ?? []);
+        setTargetDetail(detail);
         setTargetReadiness(detail.enabled && detail.revision_id === selectedTargetRecord?.revision_id ? (detail.rollback_readiness ?? null) : null);
       } catch {
         if (!cancelled) setTargetReadiness(null);
@@ -852,6 +856,7 @@ export function Connectors() {
                 )}
                 {selectedTargetRecord && <ChangedHostFiles filter={{ target_id: selectedTargetRecord.id }} />}
                 {selectedTargetRecord && <VerificationAddressSuggestions key={`verify-${selectedTargetRecord.id}`} target={selectedTargetRecord} />}
+                {targetDetail?.id === selectedTarget ? <KeyInUsePanel key={`key-${targetDetail.id}`} target={targetDetail} onChanged={refreshTarget} /> : null}
                 {targetRenewalPaused.length > 0 ? (
                   <p role="status" className="text-sm text-status-warning md:col-span-3">
                     {t("connectors.renewal.pausedOnTarget", { count: String(targetRenewalPaused.length) })}{" "}

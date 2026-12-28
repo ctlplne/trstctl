@@ -8075,6 +8075,7 @@ DeploymentTarget = TypedDict(
         'edit_revision': str,
         'enabled': bool,
         'id': str,
+        'key_storage': dict[str, Any],
         'name': str,
         'renewal_paused_identities': list[str],
         'revision_id': str,
@@ -22989,6 +22990,14 @@ SlackLinkList = TypedDict(
     'SlackLinkList',
     {
         'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+SoftwareKeyPermissionRequest = TypedDict(
+    'SoftwareKeyPermissionRequest',
+    {
+        'reason': str,
     },
     total=False,
 )

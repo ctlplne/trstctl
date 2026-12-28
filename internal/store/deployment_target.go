@@ -73,7 +73,17 @@ func (s *Store) ApplyDeploymentTargetUpsertedTx(ctx context.Context, tx pgx.Tx, 
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("store: deployment target id is already owned by another tenant")
 	}
-	return nil
+	// A saved destination is read again, and a permission given for another
+	// address, profile or slot ends.
+	_, err = tx.Exec(ctx, `UPDATE deployment_targets SET key_storage = '', key_storage_said = '', key_storage_why = '',
+			key_storage_device = '', key_storage_binding = '', key_storage_object = '', key_storage_read_at = NULL,
+			software_key_allowed_by = CASE WHEN software_key_address_sha256 = $3 THEN software_key_allowed_by ELSE '' END,
+			software_key_approved_by = CASE WHEN software_key_address_sha256 = $3 THEN software_key_approved_by ELSE '' END,
+			software_key_reason = CASE WHEN software_key_address_sha256 = $3 THEN software_key_reason ELSE '' END,
+			software_key_allowed_at = CASE WHEN software_key_address_sha256 = $3 THEN software_key_allowed_at END,
+			software_key_address_sha256 = CASE WHEN software_key_address_sha256 = $3 THEN software_key_address_sha256 ELSE '' END
+		WHERE tenant_id = $1 AND id = $2`, d.TenantID, d.ID, KeyAddressDigest(d.Type, d.Config))
+	return err
 }
 
 // ApplyDeploymentTargetDeletedTx projects deployment_target.deleted.

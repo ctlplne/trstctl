@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,6 +44,10 @@ func TestSharedBIGIPRelay(t *testing.T) {
 		case http.MethodDelete:
 			deletes++
 		case http.MethodGet:
+			if strings.HasPrefix(r.URL.Path, "/mgmt/tm/sys/file/ssl-key/") {
+				_, _ = io.WriteString(w, `{"securityType":"normal"}`)
+				return
+			}
 			if strings.HasPrefix(r.URL.Path, "/mgmt/tm/sys/crypto/") {
 				// These certificates were delivered without issuers.
 				if strings.HasSuffix(r.URL.Path, ".chain.crt") {

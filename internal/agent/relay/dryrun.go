@@ -64,6 +64,9 @@ type Plan struct {
 	// Ready confirms that the checks in Steps passed. It cannot guarantee
 	// permission to change configuration or a future deployment result.
 	Ready bool `json:"ready"`
+	// KeyStorage is where the device says the key in use lives, for a family
+	// that tells.
+	KeyStorage *connector.KeyReading `json:"key_storage,omitempty"`
 }
 
 // dryRunProbeTimeout bounds the reachability check. A dry-run is an interactive
@@ -156,67 +159,109 @@ func DryRun(ctx context.Context, client *http.Client, intent DeployIntent, mater
 	// configured account to perform a specific read through the same sandbox.
 	checkCtx, cancel := context.WithTimeout(ctx, dryRunProbeTimeout)
 	defer cancel()
-	detail, effects, err := checkTargetAccess(checkCtx, client, built, intent, target)
+	detail, effects, key, err := checkTargetAccess(checkCtx, client, built, intent, target)
 	if err != nil {
 		plan.Steps = append(plan.Steps, PlanStep{Name: "target-access", Status: StepFailed, Detail: err.Error()})
 		return plan, nil
 	}
 	plan.Steps = append(plan.Steps, PlanStep{Name: "target-access", Status: StepOK, Detail: detail})
+	if connector.KeyStorageFamily(intent.Connector) {
+		step := checkKeyStorage(checkCtx, client, built, intent, target, key, &plan)
+		plan.Steps = append(plan.Steps, step)
+		if step.Status == StepFailed {
+			return plan, nil
+		}
+	}
 	plan.Ready = true
 	plan.WouldMutate = effects
 	return plan, nil
 }
 
+// checkKeyStorage reads where the key in use lives, so that a key in hardware is
+// known before anything is planned for it.
+func checkKeyStorage(ctx context.Context, client *http.Client, built connector.Connector, intent DeployIntent, target TargetConfig, key *connector.KeyReading, plan *Plan) PlanStep {
+	step := PlanStep{Name: "key-storage", Status: StepOK}
+	// A provider preview does not read the key, so it is read now.
+	if key == nil {
+		current, err := connector.RunReadback(ctx, built, connector.NewHTTPOps(client), readbackName(intent, target))
+		if err != nil || current.Key == nil {
+			step.Status, step.Detail = StepFailed, "where the key in use lives could not be read"
+			return step
+		}
+		key = current.Key
+	}
+	plan.KeyStorage = key
+	switch {
+	case connector.CheckKeyStorage(*key, intent.SoftwareKeyAllowed) != nil:
+		step.Status, step.Detail = StepFailed, key.Words()
+	case key.Storage == connector.KeyUnknown:
+		step.Detail = "the device does not tell where the key in use lives; an administrator allowed a software key for this destination"
+	case key.Storage == connector.KeyNone:
+		step.Detail = "no key is bound, so none would be replaced"
+	default:
+		step.Detail = "the key in use is a software key"
+	}
+	return step
+}
+
+// readbackName is what a readback of this destination asks the device about.
+func readbackName(intent DeployIntent, target TargetConfig) string {
+	if intent.Connector == "f5" && strings.TrimSpace(target.ClientSSLProfile) != "" {
+		return strings.TrimSpace(target.ClientSSLProfile)
+	}
+	return intent.Target
+}
+
 // checkTargetAccess returns only closed diagnostics. Never put a remote
 // response, URL error or credential in the signed test receipt.
-func checkTargetAccess(ctx context.Context, client *http.Client, built connector.Connector, intent DeployIntent, target TargetConfig) (string, []string, error) {
+func checkTargetAccess(ctx context.Context, client *http.Client, built connector.Connector, intent DeployIntent, target TargetConfig) (string, []string, *connector.KeyReading, error) {
 	if client == nil || requireApplianceHTTPS(target) != nil {
-		return "", nil, errors.New("authenticated access needs a trusted HTTPS endpoint")
+		return "", nil, nil, errors.New("authenticated access needs a trusted HTTPS endpoint")
 	}
 	ops := connector.NewHTTPOps(client)
 	if _, ok := built.(connector.Previewer); ok {
 		preview, err := connector.RunPreview(ctx, built, ops, intent.Target)
 		if err != nil && intent.Connector == "netscaler" {
 			if errors.Is(err, connector.ErrSaveBlocked) {
-				return "", nil, errors.New("check for pending changes and nsconfig read permission before saving")
+				return "", nil, nil, errors.New("check for pending changes and nsconfig read permission before saving")
 			}
-			return "", nil, errors.New("check NetScaler credentials, certkey and virtual server binding")
+			return "", nil, nil, errors.New("check NetScaler credentials, certkey and virtual server binding")
 		}
 		if err != nil {
-			return "", nil, errors.New("the provider read failed. Check the endpoint, credential lifetime and read permission")
+			return "", nil, nil, errors.New("the provider read failed. Check the endpoint, credential lifetime and read permission")
 		}
-		return preview.Detail, preview.WouldMutate, nil
+		return preview.Detail, preview.WouldMutate, nil, nil
 	}
 	name := intent.Target
 	if intent.Connector == "f5" {
 		name = strings.TrimSpace(target.ClientSSLProfile)
 		if name == "" {
-			return "", nil, errors.New("name the Client SSL profile to check")
+			return "", nil, nil, errors.New("name the Client SSL profile to check")
 		}
 	}
 	current, err := connector.RunReadback(ctx, built, ops, name)
 	if errors.Is(err, connector.ErrReadbackNotConfigured) || errors.Is(err, connector.ErrReadbackUnsupported) {
-		return "", nil, errors.New("this target has no configured read-only check. Configure the binding before relying on a connection test")
+		return "", nil, nil, errors.New("this target has no configured read-only check. Configure the binding before relying on a connection test")
 	}
 	if err != nil {
 		if intent.Connector == "f5" {
-			return "", nil, errors.New("the management read failed. Check credentials, read permission and the Client SSL profile. Set cert_key_chain_name to one existing server slot on a shared profile")
+			return "", nil, nil, errors.New("the management read failed. Check credentials, read permission and the Client SSL profile. Set cert_key_chain_name to one existing server slot on a shared profile")
 		}
-		return "", nil, errors.New("the management read failed. Check the credentials, read permission and target binding")
+		return "", nil, nil, errors.New("the management read failed. Check the credentials, read permission and target binding")
 	}
 	if current.ObjectName == "" {
-		return "", nil, errors.New("the configured target was not found. Check the object name and read permission")
+		return "", nil, nil, errors.New("the configured target was not found. Check the object name and read permission")
 	}
 	if !current.Bound {
 		switch intent.Connector {
 		case "cisco":
-			return "", nil, errors.New("check that one certificate holds all requested roles on the ISE node before replacing it")
+			return "", nil, nil, errors.New("check that one certificate holds all requested roles on the ISE node before replacing it")
 		case "fortigate":
-			return "", nil, errors.New("check the existing FortiGate certificate for the selected administrator or SSL-VPN setting before replacing it")
+			return "", nil, nil, errors.New("check the existing FortiGate certificate for the selected administrator or SSL-VPN setting before replacing it")
 		}
-		return "", nil, errors.New("verify the existing service binding on every device before replacing the certificate")
+		return "", nil, nil, errors.New("verify the existing service binding on every device before replacing the certificate")
 	}
-	return "The management account read the configured target. Write access and live traffic still need verification.", wouldMutate(intent.Connector, target), nil
+	return "The management account read the configured target. Write access and live traffic still need verification.", wouldMutate(intent.Connector, target), current.Key, nil
 }
 
 func configurationSavePlan(target TargetConfig) string {

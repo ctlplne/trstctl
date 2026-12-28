@@ -478,10 +478,11 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// the cases for privileged access 1039, listing and revoking what is left of a
 	// move to another CA 1041, the recurring access reviews 1057, central policy
 	// for several installations 1087, the migration across forests 1107, reading one
-	// rule version 1108, ordered rollouts and their runs 1123, and reading,
-	// setting and testing how the source of a sign-in is asked again 1126.
-	if len(out) != 1126 {
-		t.Fatalf("OpenAPI operationIds = %d, want 1126", len(out))
+	// rule version 1108, ordered rollouts and their runs 1123, reading,
+	// setting and testing how the source of a sign-in is asked again 1126, and allowing
+	// and withdrawing a software key for one destination 1128.
+	if len(out) != 1128 {
+		t.Fatalf("OpenAPI operationIds = %d, want 1128", len(out))
 	}
 	return out
 }

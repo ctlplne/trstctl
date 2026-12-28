@@ -1450,6 +1450,49 @@ at a time if the appliance cannot enforce conditional updates. Check both
 certificate types on the live listener after a change. Profile readback
 alone cannot prove which certificate a client received.
 
+#### A key held in hardware is never replaced
+
+A renewal carries its own private key, or has the BIG-IP make a software key. So before anything
+is sent, and again directly before the profile changes, trstctl reads where the key that the
+selected slot serves is held: the profile's `cert-key-chain` names the key object, and its
+[`securityType`](https://clouddocs.f5.com/api/icontrol-rest/APIRef_tm_sys_file_ssl-key.html) has
+the [four values](https://docs.f5.com/cli/tmsh-reference/13.0.0/modules/sys/sys_file_ssl-key/) that
+F5 documents. This holds for every delivery, a key that the BIG-IP makes, both units of a pair, a
+retry and a rollback. Another slot of the same profile does not count.
+
+| The device says | What happens |
+| --- | --- |
+| `normal` or `password` | A software key. It is renewed as before. |
+| `fips` (the card in the BIG-IP) or `nethsm` (a network HSM) | Nothing is changed. No permission overrides this. |
+| Nothing, another word, the key object is not there, or the account may not read it | Nothing is changed, unless an administrator allowed a software key for this destination. |
+
+The delivery record, the destination's page (**Key in use**) and the connection test say which key
+object is bound, on which device and what to do. The renewal preview, the plan, the CLI and
+assistants show it as `renewal_blocked`, and the owner is told when the renewal would have started.
+While it is held, no further certificate is ordered. With `connector.test` among the claimable job
+kinds, trstctl reads a held destination again about once an hour and renews once the key may be
+replaced; otherwise test the destination or save it again after you changed the device. The first
+delivery after an upgrade, or after a change on the device, can still order one certificate before
+the reading stops it, unless the BIG-IP makes the key.
+
+The ways out: renew the certificate by hand on the BIG-IP; bind a software key there yourself if
+that is what you want; or renew through the HSM, which needs an Enterprise license and its set-up
+and is not part of the free edition.
+
+**The account on the BIG-IP** must now be able to read `/mgmt/tm/sys/file/ssl-key/`. F5's
+[Certificate Manager role](https://techdocs.f5.com/en-us/bigip-21-1-0/big-ip-systems-user-account-administration/user-roles.html)
+manages certificates and keys; no page that we read says which lesser role may read a key object.
+An account that cannot is told "the account may not read it", and nothing on the device changes.
+
+When the device does not tell, an administrator can allow a software key for exactly this
+destination, with a reason, on its page or with
+`trstctl connector target allow-software-key <id>`. Where changes of security need a second
+person, one must approve it. The permission records who and when, ends when the address, peer,
+profile or slot of the destination changes, and can be withdrawn. It never counts for a key that
+is known to be in hardware.
+
+This is proven against a stand-in built from F5's pages, not on a BIG-IP.
+
 With NetScaler, first create the SSL certkey and bind it to the intended
 SSL virtual server. The connector updates the existing certkey.
 
@@ -2372,6 +2415,11 @@ plane sign the CSR, and installs the certificate against the key the appliance
 already holds. No key crosses the relay or the control plane, and none is sealed to
 a deploy job. Custody records `key_origin=appliance` and `key_storage=appliance`,
 exportable, because these are software keys an appliance administrator can export.
+
+On a BIG-IP the CSR is made with `sys/crypto/csr` and its text is downloaded as F5's own
+[Ansible module](https://github.com/F5Networks/f5-ansible/blob/devel/ansible_collections/f5networks/f5_modules/plugins/modules/bigip_ssl_csr.py)
+does: the file is moved to the bulk download folder, read and moved back. The account therefore
+needs to run `util/unix-mv`. No BIG-IP has confirmed this path.
 
 ```json
 {

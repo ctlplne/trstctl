@@ -415,6 +415,9 @@ var Ephemeral = []string{
 	// They are in no backup on purpose: a backup is kept for long, and a run that
 	// lost its copies ends or stops and starts again with a new key.
 	"ordered_rollout_sealed_copies",
+	// What an open session asks its identity provider with, and the last answer: both are
+	// asked again after the next sign-in.
+	"sign_in_answers", "sign_in_tokens",
 }
 
 // RecoveryClass names how a table is recovered in a disaster.

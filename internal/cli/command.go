@@ -490,6 +490,8 @@ var coreCommandTable = []Command{
 	{Name: []string{"connector", "target", "test"}, Method: "POST", Path: "/api/v1/connectors/targets/{id}/test", Body: bodyNone, Summary: "Preview connector target changes without writing"},
 	{Name: []string{"connector", "target", "deploy"}, Method: "POST", Path: "/api/v1/connectors/targets/{id}/deploy", Body: bodyFile, Summary: "Deploy an identity through a connector target"},
 	{Name: []string{"connector", "target", "rollback"}, Method: "POST", Path: "/api/v1/connectors/targets/{id}/rollback", Body: bodyFile, Summary: "Queue restoration of a proven connector predecessor"},
+	{Name: []string{"connector", "target", "allow-software-key"}, Method: "POST", Path: "/api/v1/connectors/targets/{id}/software-key-permission", Body: bodyFile, Summary: "Allow a software key where the device does not tell where the key in use lives"},
+	{Name: []string{"connector", "target", "withdraw-software-key"}, Method: "DELETE", Path: "/api/v1/connectors/targets/{id}/software-key-permission", Summary: "Withdraw the permission to use a software key"},
 	{Name: []string{"connector", "target", "contain-preview"}, Method: "GET", Path: "/api/v1/connectors/targets/{id}/contain/preview", Summary: "Review exact host, agent and compromised leaf before containment"},
 	{Name: []string{"connector", "target", "contain"}, Method: "POST", Path: "/api/v1/connectors/targets/{id}/contain", Body: bodyFile, Summary: "Queue the reviewed exact-fingerprint host stop"},
 	{Name: []string{"connector", "target", "cancel"}, Method: "POST", Path: "/api/v1/connectors/targets/{id}/cancel", Body: bodyFile, Summary: "Withdraw queued and recall leased connector work on a target"},

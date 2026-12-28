@@ -247,6 +247,15 @@ compare the certificate with the one that trstctl shows:
 openssl s_client -connect app.example.com:443 -servername app.example.com -showcerts </dev/null
 ```
 
+**F5: a key held in hardware is not replaced any more.** Before you upgrade, note which
+client SSL profiles serve a `fips` or `nethsm` key (`list sys file ssl-key security-type` on the
+BIG-IP): their renewals are now refused and nothing changes on the device. The account that
+trstctl signs in with must be able to read key objects. If it cannot, renewals stop with "the
+account may not read it", again with nothing changed; give it that right, or have an
+administrator [allow a software key](../features/deployment-connectors.md#a-key-held-in-hardware-is-never-replaced)
+for the destination. Upgrade the control plane first, then every network relay: the relay does the
+check, so a relay of an earlier release still replaces such a key.
+
 trstctl does not read these devices back on its own after an upgrade. After the upgrade, run the
 connection test of each destination, and the command above again after the first renewal.
 

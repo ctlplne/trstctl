@@ -5346,6 +5346,17 @@
    }
   ]
  },
+ "POST /api/v1/connectors/targets/{id}/software-key-permission": {
+  "schema": "SoftwareKeyPermissionRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true,
+    "description": "Why this destination may take a software key although the device does not tell where the key in use lives"
+   }
+  ]
+ },
  "POST /api/v1/connectors/targets/{id}/verification-address": {
   "schema": "VerificationAddressConfirmation",
   "fields": [

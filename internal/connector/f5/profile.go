@@ -218,7 +218,7 @@ var ownChainName = regexp.MustCompile(`^[0-9a-f]{12}\.chain\.crt$`)
 // bindProfile points one certificate slot at the objects. chainFile is the
 // object with the certificate's issuers; empty leaves an operator's chain
 // setting as it is and takes a deploy's own away.
-func (c *Connector) bindProfile(ctx context.Context, sb connector.Sandbox, before *profileState, slot, certName, keyName, chainFile string) error {
+func (c *Connector) bindProfile(ctx context.Context, sb connector.Sandbox, before *profileState, softwareAllowed bool, slot, certName, keyName, chainFile string) error {
 	p, err := c.readProfile(ctx, sb, c.profile)
 	if err != nil {
 		return err
@@ -227,6 +227,11 @@ func (c *Connector) bindProfile(ctx context.Context, sb connector.Sandbox, befor
 		return errors.New("f5: profile changed during upload, inspect it before retrying")
 	}
 	if err := p.checkSiblingObjects(certName, keyName); err != nil {
+		return err
+	}
+	// Asked again here, directly before the change: the key of the slot may
+	// have moved into hardware since the delivery began.
+	if err := c.refuseKeyChange(ctx, sb, p, softwareAllowed); err != nil {
 		return err
 	}
 	if p.index < 0 {

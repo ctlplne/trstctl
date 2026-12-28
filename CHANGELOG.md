@@ -3,6 +3,14 @@
 - System health lists every check of `/readyz` with since when, what stops and what to do, and says "Healthy" exactly
   when `/readyz` answers 200. It also shows how far behind the other region is and which organizations are held back,
   and the admitted extension modules. A read-only license shows its features as read-only.
+- A renewal no longer replaces an F5 key that is held in the FIPS card or a network HSM with a software key. trstctl
+  reads the key's `securityType` first and, for a key in hardware, changes nothing and says why. Where the device does
+  not tell, it also stops unless an administrator allowed a software key for that destination. The account on the
+  BIG-IP must be able to read key objects. The BIG-IP's own CSR for `key_generation=appliance` is now made and
+  downloaded as F5's tools do; the field read before does not exist on any F5 page. Proven on a stand-in only.
+
+- A renewal with `key_generation=appliance` now reaches the appliance: the relay could not fetch the appliance's
+  sign-in for it, so it stopped before asking for a key.
 
 - A delivery is checked before it is sent: certificate first, issuers in order, the matching key, and RSA or ECDSA for
   appliances and cloud stores. F5 and NetScaler now install the intermediates, F5 removes what it uploads, A10 can

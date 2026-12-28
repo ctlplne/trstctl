@@ -2955,6 +2955,8 @@ export interface Api {
   deployConnectorTarget(id: string, input: ConnectorTargetActionRequest, idempotencyKey?: string): Promise<Identity>;
   rollbackConnectorTarget(id: string, input: ConnectorTargetActionRequest): Promise<ConnectorDelivery>;
   cancelConnectorTargetWork(id: string, input: ConnectorTargetActionRequest, idempotencyKey?: string): Promise<ConnectorWorkCancellation>;
+  allowSoftwareKey(id: string, input: { reason: string }): Promise<DeploymentTarget>;
+  withdrawSoftwareKey(id: string): Promise<DeploymentTarget>;
   previewEndpointContainment(id: string): Promise<EndpointContainmentPreview>;
   previewEndpointPurge(id: string): Promise<EndpointContainmentPreview>;
   purgeEndpoint(id: string, input: EndpointContainmentRequest, idempotencyKey?: string): Promise<ConnectorDelivery>;
@@ -4267,6 +4269,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   rollbackConnectorTarget: (id, input) => mutate<ConnectorDelivery>("POST", `/api/v1/connectors/targets/${encodeURIComponent(id)}/rollback`, input),
   cancelConnectorTargetWork: (id, input, key) =>
     mutate<ConnectorWorkCancellation>("POST", `/api/v1/connectors/targets/${encodeURIComponent(id)}/cancel`, input, key),
+  allowSoftwareKey: (id, input) => mutate<DeploymentTarget>("POST", `/api/v1/connectors/targets/${encodeURIComponent(id)}/software-key-permission`, input),
+  withdrawSoftwareKey: (id) => mutate<DeploymentTarget>("DELETE", `/api/v1/connectors/targets/${encodeURIComponent(id)}/software-key-permission`),
   previewEndpointContainment: (id) => req<EndpointContainmentPreview>(`/api/v1/connectors/targets/${encodeURIComponent(id)}/contain/preview`),
   containEndpoint: (id, input, key) => mutate<ConnectorDelivery>("POST", `/api/v1/connectors/targets/${encodeURIComponent(id)}/contain`, input, key),
   requestEndpointRecoveryCheck: endpointRecovery.requestEndpointRecoveryCheck,

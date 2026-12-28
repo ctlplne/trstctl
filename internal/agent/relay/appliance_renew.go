@@ -119,7 +119,7 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 	key, stats, err := connector.RunApplianceKey(ctx, built, ops, connector.ApplianceKeyRequest{
 		ObjectName: object, CommonName: intent.SubjectCommonName,
 		DNSNames: intent.SubjectDNSNames, IPAddresses: intent.SubjectIPAddresses,
-		Reference: job.ApplianceReference,
+		Reference: job.ApplianceReference, SoftwareKeyAllowed: intent.SoftwareKeyAllowed,
 	})
 	if stats.Denied > 0 {
 		report(ctx, ch, job, OutcomeFailed, "connector attempted an operation outside its declared capabilities")
@@ -146,7 +146,7 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 		return false
 	case err != nil:
 		log.Printf("trstctl-agent: job %d attempt %d: appliance key generation failed: %v", job.JobID, job.Attempt, err)
-		report(ctx, ch, job, OutcomeFailed, "the appliance did not generate a key and CSR")
+		report(ctx, ch, job, OutcomeFailed, applianceFailurePhrase(err, "the appliance did not generate a key and CSR"))
 		return false
 	default:
 		var ok bool
@@ -175,7 +175,8 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 	}
 	installIntent := intent
 	installIntent.Fingerprint = fingerprint
-	install := connector.Deployment{Target: intent.Target, CertPEM: servingPEM, Fingerprint: fingerprint}
+	install := connector.Deployment{Target: intent.Target, CertPEM: servingPEM, Fingerprint: fingerprint,
+		SoftwareKeyAllowed: intent.SoftwareKeyAllowed}
 	if err := connector.CheckDeployment(intent.Connector, install, time.Now()); err != nil {
 		failDeploy(ctx, ch, job, intent, DeployStepConnector, "the issued certificate could not be assembled for installation", err, nil)
 		return false

@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/servedstatus"
 	"trstctl.com/trstctl/internal/store"
@@ -155,7 +156,11 @@ func (s *Server) rollbackReceipt(ctx context.Context, tenantID, agentName string
 		// would send an operator to check an appliance that never heard about
 		// it. An unrecognized reason falls to refused — the fail-closed
 		// direction, since we cannot substantiate contact we did not observe.
-		if transport.RollbackReasonContactedTarget(reason) {
+		if reading, ok := connector.ParseKeyRefusalDetail(reason); ok {
+			result = servedstatus.ConnectorRollbackRefused
+			receiptReason = "rollback_refused"
+			detail = "nothing was restored: " + connector.KeyRefusalPhrase + ". " + reading.Words()
+		} else if transport.RollbackReasonContactedTarget(reason) {
 			result = servedstatus.ConnectorRollbackFailed
 			receiptReason = "rollback_failed"
 			detail = "the agent reached the target and the rollback operation did not succeed: " + reason

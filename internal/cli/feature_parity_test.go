@@ -549,9 +549,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// across forests, with the offline check of its evidence, 1209, reading one rule
 	// version 1210, ordered rollouts 1225, checking a delegated call (offline and
 	// online) and waiting for an issuance 1228, the offline checks of a recording and
-	// of a feed's copy 1230, and the three sign-in check commands 1233.
-	if len(out) != 1233 {
-		t.Fatalf("CLI commands = %d, want 1233", len(out))
+	// of a feed's copy 1230, the three sign-in check commands 1233, and
+	// allowing and withdrawing a software key 1235.
+	if len(out) != 1235 {
+		t.Fatalf("CLI commands = %d, want 1235", len(out))
 	}
 	return out
 }

@@ -110,6 +110,9 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	if err := before.checkSiblingObjects(certName, keyName); err != nil {
 		return err
 	}
+	if err := c.refuseKeyChange(ctx, sb, before, dep.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 
 	// What is uploaded stays in the BIG-IP's download folder, the key in the
 	// clear, until it is removed. It is removed however the deployment ends.
@@ -136,7 +139,7 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 			return fmt.Errorf("f5: install %q: %w", file.name, err)
 		}
 	}
-	if err := c.bindProfile(ctx, sb, &before, base, certName, keyName, chainName); err != nil {
+	if err := c.bindProfile(ctx, sb, &before, dep.SoftwareKeyAllowed, base, certName, keyName, chainName); err != nil {
 		return fmt.Errorf("f5: bind to profile %q: %w", c.profile, err)
 	}
 	return nil
@@ -178,14 +181,19 @@ func (c *Connector) removeUploads(ctx context.Context, sb connector.Sandbox, nam
 		"run this on the BIG-IP: rm -f %s", strings.Join(left, " "))
 }
 
-// unixRemove runs rm on one file. The answer is 200 also when rm failed, with
-// what rm said in commandResult.
+// unixRemove runs rm on one file.
 func (c *Connector) unixRemove(ctx context.Context, sb connector.Sandbox, file string) error {
-	body, err := json.Marshal(map[string]string{"command": "run", "utilCmdArgs": file})
+	return c.unixRun(ctx, sb, "unix-rm", file)
+}
+
+// unixRun runs one of the file commands. The answer is 200 also when the
+// command failed, with what it said in commandResult.
+func (c *Connector) unixRun(ctx context.Context, sb connector.Sandbox, command, args string) error {
+	body, err := json.Marshal(map[string]string{"command": "run", "utilCmdArgs": args})
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/mgmt/tm/util/unix-rm", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/mgmt/tm/util/"+command, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -205,7 +213,7 @@ func (c *Connector) unixRemove(ctx context.Context, sb connector.Sandbox, file s
 		Result string `json:"commandResult"`
 	}
 	if resp.StatusCode != http.StatusOK || (len(data) > 0 && json.Unmarshal(data, &answer) != nil) || answer.Result != "" {
-		return errors.New("f5: rm was refused")
+		return fmt.Errorf("f5: %s was refused", command)
 	}
 	return nil
 }
@@ -249,7 +257,7 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 	case err != nil:
 		return fmt.Errorf("f5: predecessor chain %q: %w", chainName, err)
 	}
-	if err := c.bindProfile(ctx, sb, nil, base, certName, keyName, chainName); err != nil {
+	if err := c.bindProfile(ctx, sb, nil, rb.SoftwareKeyAllowed, base, certName, keyName, chainName); err != nil {
 		return fmt.Errorf("f5: re-bind profile %q to predecessor: %w", c.profile, err)
 	}
 	return nil
@@ -382,11 +390,16 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, target s
 	if err != nil {
 		return connector.Installed{}, err
 	}
+	// A key read that fails must not hide what the profile serves.
+	key, err := c.boundKey(ctx, sb, target, p)
+	if err != nil {
+		key.Storage, key.Why = connector.KeyUnknown, connector.KeyReadFailed
+	}
 	if p.index < 0 {
-		return connector.Installed{ObjectName: target}, nil
+		return connector.Installed{ObjectName: target, Key: &key}, nil
 	}
 	object := p.Chains[p.index].Cert
-	return connector.Installed{ObjectName: object, Bound: true, Fingerprint: connector.FingerprintFromObjectName(object)}, nil
+	return connector.Installed{ObjectName: object, Bound: true, Fingerprint: connector.FingerprintFromObjectName(object), Key: &key}, nil
 }
 
 // Takedown removes the fingerprint-named crypto cert and key objects a deploy
@@ -481,9 +494,8 @@ func (c *Connector) RollbackLegacy(ctx context.Context, sb connector.Sandbox, rb
 	if err := c.mustExist(ctx, sb, "/mgmt/tm/sys/crypto/key/"+url.PathEscape(keyName)); err != nil {
 		return fmt.Errorf("f5: legacy key %q: %w", keyName, err)
 	}
-	if err := c.bindProfile(ctx, sb, nil, base, certName, keyName, ""); err != nil {
+	if err := c.bindProfile(ctx, sb, nil, rb.SoftwareKeyAllowed, base, certName, keyName, ""); err != nil {
 		return fmt.Errorf("f5: re-bind profile %q to legacy object: %w", c.profile, err)
 	}
-	_ = rb
 	return nil
 }

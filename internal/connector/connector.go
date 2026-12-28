@@ -51,6 +51,9 @@ type Deployment struct {
 	// the target, so a connector whose import creates a new object looks for
 	// that attempt's object before it creates another.
 	Redelivery bool `json:",omitempty"`
+	// SoftwareKeyAllowed is an administrator's permission to replace a key whose
+	// place the device does not tell (see KeyStorage).
+	SoftwareKeyAllowed bool `json:",omitempty"`
 }
 
 // CertificateFingerprint returns the canonical certificate fingerprint used by

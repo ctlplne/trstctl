@@ -1043,6 +1043,8 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "ownership_rol
 	"factory_batches", "factory_birth_certificates",
 	// P13: projected from incident.execution.closed.
 	"incident_closures",
+	// Projected from tenant.sign_in_checks.set.
+	"tenant_sign_in_checks",
 	// Projected from the ordered_rollout events. The sealed copies of keys are no
 	// projection: they are working data that is deleted.
 	"ordered_rollouts", "ordered_rollout_runs", "ordered_rollout_units", "ordered_rollout_key_copies",

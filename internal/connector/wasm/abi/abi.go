@@ -107,6 +107,8 @@ type Result struct {
 type Error struct {
 	Message string   `json:"message"`
 	Is      []string `json:"is,omitempty"`
+	// KeyStorage is the answer behind a connector.KeyStorageError.
+	KeyStorage *connector.KeyReading `json:"key_storage,omitempty"`
 }
 
 // Sandbox operations a guest may ask the host to perform.
@@ -198,6 +200,11 @@ func Encode(err error) *Error {
 		}
 	}
 	sort.Strings(out.Is)
+	var refusal *connector.KeyStorageError
+	if errors.As(err, &refusal) {
+		reading := refusal.Reading
+		out.KeyStorage = &reading
+	}
 	return out
 }
 
@@ -214,12 +221,26 @@ func (e *Error) Decode() error {
 			is = append(is, sentinel)
 		}
 	}
-	return &crossedError{message: e.Message, is: is}
+	crossed := &crossedError{message: e.Message, is: is}
+	if e.KeyStorage != nil && e.KeyStorage.Valid() {
+		crossed.refusal = &connector.KeyStorageError{Reading: *e.KeyStorage}
+		crossed.is = append(crossed.is, connector.ErrKeyStorageRefused)
+	}
+	return crossed
 }
 
 type crossedError struct {
 	message string
 	is      []error
+	refusal *connector.KeyStorageError
+}
+
+func (e *crossedError) As(target any) bool {
+	out, ok := target.(**connector.KeyStorageError)
+	if ok && e.refusal != nil {
+		*out = e.refusal
+	}
+	return ok && e.refusal != nil
 }
 
 func (e *crossedError) Error() string { return e.message }

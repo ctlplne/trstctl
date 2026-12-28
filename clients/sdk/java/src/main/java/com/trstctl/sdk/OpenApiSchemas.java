@@ -1615,6 +1615,7 @@ public final class OpenApiSchemas {
       "SlackInstallStart",
       "SlackLinkCode",
       "SlackLinkList",
+      "SoftwareKeyPermissionRequest",
       "SwitchingExport",
       "SwitchingExportCertificate",
       "SwitchingExportRecord",

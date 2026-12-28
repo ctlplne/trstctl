@@ -7361,6 +7361,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applyDestinationCertificateTx(ctx, tx, e); handled {
 		return err
 	}
+	if handled, err := p.applyKeyStorageTx(ctx, tx, e); handled {
+		return err
+	}
 	if handled, err := p.applyExternalCAAnswersTx(ctx, tx, e); handled {
 		return err
 	}

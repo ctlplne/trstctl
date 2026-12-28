@@ -78,7 +78,7 @@ func TestEveryChangingOperationDecidesOrSaysWhyNot(t *testing.T) {
 // decision.
 var operationsThatDecideNothing = map[string]string{
 	"the setup of the organization: before its first member the host token is the only credential, and its guard holds it afterwards": "confirmSetupKeyBackup selectSetupIssuer setSetupGuideCompletion renameTenant",
-	"a setting of the organization by its administrator; a change that needs a second person asks for that decision": "putSingleOperator setTenantLocalSignin releaseUncertainDelivery putControlPlaneKeygen " +
+	"a setting of the organization by its administrator; a change that needs a second person asks for that decision": "putSingleOperator setTenantLocalSignin releaseUncertainDelivery putControlPlaneKeygen allowSoftwareKey " +
 		"putProviderAccessPolicy putProviderPermissions endProviderWork putTenantSignIn switchOnTenantSignIn " +
 		"setSignInChecks testSignInCheck " +
 		"switchOffTenantSignIn requestDNSName putAuditFeed acknowledgeRestoreNotice setPersonalAccessKeys " +
@@ -132,7 +132,7 @@ var operationsThatDecideNothing = map[string]string{
 		"deleteTicketIntakeSchedule putMDMPollSchedule probeRevocationHealth recoverCertificateDER " +
 		"applySwitchingImport watchSwitchingImport",
 	"manages connections and delivers through them": "takedownRogueCertificate createConnectorTarget updateConnectorTarget deleteConnectorTarget " +
-		"testConnectorTarget deployConnectorTarget rollbackConnectorTarget cancelConnectorTargetWork " +
+		"testConnectorTarget deployConnectorTarget rollbackConnectorTarget cancelConnectorTargetWork withdrawSoftwareKey " +
 		"requestInstallationCheck bindIdentityConnectorTarget retryHostDelivery createEndpointBinding " +
 		"containEndpoint requestEndpointRecoveryCheck purgeEndpoint removeDistrustedRoot revokeOAuthGrantAtProvider " +
 		"blockOAuthAppAtProvider unblockOAuthAppAtProvider replaceCloudAccessKey annotateFindingAtProvider " +

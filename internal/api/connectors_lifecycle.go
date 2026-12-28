@@ -210,6 +210,9 @@ type deploymentTargetResponse struct {
 	// RenewalPausedIdentities lists identities whose automatic renewal an operator
 	// rollback holds on this target (B4-8); present on the single-target read.
 	RenewalPausedIdentities []string `json:"renewal_paused_identities,omitempty"`
+	// KeyStorage is where the device says the key in use lives, for a kind of
+	// destination that tells; present on the single-target read.
+	KeyStorage *targetKeyStorageResponse `json:"key_storage,omitempty"`
 }
 
 type identityConnectorTargetRequest struct {
@@ -674,6 +677,10 @@ func (a *API) getConnectorTarget(w http.ResponseWriter, r *http.Request) {
 	response.RenewalPausedIdentities, err = a.store.PausedIdentityIDsOnTarget(r.Context(), tenantID, target.ID)
 	if err != nil {
 		a.writeError(w, errStatus(http.StatusServiceUnavailable, "could not read renewal pauses for this target; retry"))
+		return
+	}
+	if response.KeyStorage, err = a.targetKeyStorage(r.Context(), tenantID, target); err != nil {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "could not read where the key in use is held; retry"))
 		return
 	}
 	a.writeJSON(w, http.StatusOK, response)

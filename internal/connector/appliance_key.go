@@ -34,6 +34,8 @@ type ApplianceKeyRequest struct {
 	// (Cisco ISE's CSR IDs). The generator reuses that request; empty asks
 	// for a new one.
 	Reference string
+	// SoftwareKeyAllowed is as in Deployment.
+	SoftwareKeyAllowed bool `json:",omitempty"`
 }
 
 // ApplianceKey is a key the appliance holds and the CSR that requests a

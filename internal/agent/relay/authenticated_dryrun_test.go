@@ -28,12 +28,16 @@ func TestDryRunChecksTheAuthenticatedRead(t *testing.T) {
 				reply := "{}"
 				switch family {
 				case "f5":
-					if r.Method != http.MethodGet || r.URL.Path != "/mgmt/tm/ltm/profile/client-ssl/edge" {
+					keyRead := strings.HasPrefix(r.URL.Path, "/mgmt/tm/sys/file/ssl-key/")
+					if r.Method != http.MethodGet || (r.URL.Path != "/mgmt/tm/ltm/profile/client-ssl/edge" && !keyRead) {
 						changes.Add(1)
 					}
 					_, pwd, ok := r.BasicAuth()
 					good = ok && pwd == appliancePassword
 					reply = `{"certKeyChain":[{"cert":"old.crt","key":"old.key"}]}`
+					if keyRead {
+						reply = `{"securityType":"normal"}`
+					}
 				case "paloalto":
 					q := r.URL.Query()
 					if q.Get("type") != "config" || q.Get("action") != "show" || r.URL.Path != "/api/" {
@@ -96,7 +100,11 @@ func TestDryRunChecksTheAuthenticatedRead(t *testing.T) {
 					t.Error("missing partial commit scope")
 				}
 			}
-			if denied.Load() != 1 || authorized.Load() != 1 || changes.Load() != 0 {
+			reads := int32(1)
+			if family == "f5" {
+				reads = 2 // the profile, and where the key that it serves is held
+			}
+			if denied.Load() != 1 || authorized.Load() != reads || changes.Load() != 0 {
 				t.Fatalf("denied=%d authorized=%d unexpected requests=%d", denied.Load(), authorized.Load(), changes.Load())
 			}
 		})

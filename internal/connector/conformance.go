@@ -160,6 +160,8 @@ func (o *conformanceTargetOps) Request(req *http.Request) (*http.Response, error
 		if patch := o.Requests()[http.MethodPatch+" "+req.URL.String()]; len(patch) > 0 {
 			data = string(patch)
 		}
+	case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/mgmt/tm/sys/file/ssl-key/"):
+		data = `{"securityType":"normal"}`
 	case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/v1/projects/") && strings.Contains(req.URL.Path, "/certificates/"):
 		data = `{"name":"projects/example/locations/global/operations/1","done":true,"response":{}}`
 	case strings.HasPrefix(req.URL.Path, "/api/v2/"):
@@ -220,7 +222,10 @@ func stateSignature(m *MemoryOps) string {
 		parts = append(parts, "S:"+k+"="+string(v))
 	}
 	for k, v := range m.requests {
-		parts = append(parts, "R:"+k+"="+string(StableRequestBody(v)))
+		// A read changes nothing, and a redeploy may read other objects.
+		if !strings.HasPrefix(k, http.MethodGet+" ") {
+			parts = append(parts, "R:"+k+"="+string(StableRequestBody(v)))
+		}
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "\n")

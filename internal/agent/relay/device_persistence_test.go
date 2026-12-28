@@ -61,6 +61,10 @@ func (d *restartDevice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if d.family == "f5" && r.Method == http.MethodGet && strings.HasPrefix(p, "/mgmt/tm/sys/file/ssl-key/") {
+		answer(map[string]any{"securityType": "normal"})
+		return
+	}
 	if p == "/mgmt/tm/sys/config" || p == "/nitro/v1/config/nsconfig" && r.Method == "POST" {
 		var body map[string]json.RawMessage
 		if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 1 {

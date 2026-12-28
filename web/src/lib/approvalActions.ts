@@ -128,6 +128,9 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
   enable: {
     cmdb_sync_instance: ["approvals.design.action.enableCmdbSync", "approvals.design.consequence.enableCmdbSync"],
   },
+  allow: {
+    software_key_permission: ["approvals.design.action.allowSoftwareKey", "approvals.design.consequence.allowSoftwareKey"],
+  },
   release: {
     uncertain_delivery: ["approvals.design.action.release", "approvals.design.consequence.release"],
     legal_hold: ["approvals.design.action.releaseHold", "approvals.design.consequence.releaseHold"],

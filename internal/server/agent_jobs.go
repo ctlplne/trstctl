@@ -26,6 +26,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
@@ -1087,6 +1088,13 @@ func (a *agentService) recordAgentConnectorDelivery(
 			return err
 		}
 	}
+	if !failed {
+		note, err := softwareKeyNote(ctx, a.store, info.TenantID, intent.TargetID)
+		if err != nil {
+			return err
+		}
+		detail += note
+	}
 	eventKey := fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt)
 	eventID, err := a.retainedEvidenceID(ctx, "connector-delivery-agent-event", info.TenantID, eventKey, req.JobID)
 	if err != nil {
@@ -1483,6 +1491,9 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record failed agent job outcome")
 	}
 	a.reportHeldKeyFailure(ctx, info, claim, req.JobID, detail)
+	if err := a.recordRefusedKey(ctx, info.TenantID, claim, req); err != nil {
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record where the key is held")
+	}
 	permanent, terminalReason := a.failedJobDisposition(ctx, info, claim, req, migrationHandled, detail)
 	if claim.Destination == "connector.rollback" && a.recordRollback != nil {
 		// The agent's reported detail is a closed-set reason for this kind, so it
@@ -1740,6 +1751,11 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 		claim.Destination == relay.KindEndpointPurge || claim.Destination == relay.KindConnectorTakedown ||
 		claim.Destination == relay.KindPQCPosture || claim.Destination == relay.KindPQCPostureRollback
 	terminalReason := detail
+	// The key in use stops the next attempt the same way. The renewal is held
+	// until a new reading of the destination says otherwise.
+	if reading, ok := keyRefusalFor(req); ok {
+		return true, keyStorageRefused(reading)
+	}
 	// Never replay a device-wide save across an operator review boundary.
 	// A new deployment or rollback must be authorized after reconciliation.
 	if reason := deviceSaveFailure(claim.Destination, req.Detail); reason != "" {
@@ -2474,6 +2490,14 @@ func (a *agentService) projectClaimedJobPayload(job store.AgentJob) ([]byte, err
 }
 
 func (a *agentService) projectClaimedJobPayloadContext(ctx context.Context, job store.AgentJob) ([]byte, error) {
+	payload, err := a.projectJobIntent(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	return a.withSoftwareKeyPermission(ctx, job, payload)
+}
+
+func (a *agentService) projectJobIntent(ctx context.Context, job store.AgentJob) ([]byte, error) {
 	if job.Destination == ticketintake.NoteJobKind {
 		return a.nameTicketDecider(ctx, job)
 	}
@@ -2593,6 +2617,11 @@ func (a *agentService) agentDetailForHistory(ctx context.Context, tenantID, agen
 }
 
 func (a *agentService) agentPhraseForHistory(ctx context.Context, tenantID, agentID string, req *transport.ReportJobResultRequest, phrase string) string {
+	// A stopped key change is a closed word and object names, checked field by
+	// field, so it is kept for an attempt that redeemed a credential too.
+	if reading, ok := keyRefusalFor(req); ok {
+		return connector.KeyRefusalPhrase + ". " + reading.Words()
+	}
 	if a.store != nil {
 		if req.Outcome == transport.JobOutcomeFailed && (phrase == transport.DeviceSaveBlocked || phrase == transport.DeviceSaveUnconfirmed) {
 			kind, err := a.store.AgentJobDestination(ctx, tenantID, req.JobID)

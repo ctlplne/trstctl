@@ -240,12 +240,20 @@ func (s *Server) dryRunReceipt(ctx context.Context, tenantID, agentName, idempot
 			Status string `json:"status"`
 			Detail string `json:"detail"`
 		} `json:"steps"`
-		WouldMutate []string `json:"would_mutate"`
+		WouldMutate []string              `json:"would_mutate"`
+		KeyStorage  *connector.KeyReading `json:"key_storage"`
+		TargetID    string                `json:"target_id"`
 	}
 	if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
 		// A relay that reported something this cannot read is a version skew,
 		// not a test result. Recording it as either outcome would be a guess.
 		return status.Errorf(codes.InvalidArgument, "read the reported plan: %v", err)
+	}
+
+	if plan.KeyStorage != nil && plan.TargetID != "" {
+		if err := s.orch.RecordKeyStorage(ctx, tenantID, plan.TargetID, "test", idempotencyKey, *plan.KeyStorage); err != nil {
+			return err
+		}
 	}
 
 	receiptStatus := servedstatus.ConnectorTestBlocked
@@ -290,6 +298,7 @@ func dryRunPlanForJob(jobPayload []byte, reported string) (string, bool) {
 	var queued struct {
 		Connector string `json:"connector"`
 		Target    string `json:"target"`
+		TargetID  string `json:"target_id"`
 	}
 	if json.Unmarshal(jobPayload, &queued) != nil || queued.Connector == "" || queued.Target == "" {
 		return "", false
@@ -300,12 +309,14 @@ func dryRunPlanForJob(jobPayload []byte, reported string) (string, bool) {
 		Detail string `json:"detail"`
 	}
 	var plan struct {
-		Connector   string   `json:"connector"`
-		Target      string   `json:"target"`
-		Endpoint    string   `json:"endpoint"`
-		Ready       bool     `json:"ready"`
-		Steps       []step   `json:"steps"`
-		WouldMutate []string `json:"would_mutate"`
+		Connector   string                `json:"connector"`
+		Target      string                `json:"target"`
+		Endpoint    string                `json:"endpoint"`
+		Ready       bool                  `json:"ready"`
+		Steps       []step                `json:"steps"`
+		WouldMutate []string              `json:"would_mutate"`
+		KeyStorage  *connector.KeyReading `json:"key_storage,omitempty"`
+		TargetID    string                `json:"target_id,omitempty"`
 	}
 	dec := json.NewDecoder(strings.NewReader(reported))
 	dec.DisallowUnknownFields()
@@ -319,6 +330,10 @@ func dryRunPlanForJob(jobPayload []byte, reported string) (string, bool) {
 		}
 		return v
 	}
+	if plan.KeyStorage != nil && !plan.KeyStorage.Valid() {
+		return "", false
+	}
+	plan.TargetID = queued.TargetID
 	plan.Endpoint = bound(plan.Endpoint)
 	for i := range plan.Steps {
 		plan.Steps[i] = step{Name: bound(plan.Steps[i].Name), Status: bound(plan.Steps[i].Status), Detail: bound(plan.Steps[i].Detail)}

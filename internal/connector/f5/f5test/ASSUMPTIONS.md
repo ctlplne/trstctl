@@ -15,12 +15,45 @@ it on a device.
    the BIG-IP sends. If wrong or if the chain setting names an old authority:
    clients get the wrong intermediate after a change of issuing CA. Check:
    `openssl s_client -showcerts` against the virtual server.
-3. `POST /mgmt/tm/sys/crypto/key` with `keyType`, `curveName`, `commonName`,
-   `subjectAlternativeName` and `options:[{"gen-csr":name}]` creates a key and a
-   CSR, and `GET /mgmt/tm/sys/crypto/csr/<name>` returns `csrPem`. No page read.
-   If wrong: `key_generation=appliance` fails before any change to the profile.
-   Check: run one renewal with that setting on a lab partition.
-4. `PATCH` of the whole `certKeyChain` list, `If-Match`, `POST /mgmt/tm/sys/config`
+3. `POST /mgmt/tm/sys/crypto/key` with `name`, `keyType`, `curveName`, `commonName` and
+   `subjectAlternativeName` creates a key, and `POST /mgmt/tm/sys/crypto/csr` with `name`,
+   `commonName`, `key` and `subjectAlternativeName` a CSR for it
+   (https://clouddocs.f5.com/api/icontrol-rest/APIRef_tm_sys_crypto_key.html and
+   .../APIRef_tm_sys_crypto_csr.html). The answer of a CSR object holds no PEM text. If wrong:
+   `key_generation=appliance` fails before any change to the profile. Check: run one renewal with
+   that setting on a lab partition.
+4. The CSR's file is `/config/ssl/ssl.csr/<name>`; `util/unix-mv` moves it to
+   `/var/config/rest/bulk/` and `GET /mgmt/shared/file-transfer/bulk/<name>` with a `Content-Range`
+   header returns it, as F5's Ansible module `bigip_ssl_csr` does it. No F5 reference page
+   describes the path or the download. That the file can be moved back is not shown by any page.
+   If wrong: as for 3. Check: after a renewal, `list sys crypto csr <name>` still shows the request.
+5. `PATCH` of the whole `certKeyChain` list, `If-Match`, `POST /mgmt/tm/sys/config`
    `save`, and the `DELETE` of crypto objects behave as modeled here. No page read.
    If wrong: the deploy or clean-up reports an error. Check: deploy, roll back and
    take down on a lab profile.
+
+## Where a key is held
+
+6. `GET /mgmt/tm/sys/file/ssl-key/~<partition>~<name>` answers with `securityType`
+   (https://clouddocs.f5.com/api/icontrol-rest/APIRef_tm_sys_file_ssl-key.html). The page lists no
+   values; the words `normal`, `password`, `fips` and `nethsm` are those of tmsh
+   (https://docs.f5.com/cli/tmsh-reference/13.0.0/modules/sys/sys_file_ssl-key/). If the REST
+   words differ: every renewal stops as "unknown word" and nothing changes. Check:
+   `curl -su <account> https://<bigip>/mgmt/tm/sys/file/ssl-key/~Common~<name>.key` for one key of
+   each kind.
+7. The `key` of a `certKeyChain` entry is the name of that `sys file ssl-key` object. No page read
+   says so for REST. If wrong: "the device has no key object of that name", and nothing changes.
+8. A key object in the card or in a network HSM reports `fips` or `nethsm` also after it was
+   converted or imported there, and never `normal`. F5 bug notes and community reports mention a
+   `password` key read back as `normal`, which is a software key either way; no page read says the
+   same of `fips` or `nethsm`. If wrong: an HSM key could be taken for a software key. This is the
+   one assumption that must be checked before relying on the refusal.
+9. `nethsm` keys name a partition (`nethsm-partition-name` in tmsh); the double returns it under
+   `nethsmPartitionName`, which no page names. The connector does not read it.
+10. An account without the right to read keys gets 401 or 403, and a name that is not there 404.
+    No page read. If wrong (for example the field is just left out): the renewal stops as unknown.
+    Check with an account of the Auditor role and of the Operator role.
+11. Both units of a pair answer for their own key object; config sync does not change the answer.
+    No page read. Check on both units.
+12. A BIG-IP does not itself stop a profile from moving from an HSM key to a software key. No page
+    read says it does, so the connector does not rely on it.

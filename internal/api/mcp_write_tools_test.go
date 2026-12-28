@@ -29,6 +29,8 @@ type writeTool struct{ check, reads string }
 // and what the approver reads about what it would do. A new tool has to be put here.
 var writeTools = map[string]writeTool{
 	"acceptADCSException":                     {insideCommand, argumentsOnly},
+	"allowSoftwareKey":                        {"checked by the target exists", argumentsOnly},
+	"withdrawSoftwareKey":                     {"checked by the target exists", argumentsOnly},
 	"resumeOrderedRolloutRun":                 {newRecord, argumentsOnly},
 	"pauseOrderedRolloutRun":                  {newRecord, argumentsOnly},
 	"takeBackOrderedRolloutRun":               {newRecord, argumentsOnly},

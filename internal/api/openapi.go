@@ -4361,8 +4361,20 @@ func componentSchemas() map[string]*Schema {
 		"model": {Type: "string", Enum: []string{"re-bind", "host", "none"}}, "ready": {Type: "boolean"}, "reason": str(),
 		"identity_id": uuid(), "predecessor_fingerprint": str(), "predecessor_serial": str(), "predecessor_not_after": timestamp(),
 	}, "model", "ready")
+	softwareKeyPermission := object(map[string]*Schema{
+		"allowed_by": str(), "approved_by": {Type: "array", Items: str()}, "reason": str(), "allowed_at": timestamp(),
+	}, "allowed_by", "reason", "allowed_at")
+	targetKeyStorage := object(map[string]*Schema{
+		"storage": {Type: "string", Enum: []string{"software", "hardware", "unknown", "none"}, Description: "Where the device says the key in use lives. Absent until the device has been asked: test the destination."},
+		"said":    {Type: "string", Enum: []string{"fips", "nethsm", "hsm"}},
+		"why":     {Type: "string", Enum: []string{"forbidden", "not_found", "no_field", "unknown_word", "read_failed"}},
+		"device":  str(), "binding": str(), "object": str(), "read_at": timestamp(),
+		"stops":                   {Type: "string", Description: "Why nothing that carries a software key is delivered here, and what to do."},
+		"software_key_permission": softwareKeyPermission,
+	})
 	deploymentTarget := object(map[string]*Schema{
 		"rollback_readiness": rollbackReadiness,
+		"key_storage":        targetKeyStorage,
 		// B4-8: identities whose automatic renewal an operator rollback holds here.
 		"renewal_paused_identities": {Type: "array", Items: uuid()},
 		"id":                        uuid(), "revision_id": str(), "tenant_id": uuid(), "name": str(), "connector": str(), "config": {Type: "object"}, "enabled": {Type: "boolean"}, "created_at": timestamp(),
@@ -4467,6 +4479,9 @@ func componentSchemas() map[string]*Schema {
 		"queued_lifecycle_intents": {Type: "array", Items: str()},
 		"renewal_intent":           str(),
 	}, "identity", "target", "issuer", "preview_fingerprint", "queued_lifecycle_intents", "renewal_intent")
+	softwareKeyPermissionReq := object(map[string]*Schema{
+		"reason": {Type: "string", Description: "Why this destination may take a software key although the device does not tell where the key in use lives. Kept in the history with your name."},
+	}, "reason")
 	connectorTargetActionReq := object(map[string]*Schema{
 		"identity_id": uuid(), "reason": str(),
 	}, "identity_id")
@@ -10540,6 +10555,7 @@ func componentSchemas() map[string]*Schema {
 		"EndpointBindingBatchPreview":          endpointBindingBatchPreview,
 		"EndpointBinding":                      endpointBinding,
 		"ConnectorTargetActionRequest":         connectorTargetActionReq,
+		"SoftwareKeyPermissionRequest":         softwareKeyPermissionReq,
 		"EndpointContainmentRequest":           endpointContainmentReq,
 		"EndpointContainmentPreview":           endpointContainmentPreview,
 		"EndpointHostReadiness":                endpointHostReadiness,

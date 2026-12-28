@@ -116,7 +116,7 @@ func (c *servedHostRelayChannel) ReportJobResultWithCustody(ctx context.Context,
 	c.lastOutcome, c.lastDetail = outcome, detail
 	c.lastAccepted, c.lastReportErr = false, nil
 	id := c.identity.Identity()
-	if record.Origin == custody.OriginHostAgent && record.GeneratedBy == "" {
+	if (record.Origin == custody.OriginHostAgent || record.Origin == custody.OriginAppliance) && record.GeneratedBy == "" {
 		record.GeneratedBy = id.CommonName()
 	}
 	recordCopy := record

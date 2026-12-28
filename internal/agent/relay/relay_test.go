@@ -491,6 +491,10 @@ func TestDryRunNeverMutatesAndNamesTheCause(t *testing.T) {
 		}
 		// The root still refuses anonymous probes. Only an authenticated,
 		// read-only request to the configured profile can make this plan ready.
+		if r.URL.Path == "/mgmt/tm/sys/file/ssl-key/~Common~original.key" {
+			_, _ = io.WriteString(w, `{"securityType":"normal"}`)
+			return
+		}
 		if r.URL.Path == "/mgmt/tm/ltm/profile/client-ssl/edge" {
 			if name, pwd, ok := r.BasicAuth(); ok && name == "admin" && pwd == appliancePassword {
 				_, _ = io.WriteString(w, `{"certKeyChain":[{"cert":"original.crt","key":"original.key"}]}`)
