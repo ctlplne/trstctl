@@ -39,6 +39,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/orderedrollout"
 )
 
 // DeployIntent is the reference-only envelope a relay receives when it claims a
@@ -53,6 +54,10 @@ type DeployIntent struct {
 	Fingerprint    string          `json:"fingerprint,omitempty"`
 	TargetConfig   json.RawMessage `json:"target_config,omitempty"`
 	CredentialRefs []string        `json:"credential_refs,omitempty"`
+	// Rollout makes this renewal the key step of an ordered rollout: the agent
+	// seals copies of the new key for the named receivers, and installs only
+	// when the control plane hands the certificate over.
+	Rollout *orderedrollout.RenewBlock `json:"rollout,omitempty"`
 	// Redelivery is set by the job loop, never by the job: an earlier claim of
 	// this job may have reached the target (connector.Deployment.Redelivery).
 	Redelivery bool `json:"-"`

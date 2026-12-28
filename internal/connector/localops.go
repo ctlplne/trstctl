@@ -132,6 +132,10 @@ type LocalOpsConfig struct {
 	// cannot widen it, so a control plane the host's owner does not run
 	// cannot place another party's certificate here.
 	CertificateTrust *CertificateTrustConfig
+	// KeyCopyProfile is the host profile file that may allow a copy of a new
+	// private key to leave this host. It is read again for every copy, so a
+	// permission that is taken back counts at once.
+	KeyCopyProfile string
 }
 
 // LocalAccountWriteGrant carries an already validated host profile tuple to the

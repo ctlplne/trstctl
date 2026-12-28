@@ -1482,7 +1482,8 @@ the firewall are not imported. This stage covers a firewall that is managed
 directly; Panorama and high availability are not covered yet. No real firewall
 has confirmed this behavior: it is proven against a stand-in that is built from
 the vendor's documentation
-([what it assumes](../../internal/connector/paloalto/paloaltotest/ASSUMPTIONS.md)),
+(what it assumes stands in the source, in
+`internal/connector/paloalto/paloaltotest/ASSUMPTIONS.md`),
 which you can run with `go run ./tools/panos-standin -dir DIR`. For cloud credentials, see
 [automatic token renewal](#renew-azure-and-google-access-automatically).
 

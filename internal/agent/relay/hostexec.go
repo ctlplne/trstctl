@@ -131,6 +131,10 @@ type HostProfile struct {
 	// pinned root or names anything outside the lists, whatever the control
 	// plane says.
 	CertificateTrust *HostCertificateTrust `json:"certificate_trust,omitempty"`
+	// KeyCopies names the other agents that may receive a copy of a new private
+	// key made on this host, for which certificate names. Nothing without an
+	// entry. See docs/custody.md.
+	KeyCopies []KeyCopyGrant `json:"key_copies,omitempty"`
 }
 
 // HostCertificateTrust is the host profile's certificate rule. The roots file
@@ -282,6 +286,9 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		return connector.LocalOpsConfig{}, fmt.Errorf("relay: decode host profile: %w", err)
 	}
+	if err := validateKeyCopyGrants(profile.KeyCopies); err != nil {
+		return connector.LocalOpsConfig{}, err
+	}
 	if err := filepolicy.Validate(profile.ServiceReadGroups, profile.AllowedRoots); err != nil {
 		return connector.LocalOpsConfig{}, fmt.Errorf("relay: invalid host profile: %w", err)
 	}
@@ -313,7 +320,7 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 			}
 		}
 	}
-	if len(profile.AllowedRoots) == 0 && len(namespaces) == 0 && len(profile.WindowsDependentSIDs) == 0 && len(profile.WindowsDependentWrites) == 0 && !profile.WindowsLocalAccountsInventory && len(profile.WindowsLocalAccountWrites) == 0 {
+	if len(profile.AllowedRoots) == 0 && len(namespaces) == 0 && len(profile.WindowsDependentSIDs) == 0 && len(profile.WindowsDependentWrites) == 0 && !profile.WindowsLocalAccountsInventory && len(profile.WindowsLocalAccountWrites) == 0 && len(profile.KeyCopies) == 0 {
 		return connector.LocalOpsConfig{}, errors.New("relay: host profile must allow at least one filesystem root, Kubernetes namespace or Windows inventory account SID")
 	}
 	hostKeyTPM, err := profile.HostKeyTPM.config()
@@ -338,7 +345,7 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 				return connector.LocalOpsConfig{}, err
 			}
 		}
-		return connector.LocalOpsConfig{WindowsLocalAccountsInventory: profile.WindowsLocalAccountsInventory, WindowsLocalAccountWrites: neutralLocalAccountGrants(profile.WindowsLocalAccountWrites), KubernetesSecretNamespaces: namespaces, TLSProbeOpenSSL: profile.TLSProbeOpenSSL, WindowsDependentSIDs: profile.WindowsDependentSIDs, WindowsDependentWrites: profile.WindowsDependentWrites, WindowsDependentProbes: profile.WindowsDependentProbes, CertificateTrust: certificateTrust}, nil
+		return connector.LocalOpsConfig{WindowsLocalAccountsInventory: profile.WindowsLocalAccountsInventory, WindowsLocalAccountWrites: neutralLocalAccountGrants(profile.WindowsLocalAccountWrites), KubernetesSecretNamespaces: namespaces, TLSProbeOpenSSL: profile.TLSProbeOpenSSL, WindowsDependentSIDs: profile.WindowsDependentSIDs, WindowsDependentWrites: profile.WindowsDependentWrites, WindowsDependentProbes: profile.WindowsDependentProbes, CertificateTrust: certificateTrust, KeyCopyProfile: path}, nil
 	}
 	if profile.TLSProbeOpenSSL != "" {
 		if err := tlsprobe.ValidateOpenSSLExecutable(profile.TLSProbeOpenSSL); err != nil {
@@ -399,6 +406,7 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 		KubernetesSecretNamespaces:    namespaces,
 		HostKeyTPM:                    hostKeyTPM,
 		CertificateTrust:              certificateTrust,
+		KeyCopyProfile:                path,
 	}
 	if err := validateIISBindings(configured); err != nil {
 		return connector.LocalOpsConfig{}, err

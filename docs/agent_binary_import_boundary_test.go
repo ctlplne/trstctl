@@ -116,6 +116,10 @@ func TestConnectorCoreStaysHostNeutral(t *testing.T) {
 		// that a relay and the control plane say the same. Imports only the
 		// standard library.
 		"trstctl.com/trstctl/internal/cloudanswer",
+		// orderedrollout: what a destination answers to the steps of an
+		// ordered rollout, and the rules of the order. Imports only the
+		// connector core and the crypto boundary.
+		"trstctl.com/trstctl/internal/orderedrollout",
 	}
 	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		dep = strings.TrimSpace(dep)

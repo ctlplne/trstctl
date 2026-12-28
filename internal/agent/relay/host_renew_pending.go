@@ -32,6 +32,12 @@ type hostRenewPending struct {
 	CertPEM     []byte `json:"cert_pem,omitempty"`
 	ChainPEM    []byte `json:"chain_pem,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// RolloutRunID names the ordered rollout run that this key was made for.
+	// Held says that the control plane has signed the request and taken the
+	// sealed copies, and hands the certificate over when the run reaches the
+	// switch, which may take days.
+	RolloutRunID string `json:"rollout_run_id,omitempty"`
+	Held         bool   `json:"held,omitempty"`
 }
 
 func wipeHostRenewPending(p *hostRenewPending) {
@@ -350,6 +356,10 @@ const hostRenewSlotStaleAfter = time.Hour
 // hostRenewSetAsideKeepFor is how long a record that was set aside stays on disk.
 const hostRenewSetAsideKeepFor = 30 * 24 * time.Hour
 
+// hostRenewHeldKeepFor is how long a key that waits for its rollout run keeps
+// the slot when nothing more is heard of the run.
+const hostRenewHeldKeepFor = 45 * 24 * time.Hour
+
 const hostRenewSetAsideInfix = ".set-aside-"
 
 // SetAsideRecord says which pending record SetAsideHostRenewPending moved away, and why.
@@ -407,6 +417,11 @@ func hostRenewSetAsideReason(p *hostRenewPending, currentJobID int64, path strin
 		_, expired := expiredCertificate(p.CertPEM, now)
 		return "expired", expired
 	}
+	if p.Held {
+		// Its run releases it, or ends and says so.
+		info, err := os.Stat(path)
+		return "stale", err == nil && now.Sub(info.ModTime()) > hostRenewHeldKeepFor
+	}
 	info, err := os.Stat(path)
 	return "stale", err == nil && now.Sub(info.ModTime()) > hostRenewSlotStaleAfter
 }
@@ -431,4 +446,56 @@ func (s *HostRollbackStore) PruneSetAsideHostRenewPending(now time.Time) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// MarkHostRenewRollout records which rollout run the pending key belongs to,
+// and whether the control plane holds its certificate back.
+func (s *HostRollbackStore) MarkHostRenewRollout(connectorName, targetID string, jobID int64, binding, runID string, held bool) error {
+	lock := s.targetLock(connectorName, targetID)
+	lock.Lock()
+	defer lock.Unlock()
+	p, err := s.loadHostRenew(connectorName, targetID)
+	if err != nil {
+		return err
+	}
+	defer wipeHostRenewPending(p)
+	if p.JobID != jobID || p.Binding != binding {
+		return ErrHostRollbackStateMismatch
+	}
+	p.RolloutRunID, p.Held = runID, held
+	ciphertext, err := s.sealHostRenew(connectorName, targetID, p)
+	if err != nil {
+		return err
+	}
+	defer secret.Wipe(ciphertext)
+	if err := writeHostRollbackStateAtomic(s.hostRenewPath(connectorName, targetID), ciphertext); err != nil {
+		return err
+	}
+	return syncHostRenewDirectory(s.root)
+}
+
+// ForgetRolloutPending removes the pending key of a run that ended or was taken
+// back before the switch.
+func (s *HostRollbackStore) ForgetRolloutPending(connectorName, targetID, runID string) error {
+	if connectorName == "" || targetID == "" || runID == "" {
+		return nil
+	}
+	lock := s.targetLock(connectorName, targetID)
+	lock.Lock()
+	defer lock.Unlock()
+	p, err := s.loadHostRenew(connectorName, targetID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer wipeHostRenewPending(p)
+	if p.RolloutRunID != runID {
+		return nil
+	}
+	if err := os.Remove(s.hostRenewPath(connectorName, targetID)); err != nil { // #nosec G703 -- derived agent-owned state path
+		return err
+	}
+	return syncHostRenewDirectory(s.root)
 }

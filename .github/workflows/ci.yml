@@ -579,6 +579,7 @@ jobs:
           bash scripts/ci/install-openbao_selftest.sh
           bash scripts/ci/install-openssl-pqc_selftest.sh
           bash scripts/ci/retry-registry-errors_selftest.sh
+          bash scripts/ci/kubeconform-chart_selftest.sh
           bash scripts/ci/check-base-pinned.sh .
           bash scripts/ci/check-compose-images-pinned.sh .
 
@@ -3445,7 +3446,7 @@ jobs:
             --set postgres.dsn='postgres://u:p@pg:5432/trstctl?sslmode=require' \
             --set nats.url='tls://nats:4222' --set nats.existingSecret=trstctl-nats-identity --set kek.generate=true \
             --set signer.auth.tokenCommand=/opt/trstctl-auth/bin/signer-token-provider \
-            | kubeconform -strict -summary -ignore-missing-schemas
+            | scripts/ci/kubeconform-chart.sh
 
       # envFrom does not restart a pod: without this checksum a changed setting
       # waited for the next restart. The Go chart tests stub Helm's file include.
@@ -3468,7 +3469,7 @@ jobs:
             --set settingsFiles.existingSecret=trstctl-settings --set 'settingsFiles.keys={oidc-client-secret}' \
             --set 'extraEnv[0].name=TRSTCTL_AUTH_OIDC_ISSUER' --set 'extraEnv[0].value=https://login.example.com' \
             --set 'networkPolicy.egress.extra[0].ports[0].port=443' --set 'networkPolicy.egress.extra[0].ports[0].protocol=TCP' \
-            | kubeconform -strict -summary -ignore-missing-schemas
+            | scripts/ci/kubeconform-chart.sh
           if render --set settingsFiles.existingSecret=trstctl-settings > /dev/null 2>&1; then
             echo "a settings Secret without its keys was accepted" >&2
             exit 1
@@ -3485,7 +3486,7 @@ jobs:
               --set signer.mode="$signer_mode" --set signer.mtls.serverName=signer.trstctl.svc \
               --set fips.required=true > "$rendered"
             test "$(grep -c 'name: TRSTCTL_FIPS' "$rendered")" -eq 2
-            kubeconform -strict -summary -ignore-missing-schemas < "$rendered"
+            scripts/ci/kubeconform-chart.sh < "$rendered"
             rm -f "$rendered"
           done
 

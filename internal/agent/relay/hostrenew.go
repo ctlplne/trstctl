@@ -62,7 +62,21 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		report(ctx, ch, job, OutcomeFailed, "job payload is not a renewal intent")
 		return false
 	}
+	if intent.Rollout != nil && (intent.PQCRunID != "" || intent.ReprotectJobID != "" || hostRollback == nil) {
+		report(ctx, ch, job, OutcomeFailed, "this renewal cannot run as a step of an ordered rollout on this agent")
+		return false
+	}
+	if intent.Rollout != nil && len(intent.Rollout.Recipients) > 0 && intent.KeyCustody != "" {
+		report(ctx, ch, job, OutcomeFailed, "the certificate's rules require a private key that cannot leave this host's TPM, so no copy is made. "+
+			"Use a key made for this purpose under rules that do not require the TPM, or leave this site uninspected")
+		return false
+	}
 	if custody.TargetGeneratesKeyOnAppliance(intent.Connector, intent.TargetConfig) {
+		if intent.Rollout != nil && len(intent.Rollout.Recipients) > 0 {
+			report(ctx, ch, job, OutcomeFailed, "the appliance makes this key and does not give it out, so no copy can be made. "+
+				"Make the key on an agent instead (turn off key generation on the appliance for this destination), or leave this site uninspected")
+			return false
+		}
 		// A122: the appliance generates the key; this relay only asks for it.
 		return runApplianceRenew(ctx, ch, client, job, intent)
 	}
@@ -95,8 +109,10 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			return false
 		}
 	}
-	if !ExecutesOnHost(intent.Connector) {
-		// B2 is host-only by construction. A relay generating a key for an
+	if !ExecutesOnHost(intent.Connector) && (intent.Rollout == nil || !Executes(intent.Connector)) {
+		// B2 is host-only by construction, but for an ordered rollout in which
+		// no server has an agent: there the relay that reaches the load
+		// balancer makes the key. A relay generating a key for an
 		// appliance it merely reaches would rebuild the custody hop this epic
 		// removes, with one more machine in the chain rather than one fewer.
 		report(ctx, ch, job, OutcomeFailed,
@@ -254,6 +270,17 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			return false
 		}
 	}
+	// Who receives a copy, and whether this host allows it, is settled before a
+	// key exists. A held request was sent with its copies before.
+	var recipients []keyCopyRecipient
+	held := ordinaryPending != nil && ordinaryPending.Held
+	if intent.Rollout != nil && len(intent.Rollout.Recipients) > 0 && !held && (ordinaryPending == nil || len(ordinaryPending.CertPEM) == 0) {
+		var refusal string
+		if recipients, refusal = keyCopyRecipients(ch, profile, hostRollback, intent); refusal != "" {
+			report(ctx, ch, job, OutcomeFailed, refusal)
+			return false
+		}
+	}
 	// Without a kept key this claim makes a new one, also when the job was claimed before:
 	// that claim may have ended before it had a key. Whether it got as far as a signature is
 	// recorded at the control plane, which then refuses this request.
@@ -309,6 +336,12 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		return false
 	}
 	defer keyBuf.Destroy()
+	if intent.Rollout != nil && !held {
+		if err := hostRollback.MarkHostRenewRollout(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding, intent.Rollout.Ref.RunID, false); err != nil {
+			report(ctx, ch, job, OutcomeFailed, "host subject key could not be locked and retained")
+			return false
+		}
+	}
 	attested, _ := ch.(AttestedCSRSigner)
 	if proofNeeded && len(certPEM) == 0 {
 		proof, refusal := heldKeyProof(profile, intent, job.JobID, job.Attempt, csrDER)
@@ -317,6 +350,19 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			return false
 		}
 		signer, attested = provingSigner{prover, proof}, provingSigner{prover, proof}
+	}
+	if len(certPEM) == 0 && len(recipients) > 0 {
+		copies, err := sealKeyCopies(recipients, csrDER, keyBuf.Bytes())
+		if err != nil {
+			report(ctx, ch, job, OutcomeFailed, "the copies of the new private key could not be sealed")
+			return false
+		}
+		sending := keyCopySigner{signer: ch.(KeyCopyCSRSigner), copies: copies}
+		if proving, ok := signer.(provingSigner); ok {
+			sending.proof = &proving.proof
+		}
+		signer = sending
+		logKeyCopies(job, recipients)
 	}
 	if len(certPEM) == 0 && intent.KeyCustody == HostKeyCustodyTPM {
 		// The TPM proves the key under its attestation key, over this job's
@@ -341,6 +387,15 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		} else if err == nil && hostRollback != nil {
 			err = hostRollback.RecordHostRenewCertificate(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding, certPEM, chainPEM, fingerprint)
 		}
+	}
+	if err != nil && intent.Rollout != nil && transport.RolloutHeld(err) {
+		// Signed and waiting for its turn: key and request stay, and nothing is
+		// reported. The control plane has taken the job back and offers it again.
+		if err := hostRollback.MarkHostRenewRollout(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding, intent.Rollout.Ref.RunID, true); err != nil {
+			log.Printf("trstctl-agent: job %d: the pending key could not be marked as waiting: %v", job.JobID, err)
+		}
+		log.Printf("trstctl-agent: job %d: the certificate waits until its rollout reaches the switch", job.JobID)
+		return false
 	}
 	if err != nil {
 		if transport.IsHeldKeyRefused(err) {
@@ -411,6 +466,10 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	installIntent := intent
 	if fingerprint != "" {
 		installIntent.Fingerprint = fingerprint
+	}
+
+	if !ExecutesOnHost(intent.Connector) {
+		return installRolloutOnLoadBalancer(ctx, ch, client, profile, hostRollback, job, installIntent, material, ordinaryBinding, fingerprint)
 	}
 
 	// Compare against the newly signed leaf, including on a retried install.

@@ -5,6 +5,7 @@ package relay
 import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 )
 
@@ -89,6 +90,19 @@ func ShippedJobKinds() []ShippedJobKind {
 			Connectors: append(append([]string(nil), HostConnectorKinds()...), connector.ApplianceKeyFamilies()...),
 			Flags:      []string{"--relay-claim", "--host-exec-profile"},
 			Roles:      []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
+		},
+		{
+			// Ordered rollout: a one-time key to receive a copy of a private key.
+			Kind: orderedrollout.JobOffer, Flags: []string{"--relay-claim"}, Roles: []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
+		},
+		{
+			// Ordered rollout: one phase at one destination, with the connectors
+			// of this agent or the implementation of a device type.
+			Kind: orderedrollout.JobStep, Flags: []string{"--relay-claim", "--host-exec-profile"}, Roles: []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
+		},
+		{
+			// Ordered rollout: one connection from the clients' side.
+			Kind: orderedrollout.JobObserve, Flags: []string{"--relay-claim"}, Roles: []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
 		},
 		{
 			// D5: the dry-run. Appliance relays resolve their management credential

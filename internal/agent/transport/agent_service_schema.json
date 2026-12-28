@@ -1034,6 +1034,11 @@
           "go_type": "*transport.HeldKeyProof",
           "name": "held_key_proof",
           "presence": "optional"
+        },
+        {
+          "go_type": "[]transport.SealedKeyCopy",
+          "name": "key_copies",
+          "presence": "optional"
         }
       ]
     },

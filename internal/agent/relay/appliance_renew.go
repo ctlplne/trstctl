@@ -225,6 +225,10 @@ func signApplianceRequest(ctx context.Context, ch Channel, signer CSRSigner, job
 	}
 	certPEM, chainPEM, fingerprint, err := signHostCSR(ctx, signer, job, block.Bytes, csrRetryPolicy{maintained: maintained})
 	if err != nil {
+		if transport.RolloutHeld(err) {
+			// The appliance keeps the request; the job is offered again.
+			return nil, nil, "", false
+		}
 		if transport.IsCSRValidityRefusal(err) {
 			report(ctx, ch, job, OutcomeFailed, transport.CSRValidityRefusalDetail)
 			return nil, nil, "", false

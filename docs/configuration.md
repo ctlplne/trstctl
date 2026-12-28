@@ -7456,6 +7456,11 @@ then `/dev/tpm0`), the absolute paths of the TPM attestation key's handle file
 must also name allowed roots. See
 [Keep host keys in the host's TPM](features/deployment-connectors.md#keep-host-keys-in-the-hosts-tpm).
 
+`key_copies` lets this host give a copy of a new private key to a named agent in
+an ordered rollout. Without an entry no key leaves the host, and the entry counts
+only while no other account than an administrator can change the profile; see
+[a key that two named places share](custody.md#a-key-that-two-named-places-share).
+
 A host exec profile may also carry the host's own rule for the certificates it
 installs, `certificate_trust`:
 

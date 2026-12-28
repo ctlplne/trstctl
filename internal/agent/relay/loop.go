@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/orderedrollout"
 )
 
 // Channel is the slice of the agent channel a relay uses. It is an interface
@@ -135,6 +136,9 @@ func ClaimableKinds() []string {
 		// for it is refused and the reach recorded, exactly as it already is for
 		// the three network-only kinds above when a host agent asks.
 		KindEndpointRenew,
+		// The agent's part of an ordered rollout: a one-time key to receive a
+		// copy, one phase at one destination, and one connection from here.
+		orderedrollout.JobOffer, orderedrollout.JobStep, orderedrollout.JobObserve,
 		KindEndpointContain,
 		KindEndpointPurge,
 		KindEndpointRecoveryCheck,
@@ -302,7 +306,8 @@ func RunOnceWithRoles(
 		// A host with no exec profile may still manage its co-resident Envoy
 		// posture. Do not claim file/exec work it cannot perform — but it
 		// still answers its post-upgrade self-check (A71).
-		kinds = []string{KindPQCPosture, KindPQCPostureRollback, KindAgentSelfCheck}
+		// The one connection from the clients' side needs no host authority either.
+		kinds = []string{KindPQCPosture, KindPQCPostureRollback, KindAgentSelfCheck, orderedrollout.JobObserve}
 		if len(hostProfile.WindowsLocalAccountWrites) > 0 {
 			kinds = append(kinds, KindWindowsLocalAccountRotation, KindWindowsLocalAccountRestore)
 		}
@@ -345,6 +350,11 @@ func RunOnceWithRoles(
 func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile connector.LocalOpsConfig, plugins *PluginRuntime, selfUp *SelfUpgrade, hostRollback *HostRollbackStore, job Job) bool {
 	if hostRollback == nil {
 		return dispatchJob(ctx, ch, client, hostProfile, plugins, selfUp, nil, job)
+	}
+	if job.Kind == orderedrollout.JobStep {
+		return runWatched(hostProfile, hostRollback, stepFiles(job), func(profile connector.LocalOpsConfig) bool {
+			return dispatchJob(ctx, ch, client, profile, plugins, selfUp, hostRollback, job)
+		})
 	}
 	switch job.Kind {
 	case KindConnectorDeploy, KindEndpointRenew, KindConnectorRollback, KindPQCPosture, KindPQCPostureRollback, KindEndpointPurge, KindConnectorTakedown:
@@ -446,6 +456,14 @@ func dispatchJob(ctx context.Context, ch Channel, client *http.Client, hostProfi
 	// renewal that fell through to the deploy path would burn the attempt's one
 	// redemption asking for material the control plane deliberately does not
 	// hold.
+	switch job.Kind {
+	case orderedrollout.JobOffer:
+		return runRolloutOffer(ctx, ch, hostRollback, job)
+	case orderedrollout.JobStep:
+		return runRolloutStep(ctx, ch, client, hostProfile, hostRollback, job)
+	case orderedrollout.JobObserve:
+		return runRolloutObserve(ctx, ch, job)
+	}
 	if job.Kind == KindEndpointRenew {
 		return runHostRenew(ctx, ch, client, hostProfile, hostRollback, job)
 	}

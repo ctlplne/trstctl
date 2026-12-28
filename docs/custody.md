@@ -446,6 +446,127 @@ arrangement above; or, for an external CA of the Azure Key Vault type, in your o
 vault, which performs each signature itself. Signing a tenant CA hierarchy's own
 keys inside your cloud KMS, with no signer of yours to run, is what comes next.
 
+## A key that two named places share
+
+Some sites need the same private key in two places. A firewall that inspects a
+server's TLS traffic is one: it must hold the server's certificate and key. An
+ordered rollout can give a named destination a copy of the key that renewal
+makes. Without a rollout, and without the permission below, a key made on a host
+stays there.
+
+### Who can read the key, and when
+
+| Moment | Who can read the key |
+|---|---|
+| The sending host makes the key | the agent on that host (the key is in its memory) |
+| The key waits for the switch, for days if needed | the same agent; on disk it is encrypted with a key that only the agent's account and root can read |
+| The copy travels and waits at the control plane | nobody. It is encrypted to a one-time key that only the receiving agent holds (HPKE with ML-KEM-768 and P-256, HKDF-SHA-256, AES-256-GCM) |
+| The receiving agent uses it | that agent, in memory; then the server, load balancer or firewall that it gives the key to, which keeps it as that device keeps keys |
+| The run is over | the sending server, and each place that was given a copy. The agents delete their one-time keys and pending keys |
+
+The sealed copy is bound to the tenant, the rollout, the run, the destination,
+the receiving agent and the certificate. Moved to another of any of these, it does
+not open. The receiving agent also checks that the key belongs to the
+certificate before it uses it.
+
+The control plane does not see the private key on this path. It does see the
+certificate, and it decides which certificate authority signs it.
+
+### The sending host has to allow it
+
+Nothing is copied until an administrator of the sending host says so, in the
+host profile. The control plane cannot add to it. It is read again for every
+copy, so removing an entry counts at the next renewal. A copy that was already
+given stays where it is until you remove it there.
+
+```json
+"key_copies": [
+  {
+    "certificate_names": ["shop.example.com", "www.shop.example.com"],
+    "receivers": [
+      {"agent": "edge-relay-1", "pin": "sha256:<64 hex digits>"}
+    ]
+  }
+]
+```
+
+Every name of the certificate must be listed. `agent` is the name of the
+receiving agent and `pin` its receiver key; both are required. The profile counts
+only when no other account
+than an administrator can change it: on Linux the file and every folder above it
+belong to root and are not writable by group or others, and the file does not lie
+in a folder of `allowed_roots`; on Windows only SYSTEM and Administrators may
+change the file and its folder. Extended Linux access lists are not read, so do
+not grant write access through them.
+
+First read the pin on the receiving host, for example on the relay
+`edge-relay-1`:
+
+```bash
+sudo trstctl-agent key-copy pin
+```
+
+Then, on a sending Linux host that uses the agent package (replace the pin):
+
+```bash
+sudo /usr/lib/trstctl-agent/allow-service key-copy edge-relay-1 shop.example.com,www.shop.example.com sha256:<64 hex digits>
+```
+
+Elsewhere, including Windows:
+
+```bash
+trstctl-agent key-copy entry --names shop.example.com --agent edge-relay-1 --pin sha256:<64 hex digits>   # prints the entry to add
+trstctl-agent key-copy check --names shop.example.com --agent edge-relay-1   # says whether the profile allows it
+trstctl-agent key-copy show                                                  # lists what the profile allows
+```
+
+A relay that makes the key for a load balancer (because no server has an agent)
+needs the same entry in its own host profile.
+
+### Why the pin is required
+
+The pin names the receiver key: a key that the receiving agent made on its own
+host and keeps when its identity is renewed. The control plane cannot make a
+signature with it, so only the agent that you named gets a copy. An agent's name
+alone would not do: the control plane runs the certificate authority behind that
+name, so a control plane in wrong hands could enroll another agent under it and
+collect the next new key. Carry the pin from host to host yourself, not through
+the control plane.
+
+An agent that is set up again (its state folder is gone) has a new receiver key.
+The sending host then refuses it until you put the new pin in the profile.
+
+### What a party in wrong hands could do
+
+- **The control plane** can read no copy, and gets no key that a host already
+  has: a copy is made only of a new key, for names the host allowed, for the
+  receiver key the host pinned. It can ask for more renewals, make a receiver
+  install a certificate and key that it made itself (as it can with any deploy to
+  that destination; `certificate_trust` limits which certificates a host
+  accepts), leave a run waiting, or tell agents to forget a run.
+- **The receiving agent or its host** gets the keys that the sending host's entry
+  names it for, and only those. It can use them as the server could. Remove the
+  entry and revoke the certificate.
+- **The sending host** has the key in any case. It chooses nothing about who
+  receives a copy beyond its own profile.
+- **A firewall, server or load balancer** that received a copy holds it under its
+  own protection, which can be weaker than the sending host's. An administrator of
+  that device may be able to export it.
+- **Somebody who copies the control plane's database or backups** finds no key.
+
+### Keys that cannot be copied
+
+A key that is made in a TPM, or on an appliance that does not give it out, is not
+copied, and its protection is not lowered to make a copy possible. The renewal is
+refused with the reason. The ways out are a certificate made under rules that do
+not require the device-bound key, or leaving the site uninspected. A server whose
+installed key is a TPM key file does not receive a copy either.
+
+On IIS the new key is made by the agent, copied if the profile allows it, and
+then imported into the Windows store as not exportable. The store's protection of
+the installed key is unchanged; the copy exists only because the profile allows
+it.
+
 ## What this page does not claim
 
 Custody is about the *subject* key. It says nothing about whether a certificate

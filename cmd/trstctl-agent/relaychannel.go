@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"sync/atomic"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/orderedrollout"
 )
 
 // relayChannel adapts the transport client to the relay runtime's Channel
@@ -41,7 +43,42 @@ type relayChannel struct {
 	setAside          *atomic.Pointer[transport.ReportSetAside]
 	hostRollback      *relay.HostRollbackStore
 	connectorPrepared <-chan struct{}
+	// caBundle is the --ca-bundle file, which another agent's offer must chain to.
+	caBundle string
 }
+
+// RolloutIdentity is the identity that signs this agent's offer of a one-time key.
+func (r relayChannel) RolloutIdentity() *mtls.AgentIdentity {
+	if r.id == nil {
+		return nil
+	}
+	return r.id()
+}
+
+// AgentCABundle reads the CA bundle that the operator gave this agent.
+func (r relayChannel) AgentCABundle() ([]byte, error) {
+	if r.caBundle == "" {
+		return nil, errors.New("trstctl-agent: no --ca-bundle")
+	}
+	return os.ReadFile(r.caBundle) // #nosec G304 -- operator-configured CA bundle (CWE-22)
+}
+
+var _ relay.RolloutChannel = relayChannel{}
+
+// SignJobCSRWithKeyCopies sends a CSR with the new private key sealed for each
+// receiver that the job names.
+func (r relayChannel) SignJobCSRWithKeyCopies(ctx context.Context, jobID int64, attempt int, csrDER []byte, copies []transport.SealedKeyCopy, proof *transport.HeldKeyProof) ([]byte, []byte, string, error) {
+	resp, err := r.c.SignJobCSR(ctx, &transport.SignJobCSRRequest{
+		JobID: jobID, Attempt: attempt, CSRDER: csrDER, KeyCopies: copies, HeldKeyProof: proof,
+	})
+	if err != nil {
+		return nil, nil, "", err
+	}
+	noteSignedLifetime(resp.CertificatePEM, r.clock())
+	return resp.CertificatePEM, resp.ChainPEM, resp.Fingerprint, nil
+}
+
+var _ relay.KeyCopyCSRSigner = relayChannel{}
 
 func (r relayChannel) ExtendJobClaim(ctx context.Context, jobID int64, attempt int) (time.Time, error) {
 	lease := r.leaseSeconds
@@ -109,7 +146,7 @@ func (r relayChannel) ClaimJobs(ctx context.Context, kinds []string, limit, leas
 			ready := make([]string, 0, len(kinds))
 			for _, kind := range kinds {
 				switch kind {
-				case "connector.deploy", relay.KindConnectorTest, relay.KindConnectorRollback, relay.KindEndpointRenew, relay.KindConnectorTakedown:
+				case orderedrollout.JobStep, "connector.deploy", relay.KindConnectorTest, relay.KindConnectorRollback, relay.KindEndpointRenew, relay.KindConnectorTakedown:
 				default:
 					ready = append(ready, kind)
 				}

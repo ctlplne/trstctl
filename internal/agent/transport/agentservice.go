@@ -1104,6 +1104,9 @@ type SignJobCSRRequest struct {
 	// HeldKeyProof answers a job's held_key demand: the certificate the host reported
 	// and a signature its key made. It holds public data only.
 	HeldKeyProof *HeldKeyProof `json:"held_key_proof,omitempty"`
+	// KeyCopies go with the CSR of a key home in an ordered rollout: the new
+	// private key, sealed once for each recipient that the job names.
+	KeyCopies []SealedKeyCopy `json:"key_copies,omitempty"`
 }
 
 // MaxKeyAttestationBytes bounds a SignJobCSR key attestation.

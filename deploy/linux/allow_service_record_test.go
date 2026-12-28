@@ -3,6 +3,7 @@
 package linux_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -12,14 +13,11 @@ import (
 	"testing"
 )
 
-// The agent's account owns the files of a service's folder and so chooses their
-// names. Nothing that it writes there may become a line that root obeys. The test
-// runs the script of the package, with /etc and /run inside a temporary folder and
-// stand-ins for the commands that need root, systemd or GNU tools.
-func TestAllowServiceRecordsNoLineThatAFileNameWrote(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a shell script for Linux")
-	}
+// allowServiceHarness runs the script of the package, with /etc and /run inside a
+// temporary folder and stand-ins for the commands that need root, systemd or GNU
+// tools. It returns how to run it and the folder.
+func allowServiceHarness(t *testing.T) (func(args ...string) (string, error), string) {
+	t.Helper()
 	root := t.TempDir()
 	chownLog := filepath.Join(root, "chown.log")
 	for _, dir := range []string{"bin", "etc/polkit-1/rules.d", "etc/nginx", "etc/trstctl-agent", "etc/systemd/system", "run/systemd/system", "usr/sbin"} {
@@ -63,6 +61,19 @@ exec /usr/bin/find "$@"`)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
+	return run, root
+}
+
+// The agent's account owns the files of a service's folder and so chooses their
+// names. Nothing that it writes there may become a line that root obeys. The test
+// runs the script of the package, with /etc and /run inside a temporary folder and
+// stand-ins for the commands that need root, systemd or GNU tools.
+func TestAllowServiceRecordsNoLineThatAFileNameWrote(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script for Linux")
+	}
+	run, root := allowServiceHarness(t)
+	chownLog := filepath.Join(root, "chown.log")
 	must := func(args ...string) {
 		t.Helper()
 		if out, err := run(args...); err != nil {
@@ -111,4 +122,65 @@ exec /usr/bin/find "$@"`)
 	if strings.Contains(string(changed), "998:998") {
 		t.Fatalf("root changed the owner of a path outside the folder:\n%s", changed)
 	}
+}
+
+// The permission to copy a private key is written into the profile as given, and
+// nothing else gets into the profile through it.
+func TestAllowServiceWritesAndRemovesAPermissionToCopyAKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script for Linux")
+	}
+	run, root := allowServiceHarness(t)
+	profile := filepath.Join(root, "etc/trstctl-agent/host-profile.json")
+	pin := "sha256:" + strings.Repeat("ab", 32)
+	for _, bad := range [][]string{
+		{"key-copy", `x", "allowed_roots": ["/`, "shop.example.com", pin},
+		{"key-copy", "fw-relay", `shop.example.com"]}], "actions": [`, pin},
+		{"key-copy", "fw-relay", "shop.example.com\n{", pin},
+		{"key-copy", "fw-relay", "shop.example.com", "sha256:zz"},
+		{"key-copy", "fw-relay", "shop.example.com"},
+		{"key-copy", "fw-relay"},
+	} {
+		if out, err := run(bad...); err == nil {
+			t.Fatalf("allow-service %q was taken:\n%s", bad, out)
+		}
+	}
+	if _, err := os.Stat(profile); !os.IsNotExist(err) {
+		t.Fatalf("a refused call wrote a profile: %v", err)
+	}
+	read := func() map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(profile) // #nosec G304 -- the profile the script wrote in this test's folder
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			t.Fatalf("the profile is not JSON: %v\n%s", err, raw)
+		}
+		return parsed
+	}
+	must := func(args ...string) {
+		t.Helper()
+		if out, err := run(args...); err != nil {
+			t.Fatalf("allow-service %v: %v\n%s", args, err, out)
+		}
+	}
+	// A relay that writes no service has a profile with the permission alone.
+	must("key-copy", "fw-relay", "shop.example.com,www.shop.example.com", pin)
+	got, _ := json.Marshal(read()["key_copies"])
+	want := `[{"certificate_names":["shop.example.com","www.shop.example.com"],"receivers":[{"agent":"fw-relay","pin":"` + pin + `"}]}]`
+	if string(got) != want {
+		t.Fatalf("key_copies = %s", got)
+	}
+	// A service switched on later keeps it.
+	must("nginx")
+	if parsed := read(); parsed["key_copies"] == nil || parsed["allowed_roots"] == nil {
+		t.Fatalf("profile = %v", parsed)
+	}
+	must("key-copy", "fw-relay", "shop.example.com,www.shop.example.com", "--off")
+	if parsed := read(); parsed["key_copies"] != nil {
+		t.Fatalf("the permission was not removed: %v", parsed)
+	}
+	must("nginx", "--off")
 }

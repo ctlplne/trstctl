@@ -32,7 +32,7 @@ var signInFields = map[string]bool{
 	"opened_by": true, "operator_id": true, "ownership_verified_by": true, "placed_by": true, "principal": true, "provisioned_by": true,
 	"queued_by": true, "recipient_ref": true, "registered_by": true, "released_by": true, "removed_by": true,
 	"renewed_by": true, "replaced_by": true, "requested_by": true, "requester": true, "requester_subject": true,
-	"reset_by": true, "responder": true, "responder_id": true, "retire_approved_by": true, "reviewer": true,
+	"reset_by": true, "responder": true, "responder_id": true, "retire_approved_by": true, "retired_by": true, "reviewer": true,
 	"reviewed_by": true, "reviewer_subject": true, "revocation_requested_by": true, "revoked_by": true, "rolled_back_by": true,
 	"saved_by": true, "set_by": true, "standing_approval_principal": true, "started_by": true, "subject": true,
 	"triage_actor": true, "triage_assignee": true, "trigger_subject": true, "updated_by": true, "written_by": true,

@@ -100,6 +100,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "key-copy" {
+		if err := keyCopyCommand(os.Stdout, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			exit(1)
+		}
+		return
+	}
 	showVersion := flag.Bool("version", false, "print version information and exit")
 	taskExecutionAction := flag.String("task-execution", "", "one-shot with the agent stopped: inspect retained native task fences, or reconcile one exact terminal instance without starting, stopping or updating a task; uses the existing registration and private report state")
 	taskExecutionJob := flag.Int64("task-job", 0, "exact retained job ID for --task-execution=reconcile")
@@ -1266,6 +1273,14 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			return fmt.Errorf("initialize host rollback predecessor store: %w", err)
 		}
 		fmt.Printf("trstctl-agent: encrypted host rollback state enabled at %s\n", stateDir)
+		// Made at start, so that "key-copy pin" can show it before a first run.
+		if o.relayClaim {
+			receiver, err := hostRollback.ReceiverKey()
+			if err != nil {
+				return fmt.Errorf("initialize the receiver key for copies of private keys: %w", err)
+			}
+			receiver.Destroy()
+		}
 	}
 	// The files this host installed are checked beside the heartbeat, so a slow
 	// disk never holds it out, and a difference is sent at once.
@@ -1283,6 +1298,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	if relayCh != nil {
 		reporter := relayCh.(relayChannel)
 		reporter.connectorPrepared = o.connectorPrepared
+		reporter.caBundle = o.caBundle
 		if pendingReports != nil {
 			reporter.hostRollback = hostRollback
 		}

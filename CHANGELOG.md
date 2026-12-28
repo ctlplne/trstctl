@@ -15,6 +15,9 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   their settings; a certificate chain must be in issuing order.
 - A PAN-OS destination can keep the certificate of an SSL Inbound Inspection decryption rule current
   (`inspection_rule`), as the firewall's part of an ordered rollout.
+- Agents can take part in an ordered rollout: a key made on one host is copied to another agent only when the
+  sending host's profile allows it by name (`key_copies`, `trstctl-agent key-copy`, or
+  `allow-service key-copy`); see [a key that two places share](docs/custody.md#a-key-that-two-named-places-share).
 - Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
   [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
   license it needs and what stays when a license ends. The support status now says what is offered,

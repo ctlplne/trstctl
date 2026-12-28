@@ -6,6 +6,12 @@
 #
 # Services: apache, dovecot, haproxy, nginx, postfix, postgresql.
 #
+#   sudo /usr/lib/trstctl-agent/allow-service key-copy <agent> <name>[,<name>] sha256:<pin>|--off
+#
+# key-copy lets this host give a copy of a new private key, for a certificate with
+# only these names, to the named agent. Nothing is copied without it. The pin is what
+# "trstctl-agent key-copy pin" prints on that agent's host; no other receiver gets one.
+#
 # It makes one folder that the agent may write, and allows the agent to start two units:
 # one checks the service's configuration and one reloads it. The agent gets no other
 # right. It uses polkit, or a sudoers rule where polkit is not there.
@@ -26,13 +32,34 @@ fail() {
 }
 usage() {
 	echo "Usage: $0 apache|dovecot|haproxy|nginx|postfix|postgresql [--off]" >&2
+	echo "       $0 key-copy <agent> <name>[,<name>] sha256:<pin>|--off" >&2
 	exit 2
 }
 
-[ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
+[ "$#" -ge 1 ] || usage
 service="$1"
-mode="${2:-on}"
-[ "$mode" = on ] || [ "$mode" = --off ] || usage
+if [ "$service" = key-copy ]; then
+	[ "$#" -ge 3 ] && [ "$#" -le 4 ] || usage
+	agent="$2" names="$3" pin="${4:-}" mode=on
+	if [ "$pin" = --off ]; then
+		mode=--off
+	elif [ -z "$pin" ]; then
+		fail "name the receiving agent's key too: \"trstctl-agent key-copy pin\" prints it on that agent's host"
+	fi
+	# These words are written into the profile that the agent obeys, so only the
+	# characters of names are taken.
+	# grep looks at one line at a time, so a word with a line break is refused first.
+	plain() {
+		[ "$(printf '%s' "$1" | LC_ALL=C tr -d '\n\r')" = "$1" ] && printf '%s' "$1" | LC_ALL=C grep -Eqx "$2"
+	}
+	plain "$agent" '[A-Za-z0-9][A-Za-z0-9._-]{0,252}' || fail "$agent is not an agent name"
+	plain "$names" '[A-Za-z0-9*][A-Za-z0-9._*:@/-]*(,[A-Za-z0-9*][A-Za-z0-9._*:@/-]*)*' || fail "give the certificate's names separated by commas, without spaces"
+	[ "$mode" = --off ] || plain "$pin" 'sha256:[0-9a-f]{64}' || fail "a pin is sha256: followed by 64 hex digits"
+else
+	[ "$#" -le 2 ] || usage
+	mode="${2:-on}"
+	[ "$mode" = on ] || [ "$mode" = --off ] || usage
+fi
 
 # The service's folder, the command that checks its configuration and the one that
 # reloads it. These are the stock commands of the distribution's packages.
@@ -80,6 +107,7 @@ case "$service" in
 		check=/usr/lib/trstctl-agent/check-postgresql
 		reload=/usr/lib/trstctl-agent/publish-postgresql
 		;;
+	key-copy) folder="" program="" ;;
 	*) usage ;;
 esac
 
@@ -130,18 +158,36 @@ write_profile() {
 		sep=",
 "
 	done
+	copies="" copy_sep=""
+	for file in "$records"/key-copies/*; do
+		[ -f "$file" ] || continue
+		copies="$copies$copy_sep    $(head -n 1 "$file")"
+		copy_sep=",
+"
+	done
 	if [ -e "$profile" ] && [ "$(sha256sum <"$profile")" != "$(cat "$records/profile.sha256" 2>/dev/null)" ]; then
 		rm -f "/etc/trstctl-agent/${new##*/}"
 		say "$profile has changes that were made by hand, so it is left as it is."
 		say "Bring it in line: allowed_roots [$roots] and these actions:"
 		printf '%s\n' "$actions"
+		if [ -n "$copies" ]; then
+			say "and these key_copies entries:"
+			printf '%s\n' "$copies"
+		fi
 		return
 	fi
-	if [ -z "$roots" ]; then
+	if [ -z "$roots$copies" ]; then
 		rm -f "/etc/trstctl-agent/${new##*/}" /etc/trstctl-agent/host-profile.json /etc/trstctl-agent/services/profile.sha256
 		return
 	fi
-	printf '{\n  "allowed_roots": [%s],\n  "actions": [\n%s\n  ]\n}\n' "$roots" "$actions" >"$new"
+	more=""
+	if [ -n "$copies" ]; then
+		more=",
+  \"key_copies\": [
+$copies
+  ]"
+	fi
+	printf '{\n  "allowed_roots": [%s],\n  "actions": [\n%s\n  ]%s\n}\n' "$roots" "$actions" "$more" >"$new"
 	chown "root:$account" "$new"
 	chmod 0640 "$new"
 	mv -f "$new" "$profile"
@@ -156,6 +202,27 @@ restart_agent() {
 remove_sudo_dropin() {
 	ls "$records"/*.sudo >/dev/null 2>&1 || rm -f /etc/systemd/system/trstctl-agent.service.d/zz-sudo.conf
 }
+
+if [ "$service" = key-copy ]; then
+	install -d -m 0755 "$records" "$records/key-copies"
+	listed="\"$(printf '%s' "$names" | sed 's/,/", "/g')\""
+	record="$records/key-copies/$(printf '%s %s' "$agent" "$names" | sha256sum | cut -c1-32)"
+	if [ "$mode" = --off ]; then
+		[ -f "$record" ] || fail "no copy to $agent is allowed for $names"
+		rm -f "$record"
+	else
+		printf '{"certificate_names": [%s], "receivers": [{"agent": "%s", "pin": "%s"}]}\n' "$listed" "$agent" "$pin" >"$record"
+		chmod 0644 "$record"
+	fi
+	write_profile
+	restart_agent
+	if [ "$mode" = --off ]; then
+		say "a new key for $names is no longer copied to $agent"
+	else
+		say "a new key for $names may now be copied to $agent"
+	fi
+	exit 0
+fi
 
 if [ "$mode" = --off ]; then
 	[ -f "$record" ] || fail "$service is not switched on"
