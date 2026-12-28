@@ -108,7 +108,7 @@ func walkCredential(t *testing.T) (certPEM, keyPEM []byte) {
 func TestServerDeliveryFailuresSayWhetherTheTargetChanged(t *testing.T) {
 	families := map[string]func(t *testing.T) (connector.Connector, *http.Client, string){
 		"a10": func(t *testing.T) (connector.Connector, *http.Client, string) {
-			s := a10test.New("admin", "s3cret")
+			s := a10test.New("admin", "s3cret", "walk")
 			t.Cleanup(s.Close)
 			return a10.New(s.URL(), "admin", []byte("s3cret")), s.Client(), "walk"
 		},
@@ -145,7 +145,7 @@ func TestServerDeliveryFailuresSayWhetherTheTargetChanged(t *testing.T) {
 				gcpcm.WithPollInterval(time.Millisecond)), s.Client(), "walk"
 		},
 		"kemp": func(t *testing.T) (connector.Connector, *http.Client, string) {
-			s := kemptest.New("token")
+			s := kemptest.New("token", "walk")
 			t.Cleanup(s.Close)
 			return kemp.New(s.URL(), []byte("token")), s.Client(), "walk"
 		},

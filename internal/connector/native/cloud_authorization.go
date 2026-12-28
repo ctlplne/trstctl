@@ -183,7 +183,7 @@ func (s cloudSandbox) allowed(method, resource string) bool {
 	if s.auth.origin != googleAPI {
 		switch parts[0] {
 		case "certificates":
-			return read && n <= 3 || s.mutate && method == http.MethodPut && n == 3 && parts[2] == "import"
+			return read && n <= 3 || s.mutate && method == http.MethodPost && n == 3 && parts[2] == "import"
 		case "secrets":
 			return s.restore && read && n == 3
 		}

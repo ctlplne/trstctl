@@ -236,7 +236,7 @@ and reload, or call a cloud/appliance API.
 
 The second cohort adds network appliances that speak HTTPS APIs instead of the
 file-and-reload pattern — Citrix NetScaler/ADC, Cisco ASA/ISE, Fortinet
-FortiGate/FortiWeb, and Palo Alto PAN-OS — each declaring only `net.dial` to its
+FortiGate, and Palo Alto PAN-OS — each declaring only `net.dial` to its
 appliance host.
 
 ## Use it
@@ -1677,9 +1677,9 @@ the same computer. Leave it out for `"executor": "agent"`: the agent uses the
 | `envoy` | `endpoint`, `secret_name`; `token_ref` (required unless the endpoint is loopback) is sent as `Authorization: Bearer` on every SDS and TLS-posture call; optional `vantage` (`network`) makes a remote SDS endpoint relay work instead of co-resident host-agent work |
 | `f5` | `endpoint`, `client_ssl_profile`, `username`, `password_ref`, optional `object_name`, `cert_key_chain_name` and `configuration_save` |
 | `netscaler` | `endpoint`, `username`, `password_ref`, optional `file_location` and `configuration_save` |
-| `a10` | `endpoint`, `username`, `password_ref` |
+| `a10` | `endpoint`, `username`, `password_ref`; the destination's name of the client-SSL template must exist. The change is not written to memory |
 | `cisco` | `endpoint`, `username`, `password_ref`; optional `node_hostname` with `certificate_roles` (ISE roles: `admin`, `eap`, `radius`, `pxgrid`, `portal`, `saml`, `ims`) makes deploys ISE system certificates named for their fingerprint and bound to those roles on that node, and the target rollback- and readback-capable |
-| `kemp` | `endpoint`, `token_ref` |
+| `kemp` | `endpoint`, `token_ref` (a LoadMaster API key; firmware 7.2.50 or later with the API interface and session management on). The destination names the virtual service by index, `address:port` or nickname |
 | `fortigate` | `endpoint`, `token_ref`; optional `bind_to` (`admin` or `ssl-vpn`) makes deploys fingerprint-named and the target rollback-capable (target name 22 characters or fewer) |
 | `paloalto` | `endpoint`, `api_key_ref`; optional `ssl_tls_profile` with `commit_admin` makes imports fingerprint-named, points the shared SSL/TLS service profile at them with a partial commit, and makes the target rollback-capable |
 | `aws-acm` | `endpoint`, `region`, `access_key_id`, `secret_access_key_ref`; optional `session_token_ref`; `listener_arn` (with `elb_endpoint` for a private endpoint) makes each deploy import a new certificate and point that listener at it, rollback-capable |
@@ -2328,7 +2328,7 @@ attest it.
 
 ### Have the appliance generate its key
 
-An F5 BIG-IP (a single device), NetScaler, A10 Thunder, PAN-OS firewall or Cisco
+An F5 BIG-IP (a single device), NetScaler, PAN-OS firewall or Cisco
 ISE node can make the private key itself and send only a certificate request. Declare
 `"key_generation": "appliance"` on the destination and name the network relay that
 reaches the appliance in `required_agent_id`; the destination dialog in Connectors
@@ -2358,9 +2358,11 @@ exportable, because these are software keys an appliance administrator can expor
   firewall's certificate object keeps its job name, the profile is set to it in a
   partial commit, and readback exports the certificate the profile names (never its
   key) to fingerprint it.
-- **NetScaler and A10:** the key file and the CSR file sit side by side on the
-  appliance, and the certkey or client-SSL template binds the certificate to that
-  key file.
+- **NetScaler:** the key file and the CSR file sit side by side on the appliance,
+  and the certkey binds the certificate to that key file. The request omits country,
+  state and organization, which the NetScaler command line marks mandatory; no
+  NetScaler has confirmed that the API takes it. Its names are limited to 127
+  characters.
 - **Cisco ISE:** the destination needs `node_hostname` and `certificate_roles`. ISE
   names each request itself, so the relay keeps ISE's request ID for the renewal on
   the control plane before it asks for a signature, and an attempt picked up again
@@ -3217,7 +3219,7 @@ register|list|update`, `trstctl-cli observations record|list`.
   credentials.
 - **Appliance-generated keys:** each renewal leaves its job-named key object (and,
   except on PAN-OS, its CSR) on the appliance, so predecessors stay available for
-  rollback. A takedown of such a certificate on F5, NetScaler or A10 removes the
+  rollback. A takedown of such a certificate on F5 or NetScaler removes the
   certificate, the renewal job's key object and its CSR together (ISE-O1): the control
   plane names the object from the certificate's issuance record, never from the
   request, refuses one whose certificate does not name its job, and the appliance
@@ -3239,7 +3241,7 @@ register|list|update`, `trstctl-cli observations record|list`.
   include `postgresql`, `mysql`, `rabbitmq`, `elasticsearch`, and `tomcat`, taking the
   shipped production connector catalog to 24 entries before signed third-party plugins.
 - **Appliance connectors (F27):** `netscaler`, `a10`, `kemp`, `cisco`, `fortigate`,
-  `paloalto` — covering F5/BIG-IP, Citrix ADC/NetScaler, A10 Thunder/AX, and Kemp
+  `paloalto` — covering F5/BIG-IP, Citrix ADC/NetScaler, A10 Thunder, and Kemp
   LoadMaster, delivered through the same outbox plus native-registry/signed-plugin
   path as the initial set.
 - **Outbox destination:** `connector.deploy`.

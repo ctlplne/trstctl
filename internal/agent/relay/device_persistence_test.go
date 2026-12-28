@@ -131,7 +131,7 @@ func (d *restartDevice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if d.mode != "stale" {
 			d.running = req.Slots[0]
 		}
-	case r.Method == "PUT" && p == "/nitro/v1/config/sslcertkey":
+	case r.Method == "POST" && p == "/nitro/v1/config/sslcertkey" && r.URL.RawQuery == "action=update":
 		var req struct {
 			Item struct{ Cert, Key, Certkey string } `json:"sslcertkey"`
 		}

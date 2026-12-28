@@ -10,6 +10,7 @@ package f5test
 import (
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -174,6 +175,13 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/mgmt/shared/file-transfer/uploads/"):
 		name := strings.TrimPrefix(r.URL.Path, "/mgmt/shared/file-transfer/uploads/")
+		// The upload worker takes octet streams with the byte range of the
+		// piece as start-end/size; this double takes a whole file in one.
+		if r.Header.Get("Content-Type") != "application/octet-stream" || len(body) == 0 ||
+			r.Header.Get("Content-Range") != fmt.Sprintf("0-%d/%d", len(body)-1, len(body)) {
+			http.Error(w, `{"message":"Content-Range and an octet stream are required"}`, http.StatusBadRequest)
+			return
+		}
 		s.mu.Lock()
 		s.uploads[name] = body
 		s.mu.Unlock()

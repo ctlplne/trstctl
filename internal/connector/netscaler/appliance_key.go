@@ -18,6 +18,9 @@ import (
 
 var _ connector.ApplianceKeyGenerator = (*Connector)(nil)
 
+// maxSubjectAltName is the longest subjectaltname a certificate request takes.
+const maxSubjectAltName = 127
+
 // GenerateApplianceKey asks the NetScaler to generate an ECDSA P-256 key into
 // <object>.key and a CSR for the request into <object>.csr, and returns the
 // CSR (A122). A CSR already on the appliance for this object is returned as it
@@ -31,6 +34,10 @@ func (c *Connector) GenerateApplianceKey(ctx context.Context, sb connector.Sandb
 	}
 	if strings.TrimSpace(req.CommonName) == "" && len(req.DNSNames) == 0 && len(req.IPAddresses) == 0 {
 		return connector.ApplianceKey{}, errors.New("netscaler: an appliance key request names nothing to certify")
+	}
+	if n := len(subjectAltName(req)); n > maxSubjectAltName {
+		return connector.ApplianceKey{}, fmt.Errorf("netscaler: the subject alternative names take %d characters and a NetScaler request holds %d; "+
+			"name fewer or let the control plane make the key", n, maxSubjectAltName)
 	}
 	token, err := c.login(ctx, sb)
 	if err != nil {
@@ -48,7 +55,7 @@ func (c *Connector) GenerateApplianceKey(ctx context.Context, sb connector.Sandb
 		return connector.ApplianceKey{ObjectName: object, CSRPEM: csrPEM}, nil
 	}
 	data, err := c.call(ctx, sb, http.MethodPost, "/nitro/v1/config/sslecdsakey?action=create", token, sslecdsakeyReq{
-		Sslecdsakey: sslecdsakey{Keyfile: keyFile, Curve: "P_256", Keyform: "PEM"},
+		Sslecdsakey: sslecdsakey{Keyfile: c.fileRef(keyFile), Curve: "P_256", Keyform: "PEM"},
 	})
 	secret.Wipe(data)
 	var se *statusError
@@ -58,7 +65,7 @@ func (c *Connector) GenerateApplianceKey(ctx context.Context, sb connector.Sandb
 	}
 	data, err = c.call(ctx, sb, http.MethodPost, "/nitro/v1/config/sslcertreq?action=create", token, sslcertreqReq{
 		Sslcertreq: sslcertreq{
-			Reqfile: csrFile, Keyfile: keyFile, Keyform: "PEM",
+			Reqfile: c.fileRef(csrFile), Keyfile: c.fileRef(keyFile), Keyform: "PEM",
 			Commonname: strings.TrimSpace(req.CommonName), Subjectaltname: subjectAltName(req),
 		},
 	})

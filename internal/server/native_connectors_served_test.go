@@ -332,9 +332,9 @@ func TestServedLoadBalancerConnectorBreadthCAPDEP01(t *testing.T) {
 		kempVS    = "vs-payments-443"
 	)
 
-	a10Srv := a10test.New(a10User, a10Pass)
+	a10Srv := a10test.New(a10User, a10Pass, a10Target)
 	defer a10Srv.Close()
-	kempSrv := kemptest.New(kempToken)
+	kempSrv := kemptest.New(kempToken, kempVS)
 	defer kempSrv.Close()
 
 	reg := connector.NewRegistry(func(name string) connector.Ops {
@@ -546,7 +546,7 @@ func TestServedEndpointBindingPushesCredentialsCAPLIFE05(t *testing.T) {
 	defer acmSrv.Close()
 	azureSrv := azurekvtest.New(azureToken)
 	defer azureSrv.Close()
-	kempSrv := kemptest.New(kempToken)
+	kempSrv := kemptest.New(kempToken, kempVS)
 	defer kempSrv.Close()
 
 	reg := connector.NewRegistry(func(name string) connector.Ops {

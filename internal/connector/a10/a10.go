@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package a10 is the A10 Thunder/AX load-balancer deployment connector.
-// It drives the appliance over an aXAPI-style HTTPS management API: authenticate,
-// upload renewed certificate/key files, then bind the client-SSL template. The
-// connector has only net.dial capability for the management host; no filesystem
-// or process execution.
+// Package a10 is the A10 Thunder load-balancer deployment connector. It drives
+// the appliance over aXAPI v3: log on, import the certificate and key files,
+// replace this destination's entry in the certificate list of a client-SSL
+// template, log off. The connector has only net.dial capability for the
+// management host; no filesystem or process execution.
+//
+// The change is made in the running configuration. The connector does not write
+// memory, because that would also save other administrators' unsaved changes.
 package a10
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -22,6 +28,14 @@ import (
 	"trstctl.com/trstctl/internal/pluginhost"
 	"trstctl.com/trstctl/internal/secretjson"
 	"trstctl.com/trstctl/internal/secrettext"
+)
+
+const (
+	certKind     = "ssl-cert"
+	keyKind      = "ssl-key"
+	templatePath = "/axapi/v3/slb/template/client-ssl"
+	// maxFileName is the longest certificate or key name aXAPI takes.
+	maxFileName = 245
 )
 
 // Connector deploys certificates to an A10 load balancer over HTTPS.
@@ -59,140 +73,23 @@ func (c *Connector) Capabilities() pluginhost.Grant {
 		WithPathPrefix(pluginhost.CapNetDial, c.host)
 }
 
-// Deploy uploads the renewed cert/key and binds the named client-SSL template.
-func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connector.Deployment) error {
-	token, err := c.login(ctx, sb)
-	if err != nil {
-		return fmt.Errorf("a10: %w", err)
-	}
-	defer secret.Wipe(token)
-	// D4: file names carry the certificate's fingerprint so a second deploy
-	// leaves the first in place. The client-ssl TEMPLATE name is unchanged —
-	// virtual ports reference it, and renaming it would break bindings an
-	// operator already has.
-	base := connector.DeployedObjectName(dep.Target, dep.Fingerprint)
-	certFile := base + ".crt"
-	keyFile := base + ".key"
-	if err := c.upload(ctx, sb, token, "ssl-cert", certFile, dep.CertPEM); err != nil {
-		return fmt.Errorf("a10: upload certificate: %w", err)
-	}
-	if err := c.upload(ctx, sb, token, "ssl-key", keyFile, dep.KeyPEM); err != nil {
-		return fmt.Errorf("a10: upload key: %w", err)
-	}
-	if err := c.bind(ctx, sb, token, dep.Target, certFile, keyFile); err != nil {
-		return fmt.Errorf("a10: bind client-ssl template %q: %w", dep.Target, err)
-	}
-	return nil
+// session is one aXAPI log-on.
+type session struct {
+	c     *Connector
+	ctx   context.Context
+	sb    connector.Sandbox
+	token []byte
 }
 
-// Rollback re-points a client-SSL template at the predecessor's already
-// uploaded files (epic D4). Nothing is uploaded; the template keeps its name so
-// every virtual port bound to it is unaffected.
-func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb connector.Rollback) error {
-	if strings.TrimSpace(rb.PredecessorFingerprint) == "" || strings.TrimSpace(rb.Target) == "" {
-		return connector.ErrNoPredecessorInstalled
-	}
-	token, err := c.login(ctx, sb)
-	if err != nil {
-		return fmt.Errorf("a10: %w", err)
-	}
-	defer secret.Wipe(token)
-
-	base := connector.RollbackObjectName(rb.Target, rb.PredecessorFingerprint)
-	certFile := base + ".crt"
-	keyFile := base + ".key"
-	if err := c.mustExistFile(ctx, sb, token, "ssl-cert", certFile); err != nil {
-		return fmt.Errorf("a10: predecessor certificate %q: %w", certFile, err)
-	}
-	if object := strings.TrimSpace(rb.PredecessorKeyObject); object != "" {
-		// A122: the A10 generated this key into a job-named file. Its CSR
-		// beside it proves the key was made here; the key itself is not read.
-		if _, found, err := c.readCSR(ctx, sb, token, object+".csr"); err != nil {
-			return fmt.Errorf("a10: predecessor appliance key %q: %w", object, err)
-		} else if !found {
-			return fmt.Errorf("a10: predecessor appliance key %q: %w", object, connector.ErrNoPredecessorInstalled)
-		}
-		if err := c.bind(ctx, sb, token, rb.Target, certFile, object+".key"); err != nil {
-			return fmt.Errorf("a10: re-bind client-ssl template %q to the predecessor and its appliance key: %w", rb.Target, err)
-		}
-		return nil
-	}
-	// The key too: the template binds both, the deploy uploads them separately,
-	// and binding a template to a key that is not present takes the virtual port
-	// down instead of restoring it.
-	if err := c.mustExistFile(ctx, sb, token, "ssl-key", keyFile); err != nil {
-		return fmt.Errorf("a10: predecessor key %q: %w", keyFile, err)
-	}
-	if err := c.bind(ctx, sb, token, rb.Target, certFile, keyFile); err != nil {
-		return fmt.Errorf("a10: re-bind client-ssl template %q to predecessor: %w", rb.Target, err)
-	}
-	return nil
-}
-
-// Readback asks the A10 which certificate file the client-SSL template names
-// (epic E2). The template is what virtual ports reference and keeps its name
-// across deploys; the certificate file a deploy points it at carries the
-// fingerprint prefix, so the file name is the comparison key.
-func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, target string) (connector.Installed, error) {
-	token, err := c.login(ctx, sb)
-	if err != nil {
-		return connector.Installed{}, fmt.Errorf("a10: %w", err)
-	}
-	defer secret.Wipe(token)
-	data, err := c.call(ctx, sb, http.MethodGet, "/axapi/v3/slb/template/client-ssl/"+url.PathEscape(target), token, nil)
-	defer secret.Wipe(data)
-	if err != nil {
-		var se *statusError
-		if errors.As(err, &se) && se.code == http.StatusNotFound {
-			return connector.Installed{}, nil
-		}
-		return connector.Installed{}, fmt.Errorf("a10: read back client-ssl template %q: %w", target, err)
-	}
-	var body struct {
-		ClientSSL struct {
-			Cert string `json:"cert"`
-		} `json:"client-ssl"`
-	}
-	if err := json.Unmarshal(data, &body); err != nil {
-		return connector.Installed{}, fmt.Errorf("a10: decode client-ssl template %q (details redacted)", target)
-	}
-	if body.ClientSSL.Cert == "" {
-		return connector.Installed{ObjectName: target}, nil
-	}
-	return connector.Installed{
-		Fingerprint: connector.FingerprintFromObjectName(body.ClientSSL.Cert),
-		ObjectName:  body.ClientSSL.Cert,
-		Bound:       true,
-	}, nil
-}
-
-// mustExistFile reports ErrNoPredecessorInstalled when the uploaded file is
-// absent. Binding a template to a file that is not there would take the virtual
-// port down rather than restore it — the opposite of what a rollback is for.
-func (c *Connector) mustExistFile(ctx context.Context, sb connector.Sandbox, token []byte, kind, filename string) error {
-	data, err := c.call(ctx, sb, http.MethodGet,
-		"/axapi/v3/file/"+kind+"/"+url.PathEscape(filename), token, nil)
-	secret.Wipe(data)
-	if err != nil {
-		var se *statusError
-		if errors.As(err, &se) && se.code == http.StatusNotFound {
-			return connector.ErrNoPredecessorInstalled
-		}
-		// Anything else — a transport failure, an auth failure, a 500 — is NOT
-		// "there is nothing to roll back to". It is worth retrying, and telling
-		// an operator otherwise sends them to reissue a certificate when the
-		// appliance was simply unreachable.
-		return err
-	}
-	return nil
-}
-
-func (c *Connector) login(ctx context.Context, sb connector.Sandbox) ([]byte, error) {
-	data, err := c.call(ctx, sb, http.MethodPost, "/axapi/v3/auth", nil, authRequest{
+// open logs on and returns the session with the function that logs it off. A
+// log-off that fails does not fail the work: the session expires by itself.
+func (c *Connector) open(ctx context.Context, sb connector.Sandbox) (*session, func(), error) {
+	s := &session{c: c, ctx: ctx, sb: sb}
+	data, err := s.json(http.MethodPost, "/axapi/v3/auth", authRequest{
 		Credentials: credentials{Username: c.user, Password: secretjson.StringBytes(c.pass)},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("login: %w", err)
+		return nil, nil, fmt.Errorf("a10: login: %w", err)
 	}
 	defer secret.Wipe(data)
 	var out struct {
@@ -200,53 +97,413 @@ func (c *Connector) login(ctx context.Context, sb connector.Sandbox) ([]byte, er
 			Signature secretjson.StringBytes `json:"signature"`
 		} `json:"authresponse"`
 	}
-	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("login: decode response failed (details redacted)")
+	err = json.Unmarshal(data, &out)
+	if err != nil || len(bytes.TrimSpace(out.AuthResponse.Signature)) == 0 {
+		secret.Wipe(out.AuthResponse.Signature)
+		return nil, nil, errors.New("a10: login: the answer carried no authresponse.signature (details redacted)")
 	}
-	defer secret.Wipe(out.AuthResponse.Signature)
-	if len(bytes.TrimSpace(out.AuthResponse.Signature)) == 0 {
-		return nil, fmt.Errorf("login: response missing authresponse.signature")
-	}
-	return append([]byte(nil), out.AuthResponse.Signature...), nil
+	s.token = out.AuthResponse.Signature
+	return s, func() {
+		answer, _ := s.json(http.MethodPost, "/axapi/v3/logoff", nil)
+		secret.Wipe(answer)
+		secret.Wipe(s.token)
+	}, nil
 }
 
-func (c *Connector) upload(ctx context.Context, sb connector.Sandbox, token []byte, kind, filename string, content []byte) error {
-	data, err := c.call(ctx, sb, http.MethodPost, "/axapi/v3/file/"+kind, token, map[string]any{
-		kind: struct {
-			File        string                 `json:"file"`
-			FileContent secretjson.Base64Bytes `json:"file-content"`
-		}{
-			File:        filename,
-			FileContent: secretjson.Base64Bytes(content),
-		},
-	})
-	secret.Wipe(data)
-	return err
-}
-
-func (c *Connector) bind(ctx context.Context, sb connector.Sandbox, token []byte, template, certFile, keyFile string) error {
-	data, err := c.call(ctx, sb, http.MethodPut, "/axapi/v3/slb/template/client-ssl/"+url.PathEscape(template), token, map[string]any{
-		"client-ssl": map[string]string{"name": template, "cert": certFile, "key": keyFile},
-	})
-	secret.Wipe(data)
-	return err
-}
-
-func (c *Connector) call(ctx context.Context, sb connector.Sandbox, method, path string, token []byte, payload any) ([]byte, error) {
-	body, err := json.Marshal(payload)
+// files is the names of one kind of file on the appliance.
+func (s *session) files(kind string) (map[string]bool, error) {
+	data, err := s.json(http.MethodGet, "/axapi/v3/file/"+kind+"/oper", nil)
 	if err != nil {
-		return nil, fmt.Errorf("encode request: %w", err)
+		return nil, fmt.Errorf("list %s files: %w", kind, err)
 	}
-	defer secret.Wipe(body)
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
+	var out map[string]struct {
+		Oper struct {
+			FileList []struct {
+				File string `json:"file"`
+			} `json:"file-list"`
+		} `json:"oper"`
+	}
+	if json.Unmarshal(data, &out) != nil {
+		return nil, fmt.Errorf("list %s files: decode failed (details redacted)", kind)
+	}
+	names := map[string]bool{}
+	for _, f := range out[kind].Oper.FileList {
+		names[f.File] = true
+	}
+	return names, nil
+}
+
+// importFile uploads one certificate or key file. aXAPI takes it as two parts:
+// the JSON that names the file, then the file itself under the name the JSON
+// gives as its file-handle. A name the appliance already holds carries the same
+// fingerprint, so it is this file from an earlier attempt.
+func (s *session) importFile(kind, name string, content []byte) error {
+	held, err := s.files(kind)
+	if err != nil {
+		return err
+	}
+	if held[name] {
+		return nil
+	}
+	spec := map[string]string{"action": "import", "file": name, "file-handle": name}
+	if kind == certKind {
+		spec["certificate-type"] = "pem"
+	}
+	encoded, err := json.Marshal(map[string]any{kind: spec})
+	if err != nil {
+		return err
+	}
+	var body bytes.Buffer
+	// One allocation, so that no copy of a key is left behind by growth.
+	body.Grow(len(content) + len(encoded) + 1024)
+	form := multipart.NewWriter(&body)
+	defer func() { secret.Wipe(body.Bytes()) }()
+	for _, part := range []struct {
+		field, file string
+		data        []byte
+	}{{"json", "blob", encoded}, {"file", name, content}} {
+		w, err := form.CreateFormFile(part.field, part.file)
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(part.data); err != nil {
+			return err
+		}
+	}
+	if err := form.Close(); err != nil {
+		return err
+	}
+	data, err := s.do(http.MethodPost, "/axapi/v3/file/"+kind, form.FormDataContentType(), body.Bytes())
+	secret.Wipe(data)
+	return err
+}
+
+// entry is one member of a client-SSL template's certificate list. Fields other
+// than the three this connector writes travel back as the appliance sent them.
+type entry map[string]json.RawMessage
+
+func (e entry) text(field string) string {
+	var v string
+	_ = json.Unmarshal(e[field], &v)
+	return v
+}
+
+// certificates reads a template's certificate list. found is false when the
+// template does not exist.
+func (s *session) certificates(template string) ([]entry, bool, error) {
+	data, err := s.json(http.MethodGet, templatePath+"/"+url.PathEscape(template), nil)
+	if isStatus(err, http.StatusNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var out struct {
+		ClientSSL *struct {
+			List []entry `json:"certificate-list"`
+		} `json:"client-ssl"`
+	}
+	if json.Unmarshal(data, &out) != nil || out.ClientSSL == nil {
+		return nil, false, errors.New("decode client-ssl template failed (details redacted)")
+	}
+	return out.ClientSSL.List, true, nil
+}
+
+var ownSuffix = regexp.MustCompile(`^(-[0-9a-f]{12})?\.crt$`)
+
+func ownCert(cert, template string) bool {
+	rest, ok := strings.CutPrefix(cert, template)
+	return ok && ownSuffix.MatchString(rest)
+}
+
+// ours is the index of the entry this destination renews: the one it installed,
+// or the only one there is. -1 means the list is empty.
+func ours(list []entry, template string) (int, error) {
+	for i, e := range list {
+		if ownCert(e.text("cert"), template) {
+			return i, nil
+		}
+	}
+	switch len(list) {
+	case 0:
+		return -1, nil
+	case 1:
+		return 0, nil
+	}
+	return -1, fmt.Errorf("client-ssl template %q holds several certificates and none came from this destination; "+
+		"leave the one to renew on it", template)
+}
+
+// bind replaces this destination's entry in the template's certificate list and
+// reads the list back. The template's other settings are not written at all.
+func (s *session) bind(template, certFile, keyFile, chainFile string) error {
+	list, found, err := s.certificates(template)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("client-ssl template %q does not exist; create it and attach it to the virtual port first", template)
+	}
+	at, err := ours(list, template)
+	if err != nil {
+		return err
+	}
+	next := entry{"cert": quoted(certFile), "key": quoted(keyFile)}
+	if chainFile != "" {
+		next["chain-cert"] = quoted(chainFile)
+	}
+	for i, e := range list {
+		delete(e, "uuid")
+		delete(e, "a10-url")
+		// The appliance's own form of a passphrase is not to be written back.
+		if i != at && (len(e["passphrase"]) > 0 || len(e["key-encrypted"]) > 0) {
+			return fmt.Errorf("client-ssl template %q has another certificate with a passphrase, which cannot be written back", template)
+		}
+	}
+	if at < 0 {
+		list = append(list, next)
+	} else {
+		if e := list[at]; e["shared"] != nil {
+			next["shared"] = e["shared"]
+		}
+		list[at] = next
+	}
+	answer, err := s.json(http.MethodPut, templatePath+"/"+url.PathEscape(template)+"/certificate",
+		map[string]any{"certificate-list": list})
+	secret.Wipe(answer)
+	if err != nil {
+		return err
+	}
+	after, _, err := s.certificates(template)
+	if err != nil {
+		return err
+	}
+	for _, e := range after {
+		if e.text("cert") == certFile && e.text("key") == keyFile {
+			return nil
+		}
+	}
+	return errors.New("the template does not hold the requested certificate")
+}
+
+func quoted(v string) json.RawMessage {
+	out, _ := json.Marshal(v)
+	return out
+}
+
+// splitChain separates the certificate from the intermediates after it, which a
+// template names as a file of their own.
+func splitChain(certPEM []byte) (leaf, chain []byte) {
+	block, rest := pem.Decode(certPEM)
+	if block == nil || len(bytes.TrimSpace(rest)) == 0 {
+		return certPEM, nil
+	}
+	return pem.EncodeToMemory(block), rest
+}
+
+// Deploy imports the renewed certificate, chain and key and puts them in the
+// client-SSL template named by dep.Target. The file names carry the
+// certificate's fingerprint, so the predecessor stays for a rollback.
+func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connector.Deployment) error {
+	base := connector.DeployedObjectName(dep.Target, dep.Fingerprint)
+	if len(base)+len(".chain") > maxFileName {
+		return fmt.Errorf("a10: the template name %q is too long for the file names made from it", dep.Target)
+	}
+	s, done, err := c.open(ctx, sb)
+	if err != nil {
+		return err
+	}
+	defer done()
+	leaf, chain := splitChain(dep.CertPEM)
+	chainFile := ""
+	if chain != nil {
+		chainFile = base + ".chain"
+		if err := s.importFile(certKind, chainFile, chain); err != nil {
+			return fmt.Errorf("a10: upload chain: %w", err)
+		}
+	}
+	if err := s.importFile(certKind, base+".crt", leaf); err != nil {
+		return fmt.Errorf("a10: upload certificate: %w", err)
+	}
+	if err := s.importFile(keyKind, base+".key", dep.KeyPEM); err != nil {
+		return fmt.Errorf("a10: upload key: %w", err)
+	}
+	if err := s.bind(dep.Target, base+".crt", base+".key", chainFile); err != nil {
+		return fmt.Errorf("a10: bind client-ssl template %q: %w", dep.Target, err)
+	}
+	return nil
+}
+
+// Rollback puts an already uploaded predecessor back in the client-SSL template
+// (epic D4). Nothing is uploaded.
+func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb connector.Rollback) error {
+	if strings.TrimSpace(rb.PredecessorFingerprint) == "" || strings.TrimSpace(rb.Target) == "" {
+		return connector.ErrNoPredecessorInstalled
+	}
+	return c.rebind(ctx, sb, rb.Target, connector.RollbackObjectName(rb.Target, rb.PredecessorFingerprint))
+}
+
+// RollbackLegacy puts back the files a pre-fingerprint deploy uploaded under
+// the target-derived name (A45).
+func (c *Connector) RollbackLegacy(ctx context.Context, sb connector.Sandbox, rb connector.Rollback) error {
+	if strings.TrimSpace(rb.Target) == "" {
+		return connector.ErrNoPredecessorInstalled
+	}
+	return c.rebind(ctx, sb, rb.Target, connector.LegacyObjectName(rb.Target))
+}
+
+func (c *Connector) rebind(ctx context.Context, sb connector.Sandbox, template, base string) error {
+	s, done, err := c.open(ctx, sb)
+	if err != nil {
+		return err
+	}
+	defer done()
+	certs, err := s.files(certKind)
+	if err != nil {
+		return fmt.Errorf("a10: %w", err)
+	}
+	keys, err := s.files(keyKind)
+	if err != nil {
+		return fmt.Errorf("a10: %w", err)
+	}
+	// A template that names a missing file takes the virtual port down.
+	if !certs[base+".crt"] || !keys[base+".key"] {
+		return fmt.Errorf("a10: predecessor %q: %w", base, connector.ErrNoPredecessorInstalled)
+	}
+	chainFile := ""
+	if certs[base+".chain"] {
+		chainFile = base + ".chain"
+	}
+	if err := s.bind(template, base+".crt", base+".key", chainFile); err != nil {
+		return fmt.Errorf("a10: re-bind client-ssl template %q to predecessor: %w", template, err)
+	}
+	return nil
+}
+
+// Readback reports the certificate file the client-SSL template names for this
+// destination (epic E2); the fingerprint is in the file name.
+func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, target string) (connector.Installed, error) {
+	s, done, err := c.open(ctx, sb)
+	if err != nil {
+		return connector.Installed{}, err
+	}
+	defer done()
+	list, found, err := s.certificates(target)
+	if err != nil {
+		return connector.Installed{}, fmt.Errorf("a10: read back client-ssl template %q: %w", target, err)
+	}
+	if !found {
+		return connector.Installed{}, nil
+	}
+	if len(list) == 0 {
+		return connector.Installed{ObjectName: target}, nil
+	}
+	at, err := ours(list, target)
+	if err != nil {
+		at = 0
+	}
+	name := list[at].text("cert")
+	return connector.Installed{Fingerprint: connector.FingerprintFromObjectName(name), ObjectName: name, Bound: true}, nil
+}
+
+// bound reports whether any client-SSL template names one of the files.
+func (s *session) bound(names map[string]bool) (bool, error) {
+	data, err := s.json(http.MethodGet, templatePath, nil)
+	if err != nil {
+		return false, fmt.Errorf("list client-ssl templates: %w", err)
+	}
+	var out struct {
+		List []struct {
+			Certificates []entry `json:"certificate-list"`
+		} `json:"client-ssl-list"`
+	}
+	if json.Unmarshal(data, &out) != nil {
+		return false, errors.New("list client-ssl templates: decode failed (details redacted)")
+	}
+	for _, template := range out.List {
+		for _, e := range template.Certificates {
+			for _, field := range []string{"cert", "key", "chain-cert"} {
+				if names[e.text(field)] {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
+// Takedown deletes the fingerprint-named files a deploy uploaded (A43), unless
+// a client-SSL template still names one of them.
+func (c *Connector) Takedown(ctx context.Context, sb connector.Sandbox, td connector.Takedown) error {
+	if strings.TrimSpace(td.Fingerprint) == "" || strings.TrimSpace(td.Target) == "" {
+		return connector.ErrTakedownNotInstalled
+	}
+	s, done, err := c.open(ctx, sb)
+	if err != nil {
+		return err
+	}
+	defer done()
+	base := connector.RollbackObjectName(td.Target, td.Fingerprint)
+	certs, err := s.files(certKind)
+	if err != nil {
+		return fmt.Errorf("a10: %w", err)
+	}
+	keys, err := s.files(keyKind)
+	if err != nil {
+		return fmt.Errorf("a10: %w", err)
+	}
+	var remove []map[string]string
+	if keys[base+".key"] {
+		remove = append(remove, map[string]string{"private-key": base + ".key"})
+	}
+	for _, name := range []string{base + ".crt", base + ".chain"} {
+		if certs[name] {
+			remove = append(remove, map[string]string{"cert-name": name})
+		}
+	}
+	if len(remove) == 0 {
+		return connector.ErrTakedownNotInstalled
+	}
+	used, err := s.bound(map[string]bool{base + ".crt": true, base + ".key": true, base + ".chain": true})
+	if err != nil {
+		return fmt.Errorf("a10: %w", err)
+	}
+	if used {
+		return connector.ErrTakedownObjectBound
+	}
+	for _, spec := range remove {
+		data, err := s.json(http.MethodPost, "/axapi/v3/pki/delete", map[string]any{"delete": spec})
+		secret.Wipe(data)
+		if err != nil {
+			return fmt.Errorf("a10: remove files of %q: %w", base, err)
+		}
+	}
+	return nil
+}
+
+// json sends one aXAPI request with a JSON body, or with none.
+func (s *session) json(method, path string, payload any) ([]byte, error) {
+	var body []byte
+	if payload != nil {
+		var err error
+		if body, err = json.Marshal(payload); err != nil {
+			return nil, fmt.Errorf("encode request: %w", err)
+		}
+		defer secret.Wipe(body)
+	}
+	return s.do(method, path, "application/json", body)
+}
+
+func (s *session) do(method, path, contentType string, body []byte) ([]byte, error) {
+	req, err := http.NewRequestWithContext(s.ctx, method, s.c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if len(token) > 0 {
-		req.Header.Set("Authorization", secrettext.Prefixed("A10 ", token))
+	req.Header.Set("Content-Type", contentType)
+	if len(s.token) > 0 {
+		req.Header.Set("Authorization", secrettext.Prefixed("A10 ", s.token))
 	}
-	resp, err := sb.Request(req)
+	resp, err := s.sb.Request(req)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +514,7 @@ func (c *Connector) call(ctx context.Context, sb connector.Sandbox, method, path
 	}
 	data, err := secret.ReadBounded(resp.Body, 1<<20)
 	if err != nil {
-		return nil, fmt.Errorf("read response (details redacted)")
+		return nil, errors.New("read response (details redacted)")
 	}
 	return data, nil
 }
@@ -272,89 +529,15 @@ type credentials struct {
 }
 
 // statusError carries the HTTP status a call failed with, so a caller can
-// classify on the CODE rather than on the text of a message.
-//
-// It exists because the text form is genuinely dangerous here. A transport
-// failure's error carries the request URL, and the URL now contains a
-// fingerprint-derived object name (epic D4) — so a "connection refused" against
-// an object whose 12 hex characters happen to contain "404" would match a
-// substring test and be reported as the definitive, non-retryable "the
-// predecessor is no longer installed." Roughly one fingerprint in four hundred.
-// The operator would be told to reissue when the appliance was merely
-// unreachable.
+// classify on the code. The text of a transport error carries the request
+// address, whose object names are hexadecimal and can contain "404".
 type statusError struct{ code int }
 
 func (e *statusError) Error() string {
 	return fmt.Sprintf("status %d (response body redacted)", e.code)
 }
 
-// Takedown deletes the fingerprint-named ssl-cert and ssl-key files a deploy
-// uploaded (A43). The aXAPI refuses to delete a file a client-ssl template
-// still references; that refusal is reported as ErrTakedownObjectBound.
-func (c *Connector) Takedown(ctx context.Context, sb connector.Sandbox, td connector.Takedown) error {
-	if strings.TrimSpace(td.Fingerprint) == "" || strings.TrimSpace(td.Target) == "" {
-		return connector.ErrTakedownNotInstalled
-	}
-	token, err := c.login(ctx, sb)
-	if err != nil {
-		return fmt.Errorf("a10: %w", err)
-	}
-	defer secret.Wipe(token)
-
-	base := connector.RollbackObjectName(td.Target, td.Fingerprint)
-	files := []struct{ kind, name string }{{"ssl-key", base + ".key"}, {"ssl-cert", base + ".crt"}}
-	// ISE-O1: a key the A10 generated lives in the job's own key file,
-	// beside the CSR it wrote; both go with the certificate, after it.
-	if object := strings.TrimSpace(td.KeyObject); object != "" {
-		if !connector.IsApplianceKeyObjectName(object) {
-			return fmt.Errorf("a10: %q is not a job's key object", object)
-		}
-		files = append(files, struct{ kind, name string }{"ssl-key", object + ".key"}, struct{ kind, name string }{"csr", object + ".csr"})
-	}
-	found := false
-	for _, file := range files {
-		data, err := c.call(ctx, sb, http.MethodDelete,
-			"/axapi/v3/file/"+file.kind+"/"+url.PathEscape(file.name), token, nil)
-		secret.Wipe(data)
-		var se *statusError
-		switch {
-		case err == nil:
-			found = true
-		case errors.As(err, &se) && se.code == http.StatusNotFound:
-		case errors.As(err, &se) && se.code == http.StatusConflict:
-			return connector.ErrTakedownObjectBound
-		default:
-			return fmt.Errorf("a10: remove %s %q: %w", file.kind, file.name, err)
-		}
-	}
-	if !found {
-		return connector.ErrTakedownNotInstalled
-	}
-	return nil
-}
-
-// RollbackLegacy re-points the client-ssl template at the files a
-// pre-fingerprint deploy uploaded under the target-derived name (A45).
-func (c *Connector) RollbackLegacy(ctx context.Context, sb connector.Sandbox, rb connector.Rollback) error {
-	if strings.TrimSpace(rb.Target) == "" {
-		return connector.ErrNoPredecessorInstalled
-	}
-	token, err := c.login(ctx, sb)
-	if err != nil {
-		return fmt.Errorf("a10: %w", err)
-	}
-	defer secret.Wipe(token)
-	base := connector.LegacyObjectName(rb.Target)
-	certFile := base + ".crt"
-	keyFile := base + ".key"
-	if err := c.mustExistFile(ctx, sb, token, "ssl-cert", certFile); err != nil {
-		return fmt.Errorf("a10: legacy certificate %q: %w", certFile, err)
-	}
-	if err := c.mustExistFile(ctx, sb, token, "ssl-key", keyFile); err != nil {
-		return fmt.Errorf("a10: legacy key %q: %w", keyFile, err)
-	}
-	if err := c.bind(ctx, sb, token, rb.Target, certFile, keyFile); err != nil {
-		return fmt.Errorf("a10: re-bind client-ssl template %q to legacy files: %w", rb.Target, err)
-	}
-	return nil
+func isStatus(err error, code int) bool {
+	var se *statusError
+	return errors.As(err, &se) && se.code == code
 }

@@ -23,7 +23,7 @@ var (
 )
 
 func TestDeployBindsClientSSLTemplate(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "payments-client-ssl")
 	defer srv.Close()
 
 	c := a10.New(srv.URL(), "admin", []byte("s3cret"))
@@ -41,7 +41,7 @@ func TestDeployBindsClientSSLTemplate(t *testing.T) {
 }
 
 func TestDeployFailsWithoutAuth(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "payments-client-ssl")
 	defer srv.Close()
 
 	c := a10.New(srv.URL(), "admin", []byte("wrong"))
@@ -66,6 +66,9 @@ func TestDeployRedactsSecretsEchoedByAppliance(t *testing.T) {
 		switch r.URL.Path {
 		case "/axapi/v3/auth":
 			_, _ = io.WriteString(w, `{"authresponse":{"signature":"`+token+`"}}`)
+		case "/axapi/v3/file/ssl-cert/oper":
+			_, _ = io.WriteString(w, `{"ssl-cert":{"oper":{"file-list":[]}}}`)
+		case "/axapi/v3/logoff":
 		case "/axapi/v3/file/ssl-cert":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write(bytes.Join([][]byte{[]byte(password), []byte(token), a10Cert, a10Key}, []byte("|")))
@@ -89,7 +92,7 @@ func TestDeployRedactsSecretsEchoedByAppliance(t *testing.T) {
 }
 
 func TestCapabilitiesAreLeastPrivilege(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "payments-client-ssl")
 	defer srv.Close()
 	c := a10.New(srv.URL(), "admin", []byte("s3cret"))
 	t.Cleanup(c.Close)
@@ -108,7 +111,7 @@ func TestCapabilitiesAreLeastPrivilege(t *testing.T) {
 }
 
 func TestA10PassesConformance(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "conformance-client-ssl")
 	defer srv.Close()
 
 	c := a10.New(srv.URL(), "admin", []byte("s3cret"))

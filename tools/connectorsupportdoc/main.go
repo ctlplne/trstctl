@@ -105,7 +105,7 @@ func render() []byte {
 		fmt.Fprintf(&b, "**API/local contract:** %s\n\n", row.APIContract)
 		fmt.Fprintf(&b, "**E1 disposition:** `%s`\n\n", connector.ParityStatusFor(row.Family).Disposition)
 		if connector.DeviceProven(row.Family) {
-			b.WriteString("**Exercised against a faithful management-API double:**\n\n")
+			b.WriteString("**Exercised against a stand-in built from the vendor's published documents, not against a device:**\n\n")
 		} else {
 			b.WriteString("**Exercised by connector tests (not a device-API proof):**\n\n")
 		}

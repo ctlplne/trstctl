@@ -842,7 +842,7 @@ never live in the API process. What you can do end to end against the running bi
   Their rows name those facts instead of disappearing from the denominator. The executor census remains a separate fail-closed list: publishing
   an E1 row does not let an agent claim work it cannot construct.
   Device-generated CSRs are a custody choice, not a migration gate. An F5 BIG-IP
-  (a single device), NetScaler, A10, PAN-OS (with an SSL/TLS service profile) or
+  (a single device), NetScaler, PAN-OS (with an SSL/TLS service profile) or
   Cisco ISE destination (with `node_hostname` and `certificate_roles`) can declare `key_generation=appliance` and pin a network relay: the
   appliance generates the key and a CSR, the control plane signs the CSR, and the
   key never leaves the appliance. Otherwise the control plane generates the key
@@ -851,7 +851,7 @@ never live in the API process. What you can do end to end against the running bi
   against the management-API doubles, not hardware, and the PAN-OS certificate
   generate and CSR export shapes need a firewall to confirm. Each renewal's key
   object stays on the appliance until its certificate is taken down: on F5,
-  NetScaler and A10 a takedown removes the job's key object and CSR with it
+  NetScaler a takedown removes the job's key object and CSR with it
   (ISE-O1); PAN-OS and Cisco ISE have no takedown, so theirs stay. A PAN-OS renewal picked
   up again after its certificate import finishes (PANOS-O1): the relay names the
   certificate the job's object holds, the control plane hands back the job's own

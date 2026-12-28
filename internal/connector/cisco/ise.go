@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/secretjson"
 )
@@ -146,11 +147,22 @@ func (c *Connector) roleFlags() iseRoleFlags {
 	return flags
 }
 
+// iseImportRequest is the system certificate import. ISE takes the private
+// key only under a password, and requires the switches that say which
+// certificates it may accept.
 type iseImportRequest struct {
 	Name           string                 `json:"name"`
 	Data           secretjson.StringBytes `json:"data"`
 	PrivateKeyData secretjson.StringBytes `json:"privateKeyData"`
+	Password       secretjson.StringBytes `json:"password"`
 	iseRoleFlags
+	AllowExtendedValidity bool `json:"allowExtendedValidity"`
+	AllowOutOfDateCert    bool `json:"allowOutOfDateCert"`
+	AllowSHA1Certificates bool `json:"allowSHA1Certificates"`
+	// A renewal keeps its subject, so the roles move from the certificate
+	// that has them.
+	AllowRoleTransferForSameSubject  bool `json:"allowRoleTransferForSameSubject"`
+	AllowReplacementOfPortalGroupTag bool `json:"allowReplacementOfPortalGroupTag"`
 }
 
 type iseUpdateRequest struct {
@@ -184,9 +196,21 @@ func (c *Connector) deployISE(ctx context.Context, sb connector.Sandbox, dep con
 		return errors.New("cisco: an ISE deploy needs the certificate fingerprint to name the system certificate")
 	}
 	name := connector.DeployedObjectName(certBase(dep.Target), dep.Fingerprint)
+	password, err := crypto.NewTransferPassphrase()
+	if err != nil {
+		return err
+	}
+	defer secret.Wipe(password)
+	key, err := crypto.EncryptPrivateKeyPEM(dep.KeyPEM, password)
+	if err != nil {
+		return fmt.Errorf("cisco: protect the private key for ISE: %w", err)
+	}
+	defer secret.Wipe(key)
+	flags := c.roleFlags()
 	body, err := json.Marshal(iseImportRequest{
-		Name: name, Data: secretjson.StringBytes(dep.CertPEM), PrivateKeyData: secretjson.StringBytes(dep.KeyPEM),
-		iseRoleFlags: c.roleFlags(),
+		Name: name, Data: secretjson.StringBytes(dep.CertPEM), PrivateKeyData: secretjson.StringBytes(key),
+		Password: secretjson.StringBytes(password), iseRoleFlags: flags, AllowExtendedValidity: true,
+		AllowRoleTransferForSameSubject: true, AllowReplacementOfPortalGroupTag: flags.Portal,
 	})
 	if err != nil {
 		return fmt.Errorf("cisco: encode ISE import: %w", err)

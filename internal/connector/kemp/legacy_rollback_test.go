@@ -13,7 +13,7 @@ import (
 )
 
 func TestKempRollbackFallsBackToTheLegacyCertificateOnlyWhenAllowed(t *testing.T) {
-	srv := kemptest.New(kempToken)
+	srv := kemptest.New(kempToken, kempTarget)
 	defer srv.Close()
 	c := kemp.New(srv.URL(), []byte(kempToken))
 	t.Cleanup(c.Close)

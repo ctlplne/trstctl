@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package fortigatetest is a faithful in-process double of the FortiOS REST API
-// local-certificate surface (`/api/v2/cmdb/vpn.certificate/local/{name}`), for
-// testing the fortigate connector without a real FortiGate or FortiWeb.
+// Package fortigatetest is an in-process double of the FortiOS REST API local
+// certificate surface, built from the FortiOS administration guide (see
+// ASSUMPTIONS.md for what the guide does not say), for testing the fortigate
+// connector without a real FortiGate.
 //
 // Faithful, not permissive: the double authenticates every request as the
 // appliance does, serves exactly one method on exactly one path, and validates
@@ -18,6 +19,7 @@ package fortigatetest
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -29,8 +31,10 @@ import (
 	"trstctl.com/trstctl/internal/secretjson"
 )
 
-// certPath is the only FortiOS endpoint this connector is allowed to touch.
-const certPath = "/api/v2/cmdb/vpn.certificate/local/"
+const (
+	certPath   = "/api/v2/cmdb/vpn.certificate/local/"
+	importPath = "/api/v2/monitor/vpn-certificate/local/import"
+)
 
 // LocalCert is the material held by a vpn.certificate/local object.
 type LocalCert struct {
@@ -206,6 +210,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.URL.Path == importPath {
+		s.handleImport(w, r, body)
+		return
+	}
 	if r.URL.Path == "/api/v2/cmdb/system/global" || r.URL.Path == "/api/v2/cmdb/vpn.ssl/settings" {
 		s.handleBinding(w, r, body)
 		return
@@ -239,6 +247,15 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = w.Write(failBody) // #nosec G705 -- test-support package compiled only into test binaries (CWE-79)
+		return
+	}
+
+	// A CMDB PUT changes an object that exists; an import creates one.
+	s.mu.Lock()
+	_, exists := s.certs[name]
+	s.mu.Unlock()
+	if !exists {
+		writeJSON(w, http.StatusNotFound, response{Status: "error", HTTPStatus: 404, Error: -3})
 		return
 	}
 
@@ -276,6 +293,52 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		PrivateKey:  append([]byte(nil), in.PrivateKey...),
 	}
 	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, response{Status: "success", HTTPStatus: 200})
+}
+
+// handleImport models the documented local certificate import: a POST with the
+// type, the name, the base64 files and the scope. A name already in use is
+// refused.
+func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, body []byte) {
+	if r.Method != http.MethodPost {
+		s.refuse(w, r, http.StatusMethodNotAllowed)
+		return
+	}
+	if status, failBody, failing := s.failure(); failing {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write(failBody) // #nosec G705 -- test-support package compiled only into test binaries (CWE-79)
+		return
+	}
+	var in struct {
+		Type     string `json:"type"`
+		CertName string `json:"certname"`
+		File     string `json:"file_content"`
+		KeyFile  string `json:"key_file_content"`
+		Scope    string `json:"scope"`
+		Password string `json:"password"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil || in.Type != "regular" || in.CertName == "" || len(in.CertName) > 35 ||
+		(in.Scope != "vdom" && in.Scope != "global") {
+		writeJSON(w, http.StatusBadRequest, response{Status: "error", HTTPStatus: 400, Error: -8})
+		return
+	}
+	cert, certErr := base64.StdEncoding.DecodeString(in.File)
+	key, keyErr := base64.StdEncoding.DecodeString(in.KeyFile)
+	if certErr != nil || keyErr != nil || !isPEM(cert, "CERTIFICATE") || !isPEM(key, "PRIVATE KEY") {
+		writeJSON(w, http.StatusBadRequest, response{Status: "error", HTTPStatus: 400, Error: -651})
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.certs[in.CertName]; exists {
+		writeJSON(w, http.StatusInternalServerError, response{Status: "error", HTTPStatus: 500, Error: -5})
+		return
+	}
+	s.puts++
+	s.certs[in.CertName] = LocalCert{Certificate: cert, PrivateKey: key}
 	writeJSON(w, http.StatusOK, response{Status: "success", HTTPStatus: 200})
 }
 

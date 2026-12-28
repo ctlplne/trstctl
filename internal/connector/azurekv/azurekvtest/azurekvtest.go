@@ -3,7 +3,7 @@
 // Package azurekvtest is a faithful in-process double of the Azure Key Vault
 // certificate endpoints the azurekv connector uses, for testing it without a
 // real vault. It is an httptest.Server that requires the expected Entra ID
-// (AAD) bearer token. PUT /certificates/{name}/import decodes the base64 PEM
+// (AAD) bearer token. POST /certificates/{name}/import decodes the base64 PEM
 // bundle and records it as a new version of that certificate, as Key Vault
 // keeps every imported version and serves the newest by name. It also serves
 // what a rollback and a readback read (A166-L1): GET /certificates/{name} (the
@@ -16,6 +16,7 @@
 package azurekvtest
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -133,7 +134,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, ok := importName(r.URL.Path)
-	if !ok || r.Method != http.MethodPut {
+	if !ok || r.Method != http.MethodPost {
 		s.fail(w, http.StatusNotFound, "ResourceNotFound", "no such operation")
 		return
 	}
@@ -160,6 +161,12 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	pem, err := base64.StdEncoding.DecodeString(in.Value)
 	if err != nil {
 		s.fail(w, http.StatusBadRequest, "BadParameter", "value must be base64")
+		return
+	}
+
+	// Key Vault imports a PEM key only in PKCS #8 form.
+	if bytes.Contains(pem, []byte("RSA PRIVATE KEY")) || bytes.Contains(pem, []byte("EC PRIVATE KEY")) {
+		s.fail(w, http.StatusBadRequest, "BadParameter", "the private key must be PKCS#8")
 		return
 	}
 

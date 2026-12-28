@@ -104,10 +104,10 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 		return err
 	}
 
-	if err := c.call(ctx, sb, http.MethodPost, "/mgmt/shared/file-transfer/uploads/"+certName, "application/octet-stream", dep.CertPEM); err != nil {
+	if err := c.upload(ctx, sb, certName, dep.CertPEM); err != nil {
 		return fmt.Errorf("f5: upload certificate: %w", err)
 	}
-	if err := c.call(ctx, sb, http.MethodPost, "/mgmt/shared/file-transfer/uploads/"+keyName, "application/octet-stream", dep.KeyPEM); err != nil {
+	if err := c.upload(ctx, sb, keyName, dep.KeyPEM); err != nil {
 		return fmt.Errorf("f5: upload key: %w", err)
 	}
 	if err := c.callJSON(ctx, sb, http.MethodPost, "/mgmt/tm/sys/crypto/cert", map[string]string{
@@ -191,6 +191,24 @@ func (c *Connector) mustExist(ctx context.Context, sb connector.Sandbox, path st
 	return nil
 }
 
+// maxUpload is the largest file the upload worker takes in one piece.
+const maxUpload = 1 << 20
+
+// upload sends one file to the BIG-IP's upload directory in a single piece.
+// The worker takes the byte range of the piece as start-end/size.
+func (c *Connector) upload(ctx context.Context, sb connector.Sandbox, name string, data []byte) error {
+	if len(data) == 0 || len(data) > maxUpload {
+		return fmt.Errorf("f5: %q is %d bytes; an upload is 1 to %d bytes", name, len(data), maxUpload)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/mgmt/shared/file-transfer/uploads/"+name, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Range", fmt.Sprintf("0-%d/%d", len(data)-1, len(data)))
+	return c.send(sb, req)
+}
+
 func (c *Connector) callJSON(ctx context.Context, sb connector.Sandbox, method, path string, payload any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -213,6 +231,11 @@ func (c *Connector) callConditional(ctx context.Context, sb connector.Sandbox, m
 	if len(etag) >= 2 && etag[0] == '"' && etag[len(etag)-1] == '"' && !strings.Contains(etag[1:len(etag)-1], `"`) {
 		req.Header.Set("If-Match", etag)
 	}
+	return c.send(sb, req)
+}
+
+// send authenticates one request and treats any non-2xx answer as a failure.
+func (c *Connector) send(sb connector.Sandbox, req *http.Request) error {
 	if c.user != "" || len(c.pass) > 0 {
 		req.Header.Set("Authorization", c.basicAuth())
 	}

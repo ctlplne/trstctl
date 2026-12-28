@@ -185,11 +185,11 @@ F5_PROFILE = "/mgmt/tm/ltm/profile/client-ssl/dod-profile"
 NS_CERT = "/nitro/v1/config/sslcertkey/dod-target"
 NS_BIND = "/nitro/v1/config/sslcertkey_sslvserver_binding/dod-target"
 A10_PROFILE = "/axapi/v3/slb/template/client-ssl/dod-target"
-KEMP_PROFILE = "/access/virtual-services/dod-target/certificate"
+KEMP_API = "/accessv2"
 ISE_NODE = "/api/v1/certs/system-certificate/ise.dod.test?page=1&size=100"
 ISE_IMPORT = "/api/v1/certs/system-certificate/import"
 FORTI_ADMIN = "/api/v2/cmdb/system/global"
-FORTI_CERT = "/api/v2/cmdb/vpn.certificate/local/"
+FORTI_IMPORT = "/api/v2/monitor/vpn-certificate/local/import"
 PAN_PROFILE = "/config/shared/ssl-tls-service-profile/entry[@name='dod-profile']"
 PAN_PARTIAL = "<commit><partial><admin><member>dod-admin</member></admin></partial></commit>"
 DUAL_TARGETS = {"connector.cisco", "connector.fortigate", "connector.paloalto"}
@@ -198,7 +198,7 @@ BINDING_READS = {
     "connector.a10": {A10_PROFILE},
     "connector.f5": {F5_PROFILE},
     "connector.netscaler": {NS_CERT, NS_BIND},
-    "connector.kemp": {KEMP_PROFILE},
+    "connector.kemp": {KEMP_API},
     "connector.cisco": {ISE_NODE},
     "connector.fortigate": {FORTI_ADMIN},
 }
@@ -219,6 +219,8 @@ class State:
         self.readback = b""
         self.lock = threading.Lock()
         self.profile = {"certKeyChain": [{"name": "default", "cert": "prior.crt", "key": "prior.key"}]}
+        self.certificate_list = [{"cert": "prior.crt", "key": "prior.key"}]
+        self.commands: list[tuple[str, str]] = []
         self.active = "prior"
         self.upload = ""
         self.pending = ""
@@ -236,8 +238,8 @@ class State:
                 self.preview_reads.add(path)
             result = {
                 F5_PROFILE: self.profile,
-                A10_PROFILE: {"client-ssl": {"name": "dod-target", "cert": self.active}},
-                KEMP_PROFILE: {"cert_name": self.active},
+                A10_PROFILE: {"client-ssl": {"name": "dod-target", "certificate-list": self.certificate_list}},
+                KEMP_API: {},
                 NS_CERT: {"sslcertkey": [{"certkey": "dod-target", "cert": self.active + ".crt"}]},
                 NS_BIND: {"sslcertkey_sslvserver_binding": [{"servername": "dod-vserver"}]},
                 ISE_NODE: {"response": [{"id": "1", "friendlyName": self.active, "usedBy": "Admin"}]},
@@ -245,6 +247,34 @@ class State:
             }[path]
             if path == F5_PROFILE and self.active != "prior":
                 self.active_checked = True
+            return json.dumps(result).encode()
+
+    def kemp_reply(self, body: bytes) -> bytes | None:
+        """Answer one LoadMaster command for the one virtual service."""
+        try:
+            item = json.loads(body)
+            command = item["cmd"]
+        except (ValueError, TypeError, KeyError):
+            return None
+        with self.lock:
+            result: dict = {"code": 200, "status": "ok"}
+            uploaded = [name for verb, name in self.commands if verb == "addcert"]
+            if command == "listvs":
+                if not self.cert:
+                    self.preview_reads.add(KEMP_API)
+                result["VS"] = [{"Index": 1, "NickName": "dod-target",
+                                 "CertFile": self.active}]
+            elif command == "listcert":
+                result["cert"] = [{"name": name} for name in uploaded]
+            elif command == "listintermediate":
+                result["cert"] = []
+            elif command == "addcert":
+                self.commands.append((command, item.get("cert", "")))
+            elif command == "modvs" and item.get("CertFile") in uploaded:
+                self.active = item["CertFile"]
+                self.commands.append((command, self.active))
+            elif command != "addintermediate":
+                return None
             return json.dumps(result).encode()
 
     def pan_response(self, raw_path: str) -> bytes | None:
@@ -298,18 +328,19 @@ class State:
                     if not bound_name(item["name"]) or item["admin"] is not True or not item["data"] or not item["privateKeyData"]:
                         return False
                     self.active = item["name"]
+                elif self.entry_id == "connector.fortigate" and method == "POST" and path == FORTI_IMPORT:
+                    item = json.loads(body)
+                    if item["type"] != "regular" or not item["file_content"] or not item["key_file_content"]:
+                        return False
+                    self.upload = item["certname"]
                 elif self.entry_id == "connector.fortigate" and method == "PUT":
-                    if path.startswith(FORTI_CERT):
-                        self.upload = json.loads(body)["name"]
-                        return path == FORTI_CERT + self.upload
                     if path != FORTI_ADMIN or not bound_name(self.upload) or json.loads(body)["admin-server-cert"] != self.upload:
                         return False
                     self.active = self.upload
-                elif self.entry_id in {"connector.registry", "connector.a10"} and method == "PUT" and path == A10_PROFILE:
-                    self.active = json.loads(body)["client-ssl"]["cert"]
-                elif self.entry_id == "connector.kemp" and method == "PATCH" and path == KEMP_PROFILE:
-                    self.active = json.loads(body)["cert_name"]
-                elif self.entry_id == "connector.netscaler" and method == "PUT" and path == "/nitro/v1/config/sslcertkey":
+                elif self.entry_id in {"connector.registry", "connector.a10"} and method == "PUT" and path == A10_PROFILE + "/certificate":
+                    self.certificate_list = json.loads(body)["certificate-list"]
+                    self.active = self.certificate_list[0]["cert"].removesuffix(".crt")
+                elif self.entry_id == "connector.netscaler" and method == "POST" and path == "/nitro/v1/config/sslcertkey?action=update":
                     item = json.loads(body)["sslcertkey"]
                     if item["certkey"] != "dod-target":
                         return False
@@ -376,7 +407,7 @@ class State:
                 ("POST", "/axapi/v3/auth"),
                 ("POST", "/axapi/v3/file/ssl-cert"),
                 ("POST", "/axapi/v3/file/ssl-key"),
-            ]) and any(method == "PUT" and path.startswith("/axapi/v3/slb/template/client-ssl/") for method, path in paths) and bool(self.readback)
+            ]) and ("PUT", A10_PROFILE + "/certificate") in paths and bool(self.readback)
         expected = {
             "connector.envoy": [("GET", "/v1/sds/secrets/dod-secret"), ("PUT", "/v1/sds/secrets/dod-secret")],
             "connector.f5": [
@@ -386,14 +417,14 @@ class State:
             ],
             "connector.netscaler": [
                 ("POST", "/nitro/v1/config/login"),
-                ("PUT", "/nitro/v1/config/sslcertkey"),
+                ("POST", "/nitro/v1/config/sslcertkey"),
                 ("POST", "/nitro/v1/config/logout"),
             ],
             "connector.cisco": [("POST", "/api/certificate/import"), ("POST", ISE_IMPORT)],
-            "connector.fortigate": [("PUT", "/api/v2/cmdb/vpn.certificate/local/dod-target"), ("PUT", FORTI_ADMIN)],
+            "connector.fortigate": [("POST", FORTI_IMPORT), ("PUT", FORTI_ADMIN)],
             "connector.paloalto": [("POST", "/api/")],
             "connector.acm": [("POST", "/")],
-            "connector.azurekv": [("GET", "/certificates"), ("PUT", "/certificates/dod-target/import")],
+            "connector.azurekv": [("GET", "/certificates"), ("POST", "/certificates/dod-target/import")],
             "connector.gcpcm": [
                 ("GET", "/v1/projects/dod-project/locations/global/certificates"),
                 ("PATCH", "/v1/projects/dod-project/locations/global/certificates/dod-target"),
@@ -401,10 +432,12 @@ class State:
             ],
         }
         if entry == "connector.kemp":
-            upload = re.compile(r"^/access/certificates/dod-target-trstctl-[0-9a-f]{12}$")
+            upload = re.compile(r"^dod-target-trstctl-[0-9a-f]{12}$")
+            with self.lock:
+                commands = list(self.commands)
             return (
-                any(method == "PUT" and upload.fullmatch(path) for method, path in paths)
-                and ("PATCH", "/access/virtual-services/dod-target/certificate") in paths
+                any(verb == "addcert" and upload.fullmatch(name) and ("modvs", name) in commands
+                    for verb, name in commands)
                 and bool(self.readback)
             )
         if entry in expected:
@@ -562,7 +595,12 @@ def auth_ok(state: State, method: str, headers, path: str, body: bytes) -> bool:
     if entry in {"connector.f5", "connector.cisco"}:
         expected = "Basic " + base64.b64encode(b"dod-user:dod-password-connector").decode()
         return authorization == expected
-    if entry in {"connector.kemp", "connector.fortigate"}:
+    if entry == "connector.kemp":
+        try:
+            return path == KEMP_API and json.loads(body)["apikey"] == "dod-token-connector"
+        except (KeyError, TypeError, ValueError):
+            return False
+    if entry == "connector.fortigate":
         return authorization == "Bearer dod-token-connector"
     if entry in {"connector.azurekv", "connector.gcpcm"}:
         return authorization == "Bearer dod-bearer-token"
@@ -664,6 +702,11 @@ class Handler(BaseHTTPRequestHandler):
         if not auth_ok(self.state, "GET", self.headers, self.path, body):
             self._send(401, b'{"error":"authentication required"}')
             return
+        if self.state.entry_id in {"connector.registry", "connector.a10"} and parsed.path.endswith("/oper"):
+            kind = parsed.path.split("/")[-2]
+            self.state.record("GET", self.path, self.headers, body)
+            self._send(200, json.dumps({kind: {"oper": {"file-list": []}}}).encode())
+            return
         if self.state.entry_id in BINDING_READS:
             reply = self.state.binding_reply(self.path)
             if reply is None:
@@ -716,6 +759,14 @@ class Handler(BaseHTTPRequestHandler):
         if not auth_ok(self.state, method, self.headers, self.path, body):
             self._send(401, b'{"error":"authentication required"}')
             return
+        if self.state.entry_id == "connector.kemp":
+            reply = self.state.kemp_reply(body) if method == "POST" else None
+            if reply is None:
+                self._send(400)
+                return
+            self.state.record(method, self.path, self.headers, body)
+            self._send(200, reply)
+            return
         if not self.state.binding_write(method, self.path, body):
             self._send(400)
             return
@@ -733,6 +784,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.state.entry_id == "connector.paloalto":
             reply = self.state.pan_response(self.path) if method == "POST" else None
             self._send(200 if reply else 400, reply or b'<response status="error"/>', "application/xml")
+            return
+        if self.state.entry_id == "connector.fortigate":
+            self._send(200, b'{"status":"success"}')
             return
         self._send(200)
 

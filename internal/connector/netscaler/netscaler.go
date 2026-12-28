@@ -326,15 +326,32 @@ func (c *Connector) upload(ctx context.Context, sb connector.Sandbox, token []by
 		},
 	})
 	secret.Wipe(data)
+	// The name carries the certificate's fingerprint, so a file that is already
+	// there is this one, left by an earlier attempt.
+	var se *statusError
+	if errors.As(err, &se) && se.code == http.StatusConflict && connector.FingerprintFromObjectName(filename) != "" {
+		return nil
+	}
 	return err
+}
+
+// fileRef is how a certkey or a request names a file: by name in the default
+// directory, by full path anywhere else.
+func (c *Connector) fileRef(name string) string {
+	if c.fileLocation == defaultFileLocation {
+		return name
+	}
+	return path.Join(c.fileLocation, name)
 }
 
 func (c *Connector) rebind(ctx context.Context, sb connector.Sandbox, token []byte, certkey, certFile, keyFile string) error {
 	if err := c.requireClean(ctx, sb, token); err != nil {
 		return err
 	}
-	data, err := c.call(ctx, sb, http.MethodPut, "/nitro/v1/config/sslcertkey", token, sslcertkeyReq{
-		Sslcertkey: sslcertkey{Certkey: certkey, Cert: certFile, Key: keyFile, NoDomainCheck: true},
+	// Changing the files of a certkey is NITRO's "change" operation. The
+	// resource's "update" (PUT) takes only the expiry monitor settings.
+	data, err := c.call(ctx, sb, http.MethodPost, "/nitro/v1/config/sslcertkey?action=update", token, sslcertkeyReq{
+		Sslcertkey: sslcertkey{Certkey: certkey, Cert: c.fileRef(certFile), Key: c.fileRef(keyFile), NoDomainCheck: true},
 	})
 	secret.Wipe(data)
 	if err != nil {

@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- Appliance connectors now send what the vendors document. Kemp uses the LoadMaster JSON API with an API key in
+  `token_ref` (firmware 7.2.50 or later) and names the virtual service by index, `address:port` or nickname.
+  FortiGate creates certificates with the import call. NetScaler changes a certkey with the change operation. F5
+  uploads state their byte range. A10 uploads files as aXAPI takes them and changes only the certificate list of a
+  client-SSL template; `key_generation=appliance` is no longer offered for A10. Cisco ISE imports send the key under
+  a password. Azure Key Vault imports use POST. None of this is confirmed on a device or a live account.
+
 Coming from 0.7.5 or earlier? Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first.
 

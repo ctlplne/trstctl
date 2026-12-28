@@ -15,7 +15,7 @@ import (
 // service is bound to, as the device says it, so a relay can tell a binding
 // that moved from one that did not.
 func TestKempReadbackReportsTheBoundCertificate(t *testing.T) {
-	srv := kemptest.New(kempToken)
+	srv := kemptest.New(kempToken, kempTarget)
 	defer srv.Close()
 	c := kemp.New(srv.URL(), []byte(kempToken))
 	t.Cleanup(c.Close)

@@ -25,10 +25,12 @@ import (
 	"trstctl.com/trstctl/internal/connector/caddy"
 	"trstctl.com/trstctl/internal/connector/envoy"
 	"trstctl.com/trstctl/internal/connector/fortigate"
+	"trstctl.com/trstctl/internal/connector/fortigate/fortigatetest"
 	"trstctl.com/trstctl/internal/connector/gcpcm"
 	"trstctl.com/trstctl/internal/connector/gcpcm/gcpcmtest"
 	"trstctl.com/trstctl/internal/connector/javakeystore"
 	"trstctl.com/trstctl/internal/connector/kemp"
+	"trstctl.com/trstctl/internal/connector/kemp/kemptest"
 	"trstctl.com/trstctl/internal/connector/native"
 	"trstctl.com/trstctl/internal/connector/postfix"
 	"trstctl.com/trstctl/internal/connector/traefik"
@@ -276,15 +278,25 @@ func proveNativeEnvoyReplay(t *testing.T) {
 }
 
 func proveNativeKempReplay(t *testing.T) {
-	conn := kemp.New("https://kemp-replay.test", []byte("token"))
+	srv := kemptest.New("token", "replay-target")
+	t.Cleanup(srv.Close)
+	conn := kemp.New(srv.URL(), []byte("token"))
 	t.Cleanup(conn.Close)
-	proveNativeFixedHTTPState(t, conn)
+	proveCloudRedelivery(t, conn, srv.Client(), "replay-target")
+	if certificates, bindings := srv.ObjectCounts(); certificates != 1 || bindings != 1 {
+		t.Fatalf("a repeated delivery left %d certificates and %d bindings, want one of each", certificates, bindings)
+	}
 }
 
 func proveNativeFortiGateReplay(t *testing.T) {
-	conn := fortigate.New("https://fortigate-replay.test", []byte("token"))
+	srv := fortigatetest.New([]byte("token"))
+	t.Cleanup(srv.Close)
+	conn := fortigate.New(srv.URL(), []byte("token"))
 	t.Cleanup(conn.Close)
-	proveNativeFixedHTTPState(t, conn)
+	proveCloudRedelivery(t, conn, srv.Client(), "replay-target")
+	if srv.Count() != 1 || len(srv.Refused()) != 0 {
+		t.Fatalf("a repeated delivery left %d certificates and %d refused calls, want one and none", srv.Count(), len(srv.Refused()))
+	}
 }
 
 // proveCloudRedelivery deploys once and then redelivers the same credential, as
@@ -345,22 +357,6 @@ func proveNativeCertificateManagerReplay(t *testing.T) {
 	proveCloudRedelivery(t, gcpcm.New("project", "global", gcpcm.StaticToken([]byte("gcp-token")), options...), store.Client(), "in-place")
 	if got, ok := store.Imported("in-place"); !ok || !bytes.Equal(got.PEMCertificate, nativeReplayCert) {
 		t.Fatal("an in-place redelivery did not converge on the credential")
-	}
-}
-
-func proveNativeFixedHTTPState(t *testing.T, conn connector.Connector) {
-	t.Helper()
-	ops := connector.NewMemoryOps()
-	dep := nativeReplayDeployment(t)
-	if _, err := connector.Run(context.Background(), conn, ops, dep); err != nil {
-		t.Fatalf("first deploy: %v", err)
-	}
-	first := ops.Requests()
-	if _, err := connector.Run(context.Background(), conn, ops, dep); err != nil {
-		t.Fatalf("reconciled deploy: %v", err)
-	}
-	if !reflect.DeepEqual(first, ops.Requests()) {
-		t.Fatal("reconciled deploy changed the fixed named receiver request set")
 	}
 }
 

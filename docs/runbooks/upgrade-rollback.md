@@ -45,6 +45,15 @@ pipelines on a test installation first.
   person alone uses single-operator mode. An access key so old that it records no maker counts for nobody:
   make new ones for people who approve from a script. See
   [who counts as a person](../features/policy-and-governance.md#who-counts-as-a-person).
+- **Deliveries to appliances use the requests that their vendors document.** 0.7.5 and earlier sent
+  requests that the vendors do not document to Kemp LoadMaster, FortiGate, NetScaler, A10 Thunder,
+  Cisco ISE, PAN-OS, F5 BIG-IP and Azure Key Vault. A real device may have refused them, or taken
+  them without changing its certificate. Look at each of these devices now: does it serve the
+  certificate that trstctl names? Kemp needs an API key in `token_ref` (firmware 7.2.50 or later,
+  with the API interface and session management on). An A10 no longer makes its own key: take
+  `key_generation` out of such a destination. The new requests are proven against stand-ins built
+  from the vendors' documentation, not on devices; see the
+  [support matrix](../features/connector-support-matrix.md).
 - **Changes of how you are governed wait for a second person** where two people decide about
   certificates: policy rules, roles that decide or administer, erasures, legal holds and the audit
   feed. Such a call answers with the request that it opened. This holds for change sets, tenant

@@ -22,7 +22,7 @@ var (
 )
 
 func TestDeployIsIdempotent(t *testing.T) {
-	srv := kemptest.New("token")
+	srv := kemptest.New("token", "vs-payments-443")
 	defer srv.Close()
 
 	c := kemp.New(srv.URL(), []byte("token"))
@@ -46,7 +46,7 @@ func TestDeployIsIdempotent(t *testing.T) {
 }
 
 func TestDeployFailsWithoutAuth(t *testing.T) {
-	srv := kemptest.New("token")
+	srv := kemptest.New("token", "vs-payments-443")
 	defer srv.Close()
 
 	c := kemp.New(srv.URL(), []byte("wrong"))
@@ -86,7 +86,7 @@ func TestDeployRedactsSecretsEchoedByAppliance(t *testing.T) {
 }
 
 func TestCapabilitiesAreLeastPrivilege(t *testing.T) {
-	srv := kemptest.New("token")
+	srv := kemptest.New("token", "vs-payments-443")
 	defer srv.Close()
 	c := kemp.New(srv.URL(), []byte("token"))
 	t.Cleanup(c.Close)

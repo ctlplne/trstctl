@@ -13,7 +13,7 @@ import (
 )
 
 func TestA10TakedownRemovesUnboundFilesAndRefusesTheBoundOnes(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "payments-client-ssl")
 	defer srv.Close()
 	c := a10.New(srv.URL(), "admin", []byte("s3cret"))
 	t.Cleanup(c.Close)

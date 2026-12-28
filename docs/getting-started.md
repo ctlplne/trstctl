@@ -849,10 +849,10 @@ A new tenant starts with control-plane key generation off. Before scheduling a
 renewal, check where the destination will create the next private key. A
 successful management login alone cannot answer this.
 
-- A host agent can generate its key locally. A single BIG-IP, NetScaler, A10,
+- A host agent can generate its key locally. A single BIG-IP, NetScaler,
   PAN-OS or Cisco ISE can use [appliance key generation](features/deployment-connectors.md)
   with the appropriate binding and relay.
-- FortiGate, a BIG-IP HA pair, Kemp, AWS ACM, Azure Key Vault and Google
+- FortiGate, A10, a BIG-IP HA pair, Kemp, AWS ACM, Azure Key Vault and Google
   Certificate Manager use control-plane keys for automated renewals on this path.
   If your custody policy allows that, an administrator with `access:write` can
   open **System health → Configuration evidence → Control-plane key generation**

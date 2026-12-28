@@ -87,7 +87,7 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 	if err := before.checkSiblingObjects(certName, object+".key"); err != nil {
 		return err
 	}
-	if err := c.call(ctx, sb, http.MethodPost, "/mgmt/shared/file-transfer/uploads/"+certName, "application/octet-stream", dep.CertPEM); err != nil {
+	if err := c.upload(ctx, sb, certName, dep.CertPEM); err != nil {
 		return fmt.Errorf("f5: upload certificate: %w", err)
 	}
 	if err := c.callJSON(ctx, sb, http.MethodPost, "/mgmt/tm/sys/crypto/cert", map[string]string{

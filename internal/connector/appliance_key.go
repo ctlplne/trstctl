@@ -112,7 +112,6 @@ func IsApplianceKeyObjectName(name string) bool {
 // checked against the code in both directions: a family listed here must
 // implement ApplianceKeyGenerator, and one that implements it must be listed.
 var applianceKeyFamilies = []string{
-	"a10",
 	"cisco",
 	"f5",
 	"netscaler",

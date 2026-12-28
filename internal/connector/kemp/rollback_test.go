@@ -22,7 +22,7 @@ const (
 // on the connector interface rather than writing it per appliance.
 
 func TestKempRollbackRebindsTheVirtualServiceToThePredecessor(t *testing.T) {
-	srv := kemptest.New(kempToken)
+	srv := kemptest.New(kempToken, kempTarget)
 	defer srv.Close()
 	c := kemp.New(srv.URL(), []byte(kempToken))
 	t.Cleanup(c.Close)
@@ -56,7 +56,7 @@ func TestKempRollbackRebindsTheVirtualServiceToThePredecessor(t *testing.T) {
 }
 
 func TestKempRollbackRefusesWhenThePredecessorIsGone(t *testing.T) {
-	srv := kemptest.New(kempToken)
+	srv := kemptest.New(kempToken, kempTarget)
 	defer srv.Close()
 	c := kemp.New(srv.URL(), []byte(kempToken))
 	t.Cleanup(c.Close)

@@ -44,6 +44,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/pluginhost"
 	"trstctl.com/trstctl/internal/secretjson"
@@ -132,7 +133,12 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 		}
 	}
 
-	bundle := pemBundle(dep.KeyPEM, dep.CertPEM)
+	key, err := vaultKey(dep.KeyPEM)
+	if err != nil {
+		return fmt.Errorf("azurekv: prepare the private key: %w", err)
+	}
+	defer secret.Wipe(key)
+	bundle := pemBundle(key, dep.CertPEM)
 	defer secret.Wipe(bundle)
 	return c.importBundle(ctx, sb, token, dep.Target, secretjson.Base64Bytes(bundle), pemContentType)
 }
@@ -152,7 +158,7 @@ func (c *Connector) importBundle(ctx context.Context, sb connector.Sandbox, toke
 	defer secret.Wipe(reqBody)
 
 	endpoint := c.vaultURL + "/certificates/" + url.PathEscape(target) + "/import?api-version=" + c.apiVersion
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(reqBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
 	if err != nil {
 		return err
 	}
@@ -349,6 +355,19 @@ func (c *Connector) getJSON(ctx context.Context, sb connector.Sandbox, token []b
 		return fmt.Errorf("azurekv: %s: %w", what, err)
 	}
 	return nil
+}
+
+// vaultKey returns the key in the only PEM form Key Vault imports, PKCS #8.
+// The older RSA and EC forms are converted; anything else goes as it is.
+func vaultKey(keyPEM []byte) ([]byte, error) {
+	block, _ := pem.Decode(keyPEM)
+	if block != nil {
+		defer secret.Wipe(block.Bytes)
+		if block.Type == "RSA PRIVATE KEY" || block.Type == "EC PRIVATE KEY" {
+			return crypto.PKCS8PrivateKeyPEM(keyPEM)
+		}
+	}
+	return append([]byte(nil), keyPEM...), nil
 }
 
 // rawJSONString marshals base64 text as a JSON string as it is, without a

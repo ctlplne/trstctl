@@ -22,10 +22,10 @@ func TestARelayRollsAnISETargetBackByMovingItsRoles(t *testing.T) {
 	ops := connector.NewHTTPOps(srv.Client())
 	direct := cisco.New(srv.URL(), "ers-admin", []byte("ise-pass"), cisco.WithISENode(srv.Node(), []string{"eap"}))
 	defer direct.Close()
+	_, keyPEM, _ := hostTestCredential(t) // the connector protects a real key for the import
 	var deps []connector.Deployment
 	for _, label := range []string{"one", "two"} {
-		dep := connector.NewDeployment("radius-vip", []byte("-----BEGIN CERTIFICATE-----\nise-relay-"+label+"\n-----END CERTIFICATE-----\n"),
-			[]byte("-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----\n"))
+		dep := connector.NewDeployment("radius-vip", []byte("-----BEGIN CERTIFICATE-----\nise-relay-"+label+"\n-----END CERTIFICATE-----\n"), keyPEM)
 		if _, err := connector.Run(context.Background(), direct, ops, dep); err != nil {
 			t.Fatal(err)
 		}

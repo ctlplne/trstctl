@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/secretjson"
 )
 
@@ -89,7 +90,13 @@ type iseImportBody struct {
 	Name           string                 `json:"name"`
 	Data           secretjson.StringBytes `json:"data"`
 	PrivateKeyData secretjson.StringBytes `json:"privateKeyData"`
+	Password       secretjson.StringBytes `json:"password"`
 	iseRoleBody
+	AllowExtendedValidity            *bool `json:"allowExtendedValidity"`
+	AllowOutOfDateCert               *bool `json:"allowOutOfDateCert"`
+	AllowSHA1Certificates            *bool `json:"allowSHA1Certificates"`
+	AllowRoleTransferForSameSubject  bool  `json:"allowRoleTransferForSameSubject"`
+	AllowReplacementOfPortalGroupTag *bool `json:"allowReplacementOfPortalGroupTag"`
 }
 
 type iseUpdateBody struct {
@@ -179,6 +186,17 @@ func (s *Server) iseImport(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, http.StatusBadRequest, "name, data and privateKeyData are required as PEM")
 		return
 	}
+	if in.AllowExtendedValidity == nil || in.AllowOutOfDateCert == nil || in.AllowSHA1Certificates == nil ||
+		in.AllowReplacementOfPortalGroupTag == nil {
+		s.refuse(w, r, http.StatusBadRequest, "a required import switch is missing")
+		return
+	}
+	// ISE takes a private key only under its password.
+	key, err := crypto.DecryptPrivateKeyPEM(in.PrivateKeyData, in.Password)
+	if len(in.Password) == 0 || err != nil {
+		s.refuse(w, r, http.StatusBadRequest, "password and a private key it opens are required")
+		return
+	}
 	if !s.portalTagged(in.iseRoleBody) {
 		s.refuse(w, r, http.StatusBadRequest, "a portal certificate needs a portal group tag")
 		return
@@ -191,7 +209,7 @@ func (s *Server) iseImport(w http.ResponseWriter, r *http.Request) {
 		s.system = append(s.system, sc)
 	}
 	sc.Certificate = append([]byte(nil), in.Data...)
-	sc.PrivateKey = append([]byte(nil), in.PrivateKeyData...)
+	sc.PrivateKey = key
 	s.grantRoles(sc, in.roles())
 	id := sc.ID
 	s.mu.Unlock()

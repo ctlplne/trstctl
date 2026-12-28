@@ -250,8 +250,12 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(out)
 		})
-	case r.URL.Path == "/nitro/v1/config/sslcertkey" && r.Method == http.MethodPut:
+	// Changing a certkey's files is the "change" operation; a PUT takes only
+	// the expiry monitor settings.
+	case r.URL.Path == "/nitro/v1/config/sslcertkey" && r.Method == http.MethodPost && r.URL.RawQuery == "action=update":
 		s.requireSession(w, r, func() { s.sslcertkey(w, body) })
+	case r.URL.Path == "/nitro/v1/config/sslcertkey" && r.Method == http.MethodPut:
+		s.requireSession(w, r, func() { s.fail(w, http.StatusBadRequest, 1092, "invalid argument for update") })
 	default:
 		s.fail(w, http.StatusNotFound, 258, "no such resource")
 	}
@@ -304,6 +308,11 @@ func (s *Server) systemfile(w http.ResponseWriter, body []byte) {
 		return
 	}
 	s.mu.Lock()
+	if _, exists := s.files[in.Systemfile.Filename]; exists {
+		s.mu.Unlock()
+		s.fail(w, http.StatusConflict, 273, "resource already exists")
+		return
+	}
 	s.files[in.Systemfile.Filename] = content
 	s.mu.Unlock()
 	w.WriteHeader(http.StatusCreated)

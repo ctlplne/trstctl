@@ -24,11 +24,11 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 | `aws-acm` | AWS Certificate Manager (AWS JSON 1.1) and Elastic Load Balancing v2 listeners (Query API), SigV4 | `migrated` | yes (re-bind) | no |
 | `azure-keyvault` | Azure Key Vault Certificates and Secrets REST API v7.4 (import, versions, version secret) | `migrated` | yes (re-bind) | no |
 | `cisco` | Cisco ISE OpenAPI system certificates (import, per-node list, role update) for targets with node_hostname and certificate_roles; the legacy certificate-import call (HTTP Basic, JSON) otherwise | `migrated` | yes (re-bind) | no |
-| `envoy` | Envoy SDS management HTTP resource (v3 Secret payload) | `unimplemented` | yes (host restore) | no |
+| `envoy` | a trstctl HTTP contract for a secret-serving endpoint (v3 Secret payload); it is not an Envoy API | `unimplemented` | yes (host restore) | no |
 | `f5` | F5 BIG-IP iControl REST | `migrated` | yes (re-bind) | no |
-| `fortigate` | FortiOS CMDB REST (vpn.certificate/local, system/global, vpn.ssl/settings) | `migrated` | yes (re-bind) | no |
+| `fortigate` | FortiOS REST (monitor vpn-certificate/local/import; CMDB vpn.certificate/local, system/global, vpn.ssl/settings) | `migrated` | yes (re-bind) | no |
 | `gcp-certificate-manager` | Google Cloud Certificate Manager certificates and certificateMapEntries REST API | `migrated` | yes (re-bind) | no |
-| `kemp` | Kemp LoadMaster RESTful API | `migrated` | yes (re-bind) | no |
+| `kemp` | Kemp LoadMaster API in JSON form (POST /accessv2 with an API key) | `migrated` | yes (re-bind) | no |
 | `mysql` | host-local MySQL TLS files plus a fixed mysql-tls-reload action for ALTER INSTANCE RELOAD TLS | `unimplemented` | yes (host restore) | no |
 | `netscaler` | Citrix NetScaler NITRO REST | `migrated` | yes (re-bind) | no |
 | `paloalto` | PAN-OS XML API (certificate import, config set, partial commit) | `migrated` | yes (re-bind) | no |
@@ -40,15 +40,18 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a faithful management-API double:**
+**Exercised against a stand-in built from the vendor's published documents, not against a device:**
 
 - deploy: upload certificate and key, then bind to the client-SSL template
 - rollback: re-bind the template to a previously installed certificate
-- appliance key (key_generation=appliance): pki create makes an ECDSA P-256 key file and a CSR file named for the renewal job, the signed certificate is uploaded and bound to the template with that key, and a rollback re-binds a predecessor with its own key file, which is never read
 
 **Known limits:**
 
-- partition-aware deploys are not modeled; the double serves a single partition
+- proven against a stand-in written from the ACOS 6.0.2 aXAPI reference; no Thunder has confirmed it
+- the change is made in the running configuration and is not written to memory; save it before the appliance restarts
+- a client-ssl template with several certificates must already hold one installed by the destination, or only the one to renew
+- a10 cannot generate the key on the appliance: the reference gives no way to put subject alternative names in a request
+- partition-aware deploys are not modeled
 
 ## aws-acm
 
@@ -56,7 +59,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a faithful management-API double:**
+**Exercised against a stand-in built from the vendor's published documents, not against a device:**
 
 - deploy: import an externally issued certificate and key into a new or existing ACM ARN
 - listener target (listener_arn): import each deploy as a new certificate tagged with its fingerprint and point the listener's default certificate at it (A166-L2)
@@ -76,7 +79,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a faithful management-API double:**
+**Exercised against a stand-in built from the vendor's published documents, not against a device:**
 
 - deploy: import a PEM certificate and an exportable key as a new version of a named vault certificate
 - rollback: find the predecessor's version by fingerprint, read that version's retained secret and import it as the newest version (A166-L1)
@@ -85,6 +88,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- a PEM key is imported as PKCS #8
 - automatic access token renewal requires a public Azure vault and a valid application secret. An external process must update bearer_token_ref
 - rollback re-imports the predecessor's key from the vault's own copy, so it needs that version's key to be exportable and the identity to be allowed to read secrets; consumers that read a certificate by version, not by name, are not re-pointed
 - proven against a Key Vault stand-in written from the REST API; a live vault is not yet proven
@@ -95,9 +99,9 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a faithful management-API double:**
+**Exercised against a stand-in built from the vendor's published documents, not against a device:**
 
-- deploy (node_hostname and certificate_roles): import the certificate and key as a system certificate on the node under a fingerprint-derived friendly name, bound to the named roles; the predecessor stays in the node's system store
+- deploy (node_hostname and certificate_roles): import the certificate and the password-protected key as a system certificate on the node under a fingerprint-derived friendly name, bound to the named roles; the predecessor stays in the node's system store
 - rollback: move the roles back to a previously imported fingerprint-named system certificate, uploading nothing (targets with node_hostname only)
 - readback: report the system certificate serving the target's roles on the node, and whether it serves all of them (targets with node_hostname only)
 - deploy (legacy): import certificate and key under a named entry
@@ -105,6 +109,8 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- proven against a stand-in written from the field list of the vendor's SDK; no ISE has confirmed it
+- the legacy import of a target without node_hostname appears in no Cisco document and is not expected to work on a device; set node_hostname and certificate_roles
 - a target without node_hostname imports in place under the target name; its rollback and readback are refused as not configured rather than reported done
 - an ISE role belongs to one system certificate per node, so a deploy or rollback takes the role from the certificate that held it, and moving the Admin role restarts that node's application server
 - system certificates accumulate on the node, one per deploy, and nothing removes them
@@ -112,11 +118,11 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 ## envoy
 
-**API/local contract:** Envoy SDS management HTTP resource (v3 Secret payload)
+**API/local contract:** a trstctl HTTP contract for a secret-serving endpoint (v3 Secret payload); it is not an Envoy API
 
 **E1 disposition:** `unimplemented`
 
-**Exercised against a faithful management-API double:**
+**Exercised against a stand-in built from the vendor's published documents, not against a device:**
 
 - deploy: read the current SDS secret and push the desired v3 Secret only when it differs
 - compensation: re-push the previous SDS secret when an update fails after current-state read
@@ -124,6 +130,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- Envoy itself pulls secrets and takes no push: the endpoint at this address is a service you provide
 - the default target is a co-resident loopback SDS endpoint and executes on a host agent; a target that declares vantage network is driven by a network relay against a remote SDS endpoint
 - no rollback: SDS replaces the secret in place, so no predecessor object survives to re-bind
 - no E1 network-relay migration as a family: the relay path exists only for targets that declare it, and no family-wide refusal or readback exists
@@ -134,7 +141,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a faithful management-API double:**
+**Exercised against a stand-in built from the vendor's published documents, not against a device:**
 
 - deploy: upload, crypto-install, and bind to a Client SSL profile
 - rollback: re-bind the profile to a previously installed crypto object
@@ -144,6 +151,8 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- proven against a stand-in; no BIG-IP has confirmed it
+- the profile's chain setting is left as it is; set it to the new intermediates when the issuing CA changes
 - an HA pair keeps control-plane keys: each BIG-IP keeps its own crypto objects, so each peer would generate a different key for one certificate
 - the HA peer shares the pair's synced admin credential; a pair with per-peer credentials is not modeled
 - a shared profile requires cert_key_chain_name. Use existing, uniquely named slots without protected keys or unsupported settings. Serialize profile edits when the device lacks conditional writes
@@ -152,21 +161,24 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 ## fortigate
 
-**API/local contract:** FortiOS CMDB REST (vpn.certificate/local, system/global, vpn.ssl/settings)
+**API/local contract:** FortiOS REST (monitor vpn-certificate/local/import; CMDB vpn.certificate/local, system/global, vpn.ssl/settings)
 
 **E1 disposition:** `migrated`
 
-**Exercised against a faithful management-API double:**
+**Exercised against a stand-in built from the vendor's published documents, not against a device:**
 
-- deploy: upsert the local-certificate object carrying certificate and key; with bind_to (admin or ssl-vpn) the object is fingerprint-named and the admin-server-cert or SSL-VPN servercert setting is pointed at it
+- deploy: import the certificate and key as a new local certificate, or change an existing one in place; with bind_to (admin or ssl-vpn) the object is fingerprint-named and the admin-server-cert or SSL-VPN servercert setting is pointed at it
 - rollback: re-point the bound setting at a previously installed fingerprint-named local certificate (targets with bind_to only)
 - readback: report the local certificate the bound setting points at (targets with bind_to only)
 
 **Known limits:**
 
+- proven against a stand-in written from the FortiOS administration guide; no FortiGate has confirmed it, and the full API reference was not read
+- changing an existing certificate in place (a target without bind_to) is described by no page that was read; prefer bind_to
+- FortiWeb has another API and is not supported
 - a target without bind_to deploys in place under the target name, so no predecessor survives and its rollback is refused as not configured rather than reported done
 - FortiOS caps a local-certificate name at 35 characters; a fingerprint-named deploy needs a target name of 22 characters or fewer
-- VDOM routing is not modeled; the double serves the root VDOM
+- VDOM routing is not modeled; the certificate is made in the VDOM of the API user
 
 ## gcp-certificate-manager
 
@@ -174,7 +186,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a faithful management-API double:**
+**Exercised against a stand-in built from the vendor's published documents, not against a device:**
 
 - deploy: patch a self-managed certificate and private key with updateMask=self_managed; with certificate_map_entry the deploy instead creates a fingerprint-named certificate and points the map entry at it, leaving the predecessor in the project
 - rollback: re-point the certificate map entry at a previously created fingerprint-named certificate, uploading nothing (targets with certificate_map_entry only); a predecessor the project no longer holds fails rather than reporting success
@@ -191,18 +203,21 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 ## kemp
 
-**API/local contract:** Kemp LoadMaster RESTful API
+**API/local contract:** Kemp LoadMaster API in JSON form (POST /accessv2 with an API key)
 
 **E1 disposition:** `migrated`
 
-**Exercised against a faithful management-API double:**
+**Exercised against a stand-in built from the vendor's published documents, not against a device:**
 
-- deploy: upload the certificate set and bind it to a virtual service
-- rollback: re-bind the virtual service to a previously installed certificate
+- deploy: upload the certificate and key, add missing intermediates, and put the certificate on the virtual service while keeping the other certificates of its list
+- rollback: put a previously installed certificate back on the virtual service
+- readback: report the certificate the virtual service holds
 
 **Known limits:**
 
-- certificate-set naming collisions across virtual services are not modeled
+- needs firmware 7.2.50 or later with the API interface and session management enabled; token_ref holds a LoadMaster API key
+- the target names the virtual service by index, address:port or nickname
+- proven against a stand-in written from the vendor's API reference; no LoadMaster has confirmed it
 
 ## mysql
 
@@ -226,7 +241,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a faithful management-API double:**
+**Exercised against a stand-in built from the vendor's published documents, not against a device:**
 
 - deploy: upload the certificate and key files, then update an existing SSL certkey to use them
 - rollback: point that certkey back to its predecessor files
@@ -235,6 +250,9 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **Known limits:**
 
+- proven against a stand-in written from the vendor's NITRO client library and documentation; no NetScaler has confirmed it
+- intermediate certificates are not linked: link the certkey to the intermediate on the appliance, and again after the issuing CA changes
+- key_generation=appliance sends the request without the country, state and organization that the command line documentation marks mandatory, and may be refused for that
 - create the SSL certkey and bind it to the intended virtual server before deployment. A binding to any virtual server does not prove which listener serves the certificate
 - configuration_save defaults to manual. exclusive_device checks for pending changes, verifies the certkey files and saves only the current partition. A busy or unreadable configuration blocks the change
 - cluster and HA-pair propagation is not performed; one NSIP is addressed
@@ -245,7 +263,7 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 
 **E1 disposition:** `migrated`
 
-**Exercised against a faithful management-API double:**
+**Exercised against a stand-in built from the vendor's published documents, not against a device:**
 
 - deploy: import the certificate and the private key as separate calls, in order; with ssl_tls_profile the objects are fingerprint-named, the shared SSL/TLS service profile is set to the new certificate and a partial commit scoped to commit_admin pushes only that administrator's changes
 - rollback: set the SSL/TLS service profile back to a previously imported fingerprint-named certificate and partial-commit it (targets with ssl_tls_profile only)

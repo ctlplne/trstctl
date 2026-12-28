@@ -101,7 +101,7 @@ func testCloudRenewal(t *testing.T) {
 					}
 					return reply(200, `{"name":"projects/owned-project/locations/global/operations/task","done":true}`)
 				}
-				if !googleCase && r.Method == "PUT" && r.URL.Path == "/certificates/edge/import" {
+				if !googleCase && r.Method == "POST" && r.URL.Path == "/certificates/edge/import" {
 					writes++
 					return reply(200, "{}")
 				}

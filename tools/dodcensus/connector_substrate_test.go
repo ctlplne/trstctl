@@ -12,6 +12,7 @@ func TestConnectorSubstrateRejectsArbitrarySignalsAndReadbackPaths(t *testing.T)
 	repo := filepath.Clean(filepath.Join("..", ".."))
 	target := filepath.Join(repo, "tools", "dodcensus", "substrates", "connector_target.py")
 	const source = `
+import json
 import pathlib
 import runpy
 import sys
@@ -157,35 +158,30 @@ assert not outside.record_signal({"entry_id": "connector.iis", "logical": "power
 assert not outside.passed()
 
 kemp_root = pathlib.Path(tempfile.mkdtemp())
-kemp = State("connector.kemp", kemp_root)
-kemp.record(
-    "PUT", "/access/certificates/dod-target-trstctl-a1b2c3d4e5f6",
-    {"Authorization": "Bearer must-not-appear"}, b"certificate and private key must-not-appear",
-)
-kemp.record("PATCH", "/access/virtual-services/dod-target/certificate", {}, b"fingerprinted binding")
-kemp.readback = b"independent certificate readback"
-assert kemp.passed()
+
+def kemp_with(name):
+    state = State("connector.kemp", kemp_root)
+    state.kemp_reply(json.dumps({"cmd": "addcert", "cert": name, "data": "must-not-appear"}).encode())
+    state.kemp_reply(json.dumps({"cmd": "modvs", "CertFile": name}).encode())
+    state.record("POST", "/accessv2", {}, b'{"apikey":"must-not-appear"}')
+    state.readback = b"independent certificate readback"
+    return state
+
+assert kemp_with("dod-target-trstctl-a1b2c3d4e5f6").passed()
 
 for invalid in [
-    "/access/certificates/dod-target-trstctl",
-    "/access/certificates/dod-target-trstctl-a1b2c3d4e5",
-    "/access/certificates/dod-target-trstctl-a1b2c3d4e5f6-extra",
-    "/access/certificates/dod-target-trstctl-A1B2C3D4E5F6",
-    "/access/certificates/attacker-a1b2c3d4e5f6",
+    "dod-target-trstctl",
+    "dod-target-trstctl-a1b2c3d4e5",
+    "dod-target-trstctl-a1b2c3d4e5f6-extra",
+    "dod-target-trstctl-A1B2C3D4E5F6",
+    "attacker-a1b2c3d4e5f6",
 ]:
-    rejected = State("connector.kemp", kemp_root)
-    rejected.record("PUT", invalid, {"Authorization": "Bearer must-not-appear"}, b"private key must-not-appear")
-    rejected.record("PATCH", "/access/virtual-services/dod-target/certificate", {}, b"binding")
-    rejected.readback = b"independent certificate readback"
+    rejected = kemp_with(invalid)
     assert not rejected.passed(), invalid
     diagnostic = rejected.failure_diagnostic()
     assert set(diagnostic) == {"entry_id", "paths", "has_readback", "signal_count", "signal_error"}
-    rendered = repr(diagnostic)
-    assert "must-not-appear" not in rendered
-    assert diagnostic["paths"] == [
-        {"method": "PUT", "path": invalid},
-        {"method": "PATCH", "path": "/access/virtual-services/dod-target/certificate"},
-    ]
+    assert "must-not-appear" not in repr(diagnostic)
+    assert diagnostic["paths"] == [{"method": "POST", "path": "/accessv2"}]
 `
 	command := exec.Command("python3", "-c", source, target) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 	output, err := command.CombinedOutput()

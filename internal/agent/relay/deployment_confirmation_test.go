@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,7 +31,8 @@ func TestRelayRejectsUnverifiedChanges(t *testing.T) {
 					observed.Add(1)
 					_, _ = io.WriteString(w, `{"certKeyChain":[{"cert":"one.crt"},{"cert":"two.crt"}]}`)
 				case "paloalto":
-					q := r.URL.Query()
+					// The parameters of an import are fields of its form.
+					q := url.Values{"type": {r.FormValue("type")}, "action": {r.FormValue("action")}, "cmd": {r.FormValue("cmd")}}
 					result := ""
 					switch q.Get("type") {
 					case "import":
@@ -62,6 +64,7 @@ func TestRelayRejectsUnverifiedChanges(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
+			certPEM, keyPEM, _ := hostTestCredential(t)
 			const ref = "secret://edge-admin"
 			target := relay.TargetConfig{Endpoint: srv.URL}
 			switch family {
@@ -82,7 +85,7 @@ func TestRelayRejectsUnverifiedChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = relay.Execute(context.Background(), srv.Client(), relay.DeployIntent{Connector: family, Target: "edge", Fingerprint: strings.Repeat("ab", 32), TargetConfig: raw}, relay.Material{ref: []byte(appliancePassword), "credential.cert_pem": []byte(testCertPEM), "credential.key_pem": []byte(testKeyPEM)})
+			_, err = relay.Execute(context.Background(), srv.Client(), relay.DeployIntent{Connector: family, Target: "edge", Fingerprint: strings.Repeat("ab", 32), TargetConfig: raw}, relay.Material{ref: []byte(appliancePassword), "credential.cert_pem": certPEM, "credential.key_pem": keyPEM})
 			if err == nil || observed.Load() != 1 || unexpected.Load() != 0 {
 				t.Fatalf("checks=%d unexpected=%d failed=%t", observed.Load(), unexpected.Load(), err != nil)
 			}

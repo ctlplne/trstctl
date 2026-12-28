@@ -5,6 +5,7 @@ package connector
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -112,7 +113,40 @@ func Conformance(ctx context.Context, c Connector) Report {
 // conformanceTargetOps records every request through MemoryOps, including
 // the profile check and the operation result required by appliance and cloud
 // deployments. A bare HTTP 200 is insufficient evidence of either.
-type conformanceTargetOps struct{ *MemoryOps }
+type conformanceTargetOps struct {
+	*MemoryOps
+	// What a LoadMaster was told to hold, so that its lists say so.
+	loadMasterCerts []string
+	loadMasterList  string
+}
+
+// loadMaster answers one LoadMaster command for the virtual service that the
+// conformance deployment names.
+func (o *conformanceTargetOps) loadMaster(body []byte) string {
+	var in struct {
+		Cmd      string `json:"cmd"`
+		Cert     string `json:"cert"`
+		CertFile string `json:"CertFile"`
+	}
+	_ = json.Unmarshal(body, &in)
+	out := map[string]any{"code": http.StatusOK, "status": "ok"}
+	switch in.Cmd {
+	case "addcert":
+		o.loadMasterCerts = append(o.loadMasterCerts, in.Cert)
+	case "modvs":
+		o.loadMasterList = in.CertFile
+	case "listvs":
+		out["VS"] = []map[string]any{{"Index": 1, "NickName": conformanceTarget, "CertFile": o.loadMasterList}}
+	case "listcert":
+		certs := []map[string]string{}
+		for _, name := range o.loadMasterCerts {
+			certs = append(certs, map[string]string{"name": name})
+		}
+		out["cert"] = certs
+	}
+	data, _ := json.Marshal(out)
+	return string(data)
+}
 
 func (o *conformanceTargetOps) Request(req *http.Request) (*http.Response, error) {
 	resp, err := o.MemoryOps.Request(req)
@@ -128,6 +162,10 @@ func (o *conformanceTargetOps) Request(req *http.Request) (*http.Response, error
 		}
 	case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/v1/projects/") && strings.Contains(req.URL.Path, "/certificates/"):
 		data = `{"name":"projects/example/locations/global/operations/1","done":true,"response":{}}`
+	case strings.HasPrefix(req.URL.Path, "/api/v2/"):
+		data = `{"status":"success"}`
+	case req.Method == http.MethodPost && req.URL.Path == "/accessv2":
+		data = o.loadMaster(o.Requests()[http.MethodPost+" "+req.URL.String()])
 	default:
 		return resp, nil
 	}
