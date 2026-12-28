@@ -7,7 +7,8 @@ program is built, one at a time, and a slice `<package>#<i>/<K>` runs every K-th
 with an anchored -test.run; at most --parallelism slices run at once, and each one's output is printed when it ends.
 The phases never overlap, and a program is linked once for its list and its slices: linking a race-instrumented
 program with the coverage of the whole module is the memory peak, and two links side by side exhausted CI runners
-(CI 41439816582 mid-compile, CI 51936135968 and 51967096036 at the start of two slices). Every invocation's coverage
+(CI 41439816582 mid-compile, CI 51936135968 and 51967096036 at the start of two slices, CI 52211393470 among the plain
+packages). So the plain packages link one at a time too (scripts/ci/one-link-at-a-time.sh). Every invocation's coverage
 profile must exist and be atomic; they merge into --coverprofile. The exit status is non-zero if any invocation
 failed, and the summary names it.
 """
@@ -23,6 +24,7 @@ from pathlib import Path
 
 from go_coverage import merge_profiles, valid_profile
 
+ONE_LINK = Path(__file__).resolve().with_name("one-link-at-a-time.sh")
 TEST_NAME = re.compile(r"^(Test|Example|Fuzz)\w*$")
 
 
@@ -83,7 +85,7 @@ def main():
         if plain:
             profile = scratch / "plain.cover"
             print(f">> go test {len(plain)} packages (race + merged first-party coverage, -p={args.parallelism})", flush=True)
-            code = subprocess.call(base + [f"-p={args.parallelism}", f"-coverprofile={profile}"] + plain)
+            code = subprocess.call(base + [f"-p={args.parallelism}", f"-toolexec={ONE_LINK}", f"-coverprofile={profile}"] + plain)
             finished.append(("packages", code, profile, None))
         built, queued = {}, []
         for n, (package, index, count) in enumerate(slices):

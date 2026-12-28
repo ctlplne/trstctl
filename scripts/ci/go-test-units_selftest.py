@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,8 @@ if me.name.endswith(".test"):
 if "-test.list" in args:
     print("\n".join(tests[args[-1]]))
     sys.exit(0)
+if args[:1] == ["test"]:
+    Path(log + ".toolexec").write_text("".join(a.split("=", 1)[1] for a in args if a.startswith("-toolexec=")))
 pattern = next((a.split("=", 1)[1] for a in args if a.startswith("-test.run=")), None)
 profile = next(a.split("=", 1)[1] for a in args if a.startswith(("-coverprofile=", "-test.coverprofile=")))
 pkgs = [a for a in args if a.startswith("example/")]
@@ -133,6 +136,8 @@ class UnitsTests(unittest.TestCase):
             ran = log.read_text().split() if log.exists() else []
             builds = Path(str(log) + ".builds")
             self.builds = builds.read_text().splitlines() if builds.exists() else []
+            toolexec = Path(str(log) + ".toolexec")
+            self.toolexec = toolexec.read_text() if toolexec.exists() else ""
             return result, ran, out.read_text() if out.exists() else None
 
     def test_slices_run_every_test_once_beside_the_plain_packages(self):
@@ -149,6 +154,28 @@ class UnitsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(sorted(self.builds), ["example/big", "example/large"])
         self.assertEqual(len(ran), 8)
+
+    def test_the_plain_packages_link_one_at_a_time(self):
+        result, _, _ = self.run_lane(["example/small", "example/other"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.toolexec, str(units.ONE_LINK))
+        with tempfile.TemporaryDirectory(prefix="one-link-") as directory:
+            root = Path(directory)
+            for name in ("link", "compile"):
+                tool = root / name
+                tool.write_text(f'#!/bin/sh\nset -eu\nif [ "$1" = fail ]; then exit 7; fi\n'
+                                f'mkdir "{root}/{name}.busy" 2>/dev/null || echo "$1" >> "{root}/{name}.beside"\n'
+                                f'sleep 0.3\nrmdir "{root}/{name}.busy" 2>/dev/null || true\necho "$1" >> "{root}/{name}.ran"\n')
+                tool.chmod(0o700)
+            env = {**os.environ, "TMPDIR": directory}
+            for name in ("link", "compile"):
+                together = [subprocess.Popen([str(units.ONE_LINK), str(root / name), f"package {n}"], env=env) for n in range(3)]
+                self.assertEqual([one.wait() for one in together], [0, 0, 0])
+                self.assertEqual(sorted((root / f"{name}.ran").read_text().splitlines()), ["package 0", "package 1", "package 2"])
+                self.assertEqual(subprocess.call([str(units.ONE_LINK), str(root / name), "fail"], env=env), 7)
+            self.assertTrue((root / "compile.beside").exists(), "the other tools wait for nobody")
+            if shutil.which("flock"):
+                self.assertFalse((root / "link.beside").exists(), "two linkers ran side by side")
 
     def test_a_package_that_does_not_build_fails_the_lane(self):
         result, ran, profile = self.run_lane(["example/big#0/2"], {"FAKE_NO_BUILD": "1"})
