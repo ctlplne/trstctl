@@ -43,6 +43,7 @@ import (
 	"trstctl.com/trstctl/internal/tenancy"
 	"trstctl.com/trstctl/internal/tenantnames"
 	"trstctl.com/trstctl/internal/tenantseal"
+	"trstctl.com/trstctl/internal/tenantsignin"
 )
 
 const (
@@ -68,6 +69,8 @@ type API struct {
 	providerWorkGate    ProviderWorkGate
 	platformNames       tenantnames.Book
 	recordedNames       tenantnames.Source
+	signInSource        tenantsignin.Source
+	signInBuild         OrganizationSignInBuilder
 	store               *store.Store
 	// driftRoots are operator-approved local trees for served drift discovery.
 	driftRoots []string
@@ -544,6 +547,8 @@ type config struct {
 	// platformNames and recordedNames describe the names of the built-in issuing CA (see dns_names.go).
 	platformNames tenantnames.Book
 	recordedNames tenantnames.Source
+	signInSource  tenantsignin.Source
+	signInBuild   OrganizationSignInBuilder
 }
 
 // WithAuth wires browser login methods and the session bridge used by the web
@@ -744,6 +749,8 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		providerWorkGate:          cfg.providerWorkGate,
 		platformNames:             cfg.platformNames,
 		recordedNames:             cfg.recordedNames,
+		signInSource:              cfg.signInSource,
+		signInBuild:               cfg.signInBuild,
 		store:                     st,
 		driftRoots:                append([]string(nil), cfg.driftRoots...),
 		log:                       cfg.eventLog,
@@ -1079,7 +1086,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	// registered outside the route registry so they stay out of the CLI/OpenAPI
 	// surface.
 	if a.auth != nil {
-		if a.auth.OIDCEnabled || a.auth.Exchange != nil || a.auth.VerifyIDToken != nil {
+		if a.auth.OIDCEnabled || a.auth.Exchange != nil || a.auth.VerifyIDToken != nil || a.signInSource != nil {
 			mux.HandleFunc("GET /auth/login", a.authLogin)
 			mux.HandleFunc("GET /auth/callback", a.authCallback)
 		}

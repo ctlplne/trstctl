@@ -14254,6 +14254,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenant/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read how people of this tenant sign in: the lines of the settings file, the recorded sign-in and a draft that waits for its test */
+        get: operations["getTenantSignIn"];
+        /** Save a draft of this tenant's own identity provider (administrator only) */
+        put: operations["putTenantSignIn"];
+        post?: never;
+        /** Switch off the recorded sign-in; people who are signed in stay signed in (administrator only) */
+        delete: operations["switchOffTenantSignIn"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenant/sign-in/switch-on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch on the draft sign-in after its test sign-in (administrator only) */
+        post: operations["switchOnTenantSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenant/single-operator": {
         parameters: {
             query?: never;
@@ -24623,6 +24659,8 @@ export interface components {
         };
         EstateViewer: {
             business_units: string[];
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
             subject: string;
             /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
             subject_person?: string;
@@ -24633,6 +24671,8 @@ export interface components {
         };
         EstateViewerRequest: {
             business_units: string[];
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
             subject: string;
         };
         EventProtectionAccepted: {
@@ -37250,6 +37290,78 @@ export interface components {
              * @enum {string}
              */
             setup_issuer_source?: "" | "deferred" | "private" | "external";
+        };
+        TenantSignIn: {
+            draft?: {
+                client_id?: string;
+                /** @description secret://sign-in/<host of the issuer>, a secret in this organization. The secret itself is never sent here. */
+                client_secret_ref?: string;
+                /** @description Which groups get which roles. Nobody else gets in. */
+                groups: {
+                    group: string;
+                    roles: string[];
+                }[];
+                /** @description The claim that lists a person's groups; empty means groups. */
+                groups_claim?: string;
+                /** @description The identity provider's https address. */
+                issuer?: string;
+                /** @enum {string} */
+                kind: "own" | "group";
+                scopes?: string[];
+            };
+            draft_version: number;
+            /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
+            edit_revision?: string;
+            /** @description Lines of the settings file that lead to this organization. They cannot be changed here. */
+            fixed_mappings: {
+                claim?: string;
+                group?: string;
+                roles?: string[];
+                subject?: string;
+                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                subject_person?: string;
+                tenant_id: string;
+            }[];
+            live?: {
+                client_id?: string;
+                /** @description secret://sign-in/<host of the issuer>, a secret in this organization. The secret itself is never sent here. */
+                client_secret_ref?: string;
+                /** @description Which groups get which roles. Nobody else gets in. */
+                groups: {
+                    group: string;
+                    roles: string[];
+                }[];
+                /** @description The claim that lists a person's groups; empty means groups. */
+                groups_claim?: string;
+                /** @description The identity provider's https address. */
+                issuer?: string;
+                /** @enum {string} */
+                kind: "own" | "group";
+                scopes?: string[];
+            };
+            sign_in_path: string;
+            test_path: string;
+            /** @description A test sign-in of the draft let an administrator in. */
+            tested: boolean;
+            /** @description Somebody has signed in through the recorded way. */
+            used: boolean;
+        };
+        TenantSignInInput: {
+            client_id: string;
+            /** @description secret://sign-in/<host of the issuer>, a secret in this organization. The secret itself is never sent here. */
+            client_secret_ref?: string;
+            /** @description The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since. */
+            edit_revision?: string;
+            /** @description Which groups get which roles. Nobody else gets in. */
+            groups: {
+                group: string;
+                roles: string[];
+            }[];
+            /** @description The claim that lists a person's groups; empty means groups. */
+            groups_claim?: string;
+            /** @description The identity provider's https address. */
+            issuer: string;
+            scopes?: string[];
         };
         TenantWriteFence: {
             conflict_outcome: string;
@@ -80458,6 +80570,171 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderWorkSession"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTenantSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSignIn"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putTenantSignIn: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantSignInInput"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSignIn"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchOffTenantSignIn: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSignIn"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchOnTenantSignIn: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSignIn"];
                 };
             };
             /** @description client error */

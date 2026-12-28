@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { organizationFromLocation } from "@/lib/organizationSignIn";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -41,7 +42,11 @@ export default function LocalLoginForm({ returnTo, secondary = false, prior }: {
         cache: "no-store",
         referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json", Accept: "application/json", ...localReauthenticationHeaders(prior) },
-        body: JSON.stringify({ username: prior?.subject ?? values.username, passphrase: values.passphrase }),
+        body: JSON.stringify({
+          username: prior?.subject ?? values.username,
+          passphrase: values.passphrase,
+          ...(organizationFromLocation() ? { organization: organizationFromLocation() } : {}),
+        }),
       });
       if (!response.ok) {
         setSubmitError(

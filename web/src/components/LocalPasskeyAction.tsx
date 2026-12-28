@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { withOrganization } from "@/lib/organizationSignIn";
 import { Button } from "@/components/ui/button";
 import { translateNow } from "@/i18n/I18nProvider";
 import { csrfHeaders } from "@/lib/apiTransport";
@@ -46,7 +47,7 @@ export function LocalPasskeyAction({ purpose, returnTo, prior }: { purpose: Purp
     try {
       const flow = registering ? "" : flowHandle();
       async function post(stage: "begin" | "finish", command: string, body: unknown) {
-        const response = await fetch(`/auth/local/passkey/${purpose}/${stage}`, {
+        const response = await fetch(withOrganization(`/auth/local/passkey/${purpose}/${stage}`), {
           method: "POST",
           credentials: "same-origin",
           cache: "no-store",

@@ -21,7 +21,7 @@ import (
 // these; the history keeps the former ones.
 var personEventTypes = []string{
 	projections.EventTenantMemberUpserted, projections.EventTenantMemberOffboarded,
-	projections.EventAdministratorInvitationAccepted, projections.EventMemberInvitationAccepted,
+	projections.EventAdministratorInvitationAccepted, projections.EventMemberInvitationAccepted, projections.EventProviderInvitationAccepted,
 	projections.EventSSOSignInSucceeded, projections.EventSCIMWritebackRecorded,
 }
 

@@ -327,6 +327,9 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		h.getAssuranceReport(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/provider/v1/isolation-drill":
 		h.runIsolationDrill(w, r)
+	case isTakeOnRoute(r.URL.Path):
+		tenantID, part, rest, _ := takeOnRoute(r.URL.Path)
+		h.serveTakeOn(w, r, tenantID, part, rest)
 	case r.Method == http.MethodPost && r.URL.Path == "/provider/v1/breakglass":
 		h.requestBreakGlass(w, r)
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/breakglass/") && strings.HasSuffix(r.URL.Path, "/consent"):
@@ -1581,6 +1584,8 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		status, code = http.StatusServiceUnavailable, "customer_health_unavailable"
 	case errors.Is(err, tenantnames.ErrTaken):
 		status, code = http.StatusConflict, "dns_name_taken"
+	case errors.Is(err, tenantnames.ErrUnproven):
+		status, code = http.StatusConflict, "dns_name_unproven"
 	case errors.Is(err, errDNSNameFixed):
 		status, code = http.StatusConflict, "dns_name_fixed"
 	case errors.Is(err, errDNSNameUnknown):

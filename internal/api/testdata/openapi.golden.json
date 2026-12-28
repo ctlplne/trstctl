@@ -34587,6 +34587,10 @@
             },
             "type": "array"
           },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
           "subject": {
             "type": "string"
           },
@@ -34625,6 +34629,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
           },
           "subject": {
             "type": "string"
@@ -78705,6 +78713,249 @@
           "ca_configured",
           "second_administrator",
           "identity_provider_configured"
+        ],
+        "type": "object"
+      },
+      "TenantSignIn": {
+        "properties": {
+          "draft": {
+            "properties": {
+              "client_id": {
+                "type": "string"
+              },
+              "client_secret_ref": {
+                "description": "secret://sign-in/\u003chost of the issuer\u003e, a secret in this organization. The secret itself is never sent here.",
+                "type": "string"
+              },
+              "groups": {
+                "description": "Which groups get which roles. Nobody else gets in.",
+                "items": {
+                  "properties": {
+                    "group": {
+                      "type": "string"
+                    },
+                    "roles": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "group",
+                    "roles"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "groups_claim": {
+                "description": "The claim that lists a person's groups; empty means groups.",
+                "type": "string"
+              },
+              "issuer": {
+                "description": "The identity provider's https address.",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "own",
+                  "group"
+                ],
+                "type": "string"
+              },
+              "scopes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "groups"
+            ],
+            "type": "object"
+          },
+          "draft_version": {
+            "type": "integer"
+          },
+          "edit_revision": {
+            "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
+            "type": "string"
+          },
+          "fixed_mappings": {
+            "description": "Lines of the settings file that lead to this organization. They cannot be changed here.",
+            "items": {
+              "properties": {
+                "claim": {
+                  "type": "string"
+                },
+                "group": {
+                  "type": "string"
+                },
+                "roles": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "subject_person": {
+                  "description": "The name and address that this person's sign-in brought. Present when known and the caller may read people.",
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tenant_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "live": {
+            "properties": {
+              "client_id": {
+                "type": "string"
+              },
+              "client_secret_ref": {
+                "description": "secret://sign-in/\u003chost of the issuer\u003e, a secret in this organization. The secret itself is never sent here.",
+                "type": "string"
+              },
+              "groups": {
+                "description": "Which groups get which roles. Nobody else gets in.",
+                "items": {
+                  "properties": {
+                    "group": {
+                      "type": "string"
+                    },
+                    "roles": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "group",
+                    "roles"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "groups_claim": {
+                "description": "The claim that lists a person's groups; empty means groups.",
+                "type": "string"
+              },
+              "issuer": {
+                "description": "The identity provider's https address.",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "own",
+                  "group"
+                ],
+                "type": "string"
+              },
+              "scopes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "groups"
+            ],
+            "type": "object"
+          },
+          "sign_in_path": {
+            "type": "string"
+          },
+          "test_path": {
+            "type": "string"
+          },
+          "tested": {
+            "description": "A test sign-in of the draft let an administrator in.",
+            "type": "boolean"
+          },
+          "used": {
+            "description": "Somebody has signed in through the recorded way.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "fixed_mappings",
+          "draft_version",
+          "tested",
+          "used",
+          "sign_in_path",
+          "test_path"
+        ],
+        "type": "object"
+      },
+      "TenantSignInInput": {
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret_ref": {
+            "description": "secret://sign-in/\u003chost of the issuer\u003e, a secret in this organization. The secret itself is never sent here.",
+            "type": "string"
+          },
+          "edit_revision": {
+            "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match. The edit is refused when the record changed since.",
+            "type": "string"
+          },
+          "groups": {
+            "description": "Which groups get which roles. Nobody else gets in.",
+            "items": {
+              "properties": {
+                "group": {
+                  "type": "string"
+                },
+                "roles": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "group",
+                "roles"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "groups_claim": {
+            "description": "The claim that lists a person's groups; empty means groups.",
+            "type": "string"
+          },
+          "issuer": {
+            "description": "The identity provider's https address.",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "issuer",
+          "client_id",
+          "groups"
         ],
         "type": "object"
       },
@@ -145916,6 +146167,233 @@
           }
         ],
         "summary": "End a provider's work session in this tenant at once",
+        "x-trstctl-permission": "provider-permissions:write"
+      }
+    },
+    "/api/v1/tenant/sign-in": {
+      "delete": {
+        "operationId": "switchOffTenantSignIn",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSignIn"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Switch off the recorded sign-in; people who are signed in stay signed in (administrator only)",
+        "x-trstctl-permission": "provider-permissions:write"
+      },
+      "get": {
+        "operationId": "getTenantSignIn",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSignIn"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Read how people of this tenant sign in: the lines of the settings file, the recorded sign-in and a draft that waits for its test",
+        "x-trstctl-permission": "provider-permissions:write"
+      },
+      "put": {
+        "operationId": "putTenantSignIn",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantSignInInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSignIn"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Save a draft of this tenant's own identity provider (administrator only)",
+        "x-trstctl-permission": "provider-permissions:write"
+      }
+    },
+    "/api/v1/tenant/sign-in/switch-on": {
+      "post": {
+        "operationId": "switchOnTenantSignIn",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSignIn"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Switch on the draft sign-in after its test sign-in (administrator only)",
         "x-trstctl-permission": "provider-permissions:write"
       }
     },

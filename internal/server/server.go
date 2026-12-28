@@ -91,6 +91,7 @@ import (
 	"trstctl.com/trstctl/internal/tenancy"
 	"trstctl.com/trstctl/internal/tenantnames"
 	"trstctl.com/trstctl/internal/tenantseal"
+	"trstctl.com/trstctl/internal/tenantsignin"
 	transitpkg "trstctl.com/trstctl/internal/transit"
 	"trstctl.com/trstctl/internal/webui"
 )
@@ -383,11 +384,12 @@ type Deps struct {
 	LicensedSPIFFESVIDFactory            LicensedSPIFFESVIDFactory
 	SignTimeout                          time.Duration // per-issuance signer deadline (slow → fail closed)
 	CACommonName                         string
-	CACertFile                           string             // authoritative persisted issuing-CA cert path; reused across restarts so the CA is stable (R3.2)
-	CAPublicCertFile                     string             // optional certificate-only mirror for clients outside the private data volume
-	TenantDNSNamespaces                  tenantnames.Grants // deployment-owned DNS names the platform CA may certify for each tenant
-	RecordedNames                        tenantnames.Source // names recorded at run time beside them; nil without a source
-	LeafProfile                          crypto.LeafProfile // served-leaf RFC 5280/BR profile: CDP/AIA/policy + constraints (PKIGOV-001/002)
+	CACertFile                           string              // authoritative persisted issuing-CA cert path; reused across restarts so the CA is stable (R3.2)
+	CAPublicCertFile                     string              // optional certificate-only mirror for clients outside the private data volume
+	TenantDNSNamespaces                  tenantnames.Grants  // deployment-owned DNS names the platform CA may certify for each tenant
+	RecordedNames                        tenantnames.Source  // names recorded at run time beside them; nil without a source
+	SignInSource                         tenantsignin.Source // sign-ins recorded at run time beside the settings file; nil without a source
+	LeafProfile                          crypto.LeafProfile  // served-leaf RFC 5280/BR profile: CDP/AIA/policy + constraints (PKIGOV-001/002)
 	HierarchyRevocationBaseURL           string
 	PublicationBaseURL                   string   // explicit origin for the built-in issuing CA only
 	PublicationHTTPAddr                  string   // plain-HTTP listener for CRL, OCSP and CA certificates only

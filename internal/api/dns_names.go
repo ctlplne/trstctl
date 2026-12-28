@@ -106,6 +106,9 @@ func dnsNameRefusal(err error) error {
 			return errStatusFrom(http.StatusConflict, refusal)
 		}
 	}
+	if errors.Is(err, tenantnames.ErrUnproven) {
+		return errStatusFrom(http.StatusConflict, err)
+	}
 	if errors.Is(err, tenantnames.ErrTaken) {
 		return errStatusFrom(http.StatusConflict, fmt.Errorf("%w; ask your provider, who can see which one and resolve it", tenantnames.ErrTaken))
 	}

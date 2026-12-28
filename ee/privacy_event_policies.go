@@ -63,6 +63,22 @@ type providerDNSNameAuthorityPayload struct {
 	Audit          provider.AuditEvent     `json:"audit"`
 }
 
+// A recorded sign-in names an identity provider and groups, no person.
+type providerSignInAuthorityPayload struct {
+	SignIn         *provider.SignInChange `json:"sign_in,omitempty"`
+	EffectiveAt    time.Time              `json:"effective_at,omitempty"`
+	RequestBinding string                 `json:"request_binding,omitempty"`
+	Audit          provider.AuditEvent    `json:"audit"`
+}
+
+func providerSignInPolicy() events.PrivacyEventPolicy {
+	var rules []events.PrivacyFieldRule
+	for _, field := range []string{"kind", "issuer", "client_id", "client_secret_ref", "groups_claim", "scopes/*", "groups/*/group", "groups/*/roles/*"} {
+		rules = append(rules, licensedPrivacyRule("/sign_in/settings/"+field, events.PrivacyFieldOpaqueExact))
+	}
+	return providerPolicy[providerSignInAuthorityPayload](rules...)
+}
+
 type providerRoleAuthorityPayload struct {
 	Role           *provider.ProviderRole `json:"role,omitempty"`
 	EffectiveAt    time.Time              `json:"effective_at,omitempty"`
@@ -355,9 +371,15 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		entry(provider.AuditProviderActionRefused, 1, providerPolicy[providerTenantAuthorityPayload]()),
 		entry(provider.AuditProviderTenantRead, 1, providerPolicy[providerTenantAuthorityPayload]()),
 		entry(provider.AuditProviderWorkOpened, 1, providerPolicy[providerTenantAuthorityPayload]()),
-		entry(provider.EventDNSNamePermitted, 1, providerPolicy[providerDNSNameAuthorityPayload](licensedPrivacyRule("/dns_name/name", events.PrivacyFieldOpaqueExact))),
-		entry(provider.EventDNSNameRequested, 1, providerPolicy[providerDNSNameAuthorityPayload](licensedPrivacyRule("/dns_name/name", events.PrivacyFieldOpaqueExact))),
-		entry(provider.EventDNSNameWithdrawn, 1, providerPolicy[providerDNSNameAuthorityPayload](licensedPrivacyRule("/dns_name/name", events.PrivacyFieldOpaqueExact))),
+		entry(provider.EventDNSNamePermitted, 1, providerPolicy[providerDNSNameAuthorityPayload](licensedPrivacyRule("/dns_name/name", events.PrivacyFieldOpaqueExact), licensedPrivacyRule("/dns_name/reason", events.PrivacyFieldFreeTextClear))),
+		entry(provider.EventDNSNameRequested, 1, providerPolicy[providerDNSNameAuthorityPayload](licensedPrivacyRule("/dns_name/name", events.PrivacyFieldOpaqueExact), licensedPrivacyRule("/dns_name/reason", events.PrivacyFieldFreeTextClear))),
+		entry(provider.EventDNSNameWithdrawn, 1, providerPolicy[providerDNSNameAuthorityPayload](licensedPrivacyRule("/dns_name/name", events.PrivacyFieldOpaqueExact), licensedPrivacyRule("/dns_name/reason", events.PrivacyFieldFreeTextClear))),
+		entry(provider.EventDNSNameProofChecked, 1, providerPolicy[providerDNSNameAuthorityPayload](licensedPrivacyRule("/dns_name/name", events.PrivacyFieldOpaqueExact), licensedPrivacyRule("/dns_name/reason", events.PrivacyFieldFreeTextClear))),
+		entry(provider.EventSignInSaved, 1, providerSignInPolicy()),
+		entry(provider.EventSignInTested, 1, providerSignInPolicy()),
+		entry(provider.EventSignInSwitchedOn, 1, providerSignInPolicy()),
+		entry(provider.EventSignInSwitchedOff, 1, providerSignInPolicy()),
+		entry(provider.EventSignInUsed, 1, providerSignInPolicy()),
 		entry(provider.AuditBreakGlassEnded, 1, providerPolicy[providerTenantAuthorityPayload]()),
 		entry(provider.AuditBreakGlassRequested, 1, breakGlassPolicy),
 		entry(provider.AuditBreakGlassConsented, 1, breakGlassPolicy),

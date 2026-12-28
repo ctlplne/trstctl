@@ -204,8 +204,10 @@ type setupClaimRequest struct {
 }
 
 type localLoginRequest struct {
-	Username   string      `json:"username"`
-	Passphrase localSecret `json:"passphrase"`
+	// Organization names a tenant whose provider made its first administrator's link.
+	Organization string      `json:"organization"`
+	Username     string      `json:"username"`
+	Passphrase   localSecret `json:"passphrase"`
 }
 
 type localSignInResponse struct {
@@ -786,7 +788,7 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	defer req.Passphrase.Wipe()
 	username, nameOK := localUsername(req.Username)
-	tenantID, tenantOK, err := a.store.LocalSignInTenant(ctx)
+	tenantID, tenantOK, err := a.localAccountsTenant(ctx, a.namedOrganization(r, req.Organization))
 	if err != nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
 		return

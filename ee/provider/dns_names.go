@@ -29,6 +29,17 @@ const (
 // DNSNameChange is the name that one of these events is about.
 type DNSNameChange struct {
 	Name string `json:"name"`
+	// Proven says whether the TXT record was there when the event was written.
+	Proven bool `json:"proven,omitempty"`
+	// Reason is why a provider permitted the name without the record.
+	Reason string `json:"reason,omitempty"`
+}
+
+// DNSNamePermit is a provider's request to permit a name.
+type DNSNamePermit struct {
+	Name string `json:"name"`
+	// Reason permits the name without the proof, and is recorded.
+	Reason string `json:"reason_without_proof,omitempty"`
 }
 
 var (
@@ -37,6 +48,32 @@ var (
 	// errDNSNameUnknown is a name that the customer neither holds nor asked for.
 	errDNSNameUnknown = errors.New("the customer neither holds nor asked for this name")
 )
+
+const maxUnprovenReason = 300
+
+// checkCustomerName looks up the TXT record of one name now.
+func (s *Service) checkCustomerName(ctx context.Context, actor Operator, tenantID, name string) (CustomerNames, error) {
+	named, audit, err := s.changeCustomerName(ctx, actor, tenantID)
+	if err != nil {
+		return CustomerNames{}, err
+	}
+	name, err = tenantnames.Normalize(name)
+	if err != nil {
+		return CustomerNames{}, operatorInput(err)
+	}
+	names, err := s.names.list(ctx, tenantID)
+	if err != nil {
+		return CustomerNames{}, err
+	}
+	i := slices.IndexFunc(names, func(n DNSName) bool { return n.Name == name })
+	if i < 0 {
+		return CustomerNames{}, errDNSNameUnknown
+	}
+	if err := s.names.check(named, tenantID, names[i], mutationKeyFromContext(ctx), audit); err != nil {
+		return CustomerNames{}, err
+	}
+	return s.names.customer(ctx, tenantID)
+}
 
 // CustomerNames is what the built-in CA may certify for a customer.
 type CustomerNames struct {
@@ -76,15 +113,24 @@ func (d *DNSNames) customer(ctx context.Context, tenantID string) (CustomerNames
 	return out, err
 }
 
-func (d *DNSNames) permit(ctx context.Context, tenantID, name, key string, audit AuditEvent) error {
+func (d *DNSNames) permit(ctx context.Context, tenantID, name, reason, key string, audit AuditEvent) error {
 	if slices.Contains(d.File[tenantID], name) {
 		return errDNSNameFixed
 	}
+	// The lookup runs before the other Provider changes are held back.
+	proven, lookupErr := d.proven(ctx, tenantID, name)
 	return d.ordered(ctx, func(ctx context.Context) error {
 		if err := d.conflict(ctx, tenantID, name); err != nil {
 			return err
 		}
-		return d.append(ctx, EventDNSNamePermitted, tenantID, name, key, audit)
+		if !proven && reason == "" {
+			return errors.Join(lookupErr, unproven(tenantID, name))
+		}
+		change := DNSNameChange{Name: name, Proven: proven}
+		if !proven {
+			change.Reason = reason
+		}
+		return d.appendChange(ctx, EventDNSNamePermitted, tenantID, change, key, audit)
 	})
 }
 
@@ -155,13 +201,17 @@ func (s *Service) customerNames(ctx context.Context, actor Operator, tenantID st
 	return s.names.customer(ctx, tenantID)
 }
 
-// changeCustomerName checks the operator and the customer, and returns the record of who
-// acts and a context that names them in the customer's history.
 func (s *Service) changeCustomerName(ctx context.Context, actor Operator, tenantID string) (context.Context, AuditEvent, error) {
-	audit := AuditEvent{OperatorID: actor.ID, OperatorEmail: actor.Email}
 	if s.names == nil || s.names.mutations == nil {
-		return nil, audit, ErrNotFound
+		return nil, AuditEvent{}, ErrNotFound
 	}
+	return s.changeCustomerSetup(ctx, actor, tenantID)
+}
+
+// changeCustomerSetup checks the operator and the customer, and returns the record of who
+// acts and a context that names them in the customer's history.
+func (s *Service) changeCustomerSetup(ctx context.Context, actor Operator, tenantID string) (context.Context, AuditEvent, error) {
+	audit := AuditEvent{OperatorID: actor.ID, OperatorEmail: actor.Email}
 	if err := s.authorize(ctx, actor, tenantID, OpProvision, ClassConfigure); err != nil {
 		return nil, audit, err
 	}
@@ -176,7 +226,7 @@ func (s *Service) changeCustomerName(ctx context.Context, actor Operator, tenant
 	return named, audit, nil
 }
 
-func (s *Service) permitCustomerName(ctx context.Context, actor Operator, tenantID, name string) (CustomerNames, error) {
+func (s *Service) permitCustomerName(ctx context.Context, actor Operator, tenantID, name, reason string) (CustomerNames, error) {
 	named, audit, err := s.changeCustomerName(ctx, actor, tenantID)
 	if err != nil {
 		return CustomerNames{}, err
@@ -185,7 +235,11 @@ func (s *Service) permitCustomerName(ctx context.Context, actor Operator, tenant
 	if err != nil {
 		return CustomerNames{}, operatorInput(err)
 	}
-	if err := s.names.permit(named, tenantID, name, mutationKeyFromContext(ctx), audit); err != nil {
+	reason = strings.TrimSpace(reason)
+	if len(reason) > maxUnprovenReason {
+		return CustomerNames{}, operatorInput(fmt.Errorf("give a reason of at most %d characters", maxUnprovenReason))
+	}
+	if err := s.names.permit(named, tenantID, name, reason, mutationKeyFromContext(ctx), audit); err != nil {
 		return CustomerNames{}, s.nameError(ctx, actor, err)
 	}
 	return s.names.customer(ctx, tenantID)
@@ -226,7 +280,7 @@ func (s *Service) nameError(ctx context.Context, actor Operator, err error) erro
 
 // customerNameRoute splits /provider/v1/tenants/{id}/dns-names[/{name}].
 func customerNameRoute(path string) (tenantID, name string, ok bool) {
-	rest, ok := strings.CutPrefix(path, "/provider/v1/tenants/")
+	rest, ok := strings.CutPrefix(strings.TrimSuffix(path, "/check"), "/provider/v1/tenants/")
 	if !ok {
 		return "", "", false
 	}
@@ -256,16 +310,21 @@ func (h *handler) serveCustomerNames(w http.ResponseWriter, r *http.Request, ten
 	switch {
 	case r.Method == http.MethodGet && name == "":
 		out, err = h.svc.customerNames(r.Context(), op, tenantID)
+	case r.Method == http.MethodPost && name != "" && strings.HasSuffix(r.URL.Path, "/check"):
+		if r, ok = h.withMutationKey(w, r); !ok {
+			return
+		}
+		out, err = h.svc.checkCustomerName(r.Context(), op, tenantID, name)
 	case r.Method == http.MethodPost && name == "":
 		if r, ok = h.withMutationKey(w, r); !ok {
 			return
 		}
-		var body DNSNameChange
+		var body DNSNamePermit
 		if err := decodeProviderBody(r, &body); err != nil {
 			writeProviderError(w, operatorInput(err))
 			return
 		}
-		out, err = h.svc.permitCustomerName(r.Context(), op, tenantID, body.Name)
+		out, err = h.svc.permitCustomerName(r.Context(), op, tenantID, body.Name, body.Reason)
 	case r.Method == http.MethodDelete && name != "":
 		if r, ok = h.withMutationKey(w, r); !ok {
 			return

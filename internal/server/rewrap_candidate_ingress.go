@@ -281,7 +281,7 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 			return err
 		}
 		return check(registration.SealedVerifier, aad)
-	case projections.EventAdministratorInvitationAccepted, projections.EventMemberInvitationAccepted:
+	case projections.EventAdministratorInvitationAccepted, projections.EventMemberInvitationAccepted, projections.EventProviderInvitationAccepted:
 		var acceptance projections.AdministratorInvitationAccepted
 		if event.Type == projections.EventAdministratorInvitationAccepted && event.SchemaVersion == 1 {
 			if err := decodeSealedIngressPayload(event.Data, &acceptance); err != nil {

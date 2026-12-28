@@ -107,6 +107,8 @@ var editables = map[string]editable{
 	"setTenantLocalSignin":                   {read: "getTenantLocalSignin", schema: "TenantLocalSigninPolicy", fields: []string{"enabled"}, events: []string{"tenant.local_signin."}},
 	"putProviderPermissions":                 {read: "getProviderPermissions", schema: "ProviderPermissions", events: []string{"tenant.provider_permissions."}},
 	"putSingleOperator":                      {read: "getSingleOperator", schema: "SingleOperator", fields: []string{"enabled"}, events: []string{"tenant.single_operator."}},
+	"putTenantSignIn":                        {read: "getTenantSignIn", schema: "TenantSignIn", fields: []string{"draft", "live"}, events: []string{"provider.sign_in_"}},
+	"setEstateViewer":                        {read: "listEstateViewers", schema: "EstateViewer", items: "items", match: map[string]string{"subject": "subject"}, events: []string{"estate.viewer."}},
 	"updateWorkloadAttesterTrustSource":      {read: "getWorkloadAttesterTrustSource", schema: "WorkloadAttesterTrustSource", match: map[string]string{"id": "id"}, events: []string{"workload.attester_trust_source."}},
 }
 

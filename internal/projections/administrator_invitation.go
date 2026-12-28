@@ -24,6 +24,12 @@ const (
 	// skips a type that it does not know.
 	EventMemberInvitationIssued   = "auth.local.member_invitation.issued"
 	EventMemberInvitationAccepted = "auth.local.member_invitation.accepted"
+	// The provider invitation types carry the link that a managed-service provider made for
+	// the first administrator of its customer. An older program does not know them, so it
+	// neither records the link nor the account.
+	EventProviderInvitationIssued    = "auth.local.provider_invitation.issued"
+	EventProviderInvitationAccepted  = "auth.local.provider_invitation.accepted"
+	EventProviderInvitationWithdrawn = "auth.local.provider_invitation.withdrawn"
 	// InvitationCredentialFormat separates the invited account's verifier
 	// from all versions of the ordinary credential-set event.
 	InvitationCredentialFormat = 4
@@ -77,6 +83,20 @@ type OwnRoleInvitationIssued struct {
 	RoleDigest []byte `json:"role_digest,omitempty"`
 }
 
+// ProviderInvitationIssued is a provider's link. Operator is the person at the provider who
+// made it, as the customer reads it in its history.
+type ProviderInvitationIssued struct {
+	AdministratorInvitationIssued
+	Operator string `json:"operator"`
+}
+
+// ProviderInvitationWithdrawn takes an unused link of a provider back.
+type ProviderInvitationWithdrawn struct {
+	ID       string    `json:"id"`
+	Operator string    `json:"operator"`
+	At       time.Time `json:"at"`
+}
+
 // ReleasedInvitationRole reports a built-in role that the last release accepts in the
 // administrator invitation types.
 func ReleasedInvitationRole(role string) bool {
@@ -98,6 +118,10 @@ func InvitationRole(eventType string, version int, role string) (string, error) 
 		if version == RoleInvitationSchema && role != "admin" && ReleasedInvitationRole(role) {
 			return role, nil
 		}
+	case EventProviderInvitationIssued, EventProviderInvitationAccepted:
+		if version == 1 && (role == "" || role == "admin") {
+			return "admin", nil
+		}
 	case EventMemberInvitationIssued, EventMemberInvitationAccepted:
 		if version == 1 && (authz.LocalInvitationRole(role) || ValidateTenantCustomRoleName(role) == nil) {
 			return role, nil
@@ -108,7 +132,7 @@ func InvitationRole(eventType string, version int, role string) (string, error) 
 
 func (p *Projector) applyAdministratorInvitationTx(ctx context.Context, tx pgx.Tx, e events.Event) (bool, error) {
 	switch e.Type {
-	case EventAdministratorInvitationIssued, EventMemberInvitationIssued:
+	case EventAdministratorInvitationIssued, EventMemberInvitationIssued, EventProviderInvitationIssued:
 		var pl OwnRoleInvitationIssued
 		if err := decode(e, &pl); err != nil {
 			return true, err
@@ -122,7 +146,13 @@ func (p *Projector) applyAdministratorInvitationTx(ctx context.Context, tx pgx.T
 			IssuerCredentialID: pl.IssuerCredentialID, PolicyDisableID: pl.PolicyDisableID, CommandDigest: pl.CommandDigest,
 			CodeHash: pl.CodeHash, IssuedSequence: e.Sequence, IssuedAt: pl.IssuedAt, ExpiresAt: pl.ExpiresAt,
 		})
-	case EventAdministratorInvitationAccepted, EventMemberInvitationAccepted:
+	case EventProviderInvitationWithdrawn:
+		var pl ProviderInvitationWithdrawn
+		if err := decode(e, &pl); err != nil {
+			return true, err
+		}
+		return true, p.store.ApplyProviderInvitationWithdrawnTx(ctx, tx, e.TenantID, pl.ID, pl.At)
+	case EventAdministratorInvitationAccepted, EventMemberInvitationAccepted, EventProviderInvitationAccepted:
 		var pl MemberInvitationAccepted
 		if err := decode(e, &pl); err != nil {
 			return true, err

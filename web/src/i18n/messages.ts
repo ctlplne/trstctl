@@ -54645,6 +54645,14 @@ export const messages = {
     defaultMessage: "You have an open request to adopt a list with SHA-256 {sha}. Choose the same file again to continue it.",
     description: "Continuing an approval request that waits for a second person.",
   },
+  "auth.login.testPassed": {
+    defaultMessage: "The test sign-in worked: you would be an administrator. You are not signed in. Go back and switch the new sign-in on.",
+    description: "Shown after a test of an organization's draft sign-in.",
+  },
+  "auth.login.testFailed": {
+    defaultMessage: "The test sign-in gave you no administrator role. Check the group name and that you are in it, then test again.",
+    description: "Shown after a test of an organization's draft sign-in.",
+  },
 } as const;
 
 export type MessageKey = keyof typeof messages | PaidMessageKey;

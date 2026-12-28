@@ -9147,6 +9147,7 @@ EstateViewer = TypedDict(
     'EstateViewer',
     {
         'business_units': list[str],
+        'edit_revision': str,
         'subject': str,
         'subject_person': str,
     },
@@ -9166,6 +9167,7 @@ EstateViewerRequest = TypedDict(
     'EstateViewerRequest',
     {
         'business_units': list[str],
+        'edit_revision': str,
         'subject': str,
     },
     total=False,
@@ -21538,6 +21540,36 @@ TenantSetupChecklist = TypedDict(
         'second_administrator': bool,
         'setup_issuer_id': str,
         'setup_issuer_source': str,
+    },
+    total=False,
+)
+
+TenantSignIn = TypedDict(
+    'TenantSignIn',
+    {
+        'draft': dict[str, Any],
+        'draft_version': int,
+        'edit_revision': str,
+        'fixed_mappings': list[dict[str, Any]],
+        'live': dict[str, Any],
+        'sign_in_path': str,
+        'test_path': str,
+        'tested': bool,
+        'used': bool,
+    },
+    total=False,
+)
+
+TenantSignInInput = TypedDict(
+    'TenantSignInInput',
+    {
+        'client_id': str,
+        'client_secret_ref': str,
+        'edit_revision': str,
+        'groups': list[dict[str, Any]],
+        'groups_claim': str,
+        'issuer': str,
+        'scopes': list[str],
     },
     total=False,
 )

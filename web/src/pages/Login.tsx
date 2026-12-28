@@ -34,6 +34,8 @@ export function Login() {
   // MSP-1: a white-labeled tenant's sign-in carries its brand, with
   // "Powered by trstctl" above the fold.
   const brand = usePublicBrand();
+  // The outcome of a test sign-in of an organization's draft, which opens no session.
+  const testResult = searchParams.get("test");
   const needsTenantAccess = searchParams.get("error") === "tenant_access_not_configured";
   const signInRefused = searchParams.get("error") === "sign_in_refused";
   const accessRemoved = searchParams.get("error") === "access_removed";
@@ -97,6 +99,11 @@ export function Login() {
             </CardTitle>
           </CardHeader>
           <CardContent>
+            {testResult && (
+              <p role="status" className="mb-4 text-body font-medium">
+                {translateNow(testResult === "passed" ? "auth.login.testPassed" : "auth.login.testFailed")}
+              </p>
+            )}
             {needsTenantAccess && (
               <div className="mb-4">
                 <ErrorState title={translateNow("auth.login.tenantAccessTitle")}>{translateNow("auth.login.tenantAccessBody")}</ErrorState>

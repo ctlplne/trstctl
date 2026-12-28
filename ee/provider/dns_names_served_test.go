@@ -30,6 +30,8 @@ func TestProviderRecordsCustomerDNSNames(t *testing.T) {
 	st, log, sink := isolatedProviderFixture(t)
 	acme, birch := CustomerID("names-acme"), CustomerID("names-birch")
 	names := NewDNSNames(st, sink, providerLicense(t, 10), nil, server.IssuingCAID())
+	// Both customers have published their record for every name they may ask about.
+	names.LookupTXT = publishedProofs(acme, birch)
 	var orch *orchestrator.Orchestrator
 	srv, err := server.Build(ctx, server.Deps{Store: st, Log: log, RecordedNames: names,
 		ProviderHandlerFactory: func(o *orchestrator.Orchestrator, services api.ProviderTenantServices) (http.Handler, error) {
@@ -169,5 +171,18 @@ func TestProviderRecordsCustomerDNSNames(t *testing.T) {
 	after, _, err := names.DNSNames(ctx, acme)
 	if err != nil || !slices.Equal(before, after) || len(after) == 0 {
 		t.Fatalf("rebuilt names = %v, want %v (%v)", after, before, err)
+	}
+}
+
+// publishedProofs answers as a DNS in which each of tenants has published its record.
+func publishedProofs(tenants ...string) func(context.Context, string) ([]string, error) {
+	return func(_ context.Context, record string) ([]string, error) {
+		name := strings.TrimPrefix(record, "_trstctl-domain.")
+		var out []string
+		for _, tenant := range tenants {
+			_, value := proofRecord(tenant, name)
+			out = append(out, value)
+		}
+		return out, nil
 	}
 }

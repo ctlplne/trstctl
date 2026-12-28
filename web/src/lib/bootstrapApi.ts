@@ -1,3 +1,4 @@
+import { withOrganization } from "@/lib/organizationSignIn";
 import { getPublicBrand } from "./brandApi";
 import { createPreviewAwareApi, req } from "./apiTransport";
 import type { Api, Me, AuthMethods, EditionsInfo, CapabilityView, NotificationList, Notification, LogoutResult } from "./api";
@@ -9,7 +10,7 @@ export type BootstrapApi = Pick<Api, "getPublicBrand" | "me" | "authMethods" | "
 export const bootstrapApi: BootstrapApi = createPreviewAwareApi<BootstrapApi>({
   getPublicBrand,
   me: () => req<Me>("/auth/me"),
-  authMethods: () => req<AuthMethods>("/auth/methods"),
+  authMethods: () => req<AuthMethods>(withOrganization("/auth/methods")),
   logout: () => req<LogoutResult | void>("/auth/logout", { method: "POST" }),
   capabilities: () => req<CapabilityView>("/api/v1/capabilities"),
   editions: () => req<EditionsInfo>("/api/v1/editions"),

@@ -57,7 +57,11 @@ func (a *API) readPasskeyScope(w http.ResponseWriter, r *http.Request, purpose s
 		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, "passkeys need a server name"))
 		return in, false
 	}
-	tenant, found, err := a.store.LocalSignInTenant(r.Context())
+	organization := a.namedOrganization(r, r.URL.Query().Get("organization"))
+	if session, ok := a.sessionFrom(r); ok && purpose == "register" {
+		organization = session.TenantID
+	}
+	tenant, found, err := a.localAccountsTenant(r.Context(), organization)
 	if err != nil {
 		a.writePasskeyError(w, err)
 		return in, false

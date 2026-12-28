@@ -6635,6 +6635,7 @@ export interface EstateUpload {
 
 export interface EstateViewer {
   business_units: string[];
+  edit_revision?: string;
   subject: string;
   subject_person?: string;
 }
@@ -6646,6 +6647,7 @@ export interface EstateViewerList {
 
 export interface EstateViewerRequest {
   business_units: string[];
+  edit_revision?: string;
   subject: string;
 }
 
@@ -15578,6 +15580,28 @@ export interface TenantSetupChecklist {
   second_administrator: boolean;
   setup_issuer_id?: string;
   setup_issuer_source?: "" | "deferred" | "private" | "external";
+}
+
+export interface TenantSignIn {
+  draft?: { client_id?: string; client_secret_ref?: string; groups: { group: string; roles: string[] }[]; groups_claim?: string; issuer?: string; kind: "own" | "group"; scopes?: string[] };
+  draft_version: number;
+  edit_revision?: string;
+  fixed_mappings: { claim?: string; group?: string; roles?: string[]; subject?: string; subject_person?: string; tenant_id: string }[];
+  live?: { client_id?: string; client_secret_ref?: string; groups: { group: string; roles: string[] }[]; groups_claim?: string; issuer?: string; kind: "own" | "group"; scopes?: string[] };
+  sign_in_path: string;
+  test_path: string;
+  tested: boolean;
+  used: boolean;
+}
+
+export interface TenantSignInInput {
+  client_id: string;
+  client_secret_ref?: string;
+  edit_revision?: string;
+  groups: { group: string; roles: string[] }[];
+  groups_claim?: string;
+  issuer: string;
+  scopes?: string[];
 }
 
 export interface TenantWriteFence {

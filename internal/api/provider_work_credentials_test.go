@@ -36,7 +36,7 @@ var credentialDecisions = func() map[string]string {
 			"registerKMIPClient issueKMIPClientEnrollment createMDMSCEPPolicy updateMDMSCEPPolicy mintEdgeDelegation " +
 			"putAuditFeed registerObserver updateObserver createNotificationChannel updateNotificationChannel " +
 			"createComplianceReportSchedule applyChangeSet setPAMTargetFolder " +
-			"revokeAccessBundleStandingApproval",
+			"revokeAccessBundleStandingApproval putTenantSignIn approveCACeremony",
 		endsWithSession: "createEnrollmentToken openPAMSession openPAMEmergencySession",
 		"answers without a new secret: it previews, ends or narrows": "previewAuditFeed planChangeSet " +
 			"previewComplianceReportSchedule previewMDMSCEPPolicy previewMDMSCEPPolicyUpdate previewSSHCertificate " +
@@ -51,8 +51,9 @@ var credentialDecisions = func() map[string]string {
 			"crossSignCAAuthority crossSignBreakglass importOfflineRootCrossSign rekeyOfflineRoot rekeyCAAuthority rotateCAAuthority",
 		"hands out a password of one of the customer's systems for a limited time, and is listed with the session": "" +
 			"revealPAMCheckout openPAMEmergencyCheckout issueDynamicSecretLease renewDynamicSecretLease createShare",
-		"is a decoy, which opens nothing":          "createHoneyToken rearmAWSHoneyToken",
-		"takes a public certificate and no secret": "ingestCertificate publishSPIFFEUpstreamJWTKey createIssuer",
+		"is a decoy, which opens nothing": "createHoneyToken rearmAWSHoneyToken",
+		"takes a public certificate and no secret": "ingestCertificate publishSPIFFEUpstreamJWTKey createIssuer " +
+			"createCACeremony cancelCACeremony",
 		"calls a system that the deployment already permits": "createServiceNowTicket dispatchResponseIntegrations closeIncidentExecution " +
 			"putTicketIntakeSchedule putMDMPollSchedule putCMDBReconcileSchedule testNotificationChannel " +
 			"receiveSecretRepositoryWebhook ingestThirdPartySecretScan",

@@ -33,7 +33,13 @@ export function clearProviderToken(): void {
   operatorToken = null;
 }
 
-export type ProviderTenantStatus = "active" | "suspension_pending" | "suspended" | "offboarding" | "offboard_failed" | "offboarded";
+export type ProviderTenantStatus =
+  | "active"
+  | "suspension_pending"
+  | "suspended"
+  | "offboarding"
+  | "offboard_failed"
+  | "offboarded";
 
 export interface ProviderTenant {
   id: string;
@@ -93,7 +99,13 @@ export interface ProviderCustomerOverview {
   slug: string;
   name: string;
   status: string;
-  state: "attention" | "healthy" | "no_certificates" | "not_shared" | "unavailable" | "leaving";
+  state:
+    | "attention"
+    | "healthy"
+    | "no_certificates"
+    | "not_shared"
+    | "unavailable"
+    | "leaving";
   waiting_step?: string;
   condition?: {
     certificates: number;
@@ -115,12 +127,21 @@ export interface ProviderOverviewQuery {
   sort: string;
 }
 
-function providerOverviewPath(query: ProviderOverviewQuery, format?: "csv"): string {
-  const params = new URLSearchParams(Object.entries({ ...query, format: format ?? "" }).filter(([, value]) => value !== ""));
+function providerOverviewPath(
+  query: ProviderOverviewQuery,
+  format?: "csv",
+): string {
+  const params = new URLSearchParams(
+    Object.entries({ ...query, format: format ?? "" }).filter(
+      ([, value]) => value !== "",
+    ),
+  );
   return `/provider/v1/overview?${params.toString()}`;
 }
 
-async function downloadProviderOverview(query: ProviderOverviewQuery): Promise<void> {
+async function downloadProviderOverview(
+  query: ProviderOverviewQuery,
+): Promise<void> {
   const response = await providerFetch(providerOverviewPath(query, "csv"));
   const objectURL = URL.createObjectURL(await response.blob());
   const anchor = document.createElement("a");
@@ -261,7 +282,14 @@ export interface ProviderBreakGlassGrant {
   revoked_at?: string;
 }
 
-export type ProviderBreakGlassState = "pending" | "awaiting_co_consent" | "active" | "denied" | "withdrawn" | "revoked" | "expired";
+export type ProviderBreakGlassState =
+  | "pending"
+  | "awaiting_co_consent"
+  | "active"
+  | "denied"
+  | "withdrawn"
+  | "revoked"
+  | "expired";
 
 export interface ProviderBreakGlassGrantView extends ProviderBreakGlassGrant {
   /** A95: the customer's own consent standing for this grant. */
@@ -305,7 +333,14 @@ export interface ProviderRoleCatalog {
   roles: ProviderRole[];
   permissions: ProviderPermission[];
 }
-export type ProviderOperation = "read" | "provision" | "suspend" | "resume" | "offboard" | "break-glass" | "work";
+export type ProviderOperation =
+  | "read"
+  | "provision"
+  | "suspend"
+  | "resume"
+  | "offboard"
+  | "break-glass"
+  | "work";
 
 export interface ProviderConsoleCustomerAuthority {
   read_quota: boolean;
@@ -422,8 +457,18 @@ export interface ProviderTemplateDetail {
  * with the key that signs them. */
 export interface ProviderAssuranceReports {
   tenant_id: string;
-  signing_key: { public_key_pem: string; public_key_der: string; sha256: string };
-  runs: { run_id: string; schedule_id: string; due_at: string; completed_at?: string; artifact_sha256: string }[];
+  signing_key: {
+    public_key_pem: string;
+    public_key_der: string;
+    sha256: string;
+  };
+  runs: {
+    run_id: string;
+    schedule_id: string;
+    due_at: string;
+    completed_at?: string;
+    artifact_sha256: string;
+  }[];
 }
 
 export class ProviderAuthError extends Error {}
@@ -440,8 +485,10 @@ export class ProviderApiError extends Error {
     try {
       const problem: unknown = JSON.parse(body);
       if (problem && typeof problem === "object") {
-        if ("code" in problem && typeof problem.code === "string") code = problem.code;
-        if ("detail" in problem && typeof problem.detail === "string") detail = problem.detail;
+        if ("code" in problem && typeof problem.code === "string")
+          code = problem.code;
+        if ("detail" in problem && typeof problem.detail === "string")
+          detail = problem.detail;
       }
     } catch {
       // Do not render raw upstream HTML or proxy diagnostics in the console.
@@ -452,14 +499,21 @@ export class ProviderApiError extends Error {
 }
 
 function newProviderIdempotencyKey(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto)
+    return crypto.randomUUID();
   return `provider-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-async function providerFetch(path: string, init?: RequestInit): Promise<Response> {
+async function providerFetch(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
   const token = providerToken();
   const method = String(init?.method ?? "GET").toUpperCase();
-  const mutationHeaders: Record<string, string> = method === "GET" || method === "HEAD" ? {} : { "Idempotency-Key": newProviderIdempotencyKey() };
+  const mutationHeaders: Record<string, string> =
+    method === "GET" || method === "HEAD"
+      ? {}
+      : { "Idempotency-Key": newProviderIdempotencyKey() };
   const csrf = providerCSRFCookie();
   const res = await fetch(path, {
     ...init,
@@ -469,7 +523,9 @@ async function providerFetch(path: string, init?: RequestInit): Promise<Response
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...mutationHeaders,
-      ...(csrf && method !== "GET" && method !== "HEAD" ? { "X-Provider-CSRF-Token": csrf } : {}),
+      ...(csrf && method !== "GET" && method !== "HEAD"
+        ? { "X-Provider-CSRF-Token": csrf }
+        : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -494,13 +550,22 @@ function providerCSRFCookie(): string | null {
   if (typeof document === "undefined") return null;
   for (const part of document.cookie.split(";")) {
     const [name, ...value] = part.trim().split("=");
-    if (name === "trstctl_provider_csrf") return decodeURIComponent(value.join("="));
+    if (name === "trstctl_provider_csrf")
+      return decodeURIComponent(value.join("="));
   }
   return null;
 }
 
-function providerEvidencePath(customerId: string, periodStart: string, periodEnd: string, format?: "csv"): string {
-  const query = new URLSearchParams({ period_start: periodStart, period_end: periodEnd });
+function providerEvidencePath(
+  customerId: string,
+  periodStart: string,
+  periodEnd: string,
+  format?: "csv",
+): string {
+  const query = new URLSearchParams({
+    period_start: periodStart,
+    period_end: periodEnd,
+  });
   if (format) query.set("format", format);
   return `/provider/v1/tenants/${encodeURIComponent(customerId)}/usage-evidence?${query.toString()}`;
 }
@@ -508,7 +573,9 @@ function providerEvidencePath(customerId: string, periodStart: string, periodEnd
 // canonicalProviderUsageEvidence is byte-for-byte the Go billing document's
 // canonical form. The console verifies THESE displayed values, not merely the
 // signature over some hidden payload returned beside them.
-export function canonicalProviderUsageEvidence(document: ProviderUsageEvidence): Uint8Array {
+export function canonicalProviderUsageEvidence(
+  document: ProviderUsageEvidence,
+): Uint8Array {
   let canonical = `${document.customer_id}\n${document.period_start}\n${document.period_end}\n${String(document.signable)}\n${document.reason}\n`;
   canonical += `${document.observed_from ?? ""}\n${document.observed_to ?? ""}\n`;
   for (const line of document.lines ?? []) {
@@ -522,7 +589,9 @@ export function canonicalProviderUsageEvidence(document: ProviderUsageEvidence):
 
 function decodeBase64URL(segment: string): Uint8Array {
   if (!/^[A-Za-z0-9_-]*$/.test(segment)) throw new Error("invalid base64url");
-  const base64 = segment.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (segment.length % 4)) % 4);
+  const base64 =
+    segment.replaceAll("-", "+").replaceAll("_", "/") +
+    "=".repeat((4 - (segment.length % 4)) % 4);
   const raw = atob(base64);
   return Uint8Array.from(raw, (char) => char.charCodeAt(0));
 }
@@ -530,7 +599,8 @@ function decodeBase64URL(segment: string): Uint8Array {
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
   if (left.length !== right.length) return false;
   let difference = 0;
-  for (let index = 0; index < left.length; index += 1) difference |= left[index] ^ right[index];
+  for (let index = 0; index < left.length; index += 1)
+    difference |= left[index] ^ right[index];
   return difference === 0;
 }
 
@@ -539,32 +609,62 @@ function asArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 function hex(bytes: ArrayBuffer): string {
-  return [...new Uint8Array(bytes)].map((part) => part.toString(16).padStart(2, "0")).join("");
+  return [...new Uint8Array(bytes)]
+    .map((part) => part.toString(16).padStart(2, "0"))
+    .join("");
 }
 
-export async function verifyProviderUsageEvidence(document: ProviderUsageEvidence, jwks: ProviderEvidenceJWKSet): Promise<ProviderEvidenceVerification> {
+export async function verifyProviderUsageEvidence(
+  document: ProviderUsageEvidence,
+  jwks: ProviderEvidenceJWKSet,
+): Promise<ProviderEvidenceVerification> {
   const envelope = document.signature;
   const keyId = envelope?.key_id;
-  if (!envelope?.jws || envelope.alg !== "RS256" || !keyId) return { verified: false, keyId };
+  if (!envelope?.jws || envelope.alg !== "RS256" || !keyId)
+    return { verified: false, keyId };
   try {
     const parts = envelope.jws.split(".");
     if (parts.length !== 3) return { verified: false, keyId };
-    const header = JSON.parse(new TextDecoder().decode(decodeBase64URL(parts[0]))) as {
+    const header = JSON.parse(
+      new TextDecoder().decode(decodeBase64URL(parts[0])),
+    ) as {
       alg?: string;
       kid?: string;
       trstctl_artifact?: string;
     };
-    if (header.alg !== "RS256" || header.kid !== keyId || header.trstctl_artifact !== "trstctl.audit-evidence/billing-invoice/v1") {
+    if (
+      header.alg !== "RS256" ||
+      header.kid !== keyId ||
+      header.trstctl_artifact !== "trstctl.audit-evidence/billing-invoice/v1"
+    ) {
       return { verified: false, keyId };
     }
-    const jwk = jwks.keys.find((candidate) => candidate.kid === keyId && candidate.kty === "RSA");
-    if (!jwk || (jwk.alg && jwk.alg !== "RS256") || (jwk.use && jwk.use !== "sig")) return { verified: false, keyId };
+    const jwk = jwks.keys.find(
+      (candidate) => candidate.kid === keyId && candidate.kty === "RSA",
+    );
+    if (
+      !jwk ||
+      (jwk.alg && jwk.alg !== "RS256") ||
+      (jwk.use && jwk.use !== "sig")
+    )
+      return { verified: false, keyId };
 
     const payload = decodeBase64URL(parts[1]);
-    if (!equalBytes(payload, canonicalProviderUsageEvidence(document))) return { verified: false, keyId };
-    if (hex(await crypto.subtle.digest("SHA-256", asArrayBuffer(payload))) !== document.digest.toLowerCase()) return { verified: false, keyId };
+    if (!equalBytes(payload, canonicalProviderUsageEvidence(document)))
+      return { verified: false, keyId };
+    if (
+      hex(await crypto.subtle.digest("SHA-256", asArrayBuffer(payload))) !==
+      document.digest.toLowerCase()
+    )
+      return { verified: false, keyId };
 
-    const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      jwk,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
     const verified = await crypto.subtle.verify(
       { name: "RSASSA-PKCS1-v1_5" },
       key,
@@ -577,10 +677,23 @@ export async function verifyProviderUsageEvidence(document: ProviderUsageEvidenc
   }
 }
 
-async function downloadProviderEvidence(customerId: string, periodStart: string, periodEnd: string, format: "json" | "csv"): Promise<void> {
-  const response = await providerFetch(providerEvidencePath(customerId, periodStart, periodEnd, format === "csv" ? "csv" : undefined), {
-    headers: { Accept: format === "csv" ? "text/csv" : "application/json" },
-  });
+async function downloadProviderEvidence(
+  customerId: string,
+  periodStart: string,
+  periodEnd: string,
+  format: "json" | "csv",
+): Promise<void> {
+  const response = await providerFetch(
+    providerEvidencePath(
+      customerId,
+      periodStart,
+      periodEnd,
+      format === "csv" ? "csv" : undefined,
+    ),
+    {
+      headers: { Accept: format === "csv" ? "text/csv" : "application/json" },
+    },
+  );
   const blob = await response.blob();
   const objectURL = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -593,10 +706,16 @@ async function downloadProviderEvidence(customerId: string, periodStart: string,
 /** A187-L1: saves one signed assurance report run exactly as the plane serves
  * it (read back from the archive and verified there); the customer verifies
  * the file offline. */
-async function downloadProviderAssuranceReport(customerId: string, runId: string): Promise<void> {
-  const response = await providerFetch(`/provider/v1/tenants/${encodeURIComponent(customerId)}/assurance-reports/${encodeURIComponent(runId)}`, {
-    headers: { Accept: "application/json" },
-  });
+async function downloadProviderAssuranceReport(
+  customerId: string,
+  runId: string,
+): Promise<void> {
+  const response = await providerFetch(
+    `/provider/v1/tenants/${encodeURIComponent(customerId)}/assurance-reports/${encodeURIComponent(runId)}`,
+    {
+      headers: { Accept: "application/json" },
+    },
+  );
   const blob = await response.blob();
   const objectURL = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -606,19 +725,26 @@ async function downloadProviderAssuranceReport(customerId: string, runId: string
   URL.revokeObjectURL(objectURL);
 }
 
-async function providerCustomerHealth(customerId: string): Promise<ProviderTenantSnapshot> {
-  const snapshot = await providerReq<ProviderTenantSnapshot>(`/provider/v1/tenants/${encodeURIComponent(customerId)}/health`);
+async function providerCustomerHealth(
+  customerId: string,
+): Promise<ProviderTenantSnapshot> {
+  const snapshot = await providerReq<ProviderTenantSnapshot>(
+    `/provider/v1/tenants/${encodeURIComponent(customerId)}/health`,
+  );
   if (
     snapshot.tenant_id !== customerId ||
     typeof snapshot.health !== "string" ||
     snapshot.health.trim() === "" ||
     !Number.isSafeInteger(snapshot.active_certificates) ||
     snapshot.active_certificates < 0 ||
-    (snapshot.workspace_initialized !== undefined && typeof snapshot.workspace_initialized !== "boolean")
+    (snapshot.workspace_initialized !== undefined &&
+      typeof snapshot.workspace_initialized !== "boolean")
   ) {
     // A mismatched or malformed count is UNKNOWN, never another customer's
     // health displayed under the selected customer's label.
-    throw new Error("provider: customer health response does not match the requested customer");
+    throw new Error(
+      "provider: customer health response does not match the requested customer",
+    );
   }
   return snapshot;
 }
@@ -635,177 +761,479 @@ export interface ProviderLeaveResult {
   }[];
 }
 
+export interface ProviderDNSName {
+  name: string;
+  state: "held" | "requested";
+  proven: boolean;
+  proof_since?: string;
+  unproven_reason?: string;
+  proof_record: string;
+  proof_value: string;
+}
+
+export interface ProviderSignInSettings {
+  kind: "own" | "group";
+  issuer?: string;
+  client_id?: string;
+  client_secret_ref?: string;
+  groups: { group: string; roles: string[] }[];
+}
+
+export interface ProviderCustomerSignIn {
+  fixed_mappings: { group?: string; subject?: string; claim?: string }[];
+  live?: ProviderSignInSettings;
+  draft?: ProviderSignInSettings;
+  tested: boolean;
+  used: boolean;
+  sign_in_path: string;
+  test_path: string;
+}
+
+export interface ProviderFirstAdministrator {
+  has_administrator: boolean;
+  invitation?: { id: string; expires_at: string; accepted_at?: string };
+}
+
+export interface ProviderAdministratorLink {
+  invitation_id: string;
+  username: string;
+  link: string;
+  expires_at: string;
+}
+
+function customerPath(customerId: string, rest: string): string {
+  return `/provider/v1/tenants/${encodeURIComponent(customerId)}/${rest}`;
+}
+
 export const providerApi = {
   availability: async (): Promise<boolean | null> => {
     try {
-      const res = await fetch("/auth/methods", { credentials: "same-origin", headers: { Accept: "application/json" } });
+      const res = await fetch("/auth/methods", {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      });
       if (!res.ok) return null;
       const out = (await res.json()) as { provider_plane?: unknown };
-      return typeof out.provider_plane === "boolean" ? out.provider_plane : null;
+      return typeof out.provider_plane === "boolean"
+        ? out.provider_plane
+        : null;
     } catch {
       return null;
     }
   },
   authMethods: async (): Promise<string[]> => {
-    const out = await providerReq<{ methods: string[] | null }>("/provider/v1/auth/methods");
+    const out = await providerReq<{ methods: string[] | null }>(
+      "/provider/v1/auth/methods",
+    );
     return out.methods ?? [];
   },
-  session: (): Promise<ProviderOperator> => providerReq<ProviderOperator>("/provider/v1/auth/session"),
-  signOut: (): Promise<void> => providerReq<void>("/provider/v1/auth/logout", { method: "POST" }),
+  session: (): Promise<ProviderOperator> =>
+    providerReq<ProviderOperator>("/provider/v1/auth/session"),
+  signOut: (): Promise<void> =>
+    providerReq<void>("/provider/v1/auth/logout", { method: "POST" }),
   listTenants: async (): Promise<ProviderTenant[]> => {
-    const out = await providerReq<{ tenants: ProviderTenant[] | null }>("/provider/v1/tenants");
+    const out = await providerReq<{ tenants: ProviderTenant[] | null }>(
+      "/provider/v1/tenants",
+    );
     return out.tenants ?? [];
   },
-  listTemplates: async (): Promise<ProviderTemplate[]> => (await providerReq<ProviderTemplate[] | null>("/provider/v1/templates")) ?? [],
-  getTemplate: (id: string): Promise<ProviderTemplateDetail> => providerReq<ProviderTemplateDetail>(`/provider/v1/templates/${encodeURIComponent(id)}`),
+  listTemplates: async (): Promise<ProviderTemplate[]> =>
+    (await providerReq<ProviderTemplate[] | null>("/provider/v1/templates")) ??
+    [],
+  getTemplate: (id: string): Promise<ProviderTemplateDetail> =>
+    providerReq<ProviderTemplateDetail>(
+      `/provider/v1/templates/${encodeURIComponent(id)}`,
+    ),
   listActivity: async (): Promise<ProviderActivity[]> => {
-    const out = await providerReq<{ items: ProviderActivity[] | null }>("/provider/v1/activity?limit=250");
+    const out = await providerReq<{ items: ProviderActivity[] | null }>(
+      "/provider/v1/activity?limit=250",
+    );
     return out.items ?? [];
   },
   // The activity older than the given sequence number, for the rows past the newest 250.
   listOlderActivity: async (before: number): Promise<ProviderActivity[]> => {
-    const out = await providerReq<{ items: ProviderActivity[] | null }>(`/provider/v1/activity?limit=250&cursor=${before}`);
+    const out = await providerReq<{ items: ProviderActivity[] | null }>(
+      `/provider/v1/activity?limit=250&cursor=${before}`,
+    );
     return out.items ?? [];
   },
   listOperatorAccess: async (): Promise<ProviderOperatorAccess[]> => {
-    const out = await providerReq<{ operators: ProviderOperatorAccess[] | null }>("/provider/v1/operators");
+    const out = await providerReq<{
+      operators: ProviderOperatorAccess[] | null;
+    }>("/provider/v1/operators");
     return out.operators ?? [];
   },
   listRoles: async (): Promise<ProviderRoleCatalog> => {
-    const out = await providerReq<{ roles: ProviderRole[] | null; permissions: ProviderPermission[] | null }>("/provider/v1/roles");
+    const out = await providerReq<{
+      roles: ProviderRole[] | null;
+      permissions: ProviderPermission[] | null;
+    }>("/provider/v1/roles");
     return { roles: out.roles ?? [], permissions: out.permissions ?? [] };
   },
-  putRole: (name: string, input: { description: string; permissions: string[] }): Promise<ProviderRole> =>
-    providerReq<ProviderRole>(`/provider/v1/roles/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(input) }),
-  deleteRole: (name: string): Promise<void> => providerReq<void>(`/provider/v1/roles/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  putRole: (
+    name: string,
+    input: { description: string; permissions: string[] },
+  ): Promise<ProviderRole> =>
+    providerReq<ProviderRole>(
+      `/provider/v1/roles/${encodeURIComponent(name)}`,
+      { method: "PUT", body: JSON.stringify(input) },
+    ),
+  deleteRole: (name: string): Promise<void> =>
+    providerReq<void>(`/provider/v1/roles/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
   listAccessCustomers: async (): Promise<ProviderTenant[]> => {
-    const out = await providerReq<{ tenants: ProviderTenant[] | null }>("/provider/v1/access/customers");
+    const out = await providerReq<{ tenants: ProviderTenant[] | null }>(
+      "/provider/v1/access/customers",
+    );
     return out.tenants ?? [];
   },
+  customerNames: async (
+    id: string,
+  ): Promise<{
+    fixed_names: string[];
+    names: ProviderDNSName[];
+    requested: ProviderDNSName[];
+  }> => providerReq(customerPath(id, "dns-names")),
+  permitName: (id: string, name: string, reason: string): Promise<unknown> =>
+    providerReq(customerPath(id, "dns-names"), {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        ...(reason ? { reason_without_proof: reason } : {}),
+      }),
+    }),
+  checkName: (id: string, name: string): Promise<unknown> =>
+    providerReq(
+      customerPath(id, `dns-names/${encodeURIComponent(name)}/check`),
+      { method: "POST" },
+    ),
+  customerSignIn: (id: string): Promise<ProviderCustomerSignIn> =>
+    providerReq(customerPath(id, "sign-in")),
+  saveSignIn: (
+    id: string,
+    settings: ProviderSignInSettings,
+  ): Promise<ProviderCustomerSignIn> =>
+    providerReq(customerPath(id, "sign-in"), {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    }),
+  switchOnSignIn: (id: string): Promise<ProviderCustomerSignIn> =>
+    providerReq(customerPath(id, "sign-in/switch-on"), { method: "POST" }),
+  switchOffSignIn: (id: string): Promise<ProviderCustomerSignIn> =>
+    providerReq(customerPath(id, "sign-in"), { method: "DELETE" }),
+  firstAdministrator: (id: string): Promise<ProviderFirstAdministrator> =>
+    providerReq(customerPath(id, "administrator-invitation")),
+  inviteAdministrator: (
+    id: string,
+    username: string,
+  ): Promise<ProviderAdministratorLink> =>
+    providerReq(customerPath(id, "administrator-invitation"), {
+      method: "POST",
+      body: JSON.stringify({ username }),
+    }),
+  withdrawInvitation: (
+    id: string,
+    invitation: string,
+  ): Promise<ProviderFirstAdministrator> =>
+    providerReq(
+      customerPath(
+        id,
+        `administrator-invitation/${encodeURIComponent(invitation)}`,
+      ),
+      { method: "DELETE" },
+    ),
   customerHealth: providerCustomerHealth,
-  operatorLeave: (operatorId: string, reason: string): Promise<ProviderLeaveResult> =>
-    providerReq<ProviderLeaveResult>(`/provider/v1/operators/${encodeURIComponent(operatorId)}/leave`, { method: "POST", body: JSON.stringify({ reason }) }),
-  directoryReadiness: (): Promise<{ directory_connected: boolean; without_account: { operator_id: string; customers: number }[] | null }> =>
-    providerReq("/provider/v1/directory/readiness"),
-  openWorkSession: (customerId: string, input: { role: string; reason: string; minutes: number }): Promise<{ id: string }> =>
-    providerReq<{ id: string }>(`/provider/v1/tenants/${encodeURIComponent(customerId)}/work-sessions`, { method: "POST", body: JSON.stringify(input) }),
+  operatorLeave: (
+    operatorId: string,
+    reason: string,
+  ): Promise<ProviderLeaveResult> =>
+    providerReq<ProviderLeaveResult>(
+      `/provider/v1/operators/${encodeURIComponent(operatorId)}/leave`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+    ),
+  directoryReadiness: (): Promise<{
+    directory_connected: boolean;
+    without_account: { operator_id: string; customers: number }[] | null;
+  }> => providerReq("/provider/v1/directory/readiness"),
+  openWorkSession: (
+    customerId: string,
+    input: { role: string; reason: string; minutes: number },
+  ): Promise<{ id: string }> =>
+    providerReq<{ id: string }>(
+      `/provider/v1/tenants/${encodeURIComponent(customerId)}/work-sessions`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
   enterWorkSession: (customerId: string, workId: string): Promise<void> =>
-    providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(customerId)}/work-sessions/${encodeURIComponent(workId)}/enter`, { method: "POST" }),
+    providerReq<void>(
+      `/provider/v1/tenants/${encodeURIComponent(customerId)}/work-sessions/${encodeURIComponent(workId)}/enter`,
+      { method: "POST" },
+    ),
   customerIsolation: (customerId: string): Promise<ProviderCustomerIsolation> =>
-    providerReq<ProviderCustomerIsolation>(`/provider/v1/tenants/${encodeURIComponent(customerId)}/isolation`),
+    providerReq<ProviderCustomerIsolation>(
+      `/provider/v1/tenants/${encodeURIComponent(customerId)}/isolation`,
+    ),
   assuranceReports: (customerId: string): Promise<ProviderAssuranceReports> =>
-    providerReq<ProviderAssuranceReports>(`/provider/v1/tenants/${encodeURIComponent(customerId)}/assurance-reports`),
+    providerReq<ProviderAssuranceReports>(
+      `/provider/v1/tenants/${encodeURIComponent(customerId)}/assurance-reports`,
+    ),
   downloadAssuranceReport: downloadProviderAssuranceReport,
-  overview: (query: ProviderOverviewQuery): Promise<{ customers: ProviderCustomerOverview[] }> =>
-    providerReq<{ customers: ProviderCustomerOverview[] }>(providerOverviewPath(query)),
-  downloadOverview: (query: ProviderOverviewQuery): Promise<void> => downloadProviderOverview(query),
-  usageEvidence: (customerId: string, periodStart: string, periodEnd: string): Promise<ProviderUsageEvidence> =>
-    providerReq<ProviderUsageEvidence>(providerEvidencePath(customerId, periodStart, periodEnd)),
-  evidenceVerificationKeys: (): Promise<ProviderEvidenceJWKSet> => providerReq<ProviderEvidenceJWKSet>("/provider/v1/evidence/verification-keys"),
-  verifyUsageEvidence: async (document: ProviderUsageEvidence): Promise<ProviderEvidenceVerification> =>
-    verifyProviderUsageEvidence(document, await providerApi.evidenceVerificationKeys()),
-  downloadUsageEvidence: (customerId: string, periodStart: string, periodEnd: string, format: "json" | "csv"): Promise<void> =>
+  overview: (
+    query: ProviderOverviewQuery,
+  ): Promise<{ customers: ProviderCustomerOverview[] }> =>
+    providerReq<{ customers: ProviderCustomerOverview[] }>(
+      providerOverviewPath(query),
+    ),
+  downloadOverview: (query: ProviderOverviewQuery): Promise<void> =>
+    downloadProviderOverview(query),
+  usageEvidence: (
+    customerId: string,
+    periodStart: string,
+    periodEnd: string,
+  ): Promise<ProviderUsageEvidence> =>
+    providerReq<ProviderUsageEvidence>(
+      providerEvidencePath(customerId, periodStart, periodEnd),
+    ),
+  evidenceVerificationKeys: (): Promise<ProviderEvidenceJWKSet> =>
+    providerReq<ProviderEvidenceJWKSet>(
+      "/provider/v1/evidence/verification-keys",
+    ),
+  verifyUsageEvidence: async (
+    document: ProviderUsageEvidence,
+  ): Promise<ProviderEvidenceVerification> =>
+    verifyProviderUsageEvidence(
+      document,
+      await providerApi.evidenceVerificationKeys(),
+    ),
+  downloadUsageEvidence: (
+    customerId: string,
+    periodStart: string,
+    periodEnd: string,
+    format: "json" | "csv",
+  ): Promise<void> =>
     downloadProviderEvidence(customerId, periodStart, periodEnd, format),
   grantOperatorAccess: (
     operatorId: string,
-    input: { customer_id: string; operations: ProviderOperation[]; expires_at?: string },
+    input: {
+      customer_id: string;
+      operations: ProviderOperation[];
+      expires_at?: string;
+    },
   ): Promise<ProviderOperatorAccess> =>
-    providerReq<ProviderOperatorAccess>(`/provider/v1/operators/${encodeURIComponent(operatorId)}/delegations`, {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
+    providerReq<ProviderOperatorAccess>(
+      `/provider/v1/operators/${encodeURIComponent(operatorId)}/delegations`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
   revokeOperatorAccess: (
     operatorId: string,
-    input: { customer_id: string; operations: ProviderOperation[]; reason: string },
+    input: {
+      customer_id: string;
+      operations: ProviderOperation[];
+      reason: string;
+    },
   ): Promise<ProviderOperatorAccess> =>
-    providerReq<ProviderOperatorAccess>(`/provider/v1/operators/${encodeURIComponent(operatorId)}/revocations`, {
+    providerReq<ProviderOperatorAccess>(
+      `/provider/v1/operators/${encodeURIComponent(operatorId)}/revocations`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
+  setOperatorRole: (
+    operatorId: string,
+    role: ProviderOperatorRole,
+  ): Promise<ProviderOperatorAccess> =>
+    providerReq<ProviderOperatorAccess>(
+      `/provider/v1/operators/${encodeURIComponent(operatorId)}/role`,
+      {
+        method: "POST",
+        body: JSON.stringify({ role }),
+      },
+    ),
+  provisionTenant: (input: {
+    slug: string;
+    name: string;
+  }): Promise<ProviderTenant> =>
+    providerReq<ProviderTenant>("/provider/v1/tenants", {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  setOperatorRole: (operatorId: string, role: ProviderOperatorRole): Promise<ProviderOperatorAccess> =>
-    providerReq<ProviderOperatorAccess>(`/provider/v1/operators/${encodeURIComponent(operatorId)}/role`, {
-      method: "POST",
-      body: JSON.stringify({ role }),
-    }),
-  provisionTenant: (input: { slug: string; name: string }): Promise<ProviderTenant> =>
-    providerReq<ProviderTenant>("/provider/v1/tenants", { method: "POST", body: JSON.stringify(input) }),
   suspendTenant: (id: string): Promise<void> =>
-    providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(id)}/suspend`, { method: "POST", body: JSON.stringify({}) }),
+    providerReq<void>(
+      `/provider/v1/tenants/${encodeURIComponent(id)}/suspend`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
   resumeTenant: (id: string): Promise<void> =>
-    providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(id)}/resume`, { method: "POST", body: JSON.stringify({}) }),
-  offboardTenant: (id: string, requestEventId?: string): Promise<void> =>
-    providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(id)}/offboard`, {
+    providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(id)}/resume`, {
       method: "POST",
-      body: JSON.stringify(requestEventId ? { request_event_id: requestEventId } : {}),
+      body: JSON.stringify({}),
     }),
-  getQuota: (id: string): Promise<ProviderQuota> => providerReq<ProviderQuota>(`/provider/v1/tenants/${encodeURIComponent(id)}/quota`),
+  offboardTenant: (id: string, requestEventId?: string): Promise<void> =>
+    providerReq<void>(
+      `/provider/v1/tenants/${encodeURIComponent(id)}/offboard`,
+      {
+        method: "POST",
+        body: JSON.stringify(
+          requestEventId ? { request_event_id: requestEventId } : {},
+        ),
+      },
+    ),
+  getQuota: (id: string): Promise<ProviderQuota> =>
+    providerReq<ProviderQuota>(
+      `/provider/v1/tenants/${encodeURIComponent(id)}/quota`,
+    ),
   setQuota: (id: string, quota: ProviderQuota): Promise<void> =>
-    providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(id)}/quota`, { method: "PUT", body: JSON.stringify(quota) }),
+    providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(id)}/quota`, {
+      method: "PUT",
+      body: JSON.stringify(quota),
+    }),
   billingCompanies: (id: string): Promise<ProviderBillingCompanies> =>
-    providerReq<ProviderBillingCompanies>(`/provider/v1/tenants/${encodeURIComponent(id)}/billing-companies`).then((view) => ({
+    providerReq<ProviderBillingCompanies>(
+      `/provider/v1/tenants/${encodeURIComponent(id)}/billing-companies`,
+    ).then((view) => ({
       ...view,
       // A deployment with no billing system has no targets, not a missing list.
       targets: view.targets ?? [],
       companies: view.companies ?? [],
     })),
-  setBillingCompany: (id: string, target: string, externalCompanyId: string): Promise<void> =>
-    providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(id)}/billing-companies/${encodeURIComponent(target)}`, {
-      method: "PUT",
-      body: JSON.stringify({ external_company_id: externalCompanyId }),
-    }),
-  billingSyncPushes: (id: string): Promise<{ pushes: ProviderBillingSyncPush[] }> =>
-    providerReq<{ pushes: ProviderBillingSyncPush[] }>(`/provider/v1/tenants/${encodeURIComponent(id)}/billing-sync`),
+  setBillingCompany: (
+    id: string,
+    target: string,
+    externalCompanyId: string,
+  ): Promise<void> =>
+    providerReq<void>(
+      `/provider/v1/tenants/${encodeURIComponent(id)}/billing-companies/${encodeURIComponent(target)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ external_company_id: externalCompanyId }),
+      },
+    ),
+  billingSyncPushes: (
+    id: string,
+  ): Promise<{ pushes: ProviderBillingSyncPush[] }> =>
+    providerReq<{ pushes: ProviderBillingSyncPush[] }>(
+      `/provider/v1/tenants/${encodeURIComponent(id)}/billing-sync`,
+    ),
   psaTickets: (id: string): Promise<{ tickets: ProviderPSATicket[] }> =>
-    providerReq<{ tickets: ProviderPSATicket[] }>(`/provider/v1/tenants/${encodeURIComponent(id)}/psa-tickets`),
+    providerReq<{ tickets: ProviderPSATicket[] }>(
+      `/provider/v1/tenants/${encodeURIComponent(id)}/psa-tickets`,
+    ),
   rmmDevices: (id: string): Promise<{ devices: ProviderRMMDevice[] }> =>
-    providerReq<{ devices: ProviderRMMDevice[] }>(`/provider/v1/tenants/${encodeURIComponent(id)}/rmm-devices`),
+    providerReq<{ devices: ProviderRMMDevice[] }>(
+      `/provider/v1/tenants/${encodeURIComponent(id)}/rmm-devices`,
+    ),
   docRecords: (id: string): Promise<{ records: ProviderDocRecord[] }> =>
-    providerReq<{ records: ProviderDocRecord[] }>(`/provider/v1/tenants/${encodeURIComponent(id)}/doc-records`),
-  rmmAction: (id: string, target: string, device: string, action: "install" | "upgrade" | "remove"): Promise<ProviderRMMActionResult> =>
+    providerReq<{ records: ProviderDocRecord[] }>(
+      `/provider/v1/tenants/${encodeURIComponent(id)}/doc-records`,
+    ),
+  rmmAction: (
+    id: string,
+    target: string,
+    device: string,
+    action: "install" | "upgrade" | "remove",
+  ): Promise<ProviderRMMActionResult> =>
     providerReq<ProviderRMMActionResult>(
       `/provider/v1/tenants/${encodeURIComponent(id)}/rmm-devices/${encodeURIComponent(target)}/${encodeURIComponent(device)}/actions`,
       { method: "POST", body: JSON.stringify({ action }) },
     ),
   clearBillingCompany: (id: string, target: string): Promise<void> =>
-    providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(id)}/billing-companies/${encodeURIComponent(target)}`, { method: "DELETE" }),
+    providerReq<void>(
+      `/provider/v1/tenants/${encodeURIComponent(id)}/billing-companies/${encodeURIComponent(target)}`,
+      { method: "DELETE" },
+    ),
   getBrand: async (id: string): Promise<ProviderBrandSnapshot> => {
-    const brand = await providerReq<ProviderBrandSnapshot>(`/provider/v1/tenants/${encodeURIComponent(id)}/brand`);
-    if (!brand || brand.tenant_id !== id || typeof brand.revision !== "string" || brand.revision.length === 0) {
-      throw new Error("provider: brand readback does not match the requested customer or revision");
+    const brand = await providerReq<ProviderBrandSnapshot>(
+      `/provider/v1/tenants/${encodeURIComponent(id)}/brand`,
+    );
+    if (
+      !brand ||
+      brand.tenant_id !== id ||
+      typeof brand.revision !== "string" ||
+      brand.revision.length === 0
+    ) {
+      throw new Error(
+        "provider: brand readback does not match the requested customer or revision",
+      );
     }
     return brand;
   },
-  setBrand: (id: string, brand: ProviderBrand, revision: string): Promise<void> =>
+  setBrand: (
+    id: string,
+    brand: ProviderBrand,
+    revision: string,
+  ): Promise<void> =>
     providerReq<void>(`/provider/v1/tenants/${encodeURIComponent(id)}/brand`, {
       method: "PUT",
       body: JSON.stringify(brand),
       headers: { "If-Match": JSON.stringify(revision) },
     }),
   runIsolationDrill: (): Promise<ProviderDrillReport> =>
-    providerReq<ProviderDrillReport>("/provider/v1/isolation-drill", { method: "POST", body: JSON.stringify({}) }),
-  requestBreakGlass: (input: { tenant_id: string; reason: string; ttl: string }): Promise<ProviderBreakGlassGrant> =>
-    providerReq<ProviderBreakGlassGrant>("/provider/v1/breakglass", { method: "POST", body: JSON.stringify(input) }),
-  listBreakGlass: async (customerId: string, before = ""): Promise<ProviderBreakGlassGrantPage> => {
+    providerReq<ProviderDrillReport>("/provider/v1/isolation-drill", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  requestBreakGlass: (input: {
+    tenant_id: string;
+    reason: string;
+    ttl: string;
+  }): Promise<ProviderBreakGlassGrant> =>
+    providerReq<ProviderBreakGlassGrant>("/provider/v1/breakglass", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  listBreakGlass: async (
+    customerId: string,
+    before = "",
+  ): Promise<ProviderBreakGlassGrantPage> => {
     const query = new URLSearchParams({ limit: "25" });
     if (before) query.set("before", before);
-    const page = await providerReq<ProviderBreakGlassGrantPage>(`/provider/v1/tenants/${encodeURIComponent(customerId)}/breakglass?${query.toString()}`);
-    if (!Array.isArray(page.items) || page.items.some((grant) => grant.tenant_id !== customerId)) {
-      throw new Error("provider: emergency queue does not match the selected customer");
+    const page = await providerReq<ProviderBreakGlassGrantPage>(
+      `/provider/v1/tenants/${encodeURIComponent(customerId)}/breakglass?${query.toString()}`,
+    );
+    if (
+      !Array.isArray(page.items) ||
+      page.items.some((grant) => grant.tenant_id !== customerId)
+    ) {
+      throw new Error(
+        "provider: emergency queue does not match the selected customer",
+      );
     }
     return page;
   },
-  consentBreakGlass: (grantId: string, tenantId: string, approve = true): Promise<ProviderBreakGlassGrant> =>
-    providerReq<ProviderBreakGlassGrant>(`/provider/v1/breakglass/${encodeURIComponent(grantId)}/consent`, {
-      method: "POST",
-      body: JSON.stringify({ tenant_id: tenantId, approve }),
-    }),
-  breakGlassResults: async (grantId: string, customerId: string): Promise<ProviderTenantSnapshot> => {
-    const snapshot = await providerReq<ProviderTenantSnapshot>(`/provider/v1/breakglass/${encodeURIComponent(grantId)}/results`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-    if (snapshot.tenant_id !== customerId || !Number.isSafeInteger(snapshot.active_certificates) || snapshot.active_certificates < 0) {
-      throw new Error("provider: emergency result does not match the selected customer");
+  consentBreakGlass: (
+    grantId: string,
+    tenantId: string,
+    approve = true,
+  ): Promise<ProviderBreakGlassGrant> =>
+    providerReq<ProviderBreakGlassGrant>(
+      `/provider/v1/breakglass/${encodeURIComponent(grantId)}/consent`,
+      {
+        method: "POST",
+        body: JSON.stringify({ tenant_id: tenantId, approve }),
+      },
+    ),
+  breakGlassResults: async (
+    grantId: string,
+    customerId: string,
+  ): Promise<ProviderTenantSnapshot> => {
+    const snapshot = await providerReq<ProviderTenantSnapshot>(
+      `/provider/v1/breakglass/${encodeURIComponent(grantId)}/results`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+    if (
+      snapshot.tenant_id !== customerId ||
+      !Number.isSafeInteger(snapshot.active_certificates) ||
+      snapshot.active_certificates < 0
+    ) {
+      throw new Error(
+        "provider: emergency result does not match the selected customer",
+      );
     }
     return snapshot;
   },

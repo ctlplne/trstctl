@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { withOrganization } from "@/lib/organizationSignIn";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -70,6 +71,8 @@ export function Setup() {
   const [resetLink] = useState(() => resetFromFragment(window.location.hash));
   const [invitation] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("invite"));
   const [contactEmail] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("email"));
+  // A link that a provider made names the organization of the new administrator.
+  const [organization] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("org") ?? "");
   const isInvite = invitation !== null;
   const [assigned, setAssigned] = useState<InvitationOffer | null>(null);
   const [previewError, setPreviewError] = useState("");
@@ -115,7 +118,13 @@ export function Setup() {
           referrerPolicy: "no-referrer",
           signal: controller.signal,
           headers: { "Content-Type": "application/json", "Idempotency-Key": newIdempotencyKey() },
-          body: JSON.stringify({ invitation_id: invitation, username: resetLink.user, code: initialCode, ...(contactEmail ? { email: contactEmail } : {}) }),
+          body: JSON.stringify({
+            invitation_id: invitation,
+            username: resetLink.user,
+            code: initialCode,
+            ...(contactEmail ? { email: contactEmail } : {}),
+            ...(organization ? { organization } : {}),
+          }),
         });
         if (controller.signal.aborted) return;
         if (!response.ok) {
@@ -134,7 +143,7 @@ export function Setup() {
     }
     void preview();
     return () => controller.abort();
-  }, [invitation, initialCode, resetLink.user, contactEmail, attempt]);
+  }, [invitation, initialCode, resetLink.user, contactEmail, organization, attempt]);
 
   const schema = z
     .object({
@@ -175,7 +184,7 @@ export function Setup() {
         referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json", Accept: "application/json", "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({
-          ...(isInvite ? { invitation_id: invitation, ...(contactEmail ? { email: contactEmail } : {}) } : {}),
+          ...(isInvite ? { invitation_id: invitation, ...(contactEmail ? { email: contactEmail } : {}), ...(organization ? { organization } : {}) } : {}),
           code: values.code,
           username: values.username,
           passphrase: values.passphrase,
@@ -251,7 +260,7 @@ export function Setup() {
             {resetDone ? (
               <div className="space-y-4" role="status">
                 <p className="text-body">{translateNow(isInvite ? (inviteAdmin ? "auth.invite.done" : "auth.invite.newDone") : "auth.setup.resetDone")}</p>
-                <Link to="/login" className={`${buttonVariants()} min-h-11 w-full`}>
+                <Link to={withOrganization("/login", organization)} className={`${buttonVariants()} min-h-11 w-full`}>
                   {translateNow("auth.setup.toSignIn")}
                 </Link>
               </div>
@@ -280,7 +289,7 @@ export function Setup() {
             ) : alreadyDone ? (
               <div className="space-y-4" role="status">
                 <p className="text-body">{translateNow("auth.setup.alreadyDone")}</p>
-                <Link to="/login" className={`${buttonVariants()} min-h-11 w-full`}>
+                <Link to={withOrganization("/login", organization)} className={`${buttonVariants()} min-h-11 w-full`}>
                   {translateNow("auth.setup.toSignIn")}
                 </Link>
               </div>

@@ -93,7 +93,13 @@ export function AdministratorInvitation({ open: controlledOpen, onClose, onIssue
         return;
       }
       const url = new URL("/setup", window.location.origin);
-      url.hash = new URLSearchParams({ invite: grant.invitation_id, code: grant.code, user: username, ...(email ? { email } : {}) }).toString();
+      url.hash = new URLSearchParams({
+        invite: grant.invitation_id,
+        code: grant.code,
+        user: username,
+        ...(email ? { email } : {}),
+        ...(grant.organization ? { org: grant.organization } : {}),
+      }).toString();
       setIssued({ summary: invitationSummary(username, role), link: url.href });
       onIssued?.();
     } catch {

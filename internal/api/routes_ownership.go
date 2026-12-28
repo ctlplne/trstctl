@@ -139,6 +139,7 @@ func (a *API) extractedRouteGroups() []route {
 	out = append(out, a.localPassphraseRoutes()...)     // see local_passphrase.go
 	out = append(out, a.providerPermissionsRoutes()...) // see provider_permissions.go
 	out = append(out, a.dnsNameRoutes()...)             // see dns_names.go
+	out = append(out, a.signInRoutes()...)              // see organization_signin.go
 	out = append(out, a.uncertainDeliveriesRoutes()...) // see uncertain_deliveries.go
 	out = append(out, a.revocationHealthRoutes()...)    // see revocation_health.go
 	out = append(out, a.verificationSuggestionRoutes()...)

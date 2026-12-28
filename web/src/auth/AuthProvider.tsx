@@ -1,4 +1,5 @@
 import { bindFirstCertificatePrincipal } from "@/lib/firstCertificateMemory";
+import { withOrganization } from "@/lib/organizationSignIn";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { bootstrapApi as api, loginURL } from "@/lib/bootstrapApi";
 import {
@@ -330,7 +331,7 @@ export function beginLogin(returnTo?: string, options?: { reauth?: boolean }) {
   if (returnTo) params.set("return_to", returnTo);
   if (options?.reauth) params.set("reauth", "1");
   const query = params.toString();
-  window.location.assign(query ? `${loginURL}?${query}` : loginURL);
+  window.location.assign(withOrganization(query ? `${loginURL}?${query}` : loginURL));
 }
 
 /** beginKerberosLogin sends the browser to the Negotiate-challenged login route (A79). */

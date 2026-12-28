@@ -29,6 +29,7 @@ func TestEESystemPoolProductionUseInventory(t *testing.T) {
 		"provider/pgstore.go":               {6, "the provider's own customer register and emergency-access grants, read by customer ID after authorization"},
 		"provider/directory_readiness.go":   {1, "provider operator grants are read before any customer is selected"},
 		"provider/dns_names_store.go":       {2, "two customers never hold overlapping names on the shared CA"},
+		"provider/sign_in.go":               {1, "two customers never share an identity provider or a group; only the matching customer's ID is used"},
 		"provider/delegation_store.go":      {1, "provider operator grants live in one partition of the provider"},
 		"provider/eventsource.go":           {5, "the provider projection writes its own authority and brand tables and rebuilds them"},
 		"provider/projection_receipts.go":   {1, "recovery replays the provider partition's history in one transaction"},

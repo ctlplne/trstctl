@@ -229,6 +229,11 @@ Outside `ee/`:
 | `internal/store/provider_work_bound.go` | stays | A customer sees, approves and ends its provider's access without a license. |
 | `internal/store/provider_work_privacy.go` | stays | A customer sees, approves and ends its provider's access without a license. |
 | `internal/store/provider_suspend_commands.go` | stays | A customer sees, approves and ends its provider's access without a license. |
+| `internal/api/provider_invitation.go` | stays | The one invitation mechanism lives in Core; only the Provider plane in ee/ makes such a link, and a link already made works after a license lapses. |
+| `internal/orchestrator/provider_invitation.go` | stays | The one invitation mechanism lives in Core; only the Provider plane in ee/ makes such a link. |
+| `internal/store/provider_invitation.go` | stays | Projections and local sign-in call these to replay history and to let an invited administrator in. |
+| `internal/api/organization_signin.go` | stays | Runs a sign-in that is switched on, also after a license lapses, so that nobody is locked out; only ee/provider records or changes one. |
+| `internal/server/organization_signin.go` | stays | Runs a sign-in that is switched on, also after a license lapses; only ee/provider records or changes one. |
 | `internal/assurance` | stays | A customer's own assurance report is free. |
 | `internal/api/customer_assurance_report.go` | stays | A customer's own assurance report is free. |
 | `internal/tenancy` | stays | Every installation uses these. |

@@ -42,6 +42,8 @@ var (
 	ErrTaken = errors.New("this name, or a part of it, already belongs to another organization on this installation")
 	// ErrNothingToAsk is a tenant that no provider keeps.
 	ErrNothingToAsk = errors.New("no provider keeps this organization, so there is nobody to ask; the deployment operator assigns names in the settings file")
+	// ErrUnproven is a name whose control nobody has shown.
+	ErrUnproven = errors.New("it is not shown that your organization controls this domain")
 	// ErrHeld is a name that the tenant already has.
 	ErrHeld = errors.New("your organization already has this name")
 	// ErrTooManyRequests is a tenant with as many waiting requests as it may have.

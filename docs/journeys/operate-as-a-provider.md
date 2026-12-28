@@ -42,31 +42,92 @@ This is the order. Each step links to the detail further down.
    ```
 
 4. **Sign in** at `/provider` with your second factor.
-5. **Create the customer** in **Provision a customer**. A short name uses letters, digits,
-   hyphens, dots and underscores.
-6. **Give the customer its names.** Say which domains the built-in CA may certify for this
-   customer. The names below each one are included. The change holds at once, on every replica,
-   with no restart. With a provider operator's token and `name.json` holding `{"name": "acme.example"}`:
+5. **Take on the customer** under **Take on a customer** in the Provider console. The page leads
+   through the five steps below and says which are done. No step needs a restart, and each change
+   holds on every replica at once. The same steps from a script, with a provider operator's token
+   (`--token`) and `--server`:
+
+6. **Name.** A short name uses letters, digits, hyphens, dots and underscores.
 
    ```sh
+   echo '{"slug":"acme","name":"Acme"}' > customer.json
+   trstctl-cli provider customers create -f customer.json
+   ```
+
+7. **Domain names.** Say which domains the built-in CA may certify for this customer. The names
+   below each one are included.
+
+   ```sh
+   echo '{"name":"acme.example"}' > name.json
    trstctl-cli provider customers dns-names permit <customer ID> -f name.json
-   trstctl-cli provider customers dns-names list <customer ID>
    ```
 
-   Then give it its sign-in: add the mapping of its administrators under
-   `auth.oidc.tenant_mappings` and restart. The sign-in of a customer is not yet changed from
-   the console.
-7. **Make the customer's first credential** on the host, while nobody there holds the workspace:
+   The first answer is a refusal that names a TXT record, `_trstctl-domain.acme.example`, and a
+   value that belongs to this customer. Whoever runs the domain publishes it; then repeat the
+   command. To permit a name without the proof, add `"reason_without_proof": "..."` to the file.
+   The reason is recorded in the customer's history. The list shows each name as proven or not
+   proven and since when; the record is looked up again once a day, and at once with
+   `provider customers dns-names check <customer ID> <name>`. A name that stops being proven
+   stays permitted until you withdraw it. A customer's own request for more names needs the proof.
+
+8. **Sign-in.** Use the customer's own OpenID Connect provider, or a group of your own shared one
+   (`auth.oidc`, which then needs `auth.oidc.groups_claim`). Save it as a draft:
 
    ```sh
-   trstctl token create --tenant <customer ID> --scopes '*' --expires-in 24h --reason "first setup"
+   echo '{"kind":"group","groups":[{"group":"acme-admins","roles":["admin"]}]}' > signin.json
+   trstctl-cli provider customers sign-in set <customer ID> -f signin.json
    ```
 
-   Once the customer's own people hold the workspace, every token of your host needs
-   `--reason`, ends after 24 hours unless they allow longer, and is shown to them.
-8. **Staff.** Grant each operator only the operations they need, per customer, in the Provider
-   console. `work` lets them open a work session once the customer allows a role.
-9. **Repeat** steps 3 and 5 to 8 for the next customer.
+   For the customer's own identity provider the file is
+   `{"kind":"own","issuer":"https://login.acme.example","client_id":"...","groups":[...]}`. Register
+   `<your address>/auth/callback` there as the redirect address. A client secret is given by
+   reference only: the customer's organization keeps it as the secret
+   `sign-in/login.acme.example` and the file says
+   `"client_secret_ref":"secret://sign-in/login.acme.example"`, so no other secret can be sent there.
+   The address has to be `https` and public: the server never calls its own machine or your private
+   network for a customer. An identity provider inside your network goes into the settings file.
+
+   Test the draft: a member of the administrator group opens `test_path` from the answer on your
+   console's address and signs in. No session is opened; the draft is marked as tested. Then:
+
+   ```sh
+   trstctl-cli provider customers sign-in switch-on <customer ID>
+   ```
+
+   The customer signs in at `/login?organization=<short name or ID>`; with your shared identity
+   provider the plain sign-in page finds the customer by the person's group. An identity provider
+   and a group belong to one customer only, and a customer's identity provider lets nobody into
+   another customer. A draft, a wrong setting or `sign-in switch-off` signs nobody out. The
+   customer's administrator may later change its own identity provider
+   (`tenant sign-in`); a group of yours only you change. Once the customer's own people hold it,
+   you can save or switch on a sign-in only if they allow you to `enroll`, because a sign-in
+   decides who becomes an administrator. Lines in `auth.oidc.tenant_mappings`
+   keep working and are shown as fixed. SAML, LDAP and Windows sign-in per customer are still set
+   in the settings file.
+
+9. **Staff.** Grant each operator only the operations they need, per customer. `work` lets them
+   open a work session once the customer allows a role.
+
+   ```sh
+   echo '{"customer_id":"<customer ID>","operations":["read","provision"]}' > grant.json
+   trstctl-cli provider operators grant <operator ID> -f grant.json
+   ```
+
+10. **First administrator.** For a customer that never had one, make one link:
+
+    ```sh
+    echo '{"username":"jane.doe"}' > admin.json
+    trstctl-cli provider customers administrator invite <customer ID> -f admin.json
+    ```
+
+    The link is shown once, works once, ends after 72 hours and can be withdrawn
+    (`administrator withdraw <customer ID> <invitation ID> --force`). The person chooses a
+    passphrase and signs in at `/login?organization=<customer ID>`, with that passphrase or a
+    passkey, also while the new sign-in is not yet working. The customer's history names who made
+    the link. Once the customer has an administrator, no further link can be made. Set
+    `server.public_origin`, or the link has no host name.
+
+11. **Repeat** steps 3 and 6 to 10 for the next customer.
 
 After that, day by day:
 
@@ -927,7 +988,7 @@ cannot change that list: only the tenant's own administrator can.
 | `brand` | The tenant's brand | allow | allow |
 | `suspend` | Pause and resume | allow | allow |
 | `export` | Sending tenant records to a PSA or documentation system | allow | refuse |
-| `enroll` | Enrolling agents through an RMM | allow | refuse |
+| `enroll` | Enrolling agents through an RMM; changing who can sign in once the customer is claimed | allow | refuse |
 | `offboard` | Offboarding the tenant | allow | refuse |
 
 A customer is **claimed** as soon as one of its own people has signed in with an

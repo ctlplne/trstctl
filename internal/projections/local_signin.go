@@ -174,7 +174,7 @@ type LocalResetConsumed struct {
 }
 
 func init() {
-	for _, t := range []string{EventAdministratorInvitationIssued, EventAdministratorInvitationAccepted, EventMemberInvitationIssued, EventMemberInvitationAccepted, EventLocalWebAuthnRegistered, EventLocalWebAuthnUsed, EventLocalWebAuthnCounterWarning, EventLocalResetIssued, EventLocalResetConsumed, EventLocalCredentialSet, EventLocalCredentialRemoved, EventLocalSignInSucceeded, EventLocalSignInFailuresSummary} {
+	for _, t := range []string{EventAdministratorInvitationIssued, EventAdministratorInvitationAccepted, EventMemberInvitationIssued, EventMemberInvitationAccepted, EventProviderInvitationIssued, EventProviderInvitationAccepted, EventProviderInvitationWithdrawn, EventLocalWebAuthnRegistered, EventLocalWebAuthnUsed, EventLocalWebAuthnCounterWarning, EventLocalResetIssued, EventLocalResetConsumed, EventLocalCredentialSet, EventLocalCredentialRemoved, EventLocalSignInSucceeded, EventLocalSignInFailuresSummary} {
 		knownSchemaVersions[t] = map[int]bool{1: true}
 	}
 	knownSchemaVersions[EventAdministratorInvitationIssued][RoleInvitationSchema] = true
@@ -390,6 +390,17 @@ func addLocalSignInPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pri
 		}
 		policies[privacyEventPolicyKey{member, 1}] = privacyRules(fields...)
 	}
+	operator := privacyRule("/operator", events.PrivacyFieldIdentityExact)
+	for provider, kind := range map[string]string{EventProviderInvitationIssued: EventAdministratorInvitationIssued,
+		EventProviderInvitationAccepted: EventMemberInvitationAccepted} {
+		fields := append([]events.PrivacyFieldRule{}, policies[privacyEventPolicyKey{kind, 1}].Rules...)
+		if provider == EventProviderInvitationIssued {
+			fields = append(fields, operator)
+		}
+		policies[privacyEventPolicyKey{provider, 1}] = privacyRules(fields...)
+	}
+	policies[privacyEventPolicyKey{EventProviderInvitationWithdrawn, 1}] = privacyRules(
+		privacyRule("/id", events.PrivacyFieldOpaqueExact), operator, privacyRule("/at", events.PrivacyFieldOpaqueExact))
 	policies[privacyEventPolicyKey{EventLocalCredentialSet, LocalCredentialGrantSchemaVersion}] = privacyRules(
 		privacyRule("/subject", events.PrivacyFieldIdentityExact), privacyRule("/sealed_hash", events.PrivacyFieldOpaqueExact),
 		privacyRule("/set_at", events.PrivacyFieldOpaqueExact), privacyRule("/reason", events.PrivacyFieldOpaqueExact),
@@ -397,6 +408,9 @@ func addLocalSignInPrivacyPolicies(policies map[privacyEventPolicyKey]events.Pri
 }
 
 func addLocalSignInPrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
+	shapes[privacyEventPolicyKey{EventProviderInvitationIssued, 1}] = privacyPayloadShape[ProviderInvitationIssued]()
+	shapes[privacyEventPolicyKey{EventProviderInvitationAccepted, 1}] = privacyPayloadShape[MemberInvitationAccepted]()
+	shapes[privacyEventPolicyKey{EventProviderInvitationWithdrawn, 1}] = privacyPayloadShape[ProviderInvitationWithdrawn]()
 	shapes[privacyEventPolicyKey{EventAdministratorInvitationIssued, RoleInvitationSchema}] = privacyPayloadShape[MemberInvitationIssued]()
 	shapes[privacyEventPolicyKey{EventAdministratorInvitationAccepted, RoleInvitationSchema}] = privacyPayloadShape[MemberInvitationAccepted]()
 	shapes[privacyEventPolicyKey{EventMemberInvitationIssued, 1}] = privacyPayloadShape[OwnRoleInvitationIssued]()

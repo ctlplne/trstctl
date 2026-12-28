@@ -28,6 +28,14 @@ var providerOperations = []providerOperation{
 	{"GET", "/provider/v1/tenants/{id}/dns-names", "listProviderTenantDNSNames", "List the DNS names the built-in issuing CA may certify for a customer, and the names it asked for", "200", "", "ProviderDNSNames", false, false, false},
 	{"POST", "/provider/v1/tenants/{id}/dns-names", "permitProviderTenantDNSName", "Permit one DNS name, and the names below it, for a customer", "200", "ProviderDNSNameRequest", "ProviderDNSNames", false, false, false},
 	{"DELETE", "/provider/v1/tenants/{id}/dns-names/{name}", "withdrawProviderTenantDNSName", "Take a DNS name away, or decline a request for it; nothing is revoked, and the certificates that hold it are listed", "200", "", "ProviderDNSNameWithdrawal", false, false, false},
+	{"POST", "/provider/v1/tenants/{id}/dns-names/{name}/check", "checkProviderTenantDNSName", "Look up the TXT record that shows a customer controls a domain, now", "200", "", "ProviderDNSNames", false, false, false},
+	{"GET", "/provider/v1/tenants/{id}/sign-in", "getProviderTenantSignIn", "Read how a customer's people sign in: the settings file, the recorded sign-in and a draft that waits for its test", "200", "", "ProviderCustomerSignIn", false, false, false},
+	{"PUT", "/provider/v1/tenants/{id}/sign-in", "putProviderTenantSignIn", "Save a draft sign-in for a customer: its own identity provider, or a group of yours", "200", "ProviderSignInSettings", "ProviderCustomerSignIn", false, false, false},
+	{"POST", "/provider/v1/tenants/{id}/sign-in/switch-on", "switchOnProviderTenantSignIn", "Switch on a customer's draft sign-in after its test sign-in", "200", "", "ProviderCustomerSignIn", false, false, false},
+	{"DELETE", "/provider/v1/tenants/{id}/sign-in", "switchOffProviderTenantSignIn", "Switch off a customer's recorded sign-in; people who are signed in stay signed in", "200", "", "ProviderCustomerSignIn", false, false, false},
+	{"GET", "/provider/v1/tenants/{id}/administrator-invitation", "getProviderTenantAdministrator", "Say whether a customer has its administrator, and what became of the newest link for one", "200", "", "ProviderFirstAdministrator", false, false, false},
+	{"POST", "/provider/v1/tenants/{id}/administrator-invitation", "inviteProviderTenantAdministrator", "Make the one-time link for the first administrator of a customer that never had one; it is shown once and lasts 72 hours", "201", "ProviderAdministratorInvitationRequest", "ProviderAdministratorLink", false, false, false},
+	{"DELETE", "/provider/v1/tenants/{id}/administrator-invitation/{invitation}", "withdrawProviderTenantAdministratorInvitation", "Withdraw an unused link for a customer's first administrator", "200", "", "ProviderFirstAdministrator", false, false, false},
 	{"POST", "/provider/v1/tenants/{id}/work-sessions", "openProviderWorkSession", "Open a limited work session in a customer's workspace, with a role the customer allows", "201", "ProviderWorkRequest", "ProviderWorkSession", false, false, false},
 	{"POST", "/provider/v1/tenants/{id}/work-sessions/{work}/enter", "enterProviderWorkSession", "Sign this browser into the customer's console for an open work session", "204", "", "", false, false, false},
 	{"GET", "/provider/v1/directory/readiness", "getProviderDirectoryReadiness", "List who holds grants without a matching directory account", "200", "", "ProviderDirectoryReadiness", false, false, false},
@@ -115,6 +123,10 @@ func providerOpenAPIDocument(saml, scim bool) map[string]any {
 		if strings.Contains(route.path, "{work}") {
 			params = append(params, map[string]any{"name": "work", "in": "path", "required": true,
 				"description": "The ID of the work session.", "schema": map[string]any{"type": "string", "format": "uuid"}})
+		}
+		if strings.Contains(route.path, "{invitation}") {
+			params = append(params, map[string]any{"name": "invitation", "in": "path", "required": true,
+				"description": "The ID of the link.", "schema": map[string]any{"type": "string", "format": "uuid"}})
 		}
 		if strings.Contains(route.path, "{name}") {
 			params = append(params, map[string]any{"name": "name", "in": "path", "required": true,
@@ -239,7 +251,24 @@ func providerOpenAPISchemas() map[string]any {
 		return out
 	}
 	array := func(item map[string]any) map[string]any { return map[string]any{"type": "array", "items": item} }
-	dnsName := object(map[string]any{"name": str, "state": map[string]any{"type": "string", "enum": []string{"held", "requested"}}, "set_at": time}, "name", "state", "set_at")
+	dnsName := object(map[string]any{"name": str, "state": map[string]any{"type": "string", "enum": []string{"held", "requested"}}, "set_at": time,
+		"proven": boolean, "proof_since": time, "unproven_reason": str,
+		"proof_record": map[string]any{"type": "string", "description": "The TXT record that shows the customer controls the domain."},
+		"proof_value":  str}, "name", "state", "set_at", "proven", "proof_record", "proof_value")
+	signInGroups := array(object(map[string]any{"group": str, "roles": array(str)}, "group", "roles"))
+	signInSettings := object(map[string]any{
+		"kind":              map[string]any{"type": "string", "enum": []string{"own", "group"}, "description": "own: the customer's identity provider; group: a group of the installation's shared one."},
+		"issuer":            str,
+		"client_id":         str,
+		"client_secret_ref": map[string]any{"type": "string", "description": "secret://sign-in/<host of the issuer>, a secret in the customer's organization."},
+		"groups_claim":      str, "scopes": array(str), "groups": signInGroups,
+	}, "kind", "groups")
+	customerSignIn := object(map[string]any{
+		"fixed_mappings": array(object(map[string]any{"subject": str, "claim": str, "group": str, "tenant_id": str, "roles": array(str)}, "tenant_id")),
+		"live":           signInSettings, "draft": signInSettings, "draft_version": integer, "tested": boolean, "used": boolean,
+		"sign_in_path": str, "test_path": str}, "fixed_mappings", "draft_version", "tested", "used", "sign_in_path", "test_path")
+	firstAdministrator := object(map[string]any{"has_administrator": boolean,
+		"invitation": object(map[string]any{"id": str, "issued_at": time, "expires_at": time, "accepted_at": time}, "id", "issued_at", "expires_at")}, "has_administrator")
 	dnsFields := func() map[string]any {
 		return map[string]any{"fixed_names": array(str), "names": array(dnsName), "requested": array(dnsName)}
 	}
@@ -384,9 +413,16 @@ func providerOpenAPISchemas() map[string]any {
 		"ProviderPSATickets": object(map[string]any{
 			"tickets": map[string]any{"type": "array", "items": providerSchemaRef("ProviderPSATicket")},
 		}, "tickets"),
-		"ProviderDNSNames":            dnsNames,
-		"ProviderDNSNameWithdrawal":   dnsWithdrawal,
-		"ProviderDNSNameRequest":      object(map[string]any{"name": str}, "name"),
+		"ProviderDNSNames":                       dnsNames,
+		"ProviderDNSNameWithdrawal":              dnsWithdrawal,
+		"ProviderDNSNameRequest":                 object(map[string]any{"name": str, "reason_without_proof": map[string]any{"type": "string", "description": "Permits the name without the TXT record; it is recorded."}}, "name"),
+		"ProviderSignInSettings":                 signInSettings,
+		"ProviderCustomerSignIn":                 customerSignIn,
+		"ProviderFirstAdministrator":             firstAdministrator,
+		"ProviderAdministratorInvitationRequest": object(map[string]any{"username": str}, "username"),
+		"ProviderAdministratorLink": object(map[string]any{"invitation_id": str, "username": str,
+			"link": map[string]any{"type": "string", "description": "Shown once. Give it to the person by a way that only they read."}, "expires_at": time},
+			"invitation_id", "username", "link", "expires_at"),
 		"ProviderBrand":               brand,
 		"ProviderBrandRequest":        brandRequest,
 		"ProviderIsolationDrill":      object(map[string]any{"passed": boolean, "ran_at": time, "checks": array(providerSchemaRef("ProviderIsolationCheck"))}, "passed", "checks", "ran_at"),

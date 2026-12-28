@@ -540,9 +540,10 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// listing the reconciled offline emergency certificates 1063 and publishing the last
 	// revocation list of a CA 1064. The DNS names of a provider's customer make 1069.
 	// The estate commands make 1088.
-	// The fetch list, confirmation and card preview make 1091.
-	if len(out) != 1091 {
-		t.Fatalf("CLI commands = %d, want 1091", len(out))
+	// The fetch list, confirmation and card preview make 1091. Taking on a customer (its
+	// sign-in, proof, first administrator and staff) makes 1108.
+	if len(out) != 1108 {
+		t.Fatalf("CLI commands = %d, want 1108", len(out))
 	}
 	return out
 }

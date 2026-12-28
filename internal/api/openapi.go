@@ -8022,6 +8022,34 @@ func componentSchemas() map[string]*Schema {
 		"can_request": {Type: "boolean", Description: "Whether a provider keeps this tenant and can be asked for more names."},
 	}, "fixed_names", "names", "requested", "limited", "can_request")
 	dnsNameInput := object(map[string]*Schema{"name": str()}, "name")
+	signInGroup := object(map[string]*Schema{
+		"group": str(), "roles": {Type: "array", Items: str()},
+	}, "group", "roles")
+	signInProps := func() map[string]*Schema {
+		return map[string]*Schema{
+			"issuer":            {Type: "string", Description: "The identity provider's https address."},
+			"client_id":         str(),
+			"client_secret_ref": {Type: "string", Description: "secret://sign-in/<host of the issuer>, a secret in this organization. The secret itself is never sent here."},
+			"groups_claim":      {Type: "string", Description: "The claim that lists a person's groups; empty means groups."},
+			"scopes":            {Type: "array", Items: str()},
+			"groups":            {Type: "array", Items: signInGroup, Description: "Which groups get which roles. Nobody else gets in."},
+		}
+	}
+	signInSettingsProps := signInProps()
+	signInSettingsProps["kind"] = &Schema{Type: "string", Enum: []string{"own", "group"}}
+	signInSettings := object(signInSettingsProps, "kind", "groups")
+	tenantSignInInput := object(signInProps(), "issuer", "client_id", "groups")
+	tenantSignIn := object(map[string]*Schema{
+		"fixed_mappings": {Type: "array", Items: object(map[string]*Schema{"subject": str(), "claim": str(), "group": str(),
+			"tenant_id": str(), "roles": {Type: "array", Items: str()}}, "tenant_id"), Description: "Lines of the settings file that lead to this organization. They cannot be changed here."},
+		"live":          signInSettings,
+		"draft":         signInSettings,
+		"draft_version": {Type: "integer"},
+		"tested":        {Type: "boolean", Description: "A test sign-in of the draft let an administrator in."},
+		"used":          {Type: "boolean", Description: "Somebody has signed in through the recorded way."},
+		"sign_in_path":  str(),
+		"test_path":     str(),
+	}, "fixed_mappings", "draft_version", "tested", "used", "sign_in_path", "test_path")
 	uncertainDelivery := object(map[string]*Schema{
 		"ref":                       {Type: "integer", Format: "int64", Description: "The tenant's own reference for this delivery, the value the release route takes. It is not a deployment-wide row number."},
 		"destination":               str(),
@@ -11135,6 +11163,8 @@ func componentSchemas() map[string]*Schema {
 		"SingleOperator":                   singleOperator,
 		"TenantDNSNames":                   tenantDNSNames,
 		"DNSNameInput":                     dnsNameInput,
+		"TenantSignIn":                     tenantSignIn,
+		"TenantSignInInput":                tenantSignInInput,
 		"Governance": object(map[string]*Schema{
 			"mode":               {Type: "string", Enum: []string{"regulated", "standard"}},
 			"second_person":      {Type: "boolean", Description: "Whether issuing and revoking certificates, and governance changes, need another person."},

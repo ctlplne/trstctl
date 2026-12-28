@@ -93,3 +93,19 @@ func (d *deferredTenantServices) EndProviderOperator(ctx context.Context, tenant
 	}
 	return a.EndProviderOperator(ctx, tenantID, leaver)
 }
+
+func (d *deferredTenantServices) InviteCustomerAdministrator(ctx context.Context, tenantID, operator, username, idempotencyKey string) (api.CustomerAdministratorLink, error) {
+	a := d.api.Load()
+	if a == nil {
+		return api.CustomerAdministratorLink{}, errTenantServicesUnassembled
+	}
+	return a.InviteCustomerAdministrator(ctx, tenantID, operator, username, idempotencyKey)
+}
+
+func (d *deferredTenantServices) WithdrawCustomerAdministratorInvitation(ctx context.Context, tenantID, operator, id, idempotencyKey string) error {
+	a := d.api.Load()
+	if a == nil {
+		return errTenantServicesUnassembled
+	}
+	return a.WithdrawCustomerAdministratorInvitation(ctx, tenantID, operator, id, idempotencyKey)
+}

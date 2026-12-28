@@ -400,6 +400,21 @@ features:
       - path: internal/store/provider_suspend_commands.go
         state: stays
         reason: A customer sees, approves and ends its provider's access without a license.
+      - path: internal/api/provider_invitation.go
+        state: stays
+        reason: The one invitation mechanism lives in Core; only the Provider plane in ee/ makes such a link, and a link already made works after a license lapses.
+      - path: internal/orchestrator/provider_invitation.go
+        state: stays
+        reason: The one invitation mechanism lives in Core; only the Provider plane in ee/ makes such a link.
+      - path: internal/store/provider_invitation.go
+        state: stays
+        reason: Projections and local sign-in call these to replay history and to let an invited administrator in.
+      - path: internal/api/organization_signin.go
+        state: stays
+        reason: Runs a sign-in that is switched on, also after a license lapses, so that nobody is locked out; only ee/provider records or changes one.
+      - path: internal/server/organization_signin.go
+        state: stays
+        reason: Runs a sign-in that is switched on, also after a license lapses; only ee/provider records or changes one.
       - path: internal/assurance
         state: stays
         reason: A customer's own assurance report is free.

@@ -13070,6 +13070,11 @@
     "required": true
    },
    {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
     "name": "subject",
     "type": "string",
     "required": true
@@ -14033,6 +14038,47 @@
     "name": "work_roles",
     "type": "array of string",
     "description": "Replaces the roles the provider's staff may work with; an empty list allows none"
+   }
+  ]
+ },
+ "PUT /api/v1/tenant/sign-in": {
+  "schema": "TenantSignInInput",
+  "fields": [
+   {
+    "name": "client_id",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "client_secret_ref",
+    "type": "string",
+    "description": "secret://sign-in/\u003chost of the issuer\u003e, a secret in this organization"
+   },
+   {
+    "name": "edit_revision",
+    "type": "string",
+    "description": "The edit_revision of the record that the edit started from, as an alternative to If-Match"
+   },
+   {
+    "name": "groups",
+    "type": "array of object",
+    "required": true,
+    "description": "Which groups get which roles"
+   },
+   {
+    "name": "groups_claim",
+    "type": "string",
+    "description": "The claim that lists a person's groups; empty means groups"
+   },
+   {
+    "name": "issuer",
+    "type": "string",
+    "required": true,
+    "description": "The identity provider's https address"
+   },
+   {
+    "name": "scopes",
+    "type": "array of string"
    }
   ]
  },

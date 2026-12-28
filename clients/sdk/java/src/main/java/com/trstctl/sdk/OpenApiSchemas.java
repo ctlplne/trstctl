@@ -1506,6 +1506,8 @@ public final class OpenApiSchemas {
       "TenantLocalSigninPolicyInput",
       "TenantOrganizationName",
       "TenantSetupChecklist",
+      "TenantSignIn",
+      "TenantSignInInput",
       "TenantWriteFence",
       "ThirdPartySecretScanIngestRequest",
       "ThirdPartySecretScanPosture",

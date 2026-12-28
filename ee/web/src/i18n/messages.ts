@@ -1915,6 +1915,228 @@ export const messages = {
     defaultMessage: "Support tier",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Platform.tsx.",
   },
+  "takeOn.title": {
+    defaultMessage: "Take on a customer",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.what": {
+    defaultMessage:
+      "Work through the five steps for a new customer, or see what a customer you already have is missing.",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.start": {
+    defaultMessage: "Take on a customer",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.failed": {
+    defaultMessage: "That did not work. Try again.",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.done": {
+    defaultMessage: "Done",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.missing": {
+    defaultMessage: "Missing",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.step.name": {
+    defaultMessage: "1. Customer",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.step.names": {
+    defaultMessage: "2. Permitted domain names",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.step.signIn": {
+    defaultMessage: "3. Sign-in",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.step.staff": {
+    defaultMessage: "4. Who on your staff may see it",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.step.link": {
+    defaultMessage: "5. First administrator",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.customer": {
+    defaultMessage: "Customer",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.newCustomer": {
+    defaultMessage: "New customer",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.name": {
+    defaultMessage: "Name",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.shortName": {
+    defaultMessage: "Short name",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.create": {
+    defaultMessage: "Add the customer",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.fixedName": {
+    defaultMessage: "{name} is set in the settings file.",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.proven": {
+    defaultMessage: "Proven.",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.notProven": {
+    defaultMessage: "Not proven.",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.since": {
+    defaultMessage: "Since {date}.",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.because": {
+    defaultMessage: "Permitted without proof: {reason}",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.publish": {
+    defaultMessage:
+      "To prove it, publish a TXT record {record} with the value {value}",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.check": {
+    defaultMessage: "Check now",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.domain": {
+    defaultMessage: "Domain name",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.reason": {
+    defaultMessage: "Reason to permit it without proof (optional)",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.permit": {
+    defaultMessage: "Permit the name",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.fixedSignIn": {
+    defaultMessage:
+      "The settings file already leads some people to this customer. Change those lines in the settings file.",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.signInOn": {
+    defaultMessage:
+      "Sign-in is on. Nobody has used it yet. The customer signs in at {address}",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.signInUsed": {
+    defaultMessage:
+      "Sign-in is on and has been used. The customer signs in at {address}",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.draftUntested": {
+    defaultMessage:
+      "A draft is saved. Sign in once through this test address as a member of the administrator group, then refresh: {address}",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.draftTested": {
+    defaultMessage:
+      "The draft passed its test. You can switch it on. The test address was {address}",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.kind": {
+    defaultMessage: "Identity provider",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.kindOwn": {
+    defaultMessage: "The customer's own",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.kindGroup": {
+    defaultMessage: "A group of your shared one",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.adminGroup": {
+    defaultMessage: "Group that becomes administrator",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.issuer": {
+    defaultMessage: "Issuer address",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.clientID": {
+    defaultMessage: "Client ID",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.secretRef": {
+    defaultMessage: "Client secret reference (optional)",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.saveDraft": {
+    defaultMessage: "Save draft",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.refresh": {
+    defaultMessage: "Refresh",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.switchOn": {
+    defaultMessage: "Switch on",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.switchOff": {
+    defaultMessage: "Switch off",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.staffByAdministrator": {
+    defaultMessage:
+      "A provider administrator decides which of your staff may see this customer.",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.nobody": {
+    defaultMessage: "Nobody on your staff may see this customer yet.",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.person": {
+    defaultMessage: "Person",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.choose": {
+    defaultMessage: "Choose a person",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.allow": {
+    defaultMessage: "Let this person see and set up the customer",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.hasAdministrator": {
+    defaultMessage:
+      "The customer has its administrator. They invite further people themselves.",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.username": {
+    defaultMessage: "User name for the administrator",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.makeLink": {
+    defaultMessage: "Make the one-time link",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.link": {
+    defaultMessage: "One-time link",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.linkOnce": {
+    defaultMessage:
+      "Give this link to {name} now. It is shown once, works once and ends on {date}.",
+    description: "Provider page to take on a customer.",
+  },
+  "takeOn.withdraw": {
+    defaultMessage: "Withdraw the unused link",
+    description: "Provider page to take on a customer.",
+  },
   "admin.access.recordingSearch.heading": {
     defaultMessage: "Search session recordings",
     description: "Recording search (A275).",

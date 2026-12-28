@@ -331,11 +331,16 @@ func attachEEProviderAPI(
 	// Names recorded for customers are read with a current and with a lapsed license alike,
 	// so that a renewal never stops because of the license.
 	names := eeprovider.NewDNSNames(deps.Store, authorityMutations, lic, cfg.CA.TenantDNSNamespaces, server.IssuingCAID())
+	// A customer's recorded sign-in is read the same way, so that a lapsed license never
+	// locks its people out.
+	signIns := eeprovider.NewSignIns(deps.Store, authorityMutations, lic, cfg.Auth.OIDC, cfg.Provider.OIDC.Issuer)
 	if deps.Store != nil {
 		deps.RecordedNames = names
+		deps.SignInSource = signIns
 	}
 	providerConfig := eeprovider.Config{
 		Names:                    names,
+		SignIns:                  signIns,
 		License:                  lic,
 		Store:                    eeprovider.NewPGStore(deps.Store).WithAgentHeartbeat(deps.AgentHeartbeatInterval),
 		Audit:                    eeprovider.NewEventLogAuditSink(deps.Log),
@@ -410,7 +415,8 @@ func attachEEProviderAPI(
 	deps.ProviderHandler = eeprovider.NewHandler(providerConfig)
 	if authorityRuntime != nil {
 		deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers,
-			&eeprovider.AccessEndRecorder{Store: providerConfig.Store, Mutations: authorityRuntime.Mutations, Log: log})
+			&eeprovider.AccessEndRecorder{Store: providerConfig.Store, Mutations: authorityRuntime.Mutations, Log: log},
+			&eeprovider.DNSProofChecker{Names: names, Store: providerConfig.Store, Log: log})
 	}
 	deps.ProviderHandlerFactory = func(orch *orchestrator.Orchestrator, services api.ProviderTenantServices) (http.Handler, error) {
 		if authorityRuntime == nil || orch == nil {
@@ -434,6 +440,7 @@ func attachEEProviderAPI(
 		configured.Templates.Baselines, configured.Templates.RegisterTenant = services, orch.RegisterTenant
 		configured.Reports = services
 		configured.Work = services
+		configured.Invitations = services
 		configured.Notices = orch
 		// MSP-9: agent actions on customers' RMM devices queue through core.
 		configured.RMMActions = orch

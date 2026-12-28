@@ -182,6 +182,12 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 				base.LoginSources = append(base.LoginSources, source)
 			}
 		}
+		if d.SignInSource != nil {
+			if oidcSource := auth.LoginSource("oidc"); !slices.Contains(base.LoginSources, oidcSource) {
+				base.LoginSources = append(base.LoginSources, oidcSource)
+			}
+			options = append(options, api.WithOrganizationSignIn(d.SignInSource, organizationSignInBuilder(d)))
+		}
 		options = append(options, api.WithAuth(*base))
 		if localEnabled {
 			// The device cookie's MAC key is derived from the session secret, so it

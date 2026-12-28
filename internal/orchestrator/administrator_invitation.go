@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -205,12 +206,19 @@ func (o *Orchestrator) AcceptAdministratorInvitation(ctx context.Context, in Acc
 		if err = o.lockInvitationMembers(ctx, tx, in.Tenant, grant.IssuerRef, subject); err != nil {
 			return err
 		}
-		seq, cred, err := o.store.InvitationIssuerTx(ctx, tx, in.Tenant, grant.IssuerRef)
-		if err != nil {
-			return err
-		}
-		if seq != grant.IssuerMemberSequence || cred != grant.IssuerCredentialID {
-			return store.ErrInvitationUnavailable
+		provider := strings.HasPrefix(grant.IssuerRef, store.ProviderInvitationIssuer)
+		if provider {
+			if err = o.requireStillWithoutAdministrator(ctx, tx, in.Tenant, grant); err != nil {
+				return err
+			}
+		} else {
+			seq, cred, err := o.store.InvitationIssuerTx(ctx, tx, in.Tenant, grant.IssuerRef)
+			if err != nil {
+				return err
+			}
+			if seq != grant.IssuerMemberSequence || cred != grant.IssuerCredentialID {
+				return store.ErrInvitationUnavailable
+			}
 		}
 		now, err := o.store.TenantDatabaseTimeTx(ctx, tx, in.Tenant)
 		if err != nil {
@@ -235,7 +243,8 @@ func (o *Orchestrator) AcceptAdministratorInvitation(ctx context.Context, in Acc
 		if found {
 			// The source append can survive a failed SQL commit. Finish that
 			// exact decision with the verifier sealed for the original acceptance.
-			if saved.TenantID != in.Tenant || saved.Type != projections.EventAdministratorInvitationAccepted && saved.Type != projections.EventMemberInvitationAccepted {
+			if saved.TenantID != in.Tenant || saved.Type != projections.EventAdministratorInvitationAccepted && saved.Type != projections.EventMemberInvitationAccepted &&
+				saved.Type != projections.EventProviderInvitationAccepted {
 				return store.ErrInvitationUnavailable
 			}
 			var original projections.MemberInvitationAccepted
@@ -261,7 +270,10 @@ func (o *Orchestrator) AcceptAdministratorInvitation(ctx context.Context, in Acc
 			return err
 		}
 		kind, version, payload := projections.EventMemberInvitationAccepted, 1, any(accept)
-		if released {
+		switch {
+		case provider:
+			kind = projections.EventProviderInvitationAccepted
+		case released:
 			kind, payload = projections.EventAdministratorInvitationAccepted, any(accept.AdministratorInvitationAccepted)
 			if grant.Role != "admin" {
 				version, payload = projections.RoleInvitationSchema, accept

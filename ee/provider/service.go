@@ -169,6 +169,10 @@ type Config struct {
 	MaxBreakGlassTTL time.Duration
 	// Names are the DNS names recorded for customers. Nil means those routes are not served.
 	Names *DNSNames
+	// SignIns records customers' sign-ins, and Invitations makes the link for a customer's
+	// first administrator.
+	SignIns     *SignIns
+	Invitations api.ProviderInvitationService
 }
 
 // OperatorAuthenticator verifies a provider-operator credential from a request.
@@ -250,6 +254,8 @@ type IsolationDrillReport struct {
 type Service struct {
 	work                api.ProviderWorkService
 	names               *DNSNames
+	signIns             *SignIns
+	invitations         api.ProviderInvitationService
 	notices             ProviderNotices
 	license             *license.Manager
 	store               Store
@@ -317,7 +323,7 @@ func NewService(cfg Config) *Service {
 	// default answer to "which customers may this operator touch", and the only
 	// safe default answer is none.
 	return &Service{
-		work: cfg.Work, names: cfg.Names,
+		work: cfg.Work, names: cfg.Names, signIns: cfg.SignIns, invitations: cfg.Invitations,
 		notices: cfg.Notices, license: lic, store: store, audit: audit, authenticator: cfg.Authenticator,
 		mutations: cfg.Mutations, activity: cfg.Activity, offboarding: cfg.Offboarding, receiptKey: cfg.ReceiptKey,
 		delegations: cfg.Delegations, access: cfg.Access, telemetry: telemetry, quotas: cfg.Quotas, brands: cfg.Brands, reservedHosts: reservedBrandHostSet(cfg.ReservedBrandHosts),

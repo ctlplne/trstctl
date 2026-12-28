@@ -40,6 +40,13 @@ type DNSName struct {
 	Name     string    `json:"name"`
 	State    string    `json:"state"`
 	SetAt    time.Time `json:"set_at"`
+	// Proven reports that the TXT record was there at the last check, since ProofSince.
+	Proven     bool       `json:"proven"`
+	ProofSince *time.Time `json:"proof_since,omitempty"`
+	// UnprovenReason is why a provider permitted the name without the record.
+	UnprovenReason string `json:"unproven_reason,omitempty"`
+	ProofRecord    string `json:"proof_record"`
+	ProofValue     string `json:"proof_value"`
 }
 
 // DNSNames are the names a provider recorded for its customers. Core asks it which names the
@@ -51,6 +58,8 @@ type DNSNames struct {
 	// File and CAID are the settings file's names and the built-in CA.
 	File tenantnames.Grants
 	CAID string
+	// LookupTXT reads a TXT record; nil asks the system's resolver.
+	LookupTXT func(ctx context.Context, name string) ([]string, error)
 }
 
 var _ tenantnames.Source = (*DNSNames)(nil)
@@ -68,16 +77,17 @@ func (d *DNSNames) list(ctx context.Context, tenantID string) ([]DNSName, error)
 	}
 	out := []DNSName{}
 	err := d.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT name, state, set_at FROM provider_dns_names WHERE tenant_id = $1 ORDER BY name`, tenantID)
+		rows, err := tx.Query(ctx, `SELECT name, state, set_at, proven, proof_since, unproven_reason FROM provider_dns_names WHERE tenant_id = $1 ORDER BY name`, tenantID)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			n := DNSName{TenantID: tenantID}
-			if err := rows.Scan(&n.Name, &n.State, &n.SetAt); err != nil {
+			if err := rows.Scan(&n.Name, &n.State, &n.SetAt, &n.Proven, &n.ProofSince, &n.UnprovenReason); err != nil {
 				return err
 			}
+			n.ProofRecord, n.ProofValue = proofRecord(tenantID, n.Name)
 			out = append(out, n)
 		}
 		return rows.Err()
@@ -176,6 +186,7 @@ func (d *DNSNames) Ask(ctx context.Context, tenantID, name, by, idempotencyKey s
 	if !ok {
 		return tenantnames.ErrNothingToAsk
 	}
+	proven, lookupErr := d.proven(ctx, tenantID, name)
 	return d.ordered(ctx, func(ctx context.Context) error {
 		names, err := d.list(ctx, tenantID)
 		if err != nil {
@@ -198,6 +209,10 @@ func (d *DNSNames) Ask(ctx context.Context, tenantID, name, by, idempotencyKey s
 		if err := d.conflict(ctx, tenantID, name); err != nil {
 			return err
 		}
+		// The customer's own request needs the proof; only its provider may do without.
+		if !proven {
+			return errors.Join(lookupErr, unproven(tenantID, name))
+		}
 		return d.append(ctx, EventDNSNameRequested, tenantID, name, idempotencyKey, AuditEvent{Subject: by})
 	})
 }
@@ -214,15 +229,23 @@ func (d *DNSNames) ordered(ctx context.Context, fn func(context.Context) error) 
 }
 
 func (d *DNSNames) append(ctx context.Context, typ, tenantID, name, key string, audit AuditEvent) error {
+	return d.appendChange(ctx, typ, tenantID, DNSNameChange{Name: name}, key, audit)
+}
+
+func (d *DNSNames) appendChange(ctx context.Context, typ, tenantID string, change DNSNameChange, key string, audit AuditEvent) error {
 	now := time.Now().UTC()
-	audit.Type, audit.TenantID, audit.Reason, audit.At = typ, tenantID, "name="+name, now
-	_, err := d.mutations.Append(ctx, typ+"\x00"+name+"\x00"+key, typ, tenantID,
-		AuthorityEvent{DNSName: &DNSNameChange{Name: name}, Audit: audit, EffectiveAt: now})
+	audit.Type, audit.TenantID, audit.Reason, audit.At = typ, tenantID, "name="+change.Name, now
+	if change.Reason != "" {
+		audit.Reason += " without proof: " + change.Reason
+	}
+	_, err := d.mutations.Append(ctx, typ+"\x00"+change.Name+"\x00"+key, typ, tenantID,
+		AuthorityEvent{DNSName: &change, Audit: audit, EffectiveAt: now})
 	return err
 }
 
 // applyDNSNameTx projects the three events of a recorded name.
-func applyDNSNameTx(ctx context.Context, tx pgx.Tx, typ, tenantID, name string, at time.Time) error {
+func applyDNSNameTx(ctx context.Context, tx pgx.Tx, typ, tenantID string, change DNSNameChange, at time.Time) error {
+	name := change.Name
 	if _, err := tx.Exec(ctx, `SELECT set_config('trstctl.tenant_id', $1, true)`, tenantID); err != nil {
 		return err
 	}
@@ -231,10 +254,18 @@ func applyDNSNameTx(ctx context.Context, tx pgx.Tx, typ, tenantID, name string, 
 	case EventDNSNamePermitted:
 		_, err = tx.Exec(ctx, `INSERT INTO provider_dns_names (tenant_id, name, state, set_at) VALUES ($1, $2, 'held', $3)
 			ON CONFLICT (tenant_id, name) DO UPDATE SET state = 'held', set_at = EXCLUDED.set_at`, tenantID, name, at)
+		if err == nil {
+			_, err = tx.Exec(ctx, `UPDATE provider_dns_names SET proven = $3, proof_since = $4, unproven_reason = $5
+				WHERE tenant_id = $1 AND name = $2 AND (proof_since IS NULL OR proven <> $3 OR unproven_reason <> $5)`,
+				tenantID, name, change.Proven, at, change.Reason)
+		}
 	case EventDNSNameRequested:
 		_, err = tx.Exec(ctx, `INSERT INTO provider_dns_names (tenant_id, name, state, set_at) VALUES ($1, $2, 'requested', $3)
 			ON CONFLICT (tenant_id, name) DO UPDATE SET state = 'requested', set_at = EXCLUDED.set_at
 			WHERE provider_dns_names.state <> 'held'`, tenantID, name, at)
+	case EventDNSNameProofChecked:
+		_, err = tx.Exec(ctx, `UPDATE provider_dns_names SET proven = $3, proof_since = $4
+			WHERE tenant_id = $1 AND name = $2 AND (proof_since IS NULL OR proven <> $3)`, tenantID, name, change.Proven, at)
 	default:
 		// A request is closed; a held name is remembered as taken away.
 		if _, err = tx.Exec(ctx, `DELETE FROM provider_dns_names WHERE tenant_id = $1 AND name = $2 AND state = 'requested'`, tenantID, name); err == nil {

@@ -178,13 +178,23 @@ type authMethodsResponse struct {
 // and endpoint URLs remain authenticated.
 func (a *API) authMethods(w http.ResponseWriter, r *http.Request) {
 	methods := a.externalBrowserAuthMethods()
+	organization := r.URL.Query().Get("organization")
+	if organization != "" {
+		_, err := a.organizationAuth(r.Context(), organization, organizationSignInLive)
+		methods = authMethodsResponse{OIDC: err == nil}
+	}
 	methods.ProviderPlane = a.providerPlaneAvailable
 	methods.LocalSetup = a.setupUnclaimed(r.Context())
 	methods.Local = a.localSignInAvailable(r.Context())
+	if organization != "" {
+		methods.LocalSetup = false
+		_, found, err := a.localAccountsTenant(r.Context(), organization)
+		methods.Local = a.localSignIn != nil && err == nil && found
+	}
 	if methods.Local {
 		party, err := a.passkeyParty(r)
 		if err == nil {
-			if tenant, found, err := a.store.LocalSignInTenant(r.Context()); err == nil && found {
+			if tenant, found, err := a.localAccountsTenant(r.Context(), organization); err == nil && found {
 				methods.LocalPasskey, _ = a.store.HasLocalPasskey(r.Context(), tenant, party.ID())
 			}
 		}
@@ -220,7 +230,25 @@ func (a *API) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	returnTo := safeLoginReturnPath(r.URL.Query().Get("return_to"))
-	authorizationEndpoint, _, err := a.auth.OIDCEndpoints(r.Context())
+	cfg, org := a.auth, organizationSignIn{}
+	if ref := r.URL.Query().Get("organization"); ref != "" {
+		mode := organizationSignInLive
+		if r.URL.Query().Get("test") == "1" {
+			mode = organizationSignInTest
+		}
+		var err error
+		if org, err = a.organizationAuth(r.Context(), ref, mode); err != nil {
+			a.refuseOIDCSignIn(w, r, http.StatusNotFound, errNoOrganizationSignIn.Error(), err, returnTo)
+			return
+		}
+		cfg = org.cfg
+	}
+	if cfg.OIDCEndpoints == nil {
+		a.refuseOIDCSignIn(w, r, http.StatusNotFound, "sign in with your organization's own sign-in address",
+			errors.New("this installation has no shared identity provider"), returnTo)
+		return
+	}
+	authorizationEndpoint, _, err := cfg.OIDCEndpoints(r.Context())
 	if err != nil {
 		a.refuseOIDCSignIn(w, r, http.StatusBadGateway, "the identity provider's settings could not be read", err, returnTo)
 		return
@@ -229,6 +257,9 @@ func (a *API) authLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	if org.tenantID != "" {
+		state = organizationState(org.tenantID, org.test, state)
 	}
 	nonce, err := auth.RandomState()
 	if err != nil {
@@ -266,7 +297,7 @@ func (a *API) authLogin(w http.ResponseWriter, r *http.Request) {
 	if reauth {
 		codeURL = auth.ReauthenticationCodeURL
 	}
-	redirectURL, err := codeURL(authorizationEndpoint, a.auth.ClientID, a.auth.RedirectURI, state, nonce, pkceChallenge, a.auth.Scopes...)
+	redirectURL, err := codeURL(authorizationEndpoint, cfg.ClientID, cfg.RedirectURI, state, nonce, pkceChallenge, cfg.Scopes...)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -302,7 +333,19 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "OIDC pre-login browser binding mismatch", err)
 		return
 	}
-	if detail, err := a.checkAuthorizationResponseIssuer(r.Context(), q.Get("iss")); err != nil {
+	cfg, org := a.auth, organizationSignIn{}
+	if tenantID, mode, ok := parseOrganizationState(q.Get("state")); ok {
+		if org, err = a.organizationAuth(r.Context(), tenantID, mode); err != nil {
+			refuse(http.StatusNotFound, errNoOrganizationSignIn.Error(), err)
+			return
+		}
+		cfg = org.cfg
+	}
+	if cfg.Exchange == nil || cfg.VerifyIDToken == nil {
+		refuse(http.StatusBadRequest, "this sign-in is no longer set up; start again", nil)
+		return
+	}
+	if detail, err := a.checkAuthorizationResponseIssuer(r.Context(), cfg, q.Get("iss")); err != nil {
 		refuse(http.StatusBadRequest, detail, err)
 		return
 	}
@@ -327,7 +370,7 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "invalid OIDC PKCE verifier", nil)
 		return
 	}
-	idToken, err := a.auth.Exchange(r.Context(), code, pkceCookie.Value)
+	idToken, err := cfg.Exchange(r.Context(), code, pkceCookie.Value)
 	if err != nil {
 		refuse(http.StatusBadGateway, "token exchange failed", err)
 		return
@@ -340,7 +383,7 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "missing OIDC nonce", nil)
 		return
 	}
-	claims, err := a.auth.VerifyIDToken(idToken, nonceCookie.Value)
+	claims, err := cfg.VerifyIDToken(idToken, nonceCookie.Value)
 	if err != nil {
 		refuse(http.StatusUnauthorized, "id_token verification failed", err)
 		return
@@ -373,7 +416,18 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 	// fallback tenant — so a misconfigured/unknown principal cannot silently land in
 	// the wrong tenant. RLS then confines the minted session to exactly this tenant
 	// (AN-1).
-	tenantID, roles, err := a.resolveLoginTenant(claims)
+	var tenantID string
+	var roles []string
+	if org.tenantID != "" {
+		tenantID, roles, err = a.resolveLoginTenantWith(claims, cfg.ResolveTenant)
+	} else {
+		tenantID, roles, org.recorded, err = a.resolveSharedLogin(r.Context(), claims)
+		org.tenantID = tenantID
+	}
+	if org.test {
+		a.finishSignInTest(w, r, org, roles, err, preLoginCookieName, stateCookieName, nonceCookieName, pkceCookieName)
+		return
+	}
 	if err != nil {
 		// This refusal left nothing in the server log. The log
 		// names the subject and issuer to map; the browser and the response
@@ -387,6 +441,15 @@ func (a *API) authCallback(w http.ResponseWriter, r *http.Request) {
 	a.issueLoginSessionWithReturn(w, r, claims, tenantID, roles, preLogin.ReturnTo,
 		&auth.OIDCSessionBinding{Issuer: claims.Issuer, ClientID: claims.Audience, SID: claims.SID, IssuedAt: claims.IssuedAt},
 		preLoginCookieName, stateCookieName, nonceCookieName, pkceCookieName)
+	if org.recorded && a.signInSource != nil && a.sessionIssued(w) {
+		a.noteOrganizationSignInUsed(r.Context(), org.tenantID)
+	}
+}
+
+// sessionIssued reports whether the answer carries a new session cookie.
+func (a *API) sessionIssued(w http.ResponseWriter) bool {
+	name := a.browserSessionCookieName() + "="
+	return slices.ContainsFunc(w.Header().Values("Set-Cookie"), func(cookie string) bool { return strings.HasPrefix(cookie, name) })
 }
 
 // prefersLoginRecoveryPage keeps JSON API callers on the existing problem
@@ -415,8 +478,8 @@ func prefersLoginRecoveryPage(r *http.Request) bool {
 	return htmlQuality > 0 && htmlQuality >= jsonQuality
 }
 
-func (a *API) checkAuthorizationResponseIssuer(ctx context.Context, callbackIssuer string) (string, error) {
-	_, required, err := a.auth.OIDCEndpoints(ctx)
+func (a *API) checkAuthorizationResponseIssuer(ctx context.Context, cfg *AuthConfig, callbackIssuer string) (string, error) {
+	_, required, err := cfg.OIDCEndpoints(ctx)
 	if err != nil {
 		return "the identity provider's settings could not be read", err
 	}
@@ -427,7 +490,7 @@ func (a *API) checkAuthorizationResponseIssuer(ctx context.Context, callbackIssu
 		return "missing OIDC issuer parameter", errors.New("the provider's answer has no iss parameter; " +
 			"leave auth.oidc.authorization_response_iss_parameter_supported unset unless its discovery document announces it")
 	}
-	if a.auth.Issuer == "" || !crypto.ConstantTimeEqual([]byte(callbackIssuer), []byte(a.auth.Issuer)) {
+	if cfg.Issuer == "" || !crypto.ConstantTimeEqual([]byte(callbackIssuer), []byte(cfg.Issuer)) {
 		return "invalid OIDC issuer parameter", fmt.Errorf("the answer came from issuer %s", logSafeName(callbackIssuer))
 	}
 	return "", nil

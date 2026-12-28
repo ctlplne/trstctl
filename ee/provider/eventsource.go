@@ -91,6 +91,7 @@ type AuthorityEvent struct {
 	TemplateApplication   *TemplateApplication  `json:"template_application,omitempty"`
 	BillingCompany        *BillingCompany       `json:"billing_company,omitempty"`
 	DNSName               *DNSNameChange        `json:"dns_name,omitempty"`
+	SignIn                *SignInChange         `json:"sign_in,omitempty"`
 	Audit                 AuditEvent            `json:"audit"`
 }
 
@@ -583,6 +584,8 @@ func (p *AuthorityProjection) ResetTx(ctx context.Context, tx pgx.Tx) error {
 		`DELETE FROM provider_billing_companies`,
 		//trstctl:system-query — same full-replay reset; the replay restores each customer's recorded DNS names.
 		`DELETE FROM provider_dns_names`,
+		//trstctl:system-query — same full-replay reset; the replay restores each customer's recorded sign-in.
+		`DELETE FROM provider_sign_in`,
 		//trstctl:system-query — same full-replay reset of the provider-global registry.
 		`DELETE FROM provider_tenants`,
 	} {
@@ -782,7 +785,7 @@ func (p *AuthorityProjection) applyTx(ctx context.Context, tx pgx.Tx, event even
 func (p AuthorityEvent) hasState() bool {
 	return p.Tenant != nil || p.Operator != nil || p.Delegation != nil || len(p.Delegations) > 0 ||
 		p.Quota != nil || p.Brand != nil || p.Grant != nil || p.Template != nil || p.TemplateApplication != nil ||
-		p.BillingCompany != nil || p.DNSName != nil
+		p.BillingCompany != nil || p.DNSName != nil || p.SignIn != nil
 }
 
 func authorityEventTime(event eventspec.Event, payload AuthorityEvent) time.Time {
@@ -816,7 +819,8 @@ var providerAuthorityEventTypes = []string{
 	EventTemplateRecorded, EventTenantTemplateApplied,
 	EventTenantBillingCompanySet, EventTenantBillingCompanyCleared,
 	AuditProviderActionRefused, AuditProviderTenantRead, AuditProviderWorkOpened, AuditBreakGlassEnded,
-	EventDNSNamePermitted, EventDNSNameRequested, EventDNSNameWithdrawn,
+	EventDNSNamePermitted, EventDNSNameRequested, EventDNSNameWithdrawn, EventDNSNameProofChecked,
+	EventSignInSaved, EventSignInTested, EventSignInSwitchedOn, EventSignInSwitchedOff, EventSignInUsed,
 }
 
 var providerAuthorityEventSet = func() map[string]struct{} {
@@ -929,11 +933,16 @@ func validateAuthorityEvent(event eventspec.Event, payload AuthorityEvent) error
 func applyAuthorityEventTx(ctx context.Context, tx pgx.Tx, event eventspec.Event, payload AuthorityEvent) error {
 	effectiveAt := authorityEventTime(event, payload)
 	switch event.Type {
-	case EventDNSNamePermitted, EventDNSNameRequested, EventDNSNameWithdrawn:
+	case EventSignInSaved, EventSignInTested, EventSignInSwitchedOn, EventSignInSwitchedOff, EventSignInUsed:
+		if payload.SignIn == nil {
+			return fmt.Errorf("provider: %s carries no sign-in", event.Type)
+		}
+		return applySignInTx(ctx, tx, event.Type, event.TenantID, *payload.SignIn, effectiveAt)
+	case EventDNSNamePermitted, EventDNSNameRequested, EventDNSNameWithdrawn, EventDNSNameProofChecked:
 		if payload.DNSName == nil || payload.DNSName.Name == "" {
 			return fmt.Errorf("provider: %s names no DNS name", event.Type)
 		}
-		return applyDNSNameTx(ctx, tx, event.Type, event.TenantID, payload.DNSName.Name, effectiveAt)
+		return applyDNSNameTx(ctx, tx, event.Type, event.TenantID, *payload.DNSName, effectiveAt)
 	case AuditTenantErasureCompleted:
 		// Completion is evidence about an earlier verified transaction. Never
 		// re-delete or restore customer state when this witness is replayed.
@@ -954,6 +963,7 @@ func applyAuthorityEventTx(ctx context.Context, tx pgx.Tx, event eventspec.Event
 			// inherit it and the (target, company) slot is freed.
 			`DELETE FROM provider_billing_companies WHERE tenant_id = $1`,
 			`DELETE FROM provider_dns_names WHERE tenant_id = $1`,
+			`DELETE FROM provider_sign_in WHERE tenant_id = $1`,
 			`DELETE FROM provider_tenants WHERE tenant_id = $1`,
 		} {
 			if _, err := tx.Exec(ctx, statement, event.TenantID); err != nil {
@@ -1322,7 +1332,8 @@ func authorityDelegations(payload AuthorityEvent) []DelegationMutation {
 func namesProviderActor(typ string) bool {
 	switch typ {
 	case AuditProviderTenantRead, AuditProviderActionRefused, AuditProviderWorkOpened,
-		EventDNSNamePermitted, EventDNSNameRequested, EventDNSNameWithdrawn,
+		EventDNSNamePermitted, EventDNSNameRequested, EventDNSNameWithdrawn, EventDNSNameProofChecked,
+		EventSignInSaved, EventSignInSwitchedOn, EventSignInSwitchedOff,
 		EventDelegationGranted, EventDelegationRevoked,
 		AuditBreakGlassRequested, AuditBreakGlassConsented, AuditBreakGlassAccessed, AuditBreakGlassEnded:
 		return true

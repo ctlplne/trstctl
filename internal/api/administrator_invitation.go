@@ -126,7 +126,9 @@ func (a *API) issueAdministratorInvitation(w http.ResponseWriter, r *http.Reques
 		Email     string          `json:"email,omitempty"`
 		Code      json.RawMessage `json:"code"`
 		ExpiresAt time.Time       `json:"expires_at"`
-	}{grant.ID, subject, role, req.Email, code, grant.ExpiresAt})
+		// Organization goes into the link where the tenant is not the installation's own.
+		Organization string `json:"organization,omitempty"`
+	}{grant.ID, subject, role, req.Email, code, grant.ExpiresAt, a.invitedOrganization(r, sess.TenantID)})
 }
 
 // sessionIsOfAnotherOrganization reports whether the session belongs to an
@@ -162,11 +164,13 @@ func (a *API) serveLocalInvitation(w http.ResponseWriter, r *http.Request, previ
 		return
 	}
 	var req struct {
-		ID         string      `json:"invitation_id"`
-		Username   string      `json:"username"`
-		Email      string      `json:"email"`
-		Code       localSecret `json:"code"`
-		Passphrase localSecret `json:"passphrase"`
+		// Organization names the tenant of a link that its provider made.
+		Organization string      `json:"organization"`
+		ID           string      `json:"invitation_id"`
+		Username     string      `json:"username"`
+		Email        string      `json:"email"`
+		Code         localSecret `json:"code"`
+		Passphrase   localSecret `json:"passphrase"`
 	}
 	defer func() { req.Code.Wipe(); req.Passphrase.Wipe() }()
 	if err := DecodeSignInBody(w, r, &req); err != nil {
@@ -195,7 +199,7 @@ func (a *API) serveLocalInvitation(w http.ResponseWriter, r *http.Request, previ
 		}
 	}
 	ctx := r.Context()
-	tenant, found, err := a.store.LocalSignInTenant(ctx)
+	tenant, found, err := a.localAccountsTenant(ctx, req.Organization)
 	if err != nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "local sign-in is temporarily unavailable"))
 		return
@@ -250,4 +254,12 @@ func (a *API) serveLocalInvitation(w http.ResponseWriter, r *http.Request, previ
 		}
 	}
 	a.writeJSON(w, http.StatusOK, localSignInResponse{Status: "accepted"})
+}
+
+// invitedOrganization is tenantID when a link of this tenant has to name it.
+func (a *API) invitedOrganization(r *http.Request, tenantID string) string {
+	if a.sessionIsOfAnotherOrganization(r, tenantID) {
+		return tenantID
+	}
+	return ""
 }
