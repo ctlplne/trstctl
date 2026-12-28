@@ -17,8 +17,8 @@ import (
 	"trstctl.com/trstctl/internal/ticketintake"
 )
 
-// A queued alert holds IDs. What leaves the server calls the person and the identity by
-// name for the organization's own channels, keeps the person's ID for a paging service,
+// A queued alert holds IDs. What leaves the server calls the identity by name and puts the
+// person's name behind their ID for the organization's own channels, keeps the person's ID for a paging service,
 // and leads to the page.
 func TestServedMessagesCallPeopleAndThingsByName(t *testing.T) {
 	chat, pager := &srAlarmChannel{name: "slack"}, &srAlarmChannel{name: "pagerduty"}
@@ -67,7 +67,7 @@ func TestServedMessagesCallPeopleAndThingsByName(t *testing.T) {
 	if len(own) != 1 || len(outside) != 1 {
 		t.Fatalf("sent %d and %d messages", len(own), len(outside))
 	}
-	const want = "trstctl alert (response.integration): shop.example.com — Ana Lopez asks to revoke shop.example.com of Payments. — open https://console.example.com/incidents"
+	const want = "trstctl alert (response.integration): shop.example.com — " + subject + " · Ana Lopez asks to revoke shop.example.com of Payments. — open https://console.example.com/incidents"
 	if got := notify.FormatMessage(own[0]); got != want {
 		t.Errorf("own channel:\n got %s\nwant %s", got, want)
 	}
@@ -82,7 +82,7 @@ func TestServedMessagesCallPeopleAndThingsByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent, err := agents.projectClaimedJobPayloadContext(ctx, store.AgentJob{TenantID: h.tenant, Destination: ticketintake.NoteJobKind, Payload: queued})
-	if err != nil || !strings.Contains(string(sent), "(by Ana Lopez).") || !strings.Contains(string(queued), "(by "+subject+").") {
+	if err != nil || !strings.Contains(string(sent), "(by "+subject+" · Ana Lopez).") || !strings.Contains(string(queued), "(by "+subject+").") {
 		t.Errorf("note to the relay = %s %v", sent, err)
 	}
 }

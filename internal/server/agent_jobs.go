@@ -1194,7 +1194,10 @@ func (a *agentService) ingestExecutedReport(
 	if ingestErr != nil {
 		return ingestErr
 	}
-	if isRolloutJob(claim.Destination) && a.rolloutJobReport != nil {
+	if isRolloutJob(claim.Destination) {
+		if a.rolloutJobReport == nil {
+			return errors.New("ordered rollout result receiver is not configured")
+		}
 		return a.rolloutJobReport(ctx, info.TenantID, claim.Destination, claim.Payload, req.Detail, false)
 	}
 	switch claim.Destination {
