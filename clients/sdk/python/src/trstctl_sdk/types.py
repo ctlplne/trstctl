@@ -3026,6 +3026,78 @@ AlertRecipient = TypedDict(
     total=False,
 )
 
+ApplianceHSMKey = TypedDict(
+    'ApplianceHSMKey',
+    {
+        'bound_at': str,
+        'certificate_fingerprint': str,
+        'custody': str,
+        'destination': str,
+        'identity_id': str,
+        'keep_until': str,
+        'key_id': str,
+        'key_object': str,
+        'key_storage': str,
+        'license_note': str,
+        'made_at': str,
+        'partition': str,
+        'previous_key_object': str,
+        'read_at': str,
+        'removal_marked_at': str,
+        'removal_marked_by': str,
+        'removal_marked_by_person': str,
+        'removed_at': str,
+        'set_up_by': str,
+        'set_up_by_person': str,
+        'state': str,
+        'target_id': str,
+        'unit': str,
+        'why': str,
+    },
+    total=False,
+)
+
+ApplianceHSMKeyList = TypedDict(
+    'ApplianceHSMKeyList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ApplianceHSMKeyRemovedRequest = TypedDict(
+    'ApplianceHSMKeyRemovedRequest',
+    {
+        'key_object': str,
+        'target_id': str,
+    },
+    total=False,
+)
+
+ApplianceHSMSupport = TypedDict(
+    'ApplianceHSMSupport',
+    {
+        'key_note': str,
+        'key_storage': str,
+        'keys': list[str],
+        'name': str,
+        'page': str,
+        'pair_how': str,
+        'pair_refused': str,
+        'removal': str,
+        'vendor': str,
+    },
+    total=False,
+)
+
+ApplianceHSMSupportList = TypedDict(
+    'ApplianceHSMSupportList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 ApplicationBackendReview = TypedDict(
     'ApplicationBackendReview',
     {

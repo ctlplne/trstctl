@@ -3433,6 +3433,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/appliance-hsm/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the keys that trstctl had made in BIG-IP HSMs: where each is, what serves it, until when it is kept and what remains in a network HSM */
+        get: operations["listApplianceHSMKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/appliance-hsm/keys/mark-removed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record that the administrator of a network HSM removed a key that remained there */
+        post: operations["markApplianceHSMKeyRemoved"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/appliance-hsm/support": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List which HSMs, single devices, pairs and key types are offered for keys made in a BIG-IP's HSM, with F5's page */
+        get: operations["listApplianceHSMSupport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approval-requests": {
         parameters: {
             query?: never;
@@ -19438,6 +19489,61 @@ export interface components {
             kind: string;
             roles?: string[];
             subject: string;
+        };
+        ApplianceHSMKey: {
+            /** Format: date-time */
+            bound_at?: string;
+            certificate_fingerprint?: string;
+            custody?: string;
+            destination?: string;
+            identity_id?: string;
+            /** Format: date-time */
+            keep_until?: string;
+            key_id?: string;
+            key_object: string;
+            key_storage?: string;
+            license_note?: string;
+            /** Format: date-time */
+            made_at?: string;
+            partition?: string;
+            previous_key_object?: string;
+            /** Format: date-time */
+            read_at?: string;
+            /** Format: date-time */
+            removal_marked_at?: string;
+            removal_marked_by?: string;
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
+            removal_marked_by_person?: string;
+            /** Format: date-time */
+            removed_at?: string;
+            set_up_by?: string;
+            /** @description A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people. */
+            set_up_by_person?: string;
+            state: string;
+            target_id: string;
+            unit?: string;
+            why?: string;
+        };
+        ApplianceHSMKeyList: {
+            items: components["schemas"]["ApplianceHSMKey"][];
+        };
+        ApplianceHSMKeyRemovedRequest: {
+            key_object: string;
+            target_id: string;
+        };
+        ApplianceHSMSupport: {
+            key_note?: string;
+            key_storage: string;
+            keys: string[];
+            name: string;
+            page: string;
+            pair_how?: string;
+            pair_refused?: string;
+            removal: string;
+            vendor?: string;
+        };
+        ApplianceHSMSupportList: {
+            items: components["schemas"]["ApplianceHSMSupport"][];
         };
         ApplicationBackendReview: {
             backends: {
@@ -52562,6 +52668,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AIStatus"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listApplianceHSMKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplianceHSMKeyList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    markApplianceHSMKeyRemoved: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplianceHSMKeyRemovedRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplianceHSMKey"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listApplianceHSMSupport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplianceHSMSupportList"];
                 };
             };
             /** @description client error */

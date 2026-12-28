@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/reportstate"
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
@@ -146,7 +147,7 @@ func (r relayChannel) ClaimJobs(ctx context.Context, kinds []string, limit, leas
 			ready := make([]string, 0, len(kinds))
 			for _, kind := range kinds {
 				switch kind {
-				case orderedrollout.JobStep, "connector.deploy", relay.KindConnectorTest, relay.KindConnectorRollback, relay.KindEndpointRenew, relay.KindConnectorTakedown:
+				case orderedrollout.JobStep, "connector.deploy", relay.KindConnectorTest, relay.KindConnectorRollback, relay.KindEndpointRenew, relay.KindConnectorTakedown, connector.ApplianceHSMRemoveKind:
 				default:
 					ready = append(ready, kind)
 				}

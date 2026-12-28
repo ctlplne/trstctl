@@ -30,6 +30,7 @@ type writeTool struct{ check, reads string }
 var writeTools = map[string]writeTool{
 	"acceptADCSException":                     {insideCommand, argumentsOnly},
 	"allowSoftwareKey":                        {"checked by the target exists", argumentsOnly},
+	"markApplianceHSMKeyRemoved":              {insideCommand, argumentsOnly},
 	"withdrawSoftwareKey":                     {"checked by the target exists", argumentsOnly},
 	"resumeOrderedRolloutRun":                 {newRecord, argumentsOnly},
 	"pauseOrderedRolloutRun":                  {newRecord, argumentsOnly},

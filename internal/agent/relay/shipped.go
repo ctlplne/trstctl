@@ -163,6 +163,12 @@ func ShippedJobKinds() []ShippedJobKind {
 			Roles:      []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
 		},
 		{
+			// Keys that trstctl had made in an appliance's HSM, removed after their
+			// overlap. Only an agent with the Enterprise code for it asks.
+			Kind: connector.ApplianceHSMRemoveKind, Connectors: []string{"f5"}, Flags: []string{"--relay-claim"},
+			Roles: []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
+		},
+		{
 			// A43: a network relay removes the fingerprint-named object a deploy
 			// installed on an appliance; a bound object is refused, never
 			// unbound. Same credential redemption and grant as a deploy.

@@ -174,6 +174,9 @@ type IdempotencyResultMigrator interface {
 }
 
 type Deps struct {
+	// ApplianceHSM is the licensed handling of keys in an appliance's HSM.
+	ApplianceHSM ApplianceHSM
+
 	// RehearsalCopy serves a restored copy that is only looked at: the console
 	// says so and every change is refused.
 	RehearsalCopy bool
@@ -3368,6 +3371,7 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 	s.agentRenewExpiredFor = d.AgentRenewExpiredFor
 	s.probeScannedCertificates = d.ProbeScannedCertificates
 	agentSvc := &agentService{
+		applianceHSM:       d.ApplianceHSM,
 		tenantServiceCheck: d.TenantServiceCheck,
 		logger:             s.logger,
 		store:              d.Store, log: d.Log, orch: s.orch, idem: idem, caSigner: s.agentCASigner,

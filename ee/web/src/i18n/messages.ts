@@ -461,6 +461,164 @@ export const messages = {
     defaultMessage: "will move",
     description: "Forest migration page.",
   },
+  "applianceHsm.destination.title": {
+    defaultMessage: "Keys in the BIG-IP's HSM",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.where": {
+    defaultMessage: "Where new keys are made",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.whereHelp": {
+    defaultMessage:
+      "The BIG-IP makes the key in its HSM and returns only a certificate request. The key never leaves the HSM. Needs a network agent. Tested on a stand-in only.",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.notHsm": {
+    defaultMessage: "Not in the HSM",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.onboard": {
+    defaultMessage: "Onboard FIPS card",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.network": {
+    defaultMessage: "Network HSM",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.vendor": {
+    defaultMessage: "Network HSM vendor",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.choose": {
+    defaultMessage: "Choose the vendor",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.partition": {
+    defaultMessage: "HSM partition",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.partitionHelp": {
+    defaultMessage: "Optional. Leave empty to use the first partition the BIG-IP detects. Naming one needs commands on the device.",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.key": {
+    defaultMessage: "Key type and size",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.keyHelp": {
+    defaultMessage: "The connection test says if this HSM does not offer it.",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.group": {
+    defaultMessage: "Device group of the pair",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.overlap": {
+    defaultMessage: "Days to keep the replaced key",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.destination.commands": {
+    defaultMessage:
+      "Allow commands on the device. The account must then be an Administrator with shell access, which can do everything on the BIG-IP. Needed for a pair, a named partition and the card's fill level.",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.title": {
+    defaultMessage: "BIG-IP HSM keys",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.description": {
+    defaultMessage: "Every key that trstctl had a BIG-IP make in its HSM: what serves it, how long it is kept and what remains in a network HSM.",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.failed": {
+    defaultMessage: "Could not load or change the keys",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.reload": {
+    defaultMessage: "Reload",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.loading": {
+    defaultMessage: "Loading keys",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.none": {
+    defaultMessage: "trstctl has made no key in a BIG-IP HSM yet. Set up a destination under Connectors.",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.destination": {
+    defaultMessage: "Destination",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.key": {
+    defaultMessage: "Key on the device",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.state": {
+    defaultMessage: "State",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.history": {
+    defaultMessage: "History",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.setUpBy": {
+    defaultMessage: "Set up by {name}",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.id": {
+    defaultMessage: "Key ID {id}",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.keptUntil": {
+    defaultMessage: "Kept until {time}",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.removedAt": {
+    defaultMessage: "Removed {time}",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.boundAt": {
+    defaultMessage: "Put into service {time}",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.markedBy": {
+    defaultMessage: "Removed from the HSM, recorded by {name}",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.keys.mark": {
+    defaultMessage: "Record that {key} was removed from the HSM",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.state.made": {
+    defaultMessage: "Made, not in use",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.state.inUse": {
+    defaultMessage: "In use",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.state.kept": {
+    defaultMessage: "Replaced, kept",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.state.removing": {
+    defaultMessage: "Removal asked",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.state.removed": {
+    defaultMessage: "Removed",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.state.remains": {
+    defaultMessage: "Remains in the HSM",
+    description: "Keys in an appliance's HSM.",
+  },
+  "applianceHsm.state.cleared": {
+    defaultMessage: "Removed from the HSM",
+    description: "Keys in an appliance's HSM.",
+  },
   "policyFleet.title": { defaultMessage: "Central policy", description: "Central policy page." },
   "policyFleet.description": {
     defaultMessage:

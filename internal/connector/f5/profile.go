@@ -219,6 +219,15 @@ var ownChainName = regexp.MustCompile(`^[0-9a-f]{12}\.chain\.crt$`)
 // object with the certificate's issuers; empty leaves an operator's chain
 // setting as it is and takes a deploy's own away.
 func (c *Connector) bindProfile(ctx context.Context, sb connector.Sandbox, before *profileState, softwareAllowed bool, slot, certName, keyName, chainFile string) error {
+	return c.bindChecked(ctx, sb, before, func(p profileState) error {
+		return c.refuseKeyChange(ctx, sb, p, softwareAllowed)
+	}, slot, certName, keyName, chainFile)
+}
+
+// bindChecked is bindProfile with the rule about the key that may be replaced
+// left to the caller, who is asked directly before the change.
+func (c *Connector) bindChecked(ctx context.Context, sb connector.Sandbox, before *profileState, check func(profileState) error,
+	slot, certName, keyName, chainFile string) error {
 	p, err := c.readProfile(ctx, sb, c.profile)
 	if err != nil {
 		return err
@@ -231,7 +240,7 @@ func (c *Connector) bindProfile(ctx context.Context, sb connector.Sandbox, befor
 	}
 	// Asked again here, directly before the change: the key of the slot may
 	// have moved into hardware since the delivery began.
-	if err := c.refuseKeyChange(ctx, sb, p, softwareAllowed); err != nil {
+	if err := check(p); err != nil {
 		return err
 	}
 	if p.index < 0 {

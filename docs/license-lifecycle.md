@@ -84,6 +84,7 @@ After grace, renewal turns everything on again: no data was removed.
 | Audit anchoring, retention, compliance packaging | What is scheduled goes on. No new schedule. |
 | Search across session recordings | Keeps working. |
 | Several installations, ServiceNow sync, cases, recurring reviews | You read, export and finish what exists. Nothing new starts, and nothing is written to ServiceNow. |
+| Keys in an appliance's HSM | Installed certificates keep working, can be rolled back, and replaced keys are still removed. No new renewal with a key in an HSM starts; owners are told from 60 days before. |
 | Cross-cluster federation and support list | Federation goes on. The support list is read-only. |
 | Provider features | The Provider console only reads. Customers keep their sign-in and their control over your access. |
 

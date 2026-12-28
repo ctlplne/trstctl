@@ -54,6 +54,9 @@ type Server struct {
 	// files are the device's own files by path: a CSR's text, and what was
 	// moved out to be downloaded.
 	files map[string][]byte
+	// hsm is what keys in an HSM and device pairs need (hsm.go).
+	hsm      hsmState
+	monitors map[string]string // HTTPS monitor -> key object
 }
 
 // keyObject is one private key object. securityType is the word F5 documents
@@ -61,11 +64,17 @@ type Server struct {
 type keyObject struct {
 	securityType string
 	partition    string // the partition of a network HSM
+	keyType      string
+	curve        string
+	size         int
+	keyID        string
 }
 
 type csrObject struct{ commonName, key string }
 
-func softwareKey() *keyObject { return &keyObject{securityType: "normal"} }
+func softwareKey() *keyObject {
+	return &keyObject{securityType: "normal", keyType: "rsa-private", size: 2048}
+}
 
 // New starts a fake BIG-IP with the specified existing, unbound profiles.
 // A request for any other unconfigured profile returns 404.
@@ -191,7 +200,16 @@ func (s *Server) SeedSlot(profile, slot, cert, key, securityType, partition stri
 	defer s.mu.Unlock()
 	s.profiles[profile] = append(s.profiles[profile], Chain{Name: slot, Cert: cert, Key: key})
 	s.certs[cert] = true
-	s.keys[key] = &keyObject{securityType: securityType, partition: partition}
+	object := &keyObject{securityType: securityType, partition: partition, keyType: "rsa-private", size: 2048}
+	switch {
+	case securityType == "fips" && s.hsm.card != nil:
+		object.keyID = s.newKeyID()
+		s.hsm.card[object.keyID] = key
+	case securityType == "nethsm" && s.hsm.net != nil:
+		object.keyID = s.newKeyID()
+		s.hsm.net.keys[object.keyID] = hsmKey{label: strings.TrimSuffix(key, ".key"), partition: partition}
+	}
+	s.keys[key] = object
 }
 
 // SetKeyStorage changes where a key object says its key is held.
@@ -274,13 +292,24 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		s.changes = append(s.changes, r.Method+" "+r.URL.Path)
 	}
+	before := s.hsm.onRequest
 	dropped := s.failNext != "" && strings.HasPrefix(r.Method+" "+r.URL.Path, s.failNext)
 	if dropped {
 		s.failNext = ""
 	}
 	s.mu.Unlock()
+	if before != nil {
+		before(r.Method, r.URL.Path, string(body))
+	}
 	if dropped {
 		http.Error(w, `{"message":"interrupted"}`, http.StatusServiceUnavailable)
+		return
+	}
+
+	s.mu.Lock()
+	handled := s.hsmRoute(w, r, body)
+	s.mu.Unlock()
+	if handled {
 		return
 	}
 
@@ -313,6 +342,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.certs[cmd.Name] = true
+		s.changed()
 		s.mu.Unlock()
 		s.ok(w, map[string]any{"name": cmd.Name})
 
@@ -324,12 +354,29 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			CommonName             string              `json:"commonName"`
 			SubjectAlternativeName string              `json:"subjectAlternativeName"`
 			Options                []map[string]string `json:"options"`
+			SecurityType           string              `json:"securityType"`
+			KeySize                string              `json:"keySize"`
 		}
 		_ = json.Unmarshal(body, &cmd)
 		// The documented key create names no CSR; a CSR is made with
 		// sys/crypto/csr from an existing key.
 		if len(cmd.Options) != 0 {
 			http.Error(w, `{"message":"unknown property options"}`, http.StatusBadRequest)
+			return
+		}
+		if cmd.SecurityType != "" {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			status, why := s.createKey(cmd.Name, cmd.SecurityType, cmd.KeyType, cmd.KeySize, cmd.CurveName, "")
+			switch {
+			case status != http.StatusOK:
+				http.Error(w, fmt.Sprintf(`{"message":%q}`, why), status)
+			case s.hsm.loseAnswer:
+				s.hsm.loseAnswer = false
+				http.Error(w, `{"message":"timeout"}`, http.StatusGatewayTimeout)
+			default:
+				s.ok(w, map[string]any{"name": cmd.Name})
+			}
 			return
 		}
 		if cmd.KeyType != "" {
@@ -441,6 +488,13 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		if key.securityType != "" {
 			answer["securityType"] = key.securityType
 		}
+		if key.keyType != "" {
+			answer["keyType"] = key.keyType
+			answer["keySize"] = key.size
+		}
+		if key.curve != "" {
+			answer["curveName"] = key.curve
+		}
 		// nethsm-partition-name and key-id are what tmsh lists; no F5 page
 		// names them in a REST answer, so they are extra here.
 		if key.partition != "" {
@@ -497,6 +551,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(s.csrs, name)
 		delete(s.files, csrDir+name)
+		s.changed()
 		s.ok(w, map[string]any{"name": name})
 
 	case r.Method == http.MethodDelete && (strings.HasPrefix(r.URL.Path, "/mgmt/tm/sys/crypto/cert/") || strings.HasPrefix(r.URL.Path, "/mgmt/tm/sys/crypto/key/")):
@@ -517,15 +572,18 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if isKey {
-			delete(s.keys, name)
+			if key, ok := s.deviceKeys[name]; ok {
+				if s.hsm.peer == nil {
+					key.Destroy()
+				}
+				delete(s.deviceKeys, name)
+			}
+			s.deleteKey(name)
 		} else {
 			delete(s.certs, name)
+			s.changed()
 		}
 		delete(s.uploads, name)
-		if key, ok := s.deviceKeys[name]; ok && isKey {
-			key.Destroy()
-			delete(s.deviceKeys, name)
-		}
 		s.ok(w, map[string]any{"name": name})
 
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/mgmt/tm/ltm/profile/client-ssl/"):
@@ -566,6 +624,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			chains = append(chains, chain)
 		}
 		s.profiles[profile] = chains
+		s.changed()
 		s.ok(w, map[string]any{"name": profile})
 
 	default:
@@ -645,6 +704,7 @@ func (s *Server) createCSR(w http.ResponseWriter, body []byte) {
 	}
 	s.csrs[cmd.Name] = csrObject{commonName: cmd.CommonName, key: cmd.Key}
 	s.files[csrDir+cmd.Name] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
+	s.changed()
 	s.ok(w, map[string]any{"name": cmd.Name})
 }
 

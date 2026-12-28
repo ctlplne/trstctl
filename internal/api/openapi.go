@@ -228,6 +228,9 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range adcsForestSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range applianceHSMSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range estateSchemas() {
 		schemas[name] = schema
 	}

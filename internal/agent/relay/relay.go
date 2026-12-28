@@ -58,6 +58,10 @@ type DeployIntent struct {
 	// SoftwareKeyAllowed is an administrator's permission for this destination
 	// to replace a key whose place the device does not tell.
 	SoftwareKeyAllowed bool `json:"software_key_allowed,omitempty"`
+	// NeedsApplianceHSM marks a job of a destination whose keys are made in the
+	// device's HSM, and ApplianceHSM is what the control plane allows it to do.
+	NeedsApplianceHSM bool               `json:"needs_appliance_hsm,omitempty"`
+	ApplianceHSM      *connector.HSMPlan `json:"appliance_hsm,omitempty"`
 	// Rollout makes this renewal the key step of an ordered rollout: the agent
 	// seals copies of the new key for the named receivers, and installs only
 	// when the control plane hands the certificate over.
@@ -215,6 +219,8 @@ type TargetConfig struct {
 	// Vantage is the target's declared executor (A61). Only an envoy target
 	// may say "network", which makes a remote SDS endpoint relay work.
 	Vantage string `json:"vantage,omitempty"`
+	// KeyStorage says that an F5 destination's keys are made in its HSM.
+	KeyStorage string `json:"key_storage,omitempty"`
 }
 
 // relayVantageOverride reports whether a target config declares the relay as
@@ -297,6 +303,10 @@ func Execute(ctx context.Context, client *http.Client, intent DeployIntent, mate
 		return connector.Stats{}, errors.New("relay: this destination keeps a decryption rule's certificate current, which an ordered rollout does; a plain deployment is refused")
 	}
 
+	if intent.NeedsApplianceHSM || connector.KeysInHSM(intent.TargetConfig) {
+		return connector.Stats{}, errSoftwareKeyToHSM
+	}
+
 	dep := connector.Deployment{
 		Target:      intent.Target,
 		CertPEM:     certPEM,
@@ -336,9 +346,11 @@ type RollbackIntent struct {
 	// PredecessorFingerprint identifies the installed object to bind back to.
 	PredecessorFingerprint string `json:"predecessor_fingerprint"`
 	// PredecessorKeyObject names the appliance-generated predecessor key (A122).
-	PredecessorKeyObject string `json:"predecessor_key_object,omitempty"`
-	SoftwareKeyAllowed   bool   `json:"software_key_allowed,omitempty"`
-	SuccessorFingerprint string `json:"successor_fingerprint,omitempty"`
+	PredecessorKeyObject string             `json:"predecessor_key_object,omitempty"`
+	SoftwareKeyAllowed   bool               `json:"software_key_allowed,omitempty"`
+	NeedsApplianceHSM    bool               `json:"needs_appliance_hsm,omitempty"`
+	ApplianceHSM         *connector.HSMPlan `json:"appliance_hsm,omitempty"`
+	SuccessorFingerprint string             `json:"successor_fingerprint,omitempty"`
 	// PredecessorSerial is carried for the operator-facing receipt only; the
 	// restore selects by fingerprint.
 	PredecessorSerial string `json:"predecessor_serial,omitempty"`
@@ -395,6 +407,12 @@ func RollbackWithResult(ctx context.Context, client *http.Client, intent Rollbac
 	}
 	if strings.TrimSpace(target.Endpoint) == "" {
 		return connector.Stats{}, connector.RollbackResult{}, errors.New("relay: target config carries no endpoint")
+	}
+
+	// A rollback of such a destination goes through the code for keys in an
+	// HSM, never through here.
+	if intent.NeedsApplianceHSM || connector.KeysInHSM(intent.TargetConfig) {
+		return connector.Stats{}, connector.RollbackResult{}, errSoftwareKeyToHSM
 	}
 
 	built, err := buildRelayConnector(intent.Connector, target, material)

@@ -100,6 +100,14 @@ const (
 // receives host-local or network-relay work; the executor then independently
 // refuses a connector it cannot run.
 func ClaimableKinds() []string {
+	kinds := claimableKinds()
+	if attachedApplianceHSM() != nil {
+		kinds = append(kinds, connector.ApplianceHSMRemoveKind)
+	}
+	return kinds
+}
+
+func claimableKinds() []string {
 	return []string{
 		"connector.deploy", "connector.test", KindConnectorRollback, KindWindowsLocalAccountsInventory, KindWindowsLocalAccountRotation, KindWindowsLocalAccountRestore, KindWindowsDependentInventory, KindWindowsDependentRotation,
 		KindRevocationProbe, KindDiscoveryRun, KindADCSInventory, KindADCSNestedGroups, KindADCSEndpointProbe, KindSSHTrustCollect, KindInspectionDiscover, KindEndpointVerify,
@@ -359,7 +367,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	_ = json.Unmarshal(files.Payload, &destination)
 	hostProfile = hostRollback.destination(hostProfile, destination.Connector, destination.TargetID)
 	switch job.Kind {
-	case KindConnectorDeploy, KindEndpointRenew, KindConnectorRollback, KindPQCPosture, KindPQCPostureRollback, KindEndpointPurge, KindConnectorTakedown, orderedrollout.JobStep:
+	case KindConnectorDeploy, KindEndpointRenew, KindConnectorRollback, connector.ApplianceHSMRemoveKind, KindPQCPosture, KindPQCPostureRollback, KindEndpointPurge, KindConnectorTakedown, orderedrollout.JobStep:
 		return runWatched(hostProfile, hostRollback, files, func(profile connector.LocalOpsConfig) bool {
 			return dispatchJob(ctx, ch, client, profile, plugins, selfUp, hostRollback, job)
 		})
@@ -483,6 +491,9 @@ func dispatchJob(ctx context.Context, ch Channel, client *http.Client, hostProfi
 	}
 	if job.Kind == KindEndpointRecoveryCheck {
 		return runRecoveryCheck(ctx, ch, hostProfile, job)
+	}
+	if job.Kind == connector.ApplianceHSMRemoveKind {
+		return runHSMRemove(ctx, ch, client, job)
 	}
 	if job.Kind == KindConnectorTakedown {
 		return runTakedown(ctx, ch, client, job)
@@ -1017,6 +1028,9 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 	}
 	defer destroy()
 
+	if intent.NeedsApplianceHSM {
+		return runHSMRollback(ctx, ch, client, job, intent, material)
+	}
 	stats, result, execErr := RollbackWithResult(ctx, client, intent, material)
 	switch {
 	case errors.Is(execErr, connector.ErrNoPredecessorInstalled):
@@ -1048,6 +1062,8 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 func applianceFailurePhrase(err error, fallback string) string {
 	var refusal *connector.KeyStorageError
 	switch {
+	case errors.Is(err, errSoftwareKeyToHSM):
+		return connector.SoftwareKeyToHSMRefusal
 	case errors.As(err, &refusal):
 		return connector.KeyRefusalDetail(refusal.Reading)
 	case errors.Is(err, connector.ErrSaveUnconfirmed):
@@ -1091,6 +1107,7 @@ func reportWithEvidence(ctx context.Context, ch Channel, job Job, outcome, detai
 	// The shipping channel performs bounded retries of the same signed terminal
 	// report. Log any remaining failure: lease expiry may re-offer the work, but
 	// does not prove that the original external effect stopped or was recorded.
+	detail = connector.AppendHSMReport(detail, connector.HSMReportFrom(ctx))
 	accepted, err := ch.ReportJobResult(ctx, job.JobID, job.Attempt, outcome, detail, evidence)
 	logReportOutcome(job, outcome, accepted, err)
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
@@ -217,6 +218,7 @@ func (d *issuanceDispatcher) hostRenewalIntent(
 		return none(err)
 	}
 	intent := RelayDeployIntent{
+		NeedsApplianceHSM:         target.Type == "f5" && connector.KeysInHSM(target.Config),
 		Connector:                 target.Type,
 		Target:                    routed,
 		TargetID:                  target.ID,

@@ -387,6 +387,10 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			                        SELECT u.id, u.status FROM agent_upgrade_campaigns AS u
 			                         WHERE u.tenant_id = $1 ORDER BY u.created_at DESC, u.id DESC LIMIT 1) AS newest
 			                  WHERE newest.status IN ('running', 'complete'))))
+			           -- A job with keys in an appliance's HSM goes only to an agent
+			           -- that asks for their removal, which only one with that code does.
+			           AND CASE WHEN c.destination IN ('endpoint.renew','connector.rollback') AND NOT ('connector.hsm_remove' = ANY($3::text[]))
+			                    THEN convert_from(c.payload, 'UTF8')::jsonb ->> 'needs_appliance_hsm' END IS DISTINCT FROM 'true'
 			           -- Unassigned host work must never be won by an arbitrary machine.
 			           -- Retained legacy rows stay pending until explicitly recovered.
 			           AND (c.required_agent_id IS NOT NULL OR

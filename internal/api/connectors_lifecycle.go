@@ -619,11 +619,17 @@ func (a *API) createConnectorTarget(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errWithStatus(http.StatusUnprocessableEntity, err)
 			}
 		}
+		if err := a.checkApplianceHSM(req.Connector, req.Config); err != nil {
+			return 0, nil, err
+		}
 		target, err := a.orch.UpsertDeploymentTarget(ctx, tenantID, store.DeploymentTarget{
 			Name: req.Name, Type: req.Connector, Config: req.Config,
 			Enabled: deploymentTargetRequestEnabled(req.Enabled), EnabledSet: true,
 		})
 		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.applianceHSMSaved(ctx, tenantID, target); err != nil {
 			return 0, nil, err
 		}
 		return http.StatusCreated, toDeploymentTargetResponse(target), nil
@@ -737,11 +743,17 @@ func (a *API) updateConnectorTarget(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errWithStatus(http.StatusUnprocessableEntity, err)
 			}
 		}
+		if err := a.checkApplianceHSM(req.Connector, req.Config); err != nil {
+			return 0, nil, err
+		}
 		target, err := a.orch.UpsertDeploymentTarget(ctx, tenantID, store.DeploymentTarget{
 			ID: id, Name: req.Name, Type: req.Connector, Config: req.Config,
 			Enabled: enabled, EnabledSet: true,
 		})
 		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.applianceHSMSaved(ctx, tenantID, target); err != nil {
 			return 0, nil, err
 		}
 		// What waits for this target takes the saved settings at once.

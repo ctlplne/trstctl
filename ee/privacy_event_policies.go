@@ -9,6 +9,7 @@ import (
 
 	"trstctl.com/trstctl/ee/accessreviews"
 	"trstctl.com/trstctl/ee/adcsforests"
+	"trstctl.com/trstctl/ee/appliancehsm"
 	"trstctl.com/trstctl/ee/billing"
 	"trstctl.com/trstctl/ee/cmdbsync"
 	"trstctl.com/trstctl/ee/estate"
@@ -441,6 +442,56 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 				licensedPrivacyRule("/error", events.PrivacyFieldFreeTextClear),
 				licensedPrivacyRule("/decision/reason", events.PrivacyFieldFreeTextClear),
 			)),
+		// Keys in appliance HSMs: who set a destination up and who removed a
+		// remaining key are people; object, unit and agent names may name one.
+		entry(appliancehsm.EventDestinationSet, 1,
+			typedLicensedPrivacyPolicy[appliancehsm.DestinationSet](
+				licensedPrivacyRule("/set_up_by", events.PrivacyFieldIdentityExact),
+			)),
+		entry(appliancehsm.EventJobPlanned, 1, rejectingTypedLicensedPrivacyPolicy[appliancehsm.JobPlanned]()),
+		entry(appliancehsm.EventJobReported, 1,
+			typedLicensedPrivacyPolicy[appliancehsm.JobReported](
+				licensedPrivacyRule("/agent", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/unit", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/commands/*", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/refusal", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/report/made/key", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/made/cert", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/made/chain", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/made/partition", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/made/why", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/report/previous/key", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/previous/cert", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/previous/chain", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/previous/partition", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/previous/why", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/report/restored/key", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/restored/cert", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/restored/chain", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/restored/partition", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/restored/why", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/report/removed/*/key", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/removed/*/cert", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/removed/*/chain", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/removed/*/partition", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/removed/*/why", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/report/remained/*/key", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/remained/*/cert", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/remained/*/chain", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/remained/*/partition", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/remained/*/why", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/report/kept/*/key", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/kept/*/cert", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/kept/*/chain", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/kept/*/partition", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/report/kept/*/why", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(appliancehsm.EventRemovalQueued, 1, rejectingTypedLicensedPrivacyPolicy[appliancehsm.RemovalQueued]()),
+		entry(appliancehsm.EventRemovalMarked, 1,
+			typedLicensedPrivacyPolicy[appliancehsm.RemovalMarked](
+				licensedPrivacyRule("/marked_by", events.PrivacyFieldIdentityExact),
+			)),
+
 		// Migration across forests. Accounts that asked for certificates, planners,
 		// approvers and what they write are people.
 		entry(adcsforests.EventForestSaved, 1,

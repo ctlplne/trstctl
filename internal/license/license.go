@@ -67,7 +67,10 @@ const (
 	// FeatureADCSForests migrates the certificates of several Active Directory
 	// forests in approved waves. Discovery, template modernization and migration
 	// inside one forest are free.
-	FeatureADCSForests     Feature = "adcs_forests"
+	FeatureADCSForests Feature = "adcs_forests"
+	// FeatureApplianceHSM renews certificates with keys made in the HSM of an
+	// appliance. Refusing to replace such a key with a software key is free.
+	FeatureApplianceHSM    Feature = "appliance_hsm"
 	FeatureProviderPlane   Feature = "provider_plane"
 	FeatureMetering        Feature = "metering"
 	FeatureWhiteLabel      Feature = "white_label"
@@ -78,7 +81,7 @@ const (
 // families (PCAS, AGID, XREC, VDEC) and PQC are not features: they ship in the
 // BSL core and attach in every build (cmd/trstctl/attach_families.go).
 var tierFeatures = map[Tier][]Feature{
-	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync, FeaturePAMCases, FeatureAccessCampaigns, FeaturePolicyFleet, FeatureADCSForests},
+	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync, FeaturePAMCases, FeatureAccessCampaigns, FeaturePolicyFleet, FeatureADCSForests, FeatureApplianceHSM},
 	TierProvider:   {FeatureProviderPlane, FeatureMetering, FeatureWhiteLabel, FeatureSiloedIsolation},
 }
 

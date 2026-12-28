@@ -555,6 +555,37 @@ features:
       - path: internal/cli/adcsforests_verify.go
         state: stays
         reason: Checking an evidence package is free, for whoever receives one.
+  appliance_hsm:
+    ee: [ee/appliancehsm]
+    signals:
+      routes: [/api/v1/appliance-hsm]
+    outside:
+      - path: internal/api/appliancehsm.go
+        state: stays
+        reason: Routes and the refusal; the work is ee/appliancehsm.
+        covers: ["/api/v1/appliance-hsm*"]
+      - path: internal/api/openapi_appliancehsm.go
+        state: stays
+        reason: The wire shapes of the routes, so that the contract and the clients are the same in every build.
+      - path: internal/connector/hsm.go
+        state: stays
+        reason: The settings, the job plan and the report that both sides read, and what a build without the code needs to refuse; no key is made, bound or removed here.
+      - path: internal/connector/f5/seam.go
+        state: stays
+        reason: Plain requests of one BIG-IP that attached code may ask for; no rule about a key in hardware is loosened.
+      - path: internal/agent/relay/appliance_hsm.go
+        state: stays
+        reason: Hands a job to the attached code and refuses where none is, or where the control plane gave no plan.
+      - path: internal/server/appliance_hsm.go
+        state: stays
+        reason: Asks the attached code for a job's plan and hands it the report; without it no job gets a plan.
+      - path: internal/store/appliance_hsm.go
+        state: stays
+        reason: Holds a renewal at such a destination where nothing is attached to allow it.
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/appliance-hsm*"]
   estate_cbom:
     ee: [ee/estate]
     signals:

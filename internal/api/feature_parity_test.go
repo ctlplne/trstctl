@@ -481,8 +481,9 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// rule version 1108, ordered rollouts and their runs 1123, reading,
 	// setting and testing how the source of a sign-in is asked again 1126, and allowing
 	// and withdrawing a software key for one destination 1128.
-	if len(out) != 1128 {
-		t.Fatalf("OpenAPI operationIds = %d, want 1128", len(out))
+	// Keys in an appliance's HSM: the support table, the keys and marking one removed 1131.
+	if len(out) != 1131 {
+		t.Fatalf("OpenAPI operationIds = %d, want 1131", len(out))
 	}
 	return out
 }

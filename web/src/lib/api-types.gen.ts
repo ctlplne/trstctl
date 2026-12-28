@@ -2176,6 +2176,58 @@ export interface AlertRecipient {
   subject: string;
 }
 
+export interface ApplianceHSMKey {
+  bound_at?: string;
+  certificate_fingerprint?: string;
+  custody?: string;
+  destination?: string;
+  identity_id?: string;
+  keep_until?: string;
+  key_id?: string;
+  key_object: string;
+  key_storage?: string;
+  license_note?: string;
+  made_at?: string;
+  partition?: string;
+  previous_key_object?: string;
+  read_at?: string;
+  removal_marked_at?: string;
+  removal_marked_by?: string;
+  removal_marked_by_person?: string;
+  removed_at?: string;
+  set_up_by?: string;
+  set_up_by_person?: string;
+  state: string;
+  target_id: string;
+  unit?: string;
+  why?: string;
+}
+
+export interface ApplianceHSMKeyList {
+  items: ApplianceHSMKey[];
+}
+
+export interface ApplianceHSMKeyRemovedRequest {
+  key_object: string;
+  target_id: string;
+}
+
+export interface ApplianceHSMSupport {
+  key_note?: string;
+  key_storage: string;
+  keys: string[];
+  name: string;
+  page: string;
+  pair_how?: string;
+  pair_refused?: string;
+  removal: string;
+  vendor?: string;
+}
+
+export interface ApplianceHSMSupportList {
+  items: ApplianceHSMSupport[];
+}
+
 export interface ApplicationBackendReview {
   backends: { revision: string; target_id: string }[];
   review_id: string;

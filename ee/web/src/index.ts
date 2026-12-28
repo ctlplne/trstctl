@@ -24,6 +24,11 @@ export const paidConsole: PaidConsole = {
       plane: "shell",
       load: () => import("./pages/AdcsForests").then((page) => ({ default: page.AdcsForests })),
     },
+    {
+      path: "/appliance-hsm-keys",
+      plane: "shell",
+      load: () => import("./pages/ApplianceHsmKeys").then((page) => ({ default: page.ApplianceHsmKeys })),
+    },
     { path: "/cmdb-sync", plane: "shell", load: () => import("./pages/CmdbSync").then((page) => ({ default: page.CmdbSync })) },
     { path: "/admin/privileged-access/cases", plane: "shell", load: () => import("./pages/Cases").then((page) => ({ default: page.Cases })) },
     {
@@ -45,6 +50,18 @@ export const paidConsole: PaidConsole = {
         icon: "certificate",
         mode: "real",
         featureIds: ["F6"],
+      },
+    },
+    {
+      space: "platform",
+      group: "nav.group.infrastructure",
+      item: {
+        to: "/appliance-hsm-keys",
+        under: "/connectors",
+        labelKey: "nav.item.applianceHsmKeys",
+        icon: "connector",
+        mode: "real",
+        featureIds: ["F7"],
       },
     },
     {
@@ -81,6 +98,10 @@ export const paidConsole: PaidConsole = {
     },
   ],
   panels: {
+    "connectors.applianceHSM": () =>
+      import("./pages/appliancehsm/DestinationPanel").then((panel) => ({
+        default: panel.DestinationPanel,
+      })),
     "platform.providerProvisioning": () =>
       import("./pages/platform/ManagedTenantProvisioning").then((panel) => ({
         default: panel.ManagedTenantProvisioning,

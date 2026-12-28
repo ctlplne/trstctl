@@ -11,7 +11,7 @@ import (
 func TestC0487DryRunPlanBoundToQueuedJob(t *testing.T) {
 	payload := []byte(`{"connector":"nginx","target":"edge-1"}`)
 	good := `{"connector":"nginx","target":"edge-1","ready":true,"steps":[{"name":"a","status":"ok"}]}`
-	if out, ok := dryRunPlanForJob(payload, good); !ok || !strings.Contains(out, `"edge-1"`) {
+	if out, ok := dryRunPlanForJob(payload, good, "relay-1"); !ok || !strings.Contains(out, `"edge-1"`) {
 		t.Fatalf("matching plan refused: %v %q", ok, out)
 	}
 	for name, plan := range map[string]string{
@@ -20,16 +20,16 @@ func TestC0487DryRunPlanBoundToQueuedJob(t *testing.T) {
 		"unknown field":   `{"connector":"nginx","target":"edge-1","ready":true,"extra":1}`,
 		"not json":        `ready`,
 	} {
-		if _, ok := dryRunPlanForJob(payload, plan); ok {
+		if _, ok := dryRunPlanForJob(payload, plan, "relay-1"); ok {
 			t.Fatalf("%s: plan accepted", name)
 		}
 	}
 	long := strings.Repeat("x", 5000)
-	out, ok := dryRunPlanForJob(payload, `{"connector":"nginx","target":"edge-1","ready":true,"would_mutate":["`+long+`"]}`)
+	out, ok := dryRunPlanForJob(payload, `{"connector":"nginx","target":"edge-1","ready":true,"would_mutate":["`+long+`"]}`, "relay-1")
 	if !ok || len(out) > 1500 {
 		t.Fatalf("long text not bounded: ok=%v len=%d", ok, len(out))
 	}
-	if _, ok := dryRunPlanForJob([]byte(`{}`), good); ok {
+	if _, ok := dryRunPlanForJob([]byte(`{}`), good, "relay-1"); ok {
 		t.Fatal("job without connector/target accepted a plan")
 	}
 }

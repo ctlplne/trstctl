@@ -275,6 +275,27 @@ Outside `ee/`:
 | `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
 | `internal/cli/adcsforests_verify.go` | stays | Checking an evidence package is free, for whoever receives one. |
 
+## Keys in an appliance's HSM
+
+Feature `appliance_hsm`, in Enterprise and Provider / MSP.
+
+Code under `ee/`:
+
+- `ee/appliancehsm`
+
+Outside `ee/`:
+
+| Path | State | Why |
+| --- | --- | --- |
+| `internal/api/appliancehsm.go` | stays | Routes and the refusal; the work is ee/appliancehsm. |
+| `internal/api/openapi_appliancehsm.go` | stays | The wire shapes of the routes, so that the contract and the clients are the same in every build. |
+| `internal/connector/hsm.go` | stays | The settings, the job plan and the report that both sides read, and what a build without the code needs to refuse; no key is made, bound or removed here. |
+| `internal/connector/f5/seam.go` | stays | Plain requests of one BIG-IP that attached code may ask for; no rule about a key in hardware is loosened. |
+| `internal/agent/relay/appliance_hsm.go` | stays | Hands a job to the attached code and refuses where none is, or where the control plane gave no plan. |
+| `internal/server/appliance_hsm.go` | stays | Asks the attached code for a job's plan and hands it the report; without it no job gets a plan. |
+| `internal/store/appliance_hsm.go` | stays | Holds a renewal at such a destination where nothing is attached to allow it. |
+| `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
+
 ## Provider plane
 
 Feature `provider_plane`, in Provider / MSP.

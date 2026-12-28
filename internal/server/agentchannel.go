@@ -324,6 +324,8 @@ func (s *Server) OutOfProcessAgentCA() bool {
 // the signer-held agent CA. All access is tenant-scoped by the agent's verified
 // certificate (AN-1).
 type agentService struct {
+	// applianceHSM plans and records jobs with keys made in an appliance's HSM.
+	applianceHSM ApplianceHSM
 	// roleRefusals records an identical role refusal once per window, so an
 	// agent that asks for the same work outside its role on every poll is
 	// audited once an hour rather than on every poll.

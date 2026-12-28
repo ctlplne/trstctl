@@ -87,6 +87,7 @@ silently counted as a complete custody record.
 | Identity leaf, `subject_csr_pem` supplied | The requester | Wherever the requester put it | No |
 | Identity leaf, no CSR, agent-executed target | The host agent | Installed into the target's connector-specific host store; transient copies stay in locked host memory | No — only the CSR travels up |
 | Identity leaf, no CSR, retained control-plane target | The control plane | Tenant-bound encrypted recovery record; sealed deploy intent when a control-plane connector is configured | **Yes — deprecated**, see below |
+| Appliance renewal with a key in a BIG-IP's HSM (`key_storage`, Enterprise) | The HSM of the BIG-IP | In that HSM, not exportable (`key_storage=appliance`) | No — only the CSR travels up |
 | CA root / intermediate | The isolated signer | Inside the signer's key store or an HSM | No — it never leaves the signer |
 | Agent enrollment identity | The agent | The agent's own key store | No |
 | SSH host / user certificate | The requesting host or user | Wherever the requester put it | No |

@@ -43,6 +43,7 @@ export function KeyInUsePanel({ target, onChanged }: { target: DeploymentTarget;
       </h3>
       <p>{key.storage ? held[key.storage] : t("connectors.keyInUse.notRead")}</p>
       {key.read_at ? <p className="text-muted-foreground">{t("connectors.keyInUse.readAt", { time: formatDateTime(key.read_at) })}</p> : null}
+      {key.storage === "hardware" ? <p>{t("connectors.keyInUse.proposeHsm")}</p> : null}
       {key.stops ? (
         <p role="status" className="text-status-warning">
           {key.stops}

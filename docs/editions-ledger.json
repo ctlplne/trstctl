@@ -35,7 +35,8 @@
         "cases for privileged access",
         "recurring access reviews",
         "central policy for several installations",
-        "migration across several Active Directory forests"
+        "migration across several Active Directory forests",
+        "Keys in an appliance's HSM"
       ],
       "rights": [
         "self-host"
@@ -59,6 +60,7 @@
         "recurring access reviews",
         "central policy for several installations",
         "migration across several Active Directory forests",
+        "Keys in an appliance's HSM",
         "Provider plane",
         "metering",
         "white label",
@@ -184,6 +186,15 @@
     {
       "feature": "adcs_forests",
       "name": "migration across several Active Directory forests",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "appliance_hsm",
+      "name": "Keys in an appliance's HSM",
       "tier": "enterprise",
       "editions": [
         "Enterprise",

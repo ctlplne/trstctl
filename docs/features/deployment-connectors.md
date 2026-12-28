@@ -1493,8 +1493,8 @@ destination or save it again after you changed the device. A key that the device
 before anything is signed.
 
 The ways out: renew the certificate by hand on the device; bind a software key there yourself if
-that is what you want; or, on a BIG-IP, renew through the HSM, which needs an Enterprise license and
-its set-up and is not part of the free edition.
+that is what you want; or, on a BIG-IP, [renew with a key made in the HSM](bigip-hsm-keys.md), which
+needs an Enterprise license and its set-up and is not part of the free edition.
 
 **The account on the BIG-IP** must now be able to read `/mgmt/tm/sys/file/ssl-key/`. F5's
 [Certificate Manager role](https://techdocs.f5.com/en-us/bigip-21-1-0/big-ip-systems-user-account-administration/user-roles.html)

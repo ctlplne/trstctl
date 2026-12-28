@@ -51,6 +51,7 @@ func TestTaggedAttachSeamsAcceptRepositoryRelativePaths(t *testing.T) {
 		"cmd/trstctl/ee_attach.go",
 		"cmd/trstctl-signer/ee_attach.go",
 		"cmd/trstctl-agent/ee_attach_hsm.go",
+		"cmd/trstctl-agent/ee_attach.go",
 	} {
 		if !isTaggedAttachSeam(filename) {
 			t.Fatalf("repository-relative attach seam %q was rejected", filename)
@@ -59,7 +60,6 @@ func TestTaggedAttachSeamsAcceptRepositoryRelativePaths(t *testing.T) {
 	for _, filename := range []string{
 		"internal/api/ee_attach.go",
 		"cmd/trstctl-agent/cosign_attach.go",
-		"cmd/trstctl-agent/ee_attach.go",
 		"cmd/trstctl-agent/ee_attach_hsm_core.go",
 		"cmd/trstctl-operator/ee_attach.go",
 		"cmd/trstctl-cli/ee_attach.go",

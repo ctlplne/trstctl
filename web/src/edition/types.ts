@@ -33,6 +33,7 @@ export interface PaidPanelProps {
   "policy.reportRunNow": { schedule: ComplianceReportSchedule; onRequested?: (schedule: ComplianceReportSchedule) => void };
   "policy.reportSigningKey": Record<string, never>;
   "caHierarchy.managedKeys": Record<string, never>;
+  "connectors.applianceHSM": { config: string; onChange: (value: string) => void };
 }
 
 export type PaidPanelPlace = keyof PaidPanelProps;

@@ -143,6 +143,13 @@ func (d *issuanceDispatcher) controlPlaneDeliveryKey(ctx context.Context, p *con
 	if d.store == nil || p.TargetID == "" || !connector.KeyStorageFamily(p.Connector) {
 		return nil
 	}
+	target, err := d.store.GetDeploymentTarget(ctx, p.TenantID, p.TargetID)
+	if err != nil && !store.IsNotFound(err) {
+		return err
+	}
+	if err == nil && connector.KeysInHSM(target.Config) {
+		return errors.New("server: " + connector.SoftwareKeyToHSMRefusal)
+	}
 	known, err := d.store.TargetKeyStorage(ctx, p.TenantID, p.TargetID)
 	p.SoftwareKeyAllowed = known.SoftwareKeyAllowed()
 	return err

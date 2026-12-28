@@ -10825,6 +10825,181 @@
         ],
         "type": "object"
       },
+      "ApplianceHSMKey": {
+        "properties": {
+          "bound_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "certificate_fingerprint": {
+            "type": "string"
+          },
+          "custody": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "identity_id": {
+            "type": "string"
+          },
+          "keep_until": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "key_object": {
+            "type": "string"
+          },
+          "key_storage": {
+            "type": "string"
+          },
+          "license_note": {
+            "type": "string"
+          },
+          "made_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "partition": {
+            "type": "string"
+          },
+          "previous_key_object": {
+            "type": "string"
+          },
+          "read_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "removal_marked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "removal_marked_by": {
+            "type": "string"
+          },
+          "removal_marked_by_person": {
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "removed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "set_up_by": {
+            "type": "string"
+          },
+          "set_up_by_person": {
+            "description": "A name and address of this person, to help a reader: from their sign-in, their directory or their member record. The ID is the identity. A name that the person entered themselves says so. Present when known and the caller may read people.",
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_id",
+          "key_object",
+          "state"
+        ],
+        "type": "object"
+      },
+      "ApplianceHSMKeyList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApplianceHSMKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ApplianceHSMKeyRemovedRequest": {
+        "properties": {
+          "key_object": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_id",
+          "key_object"
+        ],
+        "type": "object"
+      },
+      "ApplianceHSMSupport": {
+        "properties": {
+          "key_note": {
+            "type": "string"
+          },
+          "key_storage": {
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "page": {
+            "type": "string"
+          },
+          "pair_how": {
+            "type": "string"
+          },
+          "pair_refused": {
+            "type": "string"
+          },
+          "removal": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_storage",
+          "name",
+          "keys",
+          "removal",
+          "page"
+        ],
+        "type": "object"
+      },
+      "ApplianceHSMSupportList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApplianceHSMSupport"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ApplicationBackendReview": {
         "properties": {
           "backends": {
@@ -105389,6 +105564,168 @@
         ],
         "summary": "Report the served AI runtime/model posture without leaking model endpoint secrets",
         "x-trstctl-permission": "graph:read"
+      }
+    },
+    "/api/v1/appliance-hsm/keys": {
+      "get": {
+        "operationId": "listApplianceHSMKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplianceHSMKeyList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List the keys that trstctl had made in BIG-IP HSMs: where each is, what serves it, until when it is kept and what remains in a network HSM",
+        "x-trstctl-permission": "connectors:read"
+      }
+    },
+    "/api/v1/appliance-hsm/keys/mark-removed": {
+      "post": {
+        "operationId": "markApplianceHSMKeyRemoved",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplianceHSMKeyRemovedRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplianceHSMKey"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Record that the administrator of a network HSM removed a key that remained there",
+        "x-trstctl-permission": "connectors:write"
+      }
+    },
+    "/api/v1/appliance-hsm/support": {
+      "get": {
+        "operationId": "listApplianceHSMSupport",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplianceHSMSupportList"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "List which HSMs, single devices, pairs and key types are offered for keys made in a BIG-IP's HSM, with F5's page",
+        "x-trstctl-permission": "connectors:read"
       }
     },
     "/api/v1/approval-requests": {

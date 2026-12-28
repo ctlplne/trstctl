@@ -106,13 +106,34 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 		return false
 	}
 	defer destroyManagement()
-	built, err := buildRelayConnector(intent.Connector, target, management)
+	var (
+		built connector.Connector
+		done  *connector.HSMReport
+	)
+	if intent.NeedsApplianceHSM {
+		h, refusal := hsmJob(intent.Connector, intent.ApplianceHSM)
+		if refusal != "" {
+			report(ctx, ch, job, OutcomeFailed, refusal)
+			return false
+		}
+		done = &connector.HSMReport{}
+		ctx = connector.WithHSMReport(ctx, done)
+		var closeBuiltHSM func()
+		if built, closeBuiltHSM, err = hsmConnector(h, target, management, *intent.ApplianceHSM, done); err == nil {
+			defer closeBuiltHSM()
+		}
+	} else if connector.KeysInHSM(intent.TargetConfig) {
+		report(ctx, ch, job, OutcomeFailed, connector.SoftwareKeyToHSMRefusal)
+		return false
+	} else {
+		built, err = buildRelayConnector(intent.Connector, target, management)
+		if closer, ok := built.(interface{ Close() }); ok && err == nil {
+			defer closer.Close()
+		}
+	}
 	if err != nil {
 		report(ctx, ch, job, OutcomeFailed, "the appliance connector could not be built: "+strings.TrimPrefix(err.Error(), "relay: "))
 		return false
-	}
-	if closer, ok := built.(interface{ Close() }); ok {
-		defer closer.Close()
 	}
 	ops := connector.NewHTTPOps(client)
 
@@ -146,7 +167,7 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 		return false
 	case err != nil:
 		log.Printf("trstctl-agent: job %d attempt %d: appliance key generation failed: %v", job.JobID, job.Attempt, err)
-		report(ctx, ch, job, OutcomeFailed, applianceFailurePhrase(err, "the appliance did not generate a key and CSR"))
+		report(ctx, ch, job, OutcomeFailed, hsmFailurePhrase(done, applianceFailurePhrase(err, "the appliance did not generate a key and CSR")))
 		return false
 	default:
 		var ok bool
@@ -187,7 +208,7 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 		return false
 	}
 	if err != nil {
-		failDeploy(ctx, ch, job, intent, DeployStepConnector, applianceFailurePhrase(err, "the certificate was issued but the appliance did not install it against its key"), nil, nil)
+		failDeploy(ctx, ch, job, intent, DeployStepConnector, hsmFailurePhrase(done, applianceFailurePhrase(err, "the certificate was issued but the appliance did not install it against its key")), nil, nil)
 		return false
 	}
 
@@ -200,7 +221,7 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 	}
 	recordInstallVerification(job, installIntent, outcome)
 	accepted, reportErr := custodyReporter.ReportJobResultWithCustody(ctx, job.JobID, job.Attempt,
-		outcome, detail, evidence, fingerprint, ApplianceRenewCustody(""))
+		outcome, connector.AppendHSMReport(detail, done), evidence, fingerprint, applianceCustody(intent))
 	logReportOutcome(job, outcome, accepted, reportErr)
 	return outcome != OutcomeFailed && outcome != transport.OutcomeVerifyFailed
 }

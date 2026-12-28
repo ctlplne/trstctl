@@ -168,7 +168,7 @@ func checkCoreImports(pass *analysis.Pass, file *ast.File, filename string) {
 		if isTaggedAttachSeam(filename) {
 			continue
 		}
-		pass.Reportf(imp.Pos(), "core file imports %q; only the tagged attach files (ee_attach.go of trstctl and trstctl-signer, ee_attach_hsm.go of the hardware-token agent) may import ee/", path)
+		pass.Reportf(imp.Pos(), "core file imports %q; only the tagged attach files (ee_attach.go of trstctl, trstctl-signer and trstctl-agent, ee_attach_hsm.go of the hardware-token agent) may import ee/", path)
 	}
 }
 
@@ -184,7 +184,8 @@ func isTaggedAttachSeam(filename string) bool {
 	// core code and imports nothing from ee/.
 	return rel == "cmd/trstctl/ee_attach.go" ||
 		rel == "cmd/trstctl-signer/ee_attach.go" ||
-		rel == "cmd/trstctl-agent/ee_attach_hsm.go"
+		rel == "cmd/trstctl-agent/ee_attach_hsm.go" ||
+		rel == "cmd/trstctl-agent/ee_attach.go"
 }
 
 func shortPath(filename string) string {

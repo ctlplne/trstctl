@@ -65,6 +65,9 @@ type Store struct {
 	// tenantApprovalPinned reports whether a tenant runs zero-trust approval
 	// mode (see zero_trust_approval.go). Nil means no tenant does.
 	tenantApprovalPinned atomic.Pointer[func(tenantID string) bool]
+	// applianceHSMGate answers whether a renewal with a key made in an
+	// appliance's HSM may go ahead (see appliance_hsm.go).
+	applianceHSMGate atomic.Pointer[ApplianceHSMGate]
 	// probePool is a tiny dedicated pool for readiness/liveness probes, so a
 	// request-pool saturation (AN-7 backpressure: the main pool sheds load with a
 	// 503) can never make /readyz report PostgreSQL unreachable. It carries no

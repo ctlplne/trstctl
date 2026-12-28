@@ -90,6 +90,8 @@ var agentJobKindAllowlist = map[string]bool{
 	relay.KindEndpointContain:               true,
 	relay.KindEndpointPurge:                 true,
 	relay.KindConnectorTakedown:             true,
+	// The removal of keys from an appliance's HSM after their overlap.
+	connector.ApplianceHSMRemoveKind: true,
 	// A210: the read-only recovery check that follows a containment. It is
 	// enabled with endpoint.contain (see AgentClaimableJobKinds).
 	relay.KindEndpointRecoveryCheck: true,
@@ -501,6 +503,9 @@ func (a *agentService) ReportJobResult(ctx context.Context, req *transport.Repor
 		}
 	}
 	if terminal {
+		if req, err = a.takeHSMReport(ctx, info.TenantID, info.CommonName, req); err != nil {
+			return nil, status.Error(codes.Unavailable, "what the job did with keys in the HSM could not be recorded")
+		}
 		if err := a.tenantServiceCheck.Check(ctx, info.TenantID); err != nil {
 			if errors.Is(err, tenancy.ErrServiceUnavailable) {
 				return a.acceptLateTerminalReceipt(ctx, info, agentID, req, now)
@@ -634,6 +639,10 @@ func AgentClaimableJobKinds(configured []string) map[string]bool {
 	// an operator-installed certificate is served before managed renewal
 	// begins. It changes nothing on the host and reports digests only.
 	if out[agentJobKindEndpointRenew] {
+		// A renewal with a key in an appliance's HSM ends with the removal of
+		// the key before it; an agent's asking for that job also says that it
+		// carries the code.
+		out[connector.ApplianceHSMRemoveKind] = true
 		out[relay.KindEndpointInstallationCheck] = true
 		// An ordered rollout renews through the key home and these jobs.
 		out[orderedrollout.JobOffer], out[orderedrollout.JobStep], out[orderedrollout.JobObserve] = true, true, true
@@ -821,7 +830,7 @@ func (a *agentService) recordExecutedReportResult(ctx context.Context, info mtls
 		// D5: a dry run's whole output is its plan. C0487: the receipt names the
 		// connector and target the control plane queued, never the ones the agent
 		// says it tested.
-		if plan, ok := dryRunPlanForJob(claim.Payload, req.Detail); ok {
+		if plan, ok := dryRunPlanForJob(claim.Payload, req.Detail, info.CommonName); ok {
 			return a.recordDryRun(ctx, info.TenantID, info.CommonName, claim.IdempotencyKey, plan)
 		}
 	case claim.Destination == "connector.rollback" && a.recordRollback != nil:
@@ -1372,7 +1381,9 @@ func (a *agentService) ingestExecutedReport(
 			return errors.New("revocation health result receiver is not configured")
 		}
 		return a.recordRevocationHealth(ctx, info.TenantID, info.CommonName, claim.IdempotencyKey, claim.Payload, req.Detail, req.EvidenceDigest)
-	case "connector.test", agentJobKindUpgrade, relay.KindAgentSelfCheck:
+	case "connector.test", agentJobKindUpgrade, relay.KindAgentSelfCheck, connector.ApplianceHSMRemoveKind:
+		// A removal of HSM keys is recorded from the report before this point.
+		//
 		// Nothing to apply before the lease closes: the signed receipt and the
 		// observations recorded after it (recordExecutedReportObservations) are
 		// the whole record.
@@ -2145,6 +2156,9 @@ func (a *agentService) validateCertificateCustodyReceipt(ctx context.Context, in
 	expected, err := relay.HostRenewCustody(intent.Connector, intent.KeyCustody, info.CommonName)
 	if origin == custody.OriginAppliance {
 		expected, err = relay.ApplianceRenewCustody(info.CommonName), nil
+		if intent.NeedsApplianceHSM {
+			expected.Exportable = custody.NonExportable
+		}
 	}
 	if err != nil || *req.Custody != expected {
 		return "certificate custody differs from the renewal connector and authenticated agent"
@@ -2504,6 +2518,9 @@ func (a *agentService) projectClaimedJobPayload(job store.AgentJob) ([]byte, err
 func (a *agentService) projectClaimedJobPayloadContext(ctx context.Context, job store.AgentJob) ([]byte, error) {
 	payload, err := a.projectJobIntent(ctx, job)
 	if err != nil {
+		return nil, err
+	}
+	if payload, err = a.withApplianceHSMPlan(ctx, job, payload); err != nil {
 		return nil, err
 	}
 	return a.withSoftwareKeyPermission(ctx, job, payload)

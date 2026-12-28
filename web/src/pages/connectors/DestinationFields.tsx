@@ -9,6 +9,7 @@ import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type ConnectorCatalogItem } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
+import { PaidPanel } from "@/edition/PaidPanel";
 import { ApplianceKeyGenerationField } from "./ApplianceKeyGenerationField";
 import { DestinationHostField } from "./DestinationHostField";
 import { FilesDestinationFields } from "./FilesDestinationFields";
@@ -171,6 +172,7 @@ export function DestinationFields({
   return (
     <div className="grid gap-3">
       {item.appliance_key_generation && <ApplianceKeyGenerationField connector={item.name} config={config} onChange={onChange} required={required} />}
+      {f5 && <PaidPanel place="connectors.applianceHSM" props={{ config, onChange }} />}
       {pair && parsed?.key_generation !== "appliance" && <p className="text-sm">{t("connectors.keyGeneration.f5Pair")}</p>}
       {!onAppliance && <RenewalPolicy device={device} />}
       {parsed && (item.name === "azure-keyvault" || item.name === "gcp-certificate-manager") && (

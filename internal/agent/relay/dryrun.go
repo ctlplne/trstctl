@@ -165,6 +165,11 @@ func DryRun(ctx context.Context, client *http.Client, intent DeployIntent, mater
 		return plan, nil
 	}
 	plan.Steps = append(plan.Steps, PlanStep{Name: "target-access", Status: StepOK, Detail: detail})
+	if intent.NeedsApplianceHSM || connector.KeysInHSM(intent.TargetConfig) {
+		plan.KeyStorage = key
+		previewHSM(checkCtx, client, intent, target, material, &plan)
+		return plan, nil
+	}
 	if connector.KeyStorageFamily(intent.Connector) {
 		step := checkKeyStorage(checkCtx, client, built, intent, target, key, &plan)
 		plan.Steps = append(plan.Steps, step)

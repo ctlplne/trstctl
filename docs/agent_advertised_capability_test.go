@@ -11,6 +11,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/discovery"
 	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 )
 
@@ -156,13 +157,15 @@ func TestShippedRelayJobKindsAreExecutableByTheBinary(t *testing.T) {
 		// names connectors without being listed here still fails, so adding one
 		// stays a deliberate, reviewable act.
 		connectorDriving := map[string]bool{
-			"connector.deploy":           true,
-			relay.KindConnectorTest:      true,
-			relay.KindConnectorRollback:  true,
-			relay.KindConnectorTakedown:  true,
-			relay.KindEndpointRenew:      true,
-			relay.KindPQCPosture:         true,
-			relay.KindPQCPostureRollback: true,
+			"connector.deploy":          true,
+			relay.KindConnectorTest:     true,
+			relay.KindConnectorRollback: true,
+			relay.KindConnectorTakedown: true,
+			// The removal of keys from a BIG-IP's HSM is work on that appliance.
+			connector.ApplianceHSMRemoveKind: true,
+			relay.KindEndpointRenew:          true,
+			relay.KindPQCPosture:             true,
+			relay.KindPQCPostureRollback:     true,
 		}
 		connectorWork := connectorDriving[kind.Kind]
 		if connectorWork && len(kind.Connectors) == 0 {

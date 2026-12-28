@@ -71,7 +71,7 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			"Use a key made for this purpose under rules that do not require the TPM, or leave this site uninspected")
 		return false
 	}
-	if custody.TargetGeneratesKeyOnAppliance(intent.Connector, intent.TargetConfig) {
+	if intent.NeedsApplianceHSM || custody.TargetGeneratesKeyOnAppliance(intent.Connector, intent.TargetConfig) {
 		if intent.Rollout != nil && len(intent.Rollout.Recipients) > 0 {
 			report(ctx, ch, job, OutcomeFailed, "the appliance makes this key and does not give it out, so no copy can be made. "+
 				"Make the key on an agent instead (turn off key generation on the appliance for this destination), or leave this site uninspected")

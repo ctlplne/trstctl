@@ -178,7 +178,7 @@ func (r *relayCredentialResolver) resolveJobCredential(
 		// The queued operation names only the tenant's connector; the binding
 		// (operator config) names the endpoint and the same-tenant secret.
 		return r.resolveRightSizeBinding(ctx, tenantID, job)
-	case "connector.takedown":
+	case "connector.takedown", connector.ApplianceHSMRemoveKind:
 		// A43: an appliance object removal redeems the same management
 		// credential a deploy would, resolved from the reviewed target
 		// configuration carried in the job; no certificate or key is sealed.
@@ -715,6 +715,11 @@ func collectSecretRefs(raw json.RawMessage) []string {
 // the estate, waiting for a future key compromise to make it readable. The
 // reference names are already visible to the tenant in its own target config.
 type RelayDeployIntent struct {
+	// NeedsApplianceHSM marks a job that only an agent with the code for keys
+	// in an HSM may claim. ApplianceHSM is added when the job is claimed.
+	NeedsApplianceHSM bool               `json:"needs_appliance_hsm,omitempty"`
+	ApplianceHSM      *connector.HSMPlan `json:"appliance_hsm,omitempty"`
+
 	Connector    string          `json:"connector"`
 	Target       string          `json:"target"`
 	TargetID     string          `json:"target_id,omitempty"`

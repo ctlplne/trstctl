@@ -77,6 +77,7 @@ func TestEveryChangingOperationDecidesOrSaysWhyNot(t *testing.T) {
 // operationsThatDecideNothing names, by reason, every changing operation that records no
 // decision.
 var operationsThatDecideNothing = map[string]string{
+	"records what the administrator of a network HSM did there; it changes nothing on any device":                                     "markApplianceHSMKeyRemoved",
 	"the setup of the organization: before its first member the host token is the only credential, and its guard holds it afterwards": "confirmSetupKeyBackup selectSetupIssuer setSetupGuideCompletion renameTenant",
 	"a setting of the organization by its administrator; a change that needs a second person asks for that decision": "putSingleOperator setTenantLocalSignin releaseUncertainDelivery putControlPlaneKeygen allowSoftwareKey " +
 		"putProviderAccessPolicy putProviderPermissions endProviderWork putTenantSignIn switchOnTenantSignIn " +

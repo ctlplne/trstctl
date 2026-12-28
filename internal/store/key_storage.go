@@ -142,6 +142,11 @@ func (s *Store) keyStorageBlock(ctx context.Context, tenantID string, target Dep
 	if !connector.KeyStorageFamily(target.Type) {
 		return RenewalBlock{}, nil
 	}
+	// A destination whose keys are made in the HSM replaces a key in hardware
+	// only by another one, so what is in service does not hold it.
+	if connector.KeysInHSM(target.Config) {
+		return s.applianceHSMBlock(ctx, tenantID, target)
+	}
 	known, err := s.TargetKeyStorage(ctx, tenantID, target.ID)
 	if err != nil || known.Reading == nil || connector.CheckKeyStorage(*known.Reading, known.SoftwareKeyAllowed()) == nil {
 		return RenewalBlock{}, err

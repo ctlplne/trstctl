@@ -29473,6 +29473,7 @@ export const messages = {
     description: "Menu entry of the paid page for access reviews that come back on a schedule.",
   },
   "nav.item.accessCases": { defaultMessage: "Access cases", description: "Menu entry of the paid page for cases of privileged access." },
+  "nav.item.applianceHsmKeys": { defaultMessage: "BIG-IP HSM keys", description: "Menu entry of the paid page that lists keys made in BIG-IP HSMs." },
   "nav.item.adcsForests": { defaultMessage: "Forest migration", description: "Menu entry of the paid page that migrates several Active Directory forests." },
   "nav.item.cmdbSync": { defaultMessage: "ServiceNow sync", description: "Menu entry of the paid page that keeps ServiceNow records right." },
   "nav.item.centralPolicy": { defaultMessage: "Central policy", description: "Menu entry of the paid page that brings rules to several installations." },
@@ -52685,6 +52686,11 @@ export const messages = {
   "connectors.renewal.pausedOnTarget": {
     defaultMessage: "Automatic renewal is paused here for {count} identities after an operator rollback. Resume it from each identity's detail view.",
     description: "Target detail: identities whose automatic renewal an operator rollback holds on this target.",
+  },
+  "connectors.keyInUse.proposeHsm": {
+    defaultMessage:
+      "To renew it where it is, set “Where new keys are made” in this destination's settings to the device's HSM. That needs an Enterprise license.",
+    description: "Connector destination page, when the key in service is in the HSM.",
   },
   "connectors.keyInUse.title": {
     defaultMessage: "Key in use",

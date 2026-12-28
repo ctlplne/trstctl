@@ -28,6 +28,10 @@ const KeyGenerationAppliance = "appliance"
 // other value or a refused declaration means no, the same direction
 // TargetExecutorIsAgent fails in.
 func TargetGeneratesKeyOnAppliance(family string, cfg []byte) bool {
+	// An F5 destination whose keys are made in the HSM is one of these too.
+	if family == "f5" && connector.KeysInHSM(cfg) {
+		return true
+	}
 	value, err := targetKeyGeneration(cfg)
 	return err == nil && value == KeyGenerationAppliance && keyGenerationFor(family, cfg) == nil
 }

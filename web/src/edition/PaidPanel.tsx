@@ -17,6 +17,7 @@ const loaded = {
   "policy.reportRunNow": lazyPanel(paidConsole.panels["policy.reportRunNow"]),
   "policy.reportSigningKey": lazyPanel(paidConsole.panels["policy.reportSigningKey"]),
   "caHierarchy.managedKeys": lazyPanel(paidConsole.panels["caHierarchy.managedKeys"]),
+  "connectors.applianceHSM": lazyPanel(paidConsole.panels["connectors.applianceHSM"]),
 } satisfies Record<PaidPanelPlace, unknown>;
 
 /** Whether the console has anything for a place, for a page that would otherwise show an empty tab or heading. */

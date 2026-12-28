@@ -6,7 +6,8 @@ Boundary rules:
 
 - Core must not import `trstctl.com/trstctl/ee`, except from the tagged attach seams:
   `cmd/trstctl/ee_attach.go`, `cmd/trstctl-signer/ee_attach.go` and
-  `cmd/trstctl-agent/ee_attach_hsm.go` (only in the agent image with a hardware token).
+  `cmd/trstctl-agent/ee_attach_hsm.go` (only in the agent image with a hardware token) and
+  `cmd/trstctl-agent/ee_attach.go` (the agent's code for keys in a BIG-IP's HSM).
 - Each seam must carry `//go:build !trstctl_core` and pair with a `*_core.go` twin under
   `//go:build trstctl_core`; the `licenseboundary` linter allowlists exactly these.
 - The `trstctl_core` build uses the `*_core.go` twins and links zero `ee/` packages.
@@ -87,6 +88,9 @@ What a customer needs to see, approve and end its provider's access stays in `we
   RPCs, the container format and the control plane's `pkcs11` wrapper kind, and
   the signer's tagged attach seam supplies the custody only when `FeatureBYOK`
   is licensed.
+- `ee/appliancehsm`: renewal with keys made in the HSM of an F5 BIG-IP (`appliance_hsm`): the
+  table of what F5 documents, the device work that a relay does, the record of each key and its
+  removal. Core keeps the refusal to replace such a key with a software key.
 - `ee/adcsforests`: migration across several Active Directory forests (`adcs_forests`):
   forests read by their relays, dependencies, approved waves over the free moves between
   authorities, retirement criteria and signed evidence. Core keeps the routes, the relay's

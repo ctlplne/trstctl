@@ -13,6 +13,7 @@ import (
 	enterprise "trstctl.com/trstctl/ee"
 	"trstctl.com/trstctl/ee/accessreviews"
 	"trstctl.com/trstctl/ee/adcsforests"
+	"trstctl.com/trstctl/ee/appliancehsm"
 	"trstctl.com/trstctl/ee/cmdbsync"
 	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
@@ -189,6 +190,11 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: policyfleet.EventExemptionMade, SchemaVersion: 1},
 		{EventType: policyfleet.EventExemptionExpired, SchemaVersion: 1},
 		{EventType: policyfleet.EventExemptionClosed, SchemaVersion: 1},
+		{EventType: appliancehsm.EventDestinationSet, SchemaVersion: 1},
+		{EventType: appliancehsm.EventJobPlanned, SchemaVersion: 1},
+		{EventType: appliancehsm.EventJobReported, SchemaVersion: 1},
+		{EventType: appliancehsm.EventRemovalQueued, SchemaVersion: 1},
+		{EventType: appliancehsm.EventRemovalMarked, SchemaVersion: 1},
 		{EventType: adcsforests.EventForestSaved, SchemaVersion: 1},
 		{EventType: adcsforests.EventForestRemoved, SchemaVersion: 1},
 		{EventType: adcsforests.EventReadQueued, SchemaVersion: 1},

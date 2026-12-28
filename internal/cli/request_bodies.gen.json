@@ -2472,6 +2472,21 @@
    }
   ]
  },
+ "POST /api/v1/appliance-hsm/keys/mark-removed": {
+  "schema": "ApplianceHSMKeyRemovedRequest",
+  "fields": [
+   {
+    "name": "key_object",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "target_id",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/approval-requests/{id}/approvals": {
   "schema": "ApprovalDecisionInput",
   "fields": [

@@ -32,6 +32,7 @@ var AttachFiles = []string{
 	"cmd/trstctl/ee_attach.go",
 	"cmd/trstctl-signer/ee_attach.go",
 	"cmd/trstctl-agent/ee_attach_hsm.go",
+	"cmd/trstctl-agent/ee_attach.go",
 }
 
 // skippedDirs are trees that ship no product code of their own.

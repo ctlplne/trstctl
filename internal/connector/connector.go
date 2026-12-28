@@ -284,3 +284,9 @@ func Run(ctx context.Context, c Connector, ops Ops, dep Deployment) (Stats, erro
 	err := c.Deploy(ctx, sb, dep)
 	return Stats{Denied: sb.denied}, sb.withLocalDiagnostic(err)
 }
+
+// NewSandbox binds ops to what c declares it needs, for code that asks a device
+// something outside Run and RunRollback.
+func NewSandbox(ctx context.Context, c Connector, ops Ops) Sandbox {
+	return &sandbox{ctx: ctx, grant: c.Capabilities(), ops: ops}
+}

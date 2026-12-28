@@ -105,6 +105,7 @@ var mcpDigestArgument = regexp.MustCompile(`(?i)(^|_)(id|ids|sha1|sha256|sha512|
 
 // mcpNotSecretArguments are the other names that look like a secret and are none.
 var mcpNotSecretArguments = map[string]string{ // #nosec G101 -- names of arguments with why each is no secret, not credentials (CWE-798)
+	"key_object":                   "the name of a key object on a BIG-IP",
 	"account_secret":               "the name of the stored secret of an account",
 	"manifest_signature":           "a signature over a recording's public list of digests",
 	"public_jwks":                  "public keys",

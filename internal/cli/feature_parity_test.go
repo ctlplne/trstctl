@@ -551,8 +551,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// online) and waiting for an issuance 1228, the offline checks of a recording and
 	// of a feed's copy 1230, the three sign-in check commands 1233, and
 	// allowing and withdrawing a software key 1235.
-	if len(out) != 1235 {
-		t.Fatalf("CLI commands = %d, want 1235", len(out))
+	// Keys in an appliance's HSM: listing, the support table and marking one removed 1238.
+	if len(out) != 1238 {
+		t.Fatalf("CLI commands = %d, want 1238", len(out))
 	}
 	return out
 }

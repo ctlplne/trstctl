@@ -20,6 +20,7 @@ import (
 	_ "trstctl.com/trstctl/ee"
 	eeaccessreviews "trstctl.com/trstctl/ee/accessreviews"
 	eeadcsforests "trstctl.com/trstctl/ee/adcsforests"
+	eeappliancehsm "trstctl.com/trstctl/ee/appliancehsm"
 	eeauditcompliance "trstctl.com/trstctl/ee/auditcompliance"
 	eebilling "trstctl.com/trstctl/ee/billing"
 	eecmdbsync "trstctl.com/trstctl/ee/cmdbsync"
@@ -104,7 +105,8 @@ func eeLocalCommand(ctx context.Context, args []string, getenv func(string) stri
 // eeMigrationSources are the paid planes' own tables.
 func eeMigrationSources() []fs.FS {
 	return []fs.FS{eeprovider.MigrationsFS(), eeestate.MigrationsFS(), eecmdbsync.MigrationsFS(), eepamcases.MigrationsFS(),
-		eeaccessreviews.MigrationsFS(), eepolicyfleet.MigrationsFS(), eeadcsforests.MigrationsFS()}
+		eeaccessreviews.MigrationsFS(), eepolicyfleet.MigrationsFS(), eeadcsforests.MigrationsFS(),
+		eeappliancehsm.MigrationsFS()}
 }
 
 // attachEEProjectionOptions is the one-shot recovery twin of attachEE's
@@ -138,6 +140,9 @@ func attachEEProjectionOptions(
 	}
 	if lic != nil && lic.Has(license.FeatureADCSForests) && st != nil {
 		coreOptions = append(coreOptions, projections.WithEventProjection(eeadcsforests.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeatureApplianceHSM) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eeappliancehsm.NewProjection(st)))
 	}
 	if lic == nil || !lic.Has(license.FeatureProviderPlane) {
 		return coreOptions, nil
@@ -186,6 +191,7 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 	attachEEAccessReviews(log, lic, deps)
 	attachEEPolicyFleet(log, lic, deps)
 	attachEEADCSForests(cfg, log, lic, deps)
+	attachEEApplianceHSM(log, lic, deps)
 	if err := requireTenantAuthAttachment(cfg, deps); err != nil {
 		return err
 	}
@@ -1063,5 +1069,39 @@ func attachEEADCSForests(cfg *config.Config, log *slog.Logger, lic *license.Mana
 		})
 	if log != nil {
 		log.Info("Enterprise forest migration attached", slog.String("feature", string(license.FeatureADCSForests)))
+	}
+}
+
+// attachEEApplianceHSM wires renewal with keys made in an appliance's HSM.
+// After the license expires it stays attached, so that what is installed can be
+// rolled back and old keys are removed; no new renewal of this kind starts.
+func attachEEApplianceHSM(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeatureApplianceHSM) {
+		return
+	}
+	worker := &eeappliancehsm.Worker{Logger: log}
+	service := &eeappliancehsm.Service{Store: deps.Store, Log: deps.Log, Logger: log,
+		Mode: func() license.Mode { return lic.Mode(license.FeatureApplianceHSM) },
+		Ends: func() (time.Time, bool) {
+			at := lic.Info().ReadOnlyAt
+			if at == nil {
+				return time.Time{}, false
+			}
+			return *at, true
+		}}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eeappliancehsm.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, worker)
+	deps.ApplianceHSM = service
+	if deps.Store != nil {
+		deps.Store.SetApplianceHSMGate(service.Gate)
+	}
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service.Outbox = d.Outbox
+			worker.Use(service)
+			return []api.Option{api.WithApplianceHSM(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise keys in appliance HSMs attached", slog.String("feature", string(license.FeatureApplianceHSM)))
 	}
 }

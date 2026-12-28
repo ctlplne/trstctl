@@ -6017,7 +6017,7 @@ trstctl ships as a single binary. [Install, renew and move a license](license-li
 says what to do, step by step.
 
 <!-- edition-ledger:begin enterprise-features -->
-Enterprise features are FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews, central policy for several installations and migration across several Active Directory forests.
+Enterprise features are FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews, central policy for several installations, migration across several Active Directory forests and Keys in an appliance's HSM.
 <!-- edition-ledger:end enterprise-features -->
 
 Paid features unlock through an offline, no-phone-home license check: the

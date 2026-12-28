@@ -63,3 +63,42 @@ answers `normal`, the refusal does not protect that key: stop.
     No page read. Check on both units.
 12. A BIG-IP does not itself stop a profile from moving from an HSM key to a software key. No page
     read says it does, so the connector does not rely on it.
+
+## Keys made in an HSM, and device pairs (`hsm.go`)
+
+13. `POST /mgmt/tm/sys/crypto/key` with `securityType` `fips` or `nethsm`, `keyType`, `keySize` or
+    `curveName`, `commonName` and `subjectAlternativeName` makes the key in the HSM
+    (REST-KEY lists these properties; it does not list the values of `securityType`, and no page
+    shows such a request). If wrong: a software key, which is removed and the job stops, or a
+    refused request. Nothing is bound either way.
+14. A network-HSM key with no partition named goes to the first detected partition and shows as
+    `auto` (F5's network-HSM key page, for tmsh). Naming a partition is only done with
+    `tmsh create sys crypto key ... nethsm-partition-name`, as F5 documents it.
+15. Commands run through `POST /mgmt/tm/util/bash` with `{"command":"run","utilCmdArgs":"-c '...'"}`
+    and answer in `commandResult`, the shape of F5's own tools (`bigip_command` in
+    F5Networks/f5-ansible, `f5/bigip/tm/util` in F5Networks/f5-common-python). The reference page
+    for the address could not be read. The account needs the Administrator role with advanced shell.
+    If wrong: every destination that allows commands is refused at the first command.
+16. The output of `list sys crypto key` holds `key-id <id>`, of `show sys crypto fips key` the line
+    `=== private keys (N)` and then each ID with the object name on the line below, and of
+    `run util fips-util info` `TotalUserKeys:` and `AvailableUserKeys:`, as on F5's pages. Exact
+    spacing is not on them. If wrong: the ID is not read, or the job stops at the card list.
+17. `rfs-sync --update` and `--commit` print nothing when they succeed. Not on any page. If they
+    print on success, an nShield pair is refused (the profile stays).
+18. `GET /mgmt/tm/cm/device` gives `selfDevice`, `failoverState` (`active` or `standby`),
+    `marketingName` and `version`; the page names the fields, not their values. The model sizes
+    are matched from `marketingName`.
+19. `GET /mgmt/tm/cm/sync-status` answers in the statistics form with `status.description`
+    `In Sync`. `GET /mgmt/tm/cm/device-group/~Common~<name>` gives `type` and `autoSync`.
+    `POST /mgmt/tm/cm` `{"command":"run","utilCmdArgs":"config-sync to-group <name>"}` synchronizes
+    (the tmsh command is F5's; the REST form is that of f5-common-python).
+20. ConfigSync brings key objects, certificates, CSRs and profiles of the pushing unit to the other,
+    and a FIPS key into the second card only when the cards were synchronized at set-up. F5 says no
+    such sentence for a key made later on two hardware units; the job reads the second card.
+21. After `rfs-sync --update` the second unit can use an nShield key. The stand-in cannot show a
+    handshake with it.
+22. `sys crypto fips external-hsm` reports the vendor `thales`, `safenet` or `auto`, and
+    `nethsm-partition` lists partitions by `name`.
+23. Deleting a key object removes a FIPS key from the card and leaves a network-HSM key in the HSM.
+    A full or unreachable HSM makes the create request fail; F5 shows no error text or status.
+24. The stand-in serves no virtual server, so no test connects to it after a change.

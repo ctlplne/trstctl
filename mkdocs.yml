@@ -205,6 +205,7 @@ nav:
       - Several installations: features/several-installations.md
       - Central policy: features/central-policy.md
       - Forest migration: features/adcs-forest-migration.md
+      - Keys in a BIG-IP's HSM: features/bigip-hsm-keys.md
       - ServiceNow sync: features/servicenow-sync.md
       - Privileged access cases: features/privileged-access-cases.md
       - Recurring access reviews: features/recurring-access-reviews.md

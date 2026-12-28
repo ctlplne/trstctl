@@ -173,6 +173,8 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		"exportPolicyReport", "previewPolicyRelease", "applyPolicyRelease", "refusePolicyRelease", "listPolicyExemptions",
 		"createPolicyExemption", "closePolicyExemption":
 		return runtimeDependency(a.policyFleet != nil, PolicyFleetUnlicensed)
+	case "listApplianceHSMSupport", "listApplianceHSMKeys", "markApplianceHSMKeyRemoved":
+		return runtimeDependency(a.applianceHSM != nil, ApplianceHSMUnlicensed)
 	case "listADCSForests", "addADCSForest", "getADCSForest", "removeADCSForest", "readADCSForest", "listADCSForestCertificates", "getADCSForestDependencies", "listADCSPrograms",
 		"saveADCSProgram", "getADCSProgram", "removeADCSProgram", "previewADCSProgram", "decideADCSGroup", "startADCSWave", "continueADCSGroup",
 		"rollbackADCSGroup", "getADCSRetirement", "acceptADCSException", "retireADCSAuthority", "getADCSProgramEvidence":

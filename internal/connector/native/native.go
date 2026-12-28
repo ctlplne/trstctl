@@ -158,7 +158,10 @@ var targetFields = map[string]map[string]bool{
 	"files":         fields("profile", "cert_path", "key_path", "chain_path", "bundle_path", "test_action", "reload_action"),
 	"envoy":         fields("endpoint", "secret_name", "vantage", "token_ref"),
 	"a10":           fields("endpoint", "username", "password_ref", "configuration_save"),
-	"f5":            fields("endpoint", "client_ssl_profile", "cert_key_chain_name", "configuration_save", "object_name", "username", "password_ref"),
+	"f5": fields("endpoint", "client_ssl_profile", "cert_key_chain_name", "configuration_save", "object_name", "username", "password_ref",
+		// A destination whose keys are made in the device's HSM.
+		connector.SettingKeyStorage, connector.SettingHSMVendor, connector.SettingHSMPartition, connector.SettingHSMKey,
+		connector.SettingHSMDeviceGroup, connector.SettingHSMOverlapDays, connector.SettingHSMDeviceCommands),
 	"netscaler": fields("endpoint", "username", "password_ref", "file_location", "configuration_save",
 		"csr_country", "csr_state", "csr_organization"),
 	"kemp":                    fields("endpoint", "token_ref"),
