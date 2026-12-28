@@ -53,7 +53,13 @@ func (d *serverDestination) Run(ctx context.Context, _ connector.Sandbox, reques
 		return orderedrollout.Answer{}, nil
 	}
 	var err error
-	switch request.Phase {
+	phase := request.Phase
+	if !request.Names(unit.ID) {
+		refusedUnit(&unit, "the step does not name this destination, so nothing was changed here", "Approve the rollout again.")
+		phase = ""
+	}
+	switch phase {
+	case "":
 	case orderedrollout.PhaseCheck:
 		err = d.check(ctx, request, &unit)
 	case orderedrollout.PhaseSwitch:

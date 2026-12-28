@@ -308,11 +308,13 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 		// A device's own words may hold what a person typed there.
 		return failRollout(ctx, ch, job, ref, "the step did not finish; the agent's log on this host says why")
 	}
-	// Before the report: a report that is sent again after a restart does not
-	// run the step again, and none of these steps needs the key a second time,
-	// because each looks first.
+	// Only after the report was accepted: until then the job may come again, and
+	// this agent has to open its copy once more.
+	if !reportRollout(ctx, ch, job, orderedrollout.Report{Ref: ref, Answer: &run.answer}) {
+		return false
+	}
 	forgetAfterStep(hostRollback, payload, run.answer)
-	return reportRollout(ctx, ch, job, orderedrollout.Report{Ref: ref, Answer: &run.answer})
+	return true
 }
 
 // rolloutRefusal is an error whose text is written for a person and holds

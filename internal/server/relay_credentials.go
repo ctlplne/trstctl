@@ -97,6 +97,10 @@ func (r *relayCredentialResolver) resolveJobCredential(
 		if err := json.Unmarshal(job.Payload, &step); err != nil {
 			return redeemedMaterial{}, err
 		}
+		// Also when it was switched off after the job went out.
+		if current, err := r.store.GetDeploymentTarget(ctx, tenantID, step.Target.TargetID); err != nil || !current.Enabled {
+			return redeemedMaterial{}, errors.New("the destination of this step is switched off or gone")
+		}
 		return r.resolveTargetReferenceNames(ctx, tenantID, step.Target.TargetID, step.Target.TargetRevision,
 			step.Target.Connector, step.Target.Config, step.Target.CredentialRefs)
 	case "connector.rollback":

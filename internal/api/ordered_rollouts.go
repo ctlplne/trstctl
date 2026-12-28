@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	googleuuid "github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -514,7 +516,8 @@ func orderedRolloutStatement(plan orderedrollout.Plan, certificate string, agent
 	for i, stage := range plan.Stages {
 		var names []string
 		for _, d := range stage.Destinations {
-			names = append(names, fmt.Sprintf("%s (%s, worked by agent %s)", d.TargetName, d.Connector, agents[d.TargetID]))
+			names = append(names, fmt.Sprintf("%s (%s%s, worked by agent %s, settings %s)", d.TargetName, d.Connector,
+				destinationPlace(d), agents[d.TargetID], destinationDigest(d)))
 		}
 		what := "the new certificate is put into service, one destination after another"
 		switch {
@@ -533,10 +536,15 @@ func orderedRolloutStatement(plan orderedrollout.Plan, certificate string, agent
 	home, _, _ := plan.Destination(plan.KeyHome)
 	out = append(out, fmt.Sprintf("The private key is made at %s by agent %s.", home.TargetName, agents[home.TargetID]))
 	for _, d := range plan.Copies() {
-		out = append(out, fmt.Sprintf("A copy of the private key goes to %s, sealed for agent %s. The control plane cannot open it.", d.TargetName, agents[d.TargetID]))
+		out = append(out, fmt.Sprintf("A copy of the private key goes to %s (%s%s), sealed for agent %s. The control plane cannot open it. Settings %s.",
+			d.TargetName, d.Connector, destinationPlace(d), agents[d.TargetID], destinationDigest(d)))
 	}
 	if plan.Observe != nil {
-		out = append(out, fmt.Sprintf("Agent %s connects to %s to see that the new certificate is served.", agents["observe"], plan.Observe.Address))
+		name := ""
+		if plan.Observe.ServerName != "" {
+			name = " as " + plan.Observe.ServerName
+		}
+		out = append(out, fmt.Sprintf("Agent %s connects to %s%s to see that the new certificate is served.", agents["observe"], plan.Observe.Address, name))
 	}
 	out = append(out, fmt.Sprintf("Both certificates stay side by side for %s; after that the old one is removed. After a key compromise: %s.", orderedRolloutSpan(plan.Overlap), orderedRolloutSpan(plan.CompromiseOverlap)))
 	if plan.RevokeOld {
@@ -547,6 +555,88 @@ func orderedRolloutStatement(plan orderedrollout.Plan, certificate string, agent
 	for _, d := range plan.Destinations() {
 		if d.WindowAllowed {
 			out = append(out, fmt.Sprintf("%s may be changed in a moment in which it and the server hold different certificates: connections can fail then.", d.TargetName))
+		}
+	}
+	return out
+}
+
+// destinationPlace says where a destination is: the addresses that a key goes to
+// and what is changed there. An approval is of these words.
+func destinationPlace(d orderedrollout.Target) string {
+	var settings struct {
+		Endpoint       string `json:"endpoint"`
+		PeerEndpoint   string `json:"peer_endpoint"`
+		Manager        string `json:"manager"`
+		DeviceGroup    string `json:"device_group"`
+		Template       string `json:"template"`
+		InspectionRule string `json:"inspection_rule"`
+		Vsys           string `json:"vsys"`
+	}
+	// A setting of another shape is left out here and still counts in the digest.
+	_ = json.Unmarshal(d.Config, &settings)
+	out := ""
+	say := func(label, value string) {
+		if value != "" {
+			out += ", " + label + " " + value
+		}
+	}
+	at := "management address"
+	if settings.Manager == "panorama" {
+		at = "Panorama"
+	}
+	say(at, shownAddress(settings.Endpoint))
+	say("second member of the pair", shownAddress(settings.PeerEndpoint))
+	say("device group", settings.DeviceGroup)
+	say("template", settings.Template)
+	say("virtual system", settings.Vsys)
+	say("decryption rule", settings.InspectionRule)
+	listener := d.VerifyAddress
+	if listener != "" && d.VerifyName != "" {
+		listener += " as " + d.VerifyName
+	}
+	say("listener", listener)
+	return out
+}
+
+// shownAddress is an address without a name or password written into it.
+func shownAddress(address string) string {
+	if u, err := url.Parse(address); err == nil && u.User != nil {
+		u.User = nil
+		return u.String()
+	}
+	return address
+}
+
+// destinationDigest stands for everything that the order holds about a
+// destination, so that a changed one is another statement.
+func destinationDigest(d orderedrollout.Target) string {
+	// The fields are strings, booleans and settings that were read as JSON.
+	raw, err := json.Marshal(d)
+	if err != nil {
+		raw = []byte(d.TargetRevision)
+	}
+	return "sha256:" + crypto.SHA256Hex(raw)
+}
+
+// orderedRolloutChanges says how an order differs from the revision before it.
+func orderedRolloutChanges(before, after orderedrollout.Plan) []string {
+	since := fmt.Sprintf("Changed since revision %d: ", before.Revision)
+	var out []string
+	for _, d := range after.Destinations() {
+		was, _, found := before.Destination(d.TargetID)
+		switch {
+		case !found:
+			out = append(out, since+d.TargetName+" is new in the order.")
+		case destinationPlace(was) != destinationPlace(d):
+			out = append(out, since+d.TargetName+" was at "+strings.TrimPrefix(destinationPlace(was), ", ")+
+				" and is now at "+strings.TrimPrefix(destinationPlace(d), ", ")+".")
+		case destinationDigest(was) != destinationDigest(d):
+			out = append(out, since+"the settings of "+d.TargetName+" are not the ones that were approved.")
+		}
+	}
+	for _, d := range before.Destinations() {
+		if _, _, found := after.Destination(d.TargetID); !found {
+			out = append(out, since+d.TargetName+" is no longer in the order.")
 		}
 	}
 	return out
@@ -582,6 +672,19 @@ func (a *API) saveOrderedRollout(ctx context.Context, tenantID, command string, 
 		return none, err
 	}
 	draft.plan.Revision = revision
+	if revision > 1 {
+		previous, err := a.savedOrderedRollout(ctx, tenantID, id)
+		if err != nil {
+			return none, err
+		}
+		var before orderedrollout.Plan
+		if err := json.Unmarshal(previous.Plan, &before); err != nil {
+			return none, err
+		}
+		if before.Revision == revision-1 {
+			draft.statement = append(draft.statement, orderedRolloutChanges(before, draft.plan)...)
+		}
+	}
 	raw, err := json.Marshal(draft.plan)
 	if err != nil {
 		return none, err

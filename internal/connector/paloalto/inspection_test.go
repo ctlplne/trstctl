@@ -110,6 +110,8 @@ func (s *site) run(request orderedrollout.Request, retry time.Duration) orderedr
 	}
 	defer closeDestination()
 	d.Wait, d.RetryPush = 50*time.Millisecond, retry
+	// A request that names no unit here stands for a destination's first check.
+	request.AllUnits = len(request.Units) == 0
 	run := &destinationRun{d: d, request: request}
 	if _, err := connector.Run(context.Background(), run, connector.NewHTTPOps(s.fw.Client()), connector.Deployment{}); err != nil {
 		s.t.Fatalf("%s: %v", request.Phase, err)

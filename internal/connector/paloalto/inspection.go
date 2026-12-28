@@ -274,7 +274,7 @@ func (d *Inspection) Run(ctx context.Context, sb connector.Sandbox, request orde
 		return orderedrollout.Answer{}, nil
 	}
 	switch {
-	case len(request.Units) > 0 && !slices.Contains(request.Units, unit.ID):
+	case !request.Names(unit.ID):
 		err = refused("This firewall (serial "+unit.ID+") is not one that the approval names.",
 			"Check the management address of the destination, then approve the rollout again.")
 	default:

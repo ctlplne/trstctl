@@ -59,6 +59,21 @@ func (s *Server) reconcileOrderedRolloutJobs(ctx context.Context, tenantID, runI
 			}
 			in = lostRolloutJob(job, "the job ended without an answer that could be recorded ("+how+"); the control plane's log says why", false)
 		default:
+			off, err := s.orderedRolloutDestinationOff(ctx, tenantID, plan, job.DestinationID)
+			if err != nil {
+				return err
+			}
+			// The key home's renewal is held on the queue by the same switch, and
+			// keeps the key it made.
+			if off != "" {
+				if !job.KeyHome {
+					if err := s.store.CancelOrderedRolloutJob(ctx, tenantID, job.Key); err != nil {
+						return err
+					}
+				}
+				in = lostRolloutJob(job, off, true)
+				break
+			}
 			agentID := rolloutJobAgent(plan, job)
 			agent, err := s.store.GetAgent(ctx, tenantID, agentID)
 			if err != nil && !store.IsNotFound(err) {
@@ -85,6 +100,27 @@ func (s *Server) reconcileOrderedRolloutJobs(ctx context.Context, tenantID, runI
 		}
 	}
 	return nil
+}
+
+// orderedRolloutDestinationOff says why nothing may go to a destination of an
+// order now, or "". Switching a destination off stops every delivery to it, also
+// one of a run that is under way.
+func (s *Server) orderedRolloutDestinationOff(ctx context.Context, tenantID string, plan orderedrollout.Plan, destinationID string) (string, error) {
+	approved, _, found := plan.Destination(destinationID)
+	if !found {
+		return "", nil // the connection from the clients' side names none
+	}
+	target, err := s.store.GetDeploymentTarget(ctx, tenantID, destinationID)
+	if store.IsNotFound(err) {
+		return "the destination " + approved.TargetName + " is gone", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !target.Enabled {
+		return "the destination " + approved.TargetName + " is switched off", nil
+	}
+	return "", nil
 }
 
 // noteClosedKeyJob tells a stopped run when the failed renewal job of its key

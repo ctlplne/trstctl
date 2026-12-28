@@ -3437,6 +3437,7 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		rolloutJobReport:      s.rolloutJobReport,
 		parkKeyHomeJob:        s.parkKeyHomeJob,
 		keyHomeFailed:         s.keyHomeFailed,
+		handOutSealedCopy:     s.handOutSealedCopy,
 		// B3: the Workload API moved to the hosts; this is the node API it calls.
 		issueWorkloadSVID:   s.issueWorkloadSVID,
 		syncWorkloadEntries: s.syncWorkloadEntries,

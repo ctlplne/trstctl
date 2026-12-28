@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -258,6 +259,16 @@ func (s *site) job(id int64, kind string, attempt int, payload any) relay.Job {
 // answer runs a job of the three rollout kinds and reads its report.
 func (s *site) answer(kind string, payload any) orderedrollout.Report {
 	s.t.Helper()
+	// The control plane names the units of the destination, here the destination.
+	if step, ok := payload.(orderedrollout.StepPayload); ok && step.Request.Units == nil {
+		if step.Target.Connector == "paloalto" {
+			// A firewall is named by its serial number, learned by its check.
+			step.Request.AllUnits = true
+		} else {
+			step.Request.Units = []string{step.Target.TargetID}
+		}
+		payload = step
+	}
 	reports := s.run(s.job(500, kind, 1, payload))
 	if len(reports) != 1 || reports[0].outcome != relay.OutcomeExecuted {
 		s.t.Fatalf("%s reports = %+v", kind, reports)
@@ -273,12 +284,26 @@ type rolloutChannel struct {
 	fakeChannel
 	site *site
 	// held answers a signing request with "wait for the switch".
-	held     bool
+	held bool
+	// lost loses every report on its way.
+	lost     bool
 	signed   [][]byte
 	copies   [][]transport.SealedKeyCopy
 	issued   *orderedrollout.Certificate
 	custody  []custody.Record
 	signAsks int
+}
+
+func (c *rolloutChannel) ReportJobResult(ctx context.Context, jobID int64, attempt int, outcome, detail, evidence string) (bool, error) {
+	if c.lost {
+		return false, errors.New("the control plane does not answer")
+	}
+	return c.fakeChannel.ReportJobResult(ctx, jobID, attempt, outcome, detail, evidence)
+}
+
+func withUnit(step orderedrollout.StepPayload, unit string) orderedrollout.StepPayload {
+	step.Request.Units = []string{unit}
+	return step
 }
 
 func (c *rolloutChannel) RolloutIdentity() *mtls.AgentIdentity { return c.site.identity }
@@ -492,6 +517,15 @@ func TestAnOrderedRolloutFromConsentToUndo(t *testing.T) {
 
 	switchStep := orderedrollout.StepPayload{Ref: run.refAt(web2.targetID, orderedrollout.PhaseSwitch), Target: web2.target(),
 		Request: orderedrollout.Request{Phase: orderedrollout.PhaseSwitch, New: &issued, Old: &web1.old}, SealedKey: sealedFor(t, web1, web2.targetID)}
+	web2.restart()
+	// A report that does not arrive costs nothing: the job comes again, and the
+	// agent still opens its copy.
+	web2.channel.lost = true
+	web2.run(web2.job(500, orderedrollout.JobStep, 1, withUnit(switchStep, web2.targetID)))
+	web2.channel.lost = false
+	if stateFiles(t, web2, ".keycopy") == 0 {
+		t.Fatal("the one-time key went before the report was accepted")
+	}
 	web2.restart()
 	if got = web2.answer(orderedrollout.JobStep, switchStep); got.Answer == nil || got.Answer.Units[0].State != orderedrollout.UnitDone {
 		t.Fatalf("switch of the second server = %+v %+v", got, got.Answer)

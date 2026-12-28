@@ -355,6 +355,27 @@ func (r Run) LeftOutUnits(destination string) []string {
 	return out
 }
 
+// leftOutWhole says whether every unit that the run knows of a destination was
+// left out. Such a destination is asked nothing more and gets no key.
+func (r Run) leftOutWhole(destination string) bool {
+	left := r.LeftOutUnits(destination)
+	if len(left) == 0 {
+		return false
+	}
+	for _, j := range r.Jobs {
+		if j.DestinationID == destination && slices.ContainsFunc(j.Units, func(u Unit) bool { return !slices.Contains(left, u.ID) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// Copies lists the destinations of the order that this run still sends a copy of
+// the private key to.
+func (r Run) Copies(p Plan) []Target {
+	return slices.DeleteFunc(p.Copies(), func(d Target) bool { return r.leftOutWhole(d.TargetID) })
+}
+
 func (r *Run) stop(now time.Time, why, next string) {
 	r.Status, r.Why, r.Next, r.StoppedAt, r.Reminded, r.WasStopped = StatusStopped, why, next, now, 0, true
 }
@@ -410,7 +431,7 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 		}
 		cert := *in.Certificate
 		r.New, r.Copied = &cert, slices.Clone(in.Copied)
-		for _, d := range p.Copies() {
+		for _, d := range r.Copies(p) {
 			if !slices.Contains(r.Copied, d.TargetID) {
 				r.stop(now, "the key home sent no copy of the key for "+d.TargetName, "take the run back and check the agent of the key home")
 				return finish(current, r, now), nil
@@ -767,15 +788,18 @@ func (r *Run) leaveOut(p Plan, in Input, now time.Time) error {
 	}
 	r.LeftOut = append(r.LeftOut, LeftOutUnit{DestinationID: in.DestinationID, UnitID: in.UnitID, Name: name, Reason: in.Reason, At: now})
 	resume := r.Status == StatusStopped
+	whole := r.leftOutWhole(in.DestinationID)
 	for _, j := range r.Jobs {
 		if j.DestinationID != in.DestinationID || j.State == JobDone {
 			continue
 		}
 		j.Units = slices.DeleteFunc(j.Units, func(u Unit) bool { return u.ID == in.UnitID })
-		if j.State == JobStopped || j.State == JobWanted {
-			// Ask again without it.
-			r.want(j.DestinationID, j.Phase, now)
+		if whole {
+			j.State, j.Why = JobDone, ""
+			continue
 		}
+		// Ask again without it, also where a job is queued that still names it.
+		r.want(j.DestinationID, j.Phase, now)
 	}
 	if resume {
 		for _, j := range r.Jobs {
@@ -874,6 +898,9 @@ func (r *Run) advance(p Plan, now time.Time) {
 }
 
 func (r *Run) need(destination string, phase Phase, now time.Time) bool {
+	if r.leftOutWhole(destination) {
+		return true
+	}
 	if j := r.job(destination, phase); j != nil {
 		return j.State == JobDone
 	}
@@ -917,7 +944,7 @@ func (r *Run) advanceOne(p Plan, now time.Time) {
 		if !r.done(p.KeyHome, PhaseCheck) {
 			return
 		}
-		for _, d := range p.Copies() {
+		for _, d := range r.Copies(p) {
 			r.need(d.TargetID, phaseOffer, now)
 		}
 		for _, j := range r.Jobs {

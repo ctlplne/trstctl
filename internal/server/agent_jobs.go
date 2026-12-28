@@ -361,6 +361,9 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 		default:
 			payload, projectErr = a.projectClaimedJobPayloadContext(ctx, job)
 		}
+		if projectErr == nil && job.Destination == orderedrollout.JobStep && a.handOutSealedCopy != nil {
+			payload, projectErr = a.handOutSealedCopy(ctx, info.TenantID, payload)
+		}
 		if projectErr != nil {
 			// A job whose envelope cannot be built is not handed out at all.
 			// Leaving it claimed is correct: the lease lapses and it returns.

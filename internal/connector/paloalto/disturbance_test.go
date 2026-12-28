@@ -191,7 +191,7 @@ func TestInspectionSurvivesBeingStoppedAtEveryRequest(t *testing.T) {
 					return seen > at
 				})
 				request := r.request(phase)
-				request.Units = nil
+				request.Units, request.AllUnits = nil, true
 				s.tryOnce(request)
 				s.fw.Before(nil)
 				mu.Lock()

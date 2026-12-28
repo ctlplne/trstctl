@@ -293,7 +293,7 @@ func (r *phaseRun) runPanorama(ctx context.Context) (orderedrollout.Answer, erro
 	}
 	if err != nil {
 		var state *outcome
-		if !errors.As(err, &state) && len(r.request.Units) == 0 {
+		if !errors.As(err, &state) && r.request.AllUnits {
 			return orderedrollout.Answer{}, fmt.Errorf("paloalto: reach Panorama: %w", err)
 		}
 		if state == nil {
@@ -311,7 +311,7 @@ func (r *phaseRun) runPanorama(ctx context.Context) (orderedrollout.Answer, erro
 	present := map[string]bool{}
 	for _, m := range members {
 		present[m.id()] = true
-		if len(r.request.Units) == 0 || slices.Contains(r.request.Units, m.id()) {
+		if r.request.Names(m.id()) {
 			intended = append(intended, m)
 		}
 	}

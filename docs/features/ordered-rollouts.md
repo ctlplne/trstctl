@@ -40,7 +40,8 @@ A run stops only where traffic works. It says what happened, where, and what you
 
 - **Retry** the step.
 - **Leave out** one unit, with a reason. It keeps the old certificate, and connections through it can
-  fail. Where a second person decides changes, they approve this too.
+  fail. Where a second person decides changes, they approve this too. When every unit of a destination is
+  left out, the run asks it nothing more and no copy of the key goes to it.
 - **Take back**: servers return to the old certificate, then the new one leaves the `beside` stages.
   Automatic renewal of this certificate then waits until you start a run.
 - **Pause** and **resume**.
@@ -127,6 +128,13 @@ service is refused.
 
 A change of the order, of a destination's settings or of its agent needs a new approval. A run that
 finds such a change ends before it makes a key and says what changed.
+
+The words that a second person approves name where each destination is (its management address or
+listener, and for a firewall its rule) and end with a digest of its settings. A changed destination is
+therefore another request, and the new one says what differs from the approved revision.
+
+Switching a destination off, or removing it, also stops a run that is under way: it gets no further step,
+no key and no device login, and the run says why. Switch it on and retry, or take the run back.
 
 ## Follow a run
 
@@ -220,7 +228,7 @@ offline with keys that you saved earlier:
 The key home makes the key. It seals each copy for a one-time key of the receiving agent. The control
 plane carries the sealed bytes and cannot open them. It keeps them as working data, not in its history,
 backups of history or exports, and deletes them when the destination has used them and when the run
-ends. After a restore in the middle of a run, a run that has not yet changed a server ends and you start
+ends. No queued job holds a copy: it is added as the agent of the destination takes the job. After a restore in the middle of a run, a run that has not yet changed a server ends and you start
 again with a new key.
 
 ## Limits

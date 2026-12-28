@@ -424,6 +424,15 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			                             CASE WHEN c.destination = 'endpoint.renew'
 			                                  THEN convert_from(c.payload, 'UTF8')::jsonb->>'target_id' END))
 			           )
+			           -- A step or an offer of an ordered rollout goes out only while the
+			           -- destination that it names is there and switched on. The job that
+			           -- tells an agent to forget a run always does.
+			           AND CASE WHEN c.destination IN ('rollout.step','rollout.offer') THEN
+			                 CASE WHEN convert_from(c.payload, 'UTF8')::jsonb ->> 'forget' = 'true' THEN true
+			                 ELSE convert_from(c.payload, 'UTF8')::jsonb -> 'target' ->> 'target_id' = ANY(ARRAY(
+			                        SELECT on_target.id::text FROM deployment_targets AS on_target
+			                         WHERE on_target.tenant_id = $1 AND on_target.enabled)) END
+			               ELSE true END
 			           AND NOT EXISTS (
 			                 SELECT 1
 			                   FROM outbox AS held

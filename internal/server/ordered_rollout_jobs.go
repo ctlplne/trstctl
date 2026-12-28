@@ -90,6 +90,18 @@ func (s *Server) doOrderedRolloutWork(ctx context.Context, tenantID string, plan
 		}
 	}
 	switch w.Kind {
+	case orderedrollout.WorkStep, orderedrollout.WorkOffer, orderedrollout.WorkRenew, orderedrollout.WorkRelease:
+		off, err := s.orderedRolloutDestinationOff(ctx, tenantID, plan, w.DestinationID)
+		if err != nil {
+			return err
+		}
+		if off != "" {
+			job := orderedrollout.Outstanding{DestinationID: w.DestinationID, Phase: w.Phase, Generation: w.Generation,
+				KeyHome: w.Kind == orderedrollout.WorkRenew || w.Kind == orderedrollout.WorkRelease}
+			return apply(lostRolloutJob(job, off, true))
+		}
+	}
+	switch w.Kind {
 	case orderedrollout.WorkRevoke:
 		if err := s.revokeOrderedRolloutPredecessor(ctx, tenantID, run); err != nil {
 			return err
@@ -168,7 +180,7 @@ func (s *Server) doOrderedRolloutWork(ctx context.Context, tenantID string, plan
 	}
 	payload := orderedrollout.StepPayload{Ref: ref, Target: target, Request: orderedRolloutRequest(plan, run, destination, mode, w.Phase)}
 	if w.Phase == orderedrollout.PhaseCheck && destination.TargetID == plan.KeyHome {
-		for _, receiver := range plan.Copies() {
+		for _, receiver := range run.Copies(plan) {
 			named := orderedrollout.Recipient{DestinationID: receiver.TargetID, AgentID: receiver.AgentID}
 			if agent, err := s.store.GetAgent(ctx, tenantID, receiver.AgentID); err == nil {
 				named.AgentName = agent.Name
@@ -177,14 +189,16 @@ func (s *Server) doOrderedRolloutWork(ctx context.Context, tenantID string, plan
 		}
 	}
 	if destination.Copy && (w.Phase == orderedrollout.PhaseAdd || w.Phase == orderedrollout.PhaseSwitch) {
-		sealed, err := s.openSealedCopy(ctx, tenantID, run.ID, destination.TargetID)
+		// The copy is added when the agent takes the job: the queue, which
+		// backups hold, keeps none.
+		_, err := s.openSealedCopy(ctx, tenantID, run.ID, destination.TargetID)
 		if store.IsNotFound(err) {
 			return apply(orderedrollout.Input{Kind: orderedrollout.InputKeyLost})
 		}
 		if err != nil {
 			return err
 		}
-		payload.SealedKey = sealed
+		payload.SealedCopy = true
 	}
 	if err := s.queueRolloutJob(ctx, tenantID, run.ID, w, orderedrollout.JobStep, destination.AgentID, destination.AgentRole, payload); err != nil {
 		return err
@@ -207,6 +221,8 @@ func orderedRolloutRequest(plan orderedrollout.Plan, run orderedrollout.Run, des
 			}
 		}
 	}
+	// Only a destination's first check does not know its units yet.
+	request.AllUnits = phase == orderedrollout.PhaseCheck && len(request.Units) == 0 && len(left) == 0
 	if job := run.Jobs[orderedrollout.JobKey(destination.TargetID, phase)]; job != nil {
 		for _, u := range job.Units {
 			if u.State != orderedrollout.UnitDone {
@@ -261,7 +277,7 @@ func (s *Server) queueKeyHomeRenewal(ctx context.Context, tenantID string, plan 
 		}
 	}
 	block := &orderedrollout.RenewBlock{Ref: orderedrollout.JobRef{RolloutID: run.RolloutID, RunID: run.ID, DestinationID: plan.KeyHome, Generation: w.Generation}}
-	for _, receiver := range plan.Copies() {
+	for _, receiver := range run.Copies(plan) {
 		block.Recipients = append(block.Recipients, orderedrollout.Recipient{DestinationID: receiver.TargetID, AgentID: receiver.AgentID, Offer: run.Offers[receiver.TargetID]})
 	}
 	prepared.Intent.Rollout = block
@@ -308,6 +324,30 @@ func (s *Server) openSealedCopy(ctx context.Context, tenantID, runID, destinatio
 		return nil, err
 	}
 	return openTenantValue(ctx, d.tenantCrypto, d.connectorPayloadKey, tenantID, kept, orderedRolloutCopyAAD(tenantID, runID, destinationID))
+}
+
+// handOutSealedCopy adds the sealed copy of the key to a step as its agent takes
+// it. A copy that is no longer kept ends or stops the run.
+func (s *Server) handOutSealedCopy(ctx context.Context, tenantID string, payload []byte) ([]byte, error) {
+	var step orderedrollout.StepPayload
+	if err := json.Unmarshal(payload, &step); err != nil {
+		return nil, err
+	}
+	if !step.SealedCopy {
+		return payload, nil
+	}
+	sealed, err := s.openSealedCopy(ctx, tenantID, step.Ref.RunID, step.Ref.DestinationID)
+	if store.IsNotFound(err) {
+		if _, applied := s.orch.ApplyOrderedRollout(ctx, tenantID, step.Ref.RunID, "",
+			orderedrollout.Input{Kind: orderedrollout.InputKeyLost}); applied != nil {
+			return nil, applied
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	step.SealedCopy, step.SealedKey = false, sealed
+	return json.Marshal(step)
 }
 
 // keyHomeSigned takes in the certificate that was signed for the key home of a

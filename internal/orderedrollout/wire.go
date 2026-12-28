@@ -55,6 +55,9 @@ type StepPayload struct {
 	// SoftwareKeyAllowed is an administrator's permission for this destination,
 	// added when the step is claimed.
 	SoftwareKeyAllowed bool `json:"software_key_allowed,omitempty"`
+	// SealedCopy is set on the queued job of a step that needs the copy: the
+	// control plane puts it into SealedKey as the agent takes the job.
+	SealedCopy bool `json:"sealed_copy,omitempty"`
 	// Recipients comes with the check at the key home: who is to receive a copy,
 	// without offers. The host's consent is asked for them.
 	Recipients []Recipient `json:"recipients,omitempty"`

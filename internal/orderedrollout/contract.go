@@ -9,6 +9,7 @@ package orderedrollout
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -96,8 +97,12 @@ type Request struct {
 	TargetID       string          `json:"target_id"`
 	TargetRevision string          `json:"target_revision"`
 	Config         json.RawMessage `json:"config"`
-	// Units are the ones that the approval names. A unit that a person left out is not here.
-	Units []string `json:"units"`
+	// Units are the ones that the run may touch: those of its check without the
+	// ones that a person left out. An empty list names none. AllUnits is set for
+	// the check that asks a destination for the first time, when they are not yet
+	// known.
+	Units    []string `json:"units"`
+	AllUnits bool     `json:"all_units,omitempty"`
 	// Only limits the call to some of Units, such as a firewall that was offline.
 	Only []string     `json:"only,omitempty"`
 	New  *Certificate `json:"new,omitempty"`
@@ -109,6 +114,10 @@ type Request struct {
 	// WindowOpen allows a unit that can hold one certificate only to be changed now.
 	WindowOpen bool `json:"window_open,omitempty"`
 }
+
+// Names says whether the request lets a destination work on this unit. Every
+// destination asks before it does anything.
+func (r Request) Names(unit string) bool { return r.AllUnits || slices.Contains(r.Units, unit) }
 
 // Answer is what the destination says after looking at each unit.
 type Answer struct {

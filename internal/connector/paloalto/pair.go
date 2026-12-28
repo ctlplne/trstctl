@@ -133,7 +133,7 @@ func (r *phaseRun) runPair(ctx context.Context) (orderedrollout.Answer, error) {
 			}
 			s.serial, unknown = unknown[0], unknown[1:]
 		}
-		if len(r.request.Units) == 0 || slices.Contains(r.request.Units, s.serial) {
+		if r.request.Names(s.serial) {
 			members = append(members, s)
 		}
 	}
@@ -195,7 +195,7 @@ func (r *phaseRun) runPair(ctx context.Context) (orderedrollout.Answer, error) {
 			switch {
 			case !s.reachable:
 				set(i, away)
-			case reachable < len(members) && len(r.request.Units) == 0:
+			case reachable < len(members) && r.request.AllUnits:
 				set(i, away)
 			default:
 				run := r.on(s)

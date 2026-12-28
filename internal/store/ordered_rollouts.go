@@ -411,3 +411,15 @@ func (s *Store) OrderedRolloutQueuedJobs(ctx context.Context, tenantID string, k
 	})
 	return out, err
 }
+
+// CancelOrderedRolloutJob takes one job of a run off the queue: it must not be
+// carried out any more, also when what stopped it goes away.
+func (s *Store) CancelOrderedRolloutJob(ctx context.Context, tenantID, key string) error {
+	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE outbox SET status = $3, agent_recalled_at = coalesce(agent_recalled_at, now()),
+			claimed_by_agent_id = NULL, claim_expires_at = NULL, last_error = 'ordered_rollout_job_recalled'
+			WHERE tenant_id = $1 AND idempotency_key = $2 AND status = 'pending' AND claim_completed_at IS NULL`,
+			tenantID, key, OutboxStatusCancelled)
+		return err
+	})
+}
