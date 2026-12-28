@@ -210,10 +210,10 @@ func runServedGoSpiffeClientExpectingFailure(t *testing.T, endpoint string) stri
 	if err != nil {
 		t.Skip("go not on PATH; cannot build the stock go-spiffe client")
 	}
+	client := buildGoSpiffeClient(t, goBin)
 	runCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, goBin, "run", ".", endpoint) // #nosec G204 -- test executes a fixed local fixture (CWE-78)
-	cmd.Dir = filepath.Join("testdata", "gospiffe-client")
+	cmd := exec.CommandContext(runCtx, client, endpoint) // #nosec G204 -- test executes a fixed local fixture (CWE-78)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return ""
