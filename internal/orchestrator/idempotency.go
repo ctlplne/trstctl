@@ -1691,6 +1691,7 @@ func (i *Idempotency) finishPreparedDurableEffect(
 	defer secret.Wipe(storedResult)
 	err = i.store.WithPrivacyTenantProjectionRepeatableRead(
 		ctx, tenantID, "secret rotation scheduler aggregate completion", func(tx pgx.Tx) error {
+			storedResult, storedCodec, usedStored = nil, "", false
 			if err := verifyTerminal(ctx, tx, out); err != nil {
 				return err
 			}

@@ -30,6 +30,7 @@ export const pageWords: Record<string, MessageKey> = {
   "/secrets/scanning": "search.words.secretScanning",
   "/secrets/sync": "search.words.secretSync",
   "/connectors": "search.words.connectors",
+  "/ordered-rollouts": "search.words.orderedRollouts",
   "/policy": "search.words.policy",
   "/changes": "search.words.changes",
   "/risk": "search.words.risk",

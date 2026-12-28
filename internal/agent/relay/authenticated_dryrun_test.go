@@ -45,8 +45,10 @@ func TestDryRunChecksTheAuthenticatedRead(t *testing.T) {
 					}
 					good = r.Header.Get("X-PAN-KEY") == appliancePassword
 					reply = `<response status="success"><result><entry name="edge"><certificate>old</certificate></entry></result></response>`
-					if q.Get("action") == "get" { // the certificate objects
+					if strings.HasSuffix(q.Get("xpath"), "/private-key-on-hsm") { // no mark: the key is on the firewall
 						reply = `<response status="success"><result></result></response>`
+					} else if q.Get("action") == "get" { // the certificate objects
+						reply = `<response status="success"><result><entry name="old"/></result></response>`
 					}
 				case "azure-keyvault", "gcp-certificate-manager":
 					one := family == "azure-keyvault" && r.URL.Path == "/certificates/edge" // where the key is held
@@ -113,7 +115,7 @@ func TestDryRunChecksTheAuthenticatedRead(t *testing.T) {
 			case "f5", "azure-keyvault":
 				reads = 2 // what is bound, and where the key that it serves is held
 			case "paloalto":
-				reads = 2 // the profile, and the certificate objects
+				reads = 3 // the profile, the certificate objects, and where the key of the bound one is held
 			}
 			if denied.Load() != 1 || authorized.Load() != reads || changes.Load() != 0 {
 				t.Fatalf("denied=%d authorized=%d unexpected requests=%d", denied.Load(), authorized.Load(), changes.Load())

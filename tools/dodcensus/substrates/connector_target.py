@@ -497,8 +497,7 @@ class State:
                 # certificate and key, and the issuers when there are any
                 return len(uploads) in (2, 3)
             if entry == "connector.netscaler":
-                # certificate and key, and the issuers when there are any
-                return paths.count(("POST", "/nitro/v1/config/systemfile")) in (2, 3)
+                return self.netscaler_uploads_ok()
             if entry == "connector.paloalto":
                 with self.lock:
                     return {"dod-target", self.active} <= self.pairs
@@ -514,6 +513,18 @@ class State:
                 not self.signal_error and len(self.signals) == signal_contract_length(entry)
             )
         return bool(self.readback) and complete
+
+    def netscaler_uploads_ok(self) -> bool:
+        """Certificate and key once each, under one name, and for the issuers one file with
+        all of them and one with each, which is how the appliance links a chain."""
+        with self.lock:
+            sent = [json.loads(body)["systemfile"]["filename"] for method, path, _, body in self.requests
+                    if method == "POST" and urlparse(path).path == "/nitro/v1/config/systemfile"]
+            pair, chain = {self.active + ".crt", self.active + ".key"}, self.active + ".chain"
+        others = set(sent) - pair
+        issuers = {name for name in others if re.fullmatch(r"trstctl-ic-[0-9a-f]{12}\.crt", name)}
+        return (len(sent) == len(set(sent)) and pair <= set(sent)
+                and others in ({chain} | issuers, set()) and (chain in others) == bool(issuers))
 
     def failure_diagnostic(self) -> dict:
         """Return only bounded metadata that cannot carry connector secrets."""

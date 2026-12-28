@@ -29704,6 +29704,11 @@ export const messages = {
       "destinations, where credentials are installed, web server, load balancer, nginx, apache, deployment, failed deployment, failed installation",
     description: "Everyday words that find a page in search.",
   },
+  "search.words.orderedRollouts": {
+    defaultMessage:
+      "inspected site, TLS inspection, decryption, firewall, Palo Alto, Panorama, order of destinations, several servers, one after another, same key, overlap",
+    description: "Everyday words that find a page in search.",
+  },
   "search.words.policy": {
     defaultMessage: "rules and approvals, dual control, two person, single operator, approval rules, policy",
     description: "Everyday words that find a page in search.",

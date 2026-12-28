@@ -758,6 +758,7 @@ func (s *Store) ClaimSecretRotationScheduleCommand(
 	acquired := false
 	err := s.WithPrivacyTenantProjectionRepeatableRead(
 		ctx, command.TenantID, "secret rotation scheduler child claim", func(tx pgx.Tx) error {
+			out, acquired = SecretRotationScheduleCommand{}, false
 			if err := lockAndValidateSecretRotationScheduleTickChildTx(ctx, tx, command, leaseToken); err != nil {
 				return err
 			}
