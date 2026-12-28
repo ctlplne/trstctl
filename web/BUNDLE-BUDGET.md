@@ -1,13 +1,27 @@
 # Console bundle budget decisions
 
-## Current decision — 2026-12-27
+## Current decision — 2026-12-28
+
+The pages for inspected sites, keys in an appliance's HSM, sign-in checks and the
+fuller System health brought about 700 texts and four pages:
+
+| Measure                                        | Before    | Reached   | Ceiling                     |
+| ---------------------------------------------- | --------- | --------- | --------------------------- |
+| Complete startup import graph                  | 382,975   | 403,099   | **420 kB** (was 402 kB)     |
+| AdminAccess, the one page with its own ceiling | 49,175    | 52,488    | **56 kB** (was 51.6 kB)     |
+| All shipped JavaScript                         | 1,373,579 | 1,470,000 | **1,500 kB** (was 1,443 kB) |
+
+The next step is not a higher ceiling: the message catalog, most of the startup
+graph, has to load by page.
+
+## 2026-12-27
 
 Continuous integration now runs `npm run size` in the console job, and the
 ceilings are what the console reached plus 5 percent, in decimal Brotli bytes:
 
 | Measure                                        | Before    | Reached   | Ceiling                     |
 | ---------------------------------------------- | --------- | --------- | --------------------------- |
-| Complete startup import graph                  | 391,752   | 382,975   | **420 kB** (was 402 kB)     |
+| Complete startup import graph                  | 391,752   | 382,975   | **402 kB** (was 350 kB)     |
 | AdminAccess, the one page with its own ceiling | 49,647    | 49,175    | **51.6 kB**                 |
 | All shipped JavaScript                         | 1,363,184 | 1,373,579 | **1,443 kB** (was 1,200 kB) |
 
