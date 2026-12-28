@@ -19,9 +19,14 @@ const lastRelease, lastReleaseAgentProtocol = "0.7.5", 1
 
 func TestTheLastReleaseKeepsWorkingAsTheVersionTableSays(t *testing.T) {
 	changelog := read(t, "../CHANGELOG.md")
-	newest := regexp.MustCompile(`(?m)^## \[(\d+\.\d+\.\d+)\]`).FindStringSubmatch(changelog)
-	if newest == nil || newest[1] != lastRelease {
-		t.Fatalf("the newest release in the changelog is %v: renew testdata/released-operations.txt and the version table for it", newest)
+	releases := regexp.MustCompile(`(?m)^## \[(\d+\.\d+\.\d+)\]`).FindAllStringSubmatch(changelog, 2)
+	// The commit that is tagged names its own release on top and nothing unreleased. The first
+	// entry after it asks for the renewal.
+	if len(releases) == 2 && !strings.Contains(changelog, "## [Unreleased]") {
+		releases = releases[1:]
+	}
+	if len(releases) == 0 || releases[0][1] != lastRelease {
+		t.Fatalf("the newest release in the changelog is %v: renew testdata/released-operations.txt and the version table for it", releases)
 	}
 	table := read(t, "operations.md")
 	if !strings.Contains(table, "for the last release, "+lastRelease) || !strings.Contains(table, "| This release | This release and "+lastRelease+" |") {
