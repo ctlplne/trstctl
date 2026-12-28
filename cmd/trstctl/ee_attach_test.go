@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +162,46 @@ func TestAttachEETenantAuthRequiresEnterpriseOrInheritedProvider(t *testing.T) {
 				t.Fatal("licensed tenant SAML/LDAP/SCIM implementation was not attached")
 			}
 		})
+	}
+}
+
+// Without a license the paid code gives the server nothing: no worker, outbox handler, read
+// model, route, sign-in or gate, whatever the settings file asks for. What is not attached
+// cannot run in the background either.
+func TestWithoutALicenseThePaidCodeAttachesNothing(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.ManagedKeys.Enabled = true
+	cfg.Provider.BillingSync.Targets = []config.ProviderBillingTarget{
+		{ID: "cw", Type: "connectwise", ConnectWise: &config.ConnectWiseBillingTarget{Tickets: &config.ConnectWiseTickets{Board: "Managed PKI", ClosedStatus: ">Closed"}}},
+		{ID: "ninja", Type: "ninjaone", NinjaOne: &config.NinjaOneTarget{}},
+		{ID: "itglue", Type: "itglue", ITGlue: &config.ITGlueTarget{}},
+	}
+	attached := func(lic *license.Manager) []string {
+		t.Helper()
+		deps := &server.Deps{}
+		if err := attachEE(t.Context(), cfg, nil, lic, deps); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for value, i := reflect.ValueOf(*deps), 0; i < value.NumField(); i++ {
+			if !value.Field(i).IsZero() {
+				names = append(names, value.Type().Field(i).Name)
+			}
+		}
+		return names
+	}
+	for name, lic := range map[string]*license.Manager{"no license": license.Community(), "no license manager": nil} {
+		if got := attached(lic); len(got) != 0 {
+			t.Errorf("%s: the paid code attached %v", name, got)
+		}
+	}
+	// The same settings with a license fill the places looked at.
+	got := attached(commercialLicense(t, license.TierProvider))
+	for _, want := range []string{"LicensedBackgroundWorkers", "LicensedOutboxFactory", "LicensedProjectionOptions", "LicensedAPIOptionsFactory",
+		"ProviderHandler", "TenantAuthFactory", "AlertObservers", "ManagedKeyFactory"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("a provider license did not fill %s: %v", want, got)
+		}
 	}
 }
 
