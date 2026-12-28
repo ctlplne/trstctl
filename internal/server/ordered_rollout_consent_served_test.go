@@ -151,10 +151,14 @@ func TestServedOrderedRolloutAsksNothingOfAUnitThatWasLeftOut(t *testing.T) {
 	}
 	pin := crypto.KeyCopyReceiverPin(receiver.Public().DER)
 	receiver.Destroy()
+	apiKey := []byte("pipeline-api-key")
+	firewall := paloaltotest.New(apiKey)
+	t.Cleanup(firewall.Close)
 	profilePath := filepath.Join(t.TempDir(), "host-profile.json")
 	raw, err := json.Marshal(agentrelay.HostProfile{AllowedRoots: []string{lab.root},
-		Actions:   []agentrelay.HostAction{{LogicalName: "nginx", Command: regularHostCommand(t, "/usr/bin/true"), PassArgs: true}},
-		KeyCopies: []agentrelay.KeyCopyGrant{{CertificateNames: []string{name}, Receivers: []agentrelay.KeyCopyReceiver{{Agent: "edge-relay", Pin: pin}}}}})
+		Actions: []agentrelay.HostAction{{LogicalName: "nginx", Command: regularHostCommand(t, "/usr/bin/true"), PassArgs: true}},
+		KeyCopies: []agentrelay.KeyCopyGrant{{CertificateNames: []string{name}, Device: strings.TrimPrefix(firewall.URL(), "http://"),
+			Receivers: []agentrelay.KeyCopyReceiver{{Agent: "edge-relay", Pin: pin}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,9 +171,6 @@ func TestServedOrderedRolloutAsksNothingOfAUnitThatWasLeftOut(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	apiKey := []byte("pipeline-api-key")
-	firewall := paloaltotest.New(apiKey)
-	t.Cleanup(firewall.Close)
 	certPEM, err := os.ReadFile(filepath.Join(lab.root, "listener.crt"))
 	if err != nil {
 		t.Fatal(err)

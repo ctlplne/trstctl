@@ -198,6 +198,9 @@ func (a *API) createPolicyVersion(w http.ResponseWriter, r *http.Request) {
 		compileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		_, info, module, err = live.PrepareModuleContext(compileCtx, req.Module)
+		if err == nil {
+			err = policy.CheckLifecyclePackage(module)
+		}
 		return policyVersionCompileError(err)
 	}, func(ctx context.Context, tenantID string) (int, any, error) {
 		state, err := a.policyVersions(ctx, tenantID)
@@ -371,6 +374,9 @@ func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 		compileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		_, info, module, err = live.PrepareModuleContext(compileCtx, text)
+		if err == nil {
+			err = policy.CheckLifecyclePackage(module)
+		}
 		if err != nil {
 			return policyVersionCompileError(err)
 		}
@@ -482,6 +488,9 @@ func (a *API) rollbackPolicyVersion(w http.ResponseWriter, r *http.Request) {
 		compileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		_, info, module, err = live.PrepareModuleContext(compileCtx, previousModule)
+		if err == nil {
+			err = policy.CheckLifecyclePackage(module)
+		}
 		if err != nil {
 			return policyVersionCompileError(err)
 		}

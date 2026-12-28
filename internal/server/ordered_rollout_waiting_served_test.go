@@ -131,20 +131,31 @@ func TestServedOrderedRolloutSaysWhoItWaitsFor(t *testing.T) {
 	lab.sweep()
 	lab.sweep()
 	run := lab.run()
-	code, body := secretsReqKey(t, lab.servedHarness, http.MethodGet, "/api/v1/ordered-rollout-runs/"+run.ID, lab.token, "", nil)
-	var view struct {
-		Waiting []struct {
-			Agent  string    `json:"agent"`
-			Name   string    `json:"name"`
-			Since  time.Time `json:"since"`
-			LookAt string    `json:"look_at"`
-		} `json:"waiting"`
+	type wait struct {
+		Agent  string    `json:"agent"`
+		Name   string    `json:"name"`
+		Since  time.Time `json:"since"`
+		Why    string    `json:"why"`
+		LookAt string    `json:"look_at"`
 	}
-	if code != http.StatusOK || json.Unmarshal(body, &view) != nil || len(view.Waiting) != 1 {
-		t.Fatalf("run = %d %s", code, body)
+	waiting := func(token string) wait {
+		t.Helper()
+		code, body := secretsReqKey(t, lab.servedHarness, http.MethodGet, "/api/v1/ordered-rollout-runs/"+run.ID, token, "", nil)
+		var view struct {
+			Waiting []wait `json:"waiting"`
+		}
+		if code != http.StatusOK || json.Unmarshal(body, &view) != nil || len(view.Waiting) != 1 {
+			t.Fatalf("run = %d %s", code, body)
+		}
+		return view.Waiting[0]
 	}
-	if w := view.Waiting[0]; w.Agent != lab.agent || w.Name != "host/heal" || w.Since.IsZero() || !strings.Contains(w.LookAt, "--relay-claim") {
+	if w := waiting(seedScopedToken(t, lab.store, lab.tenant, "connectors:read", "certs:read", "agents:read")); w.Agent != lab.agent ||
+		w.Name != "host/heal" || w.Since.IsZero() || !strings.Contains(w.LookAt, "--relay-claim") {
 		t.Fatalf("waiting = %+v", w)
+	}
+	if w := waiting(seedScopedToken(t, lab.store, lab.tenant, "connectors:read", "certs:read")); w.Agent != "" || w.Name != "host/heal" ||
+		strings.Contains(w.Why+w.LookAt, lab.agent) || !strings.Contains(w.LookAt, "agents:read") {
+		t.Fatalf("waiting, for somebody who may not read agents = %+v", w)
 	}
 	var notices int
 	if err := lab.store.WithTenant(t.Context(), lab.tenant, func(tx pgx.Tx) error {

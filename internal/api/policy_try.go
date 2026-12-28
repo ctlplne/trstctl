@@ -106,6 +106,9 @@ func (a *API) tryPolicy(r *http.Request, tenantID string, req policyTryRequest) 
 		return none, errStatus(http.StatusServiceUnavailable, "live lifecycle policy activation is not configured")
 	}
 	engine, info, _, err := live.PrepareModuleContext(r.Context(), module)
+	if err == nil {
+		err = policy.CheckLifecyclePackage(module)
+	}
 	if err != nil {
 		return none, policyVersionCompileError(err)
 	}

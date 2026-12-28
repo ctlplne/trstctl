@@ -4,7 +4,9 @@ package policy
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
@@ -25,6 +27,22 @@ func restrictedRego(query, filename, module string) *rego.Rego {
 	}
 	caps.Builtins = allowed
 	return rego.New(rego.Query(query), rego.Module(filename, module), rego.Capabilities(caps))
+}
+
+const lifecyclePackage = "trstctl.policy"
+
+// CheckLifecyclePackage refuses a module that compiles and still decides nothing: trstctl asks
+// the package trstctl.policy, and no answer refuses everything. It is for a rule that somebody
+// writes, tries or puts in force, not for reading the one that is.
+func CheckLifecyclePackage(module string) error {
+	parsed, err := ast.ParseModule("trstctl.policy.rego", module)
+	if err != nil {
+		return nil // the compiler says what is wrong with the text
+	}
+	if named := strings.TrimPrefix(parsed.Package.Path.String(), "data."); named != lifecyclePackage {
+		return fmt.Errorf("policy: the module belongs to `package %s`, so nothing would ask it and every request would be refused; begin it with `package %s`", named, lifecyclePackage)
+	}
+	return nil
 }
 
 // This is a second boundary if a later OPA release introduces a new HTTP

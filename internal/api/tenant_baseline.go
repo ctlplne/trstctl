@@ -260,7 +260,11 @@ func (a *API) ValidateTenantBaseline(b TenantBaseline) error {
 		if !ok {
 			return errors.New("baseline policy: live lifecycle policy activation is not configured")
 		}
-		if _, _, _, err := live.PrepareModule(strings.TrimSpace(b.Policy.Module)); err != nil {
+		_, _, prepared, err := live.PrepareModule(strings.TrimSpace(b.Policy.Module))
+		if err == nil {
+			err = policy.CheckLifecyclePackage(prepared)
+		}
+		if err != nil {
 			return fmt.Errorf("baseline policy: %w", err)
 		}
 	}
