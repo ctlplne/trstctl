@@ -354,3 +354,12 @@ ff41832eee49ea79666867e372aa3b26aab76368:internal/server/rollback_predecessor_ad
 03724bd669c54372ebbb878d5f5a5d76b5d8a748:ee/web/src/__tests__/estate.test.tsx:generic-api-key:82
 # Self-test of the release settings: the words "not a key" in base64, which the check has to refuse; not a credential.
 7ae38f2a40539a53767745aeab867c887b32256a:scripts/release/check-owner-settings_selftest.py:generic-api-key:42
+# A made-up webhook key: the test proves that the person who approves sees it covered.
+41a405ffd732495935cb51fd2c3fcce1f2bb1d43:internal/server/assistant_approver_reads_what_runs_test.go:generic-api-key:179
+# The published test vector for receivers of delegated work: a certificate and a digest, both public.
+955fae58079022c714770ce3b8c5264f00607003:docs/examples/agent-delegation-vector.json:generic-api-key:5
+955fae58079022c714770ce3b8c5264f00607003:docs/examples/agent-delegation-vector.json:generic-api-key:15
+# A sentence about NetScaler certkeys.
+03ea72f5e64efe9d196385ca9421214578eb329b:internal/connector/support_matrix.go:generic-api-key:299
+# The words that the stand-in of a firewall looks for to refuse a key without a passphrase.
+03cae62a32331247a4bfa85ef9fb1f37c9230d81:tools/dodcensus/substrates/connector_target.py:private-key:305
