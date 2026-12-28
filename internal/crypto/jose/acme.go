@@ -16,7 +16,7 @@ import (
 	"hash"
 	"math/big"
 	"strings"
-	"trstctl.com/trstctl/internal/inputtext"
+	"trstctl.com/trstctl/internal/crypto/jsonkeys"
 )
 
 // This file adds the JOSE primitives the built-in ACME server (RFC 8555) needs:
@@ -51,7 +51,7 @@ type ACMEMessage struct {
 // oneACMESpelling refuses a part of a request in which a field stands twice (RFC 7515,
 // section 4, for the header). What is not JSON is left to whoever reads that part.
 func oneACMESpelling(part []byte) error {
-	if err := inputtext.OneSpelling(part); errors.Is(err, inputtext.ErrSecondSpelling) {
+	if err := jsonkeys.OneSpelling(part); errors.Is(err, jsonkeys.ErrSecondSpelling) {
 		return err
 	}
 	return nil

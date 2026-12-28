@@ -38,6 +38,7 @@ func TestASealedArgumentIsNeverShownToAnApprover(t *testing.T) {
 		"../api/secrets_static_rotation.go":           {},
 		"../api/service_account_prepared_rotation.go": {},
 		"../api/service_account_restore_fence.go":     {"value"},
+		"../api/sign_in_checks.go":                    {}, // the provider's token of an open session
 		"../api/tenant_baseline.go":                   {"endpoint_url", "endpoint_url_sealed"},
 		"../api/vault_compat.go":                      {"data"},
 		"../api/vault_compat_wrapping.go":             {"data"},

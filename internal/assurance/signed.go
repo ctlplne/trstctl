@@ -64,6 +64,9 @@ type Verified struct {
 	Record       Record
 	KeyID        string
 	RecordSHA256 string
+	// NameAdded says that the file holds the requester's name beside the record. It
+	// was added for reading, and the signature does not cover it.
+	NameAdded bool
 }
 
 // Verify checks a saved Signed document against a separately pinned JWK set:
@@ -75,7 +78,13 @@ func Verify(document []byte, keys *jose.JWKSet) (Verified, error) {
 	if keys == nil {
 		return Verified{}, errors.New("assurance: a pinned JWK set is required")
 	}
-	var signed Signed
+	// The API repeats beside the record who asked for the approval and, for somebody
+	// who may read people, adds the name.
+	var signed struct {
+		Signed
+		Requester       string          `json:"requester"`
+		RequesterPerson json.RawMessage `json:"requester_person"`
+	}
 	strict := json.NewDecoder(bytes.NewReader(document))
 	// The signature covers the record. A field of another name is not one this check compares,
 	// so the file may hold none.
@@ -129,7 +138,10 @@ func Verify(document []byte, keys *jose.JWKSet) (Verified, error) {
 	if signed.RecordSHA256 != "" && signed.RecordSHA256 != digest {
 		return Verified{}, errors.New("assurance: record_sha256 differs from the signed record")
 	}
-	return Verified{Record: record, KeyID: kid, RecordSHA256: digest}, nil
+	if signed.Requester != "" && (record.Issuance.Approval == nil || signed.Requester != record.Issuance.Approval.Requester) {
+		return Verified{}, errors.New("assurance: the requester beside the record differs from the signed record")
+	}
+	return Verified{Record: record, KeyID: kid, RecordSHA256: digest, NameAdded: len(signed.RequesterPerson) > 0}, nil
 }
 
 // addedName reports a field that holds the name of a person: some releases wrote one

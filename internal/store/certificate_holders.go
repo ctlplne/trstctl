@@ -67,9 +67,9 @@ const certificatesHeldSQL = `WITH delivered AS (
 	  LEFT JOIN newest n ON n.destination_id = u.destination_id
 	 WHERE n.fingerprint IS NULL OR n.fingerprint = f.fingerprint OR n.updated_at <= u.seen_at
 ), held AS (
-	SELECT * FROM unit_held
+	SELECT $1::uuid AS tenant_id, unit_held.* FROM unit_held
 	UNION ALL
-	SELECT DISTINCT d.fingerprint, d.destination_id, d.destination_id, coalesce(t.name, ''), 'server',
+	SELECT DISTINCT $1::uuid, d.fingerprint, d.destination_id, d.destination_id, coalesce(t.name, ''), 'server',
 	       false, d.updated_at, d.updated_at
 	  FROM delivered d LEFT JOIN deployment_targets t ON t.tenant_id = $1 AND t.id::text = d.destination_id
 	 WHERE d.destination_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM unit_held u
@@ -86,7 +86,7 @@ func (s *Store) CertificateHolders(ctx context.Context, tenantID string, fingerp
 		rows, err := tx.Query(ctx, certificatesHeldSQL+`
 			SELECT h.fingerprint, h.destination_id, coalesce(t.name, ''), h.unit_id, h.unit, h.kind, h.beside, h.since, h.seen_at
 			  FROM held h LEFT JOIN deployment_targets t ON t.tenant_id = $1 AND t.id::text = h.destination_id
-			 WHERE h.fingerprint = ANY($2::text[])
+			 WHERE h.tenant_id = $1 AND h.fingerprint = ANY($2::text[])
 			 ORDER BY h.fingerprint, 3, h.destination_id, h.unit_id LIMIT $3`, tenantID, fingerprints, maxCertificateHolders)
 		if err != nil {
 			return err
@@ -104,7 +104,7 @@ func (s *Store) CertificateHolders(ctx context.Context, tenantID string, fingerp
 // heldByClause keeps the certificates that the destination in the parameter holds.
 func heldByClause(position int) string {
 	return ` AND fingerprint = ANY(ARRAY(` + certificatesHeldSQL + `
-		SELECT fingerprint FROM held WHERE destination_id = $` + strconv.Itoa(position) + `))`
+		SELECT fingerprint FROM held WHERE tenant_id = $1 AND destination_id = $` + strconv.Itoa(position) + `))`
 }
 
 // CertificateKeyCopies lists the destinations that a copy of the private key of each of

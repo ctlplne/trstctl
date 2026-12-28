@@ -80,6 +80,7 @@ var operationsThatDecideNothing = map[string]string{
 	"the setup of the organization: before its first member the host token is the only credential, and its guard holds it afterwards": "confirmSetupKeyBackup selectSetupIssuer setSetupGuideCompletion renameTenant",
 	"a setting of the organization by its administrator; a change that needs a second person asks for that decision": "putSingleOperator setTenantLocalSignin releaseUncertainDelivery putControlPlaneKeygen " +
 		"putProviderAccessPolicy putProviderPermissions endProviderWork putTenantSignIn switchOnTenantSignIn " +
+		"setSignInChecks testSignInCheck " +
 		"switchOffTenantSignIn requestDNSName putAuditFeed acknowledgeRestoreNotice setPersonalAccessKeys " +
 		"setPAMEmergencyResponders provisionManagedTenant",
 	"releases a legal hold, which is held to a second person, whose approval is a decision": "releaseArchiveLegalHold releaseComplianceReportLegalHold releasePAMSessionRecordingLegalHold",

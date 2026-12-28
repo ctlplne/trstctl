@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-package inputtext
+// Package jsonkeys finds a field that stands twice in a JSON document. Two readers of such a
+// document can see two different values, so nothing that is judged, approved or signed may
+// hold one.
+package jsonkeys
 
 import (
 	"bytes"

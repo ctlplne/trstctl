@@ -188,8 +188,9 @@ func (s *Store) FinishSignInAsk(ctx context.Context, t SignInToken) error {
 	})
 }
 
-// DeleteSignInToken removes the token of one session.
-func (s *Store) DeleteSignInToken(ctx context.Context, tenantID, sessionHash string) error {
+// ForgetSignInToken removes the token of one session. Like the session it is working
+// state, no record.
+func (s *Store) ForgetSignInToken(ctx context.Context, tenantID, sessionHash string) error {
 	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM sign_in_tokens WHERE tenant_id = $1 AND session_hash = $2`, tenantID, sessionHash)
 		return err

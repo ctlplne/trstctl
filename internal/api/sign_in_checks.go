@@ -317,7 +317,7 @@ func (a *API) applySignInAnswer(ctx context.Context, token store.SignInToken, ho
 		}
 		return a.refusePerson(ctx, token, hold.Subject, projections.SignInRefusedByProvider, note)
 	case auth.AnswerUnable:
-		if err := a.store.DeleteSignInToken(ctx, token.TenantID, token.SessionHash); err != nil {
+		if err := a.store.ForgetSignInToken(ctx, token.TenantID, token.SessionHash); err != nil {
 			return err
 		}
 		return a.store.RecordSignInAnswer(ctx, token.TenantID, note)

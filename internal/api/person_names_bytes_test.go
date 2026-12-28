@@ -70,6 +70,10 @@ func TestASignedRecordStaysAsItWasSigned(t *testing.T) {
 	if _, err := assurance.Verify(answered, keys); err != nil {
 		t.Errorf("the genuine record, saved by somebody who may read people: %v", err)
 	}
+	other := bytes.Replace(document, []byte(`"requester":"00u1a2b3c4"}`), []byte(`"requester":"somebody else"}`), 1)
+	if _, err := assurance.Verify(other, keys); err == nil || !strings.Contains(err.Error(), "requester beside the record differs") {
+		t.Errorf("another requester beside the record: %v", err)
+	}
 	// A file saved while the name was written into the record says what to take out.
 	before := bytes.Replace(document, []byte(`"requester":"00u1a2b3c4",`), []byte(`"requester":"00u1a2b3c4","requester_person":"Priya Raman",`), 1)
 	if _, err := assurance.Verify(before, keys); err == nil || !strings.Contains(err.Error(), `"requester_person"`) || !strings.Contains(err.Error(), "take that line out") {
