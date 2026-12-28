@@ -36,8 +36,8 @@ export const paidConsole: PaidConsole = {
   ],
   navigation: [
     {
-      space: "certificates",
-      group: "nav.group.issueAutomate",
+      space: "platform",
+      group: "nav.group.detectRespond",
       item: {
         to: "/adcs-forests",
         under: "/migration",
