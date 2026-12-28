@@ -393,6 +393,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if err := server.CheckSPIFFESocket(cfg.Protocols); err != nil {
 			return true, err
 		}
+		if err := server.CheckAuthorizationSecretOutOfReach(cfg); err != nil {
+			return true, err
+		}
 		if sources := cfg.SecretIntegrations.DynamicProviders; len(sources) > 0 {
 			if err := checkSourceSetup(sources); err != nil {
 				return true, err

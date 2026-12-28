@@ -35,6 +35,9 @@ APP1=app1.example.internal APP2=app2.example.internal CTL=ctl.example.internal \
   PUBLIC=pki.example.com ./make-secrets.sh
 ```
 
+`out` has one folder for each machine, and in it one folder for each service. A service mounts its
+own folder and no other: whoever takes over one service reads what that service needs.
+
 Set `IMAGE` to the release image by digest, from the release page, and make the authority's folder:
 
 ```bash
@@ -44,25 +47,28 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/out/ctl/authority:/authority
   --entrypoint /usr/local/bin/trstctl-authority "$IMAGE" \
   init --dir /authority --address ctl.example.internal:9450
 for host in app1 app2; do
-  cp out/ctl/authority/secret/sign-auth.bin "out/$host/sign-auth.bin"
-  cp -R out/ctl/authority/control-plane "out/$host/authority-client"
+  cp out/ctl/authority/secret/sign-auth.bin "out/$host/signer/sign-auth.bin"
+  cp -R out/ctl/authority/control-plane "out/$host/replica/authority-client"
 done
 rm -r out/ctl/authority/control-plane
 ```
 
-Put your own certificate for `pki.example.com` in `out/lb`, `out/app1` and `out/app2` as
-`public.crt` and `public.key`. In `load-balancer.conf` write your two host names and your public
-name. Keep `out/ca/ca.key` offline, and keep a copy of `kek.bin`, `signer-kek.bin`, `backup.key`
-and `nats-event.key` somewhere that is not a backup of these machines.
+The authorization secret, `sign-auth.bin`, belongs to the signer and the authority. Put it nowhere
+else: a control plane that can read it approves its own signatures, so it does not start.
 
-Copy `deploy/production/` to each machine, with only that machine's folder of `out`, as `secrets`
-(on `ctl`, copy `out/lb` into the same folder). Give the folder to the account that the containers
-run as:
+Put your own certificate for `pki.example.com` in `out/ctl/balancer`, `out/app1/replica` and
+`out/app2/replica` as `public.crt` and `public.key`. In `load-balancer.conf` write your two host
+names and your public name. Keep `out/ca/ca.key` offline, and keep a copy of `kek.bin`,
+`backup.key` and `nats-event.key` (in `out/app1/replica`) and of `signer-kek.bin` (in
+`out/app1/signer`) somewhere that is not a backup of these machines.
+
+Copy `deploy/production/` to each machine, with only that machine's folder of `out`, as `secrets`.
+Give the folder to the account that the containers run as:
 
 ```bash
 sudo chown -R 65532:65532 secrets
 sudo chmod -R go-rwx secrets
-sudo chmod 755 secrets && sudo chmod 644 secrets/*.pem secrets/*.crt
+sudo chmod 755 secrets
 ```
 
 On each machine write `.env` beside `compose.yml`:
@@ -163,10 +169,12 @@ docker compose exec authority /usr/local/bin/trstctl-authority check --dir /var/
 
 ## Backup
 
-On `app1`, every night, from cron:
+On `app1`, every night, from cron. The backup holds the authorization secret, so this one run, and
+not the replica that serves, gets the signer's folder:
 
 ```bash
 docker compose run --rm --no-deps -v trstctl-production_signerdata:/signer:ro -v /srv/trstctl-backup:/backup \
+  -v "$PWD/secrets/signer:/signer-secrets:ro" -e TRSTCTL_SIGNER_AUTH_SECRET_FILE=/signer-secrets/sign-auth.bin \
   -e TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR=/signer/signer/keys \
   -e TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE=/etc/trstctl/backup.key \
   replica --full-backup-dir=/backup/$(date +%F)
@@ -174,8 +182,8 @@ docker compose run --rm --no-deps -v trstctl-production_signerdata:/signer:ro -v
 
 `/srv/trstctl-backup` must belong to 65532. Copy it off the machine. On `ctl`, back up
 `secrets/authority` (the rules and the decision log) the same night. To restore onto new machines,
-start empty PostgreSQL and NATS, then run the same command with `--full-restore-dir` before and
-after you start the signer; it says what to do next.
+start empty PostgreSQL and NATS, then run the same command with `--full-restore-dir`, and without the
+`:ro` of the signer's volume, before and after you start the signer; it says what to do next.
 
 **The standby signer's keys.** The signer's key store is a folder of sealed files. It changes only
 when a key is made: a new CA, a new tenant's first use. After each such change, and nightly, copy it
@@ -219,20 +227,20 @@ file instead. Then, in a namespace of its own:
 kubectl create namespace trstctl
 k() { kubectl -n trstctl "$@"; }
 k create secret generic pg --from-literal=dsn='postgres://trstctl:PASSWORD@db.example.internal:5432/trstctl?sslmode=verify-full&sslrootcert=/etc/trstctl/postgres/ca.crt&target_session_attrs=read-write' \
-  --from-file=ca.pem=out/app1/ca.pem
-k create secret generic nats --from-file=ca.pem=out/app1/ca.pem --from-file=tls.crt=out/app1/nats-client.crt \
-  --from-file=tls.key=out/app1/nats-client.key --from-file=event-auth.key=out/app1/nats-event.key
-k create secret generic kek --from-file=kek.bin=out/app1/kek.bin
-k create secret generic signer-kek --from-file=kek.bin=out/app1/signer-kek.bin
-k create secret generic signer-auth --from-file=sign-auth.bin=out/app1/sign-auth.bin
+  --from-file=ca.pem=out/app1/replica/ca.pem
+k create secret generic nats --from-file=ca.pem=out/app1/replica/ca.pem --from-file=tls.crt=out/app1/replica/nats-client.crt \
+  --from-file=tls.key=out/app1/replica/nats-client.key --from-file=event-auth.key=out/app1/replica/nats-event.key
+k create secret generic kek --from-file=kek.bin=out/app1/replica/kek.bin
+k create secret generic signer-kek --from-file=kek.bin=out/app1/signer/signer-kek.bin
+k create secret generic signer-auth --from-file=sign-auth.bin=out/app1/signer/sign-auth.bin
 pin() { openssl x509 -in "$1" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 | sed 's/.* //'; }
-k create secret generic signer-mtls --from-file=tls.crt=out/app1/signer.crt --from-file=tls.key=out/app1/signer.key \
-  --from-file=peer-ca.pem=out/app1/ca.pem --from-literal=peer-pin="$(pin out/app1/signer-client.crt)"
-k create secret generic cp-signer-mtls --from-file=tls.crt=out/app1/signer-client.crt --from-file=tls.key=out/app1/signer-client.key \
-  --from-file=peer-ca.pem=out/app1/ca.pem --from-literal=peer-pin="$(pin out/app1/signer.crt)"
+k create secret generic signer-mtls --from-file=tls.crt=out/app1/signer/signer.crt --from-file=tls.key=out/app1/signer/signer.key \
+  --from-file=peer-ca.pem=out/app1/signer/ca.pem --from-literal=peer-pin="$(pin out/app1/replica/signer-client.crt)"
+k create secret generic cp-signer-mtls --from-file=tls.crt=out/app1/replica/signer-client.crt --from-file=tls.key=out/app1/replica/signer-client.key \
+  --from-file=peer-ca.pem=out/app1/replica/ca.pem --from-literal=peer-pin="$(pin out/app1/signer/signer.crt)"
 k create secret generic authority-server --from-file=out/ctl/authority/tls
-k create secret generic authority-client --from-file=out/app1/authority-client
-k create secret tls public --cert=out/lb/public.crt --key=out/lb/public.key
+k create secret generic authority-client --from-file=out/app1/replica/authority-client
+k create secret tls public --cert=out/ctl/balancer/public.crt --key=out/ctl/balancer/public.key
 k create configmap approval-rules --from-file=rules.yaml=out/ctl/authority/rules.yaml
 ```
 
@@ -271,7 +279,7 @@ backup:
 ```
 
 ```bash
-k create secret generic backup-key --from-file=backup.key=out/app1/backup.key
+k create secret generic backup-key --from-file=backup.key=out/app1/replica/backup.key
 helm upgrade --install trstctl deploy/helm/trstctl -n trstctl -f values-production.yaml
 ```
 
@@ -291,6 +299,11 @@ claim; see [what may fail](runbooks/failover-rehearsal.md#what-may-fail-alone).
 `trstctl --check-config` and the start log name every setting that still belongs to an evaluation.
 With `TRSTCTL_PRODUCTION=true` the start fails until the list is empty.
 
+With an approval authority and a signer of its own, the control plane also does not start while it
+can read an authorization secret, at `signer.auth_secret_file` or as `sign-auth.bin` beside its own
+keys and certificates. Remove that file or its mount. If the control plane could read the secret that
+the signer uses, make a new one and give it to the signer and the authority.
+
 | Setting named | What to do |
 | --- | --- |
 | `postgres.mode=bundled` | Use your own PostgreSQL with a standby (`TRSTCTL_POSTGRES_MODE=external`). |
@@ -302,5 +315,6 @@ With `TRSTCTL_PRODUCTION=true` the start fails until the list is empty.
 | `signer.mode=child` | Run the signer as its own service (`TRSTCTL_SIGNER_MODE=external`). |
 | `signer.allow_co_resident_authorizer` | Remove it and set up the [approval authority](approval-authority.md). |
 | `no approval authority` | Set up the [approval authority](approval-authority.md). |
+| `signer.authority with signer.mode=child` | Run the signer as its own service: a child signer's authorization secret is in the control plane's reach. |
 | `signer.allow_insecure_dev_nonlinux` | Run the signer on Linux. |
 | `setup.print_link=always` | Remove it, so the first administrator's link stays out of the logs. |

@@ -65,6 +65,17 @@ const (
 	logKeyName    = "log-key.pem"
 	LogPublicName = "log-key.pub"
 	logRotateAt   = 256 << 20
+	// maxLogLine is the longest line that the log's reader takes. Writing one
+	// longer would leave a log that does not read and an authority that does not
+	// start.
+	maxLogLine = 4 << 20
+
+	// What one entry keeps of each text. The control plane chooses most of them,
+	// so these bounds are also what keeps a line far below maxLogLine.
+	maxStated = 256
+	maxName   = 2048
+	maxReason = 4096
+	maxNames  = 64 << 10
 )
 
 // decisionLog appends entries. Appends that arrive together share one sync to
@@ -168,7 +179,7 @@ func verifyEntries(dir string, public crypto.PublicKey, replay func(Entry)) (Hea
 			return head, err
 		}
 		scanner := bufio.NewScanner(file)
-		scanner.Buffer(make([]byte, 64<<10), 4<<20)
+		scanner.Buffer(make([]byte, 64<<10), maxLogLine)
 		for scanner.Scan() {
 			var entry Entry
 			if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
@@ -226,6 +237,38 @@ func entryHash(entry Entry) (string, []byte, error) {
 	return crypto.SHA256Hex(raw), raw, nil
 }
 
+// bounded cuts each text of an entry to its bound and says that it did.
+func bounded(entry Entry) Entry {
+	for _, field := range []struct {
+		text  *string
+		bound int
+	}{
+		{&entry.Tenant, maxStated}, {&entry.Principal, maxStated}, {&entry.Operation, maxStated},
+		{&entry.Key, maxName}, {&entry.Subject, maxName}, {&entry.Person, maxName}, {&entry.Reason, maxReason},
+	} {
+		*field.text = cut(*field.text, field.bound)
+	}
+	var names []string
+	size := 0
+	for i, name := range entry.Names {
+		name = cut(name, maxName)
+		if size += len(name); size > maxNames {
+			names = append(names, fmt.Sprintf("and %d more", len(entry.Names)-i))
+			break
+		}
+		names = append(names, name)
+	}
+	entry.Names = names
+	return entry
+}
+
+func cut(text string, bound int) string {
+	if len(text) <= bound {
+		return text
+	}
+	return strings.ToValidUTF8(text[:bound], "") + "… (cut)"
+}
+
 // append writes entry and returns once it is on disk.
 func (l *decisionLog) append(entry Entry) error {
 	l.mu.Lock()
@@ -233,6 +276,7 @@ func (l *decisionLog) append(entry Entry) error {
 		l.mu.Unlock()
 		return l.failed
 	}
+	entry = bounded(entry)
 	entry.Sequence, entry.Previous = l.head.Sequence+1, l.head.Hash
 	hash, _, err := entryHash(entry)
 	if err != nil {
@@ -245,6 +289,9 @@ func (l *decisionLog) append(entry Entry) error {
 		return err
 	}
 	line, err := json.Marshal(entry)
+	if err == nil && len(line) >= maxLogLine {
+		err = errors.New("the decision is too long for the log")
+	}
 	if err != nil {
 		l.mu.Unlock()
 		return err

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,7 +105,11 @@ const (
 	firstStartRule = "first start"
 	// grantLifetime is how long a person's approval of a held request lasts.
 	grantLifetime = time.Hour
-	heldLimit     = 200
+	// repeatWindow is how long a signature that was approved passes again, for a
+	// caller that did not get or lost the answer. It also bounds what is kept in
+	// memory.
+	repeatWindow = 24 * time.Hour
+	heldLimit    = 200
 )
 
 // Held is a request that waits for a person.
@@ -150,9 +155,11 @@ type Authority struct {
 	rulesSeen  string
 	// recent holds, per rule, when it approved within the last hour.
 	recent map[string][]time.Time
-	// approved holds the signatures already approved, so a repeated question
-	// gets the same answer and is counted once.
+	// approved holds when each signature of the last day was approved, so a
+	// repeated question gets the same answer and is counted once. swept is when
+	// the older ones were last dropped.
 	approved map[string]time.Time
+	swept    time.Time
 	// started holds the keys whose own CA certificate the first start approved.
 	started map[string]bool
 }
@@ -204,13 +211,26 @@ func (a *Authority) remember(entry Entry) {
 	if entry.Decision != DecisionApproved {
 		return
 	}
-	a.approved[entry.Digest] = entry.Time
+	if !a.alreadyApproved(entry.Digest) && a.now().Sub(entry.Time) < repeatWindow {
+		a.approved[entry.Digest] = entry.Time
+	}
+	if a.now().Sub(a.swept) > time.Hour {
+		a.swept = a.now()
+		maps.DeleteFunc(a.approved, func(_ string, at time.Time) bool { return a.swept.Sub(at) >= repeatWindow })
+	}
 	if entry.Rule == firstStartRule {
 		a.started[entry.Key] = true
 	}
 	if entry.Rule != "" && a.now().Sub(entry.Time) < time.Hour {
 		a.recent[entry.Rule] = append(a.recent[entry.Rule], entry.Time)
 	}
+}
+
+// alreadyApproved reports whether this signature was approved within the last
+// day. The caller holds a.mu.
+func (a *Authority) alreadyApproved(digest string) bool {
+	at, found := a.approved[digest]
+	return found && a.now().Sub(at) < repeatWindow
 }
 
 // reload reads the rule file when it changed. A file that does not read leaves
@@ -254,7 +274,8 @@ func (a *Authority) Status() Status {
 func (a *Authority) Decide(request Request) (Answer, error) {
 	entry := Entry{
 		Time: a.now().UTC(), Key: request.KeyHandle,
-		Tenant: request.TenantID, Principal: request.Principal, Operation: request.OperationID,
+		// Cut here too: a held request keeps who asked.
+		Tenant: cut(request.TenantID, maxStated), Principal: cut(request.Principal, maxStated), Operation: cut(request.OperationID, maxStated),
 	}
 	intent, err := request.intent()
 	var content crypto.SignContent
@@ -309,7 +330,7 @@ func describe(entry *Entry, content crypto.SignContent) {
 
 // judge sets the entry's decision. The caller holds a.mu.
 func (a *Authority) judge(entry *Entry, content crypto.SignContent) {
-	_, repeated := a.approved[entry.Digest]
+	repeated := a.alreadyApproved(entry.Digest)
 	if content.Kind == crypto.SignedCACertificate || content.Kind == crypto.SignedKeyDestruction {
 		a.judgeByPerson(entry, content, repeated)
 		return

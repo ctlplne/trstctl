@@ -186,7 +186,8 @@ func readGatedDestruction(content SignContent, message []byte) (SignContent, err
 	}
 	content.Kind = SignedKeyDestruction
 	content.Subject = "destroy the key of " + request.SubjectRef
-	content.Facts = []string{"destroy", "tenant " + request.TenantID, "key " + request.Handle, "subject " + request.SubjectRef}
+	// The key is last, next to the question the person answers.
+	content.Facts = shownFacts("destroy", "tenant "+request.TenantID, "subject "+request.SubjectRef, "key "+request.Handle)
 	return content, nil
 }
 
@@ -204,7 +205,7 @@ func readKeyLifecycle(content SignContent, message []byte) (SignContent, error) 
 	}
 	content.Kind = SignedKeyDestruction
 	content.Subject = operation + " key " + handle
-	content.Facts = []string{operation, "key " + handle}
+	content.Facts = shownFacts(operation, "key "+handle)
 	return content, nil
 }
 
@@ -571,7 +572,7 @@ func readCertificateBody(content SignContent, certificate *x509.Certificate, now
 	switch {
 	case certificate.IsCA || certificate.KeyUsage&(x509.KeyUsageCertSign|x509.KeyUsageCRLSign) != 0:
 		content.Kind = SignedCACertificate
-		content.Facts = authorityFacts(certificate, content)
+		content.Facts = shownFacts(authorityFacts(certificate, content)...)
 	case onlyOCSPSigning(certificate):
 		content.Kind = SignedStatusResponder
 	default:
@@ -589,6 +590,7 @@ func authorityFacts(certificate *x509.Certificate, content SignContent) []string
 	// Whole hours: a second attempt differs by the seconds of backdating.
 	facts := []string{
 		"CA certificate for " + content.Subject,
+		"signed with key " + content.Key,
 		"public key SHA-256 " + SHA256Hex(certificate.RawSubjectPublicKeyInfo),
 		"issued by " + certificate.Issuer.String(),
 		"valid for " + content.Lifetime.Round(time.Hour).String(),
@@ -608,6 +610,23 @@ func authorityFacts(certificate *x509.Certificate, content SignContent) []string
 			facts = append(facts, labels[i]+" "+strings.Join(values, " "))
 		}
 	}
+	policies := make([]string, len(certificate.Policies))
+	for i, policy := range certificate.Policies {
+		policies[i] = policy.String()
+	}
+	for _, listed := range []struct {
+		label  string
+		values []string
+	}{
+		{"policies", policies},
+		{"revocation lists at", certificate.CRLDistributionPoints},
+		{"status answers at", certificate.OCSPServer},
+		{"issuer certificate at", certificate.IssuingCertificateURL},
+	} {
+		if len(listed.values) != 0 {
+			facts = append(facts, listed.label+" "+strings.Join(listed.values, " "))
+		}
+	}
 	if names := append(append(append([]string{}, content.DNSNames...), content.URIs...), content.IPs...); len(names) != 0 {
 		facts = append(facts, "names "+strings.Join(names, " "))
 	}
@@ -616,6 +635,19 @@ func authorityFacts(certificate *x509.Certificate, content SignContent) []string
 	}
 	if len(content.Attributes) != 0 {
 		facts = append(facts, "other subject attributes "+strings.Join(content.Attributes, " "))
+	}
+	return facts
+}
+
+// shownFacts quotes a fact that would not read on a terminal as it is written.
+// Much of it is text that the requester chose, and a person approves what they
+// see: nothing in it may move the cursor, erase a line or reverse the reading
+// order. A quoted fact starts with a quote mark, which no other one does.
+func shownFacts(facts ...string) []string {
+	for i, fact := range facts {
+		if strings.ContainsFunc(fact, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			facts[i] = strconv.Quote(fact)
+		}
 	}
 	return facts
 }

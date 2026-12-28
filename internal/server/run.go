@@ -159,6 +159,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	if err := checkStartupDestinations(cfg); err != nil {
 		return err
 	}
+	if err := CheckAuthorizationSecretOutOfReach(cfg); err != nil {
+		return err
+	}
 	if err := CheckMetricsTokenFile(cfg.Server); err != nil {
 		return err
 	}

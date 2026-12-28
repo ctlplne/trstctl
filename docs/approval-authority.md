@@ -71,7 +71,8 @@ On each control-plane replica, apply `control-plane/settings.env`:
 | `TRSTCTL_SIGNER_AUTHORITY_SERVER_NAME` | Only if you made your own certificate. Default `trstctl-authority`. |
 
 Both ends use TLS 1.3 and accept only the other's pinned key. Do not mount the authorization
-secret into the control plane.
+secret into the control plane. With a signer of its own, the control plane does not start while it can
+read it, at `signer.auth_secret_file` or as `sign-auth.bin` beside its own keys and certificates.
 
 Then ask the authority with the control plane's files, from any host that has them:
 
@@ -170,7 +171,7 @@ Every rule takes `name`, `keys` (a name may end in `*`) and `per_hour`. The stri
 - An alternative name of another form (a user principal name, for example) and, for extensions
   the authority does not understand, any extension not listed in `extensions` are refused.
 - Content that the authority cannot read is refused.
-- A repeated question for the same digest is answered again and counted once.
+- A repeated question for the same digest is answered again within a day and counted once.
 
 ## Watch first, then enforce
 
@@ -195,6 +196,11 @@ trstctl-authority pending
 trstctl-authority approve 3f9c0b1a2d4e5f60
 ```
 
+Read the whole entry before you approve: for a destroyed key, the key is the last line; for a CA
+certificate, the entry also names the key that signs, the policies and the addresses in the
+certificate. A line that starts with a quote mark holds characters that are written out, such as
+`\x1b`: find out who put them there before you approve it.
+
 Then try the action again in the console or CLI. One approval is one signature, and it lasts one
 hour. The ID comes from what the request says, so a second attempt has the same ID.
 
@@ -216,7 +222,8 @@ soon, and delete the block afterwards.
 `state/decisions.log` has one line for each decision: what was asked, the names, the rule, the
 reason. Each line carries the hash of the line before it and a signature. The line is on disk before
 the answer leaves. The same lines go to the service's standard output, so the journal or your log
-collector holds a second copy.
+collector holds a second copy. A very long name or a very long list of names is cut, and the line
+says so.
 
 ```bash
 trstctl-authority verify-log

@@ -69,6 +69,8 @@ func (c *Config) EvaluationSettings() []string {
 	add(c.Server.TLS.Mode == TLSDisabled, "server.tls.mode=disabled", "serve HTTPS with a certificate your users' browsers trust")
 	add(c.Server.TLS.Mode == TLSInternal, "server.tls.mode=internal", "serve HTTPS with a certificate your users' browsers trust (server.tls.mode=file)")
 	add(c.Signer.Mode != SignerExternal, "signer.mode=child", "run the signer as a service of its own (signer.mode=external)")
+	add(c.Signer.Mode == SignerChild && c.Signer.Authority.Configured(), "signer.authority with signer.mode=child",
+		"the control plane can read the child signer's authorization secret; run the signer as its own service (signer.mode=external)")
 	add(c.Signer.AllowCoResidentAuthorizer, "signer.allow_co_resident_authorizer", "let an approval authority approve privileged signatures (signer.authority)")
 	add(!c.Signer.AllowCoResidentAuthorizer && !c.Signer.Authority.Configured() && c.Signer.AuthTokenCommand == "",
 		"no approval authority", "set up trstctl-authority (signer.authority)")

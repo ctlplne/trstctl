@@ -347,6 +347,9 @@ func (r Rule) checkCertificate(content crypto.SignContent) string {
 		if !alternative && !dnsAllowed(r.DNS, name) && !matches(r.CommonNames, name) {
 			return fmt.Sprintf("common name %s is not allowed", name)
 		}
+		if strings.Contains(name, "*") && !r.Wildcards {
+			return fmt.Sprintf("common name %s is a wildcard name, which needs wildcard_certificates: true", name)
+		}
 	}
 	for _, name := range content.Organizations {
 		if !matches(r.Organizations, name) {
