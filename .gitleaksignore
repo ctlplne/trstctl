@@ -365,3 +365,12 @@ ff41832eee49ea79666867e372aa3b26aab76368:internal/server/rollback_predecessor_ad
 03cae62a32331247a4bfa85ef9fb1f37c9230d81:tools/dodcensus/substrates/connector_target.py:private-key:305
 # The name of a key object on a BIG-IP in a test of removal, not a key.
 3cf9a25768390cc1af6cdfa9d012307d54002c56:internal/server/appliance_hsm_served_test.go:generic-api-key:108
+# The name of a key object on a BIG-IP in a test of who may report it, not a key.
+39924a2b713ea6e8849870c3f7f417a563590111:internal/server/appliance_hsm_served_test.go:generic-api-key:216
+# Public certificates and digests of the published test vector for delegated calls.
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:5
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:15
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:83
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:88
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:96
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:101
