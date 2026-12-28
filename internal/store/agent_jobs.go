@@ -510,15 +510,25 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 	return out, err
 }
 
-// stoppedWindowedOrderTx says whether an upgrade order with maintenance
-// windows belongs to a rollout that no longer gives it out: paused, halted or
-// superseded.
-func stoppedWindowedOrderTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (bool, error) {
+// AgentUpgradeOrderStopped says whether an upgrade order belongs to a rollout
+// that no longer gives it out.
+func (s *Store) AgentUpgradeOrderStopped(ctx context.Context, tenantID string, jobID int64) (bool, error) {
+	var stopped bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		stopped, err = stoppedUpgradeOrderTx(ctx, tx, tenantID, jobID)
+		return err
+	})
+	return stopped, err
+}
+
+// stoppedUpgradeOrderTx says whether an upgrade order belongs to a rollout that
+// no longer gives it out: paused, halted or superseded.
+func stoppedUpgradeOrderTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (bool, error) {
 	var stopped bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM outbox AS o
 		 WHERE o.tenant_id=$1 AND o.id=$2
-		   AND (convert_from(o.payload, 'UTF8')::jsonb) ? 'maintenance_windows'
 		   AND NOT split_part(o.idempotency_key, ':', 2) = ANY(ARRAY(
 		       SELECT newest.id::text FROM (
 		              SELECT u.id, u.status FROM agent_upgrade_campaigns AS u
@@ -547,10 +557,11 @@ func (s *Store) ExtendAgentJobClaim(ctx context.Context, tenantID, agentID strin
 			return err
 		}
 		if destination == "agent.upgrade" {
-			// An agent that waits for a maintenance window holds its order for
-			// days. A rollout that was paused or halted meanwhile takes it back:
-			// the claim is not extended, and the agent installs nothing.
-			stopped, err := stoppedWindowedOrderTx(ctx, tx, tenantID, jobID)
+			// An agent holds its order while it downloads and, with maintenance
+			// windows, for days. A rollout that was paused or halted meanwhile
+			// takes it back: the claim is not extended, and the agent installs
+			// nothing.
+			stopped, err := stoppedUpgradeOrderTx(ctx, tx, tenantID, jobID)
 			if err != nil || stopped {
 				return err
 			}

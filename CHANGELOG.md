@@ -35,6 +35,13 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A site whose first installation passed the listener check only later can be taken back from a move; before,
   it was told that the host keeps no earlier certificate.
 - Notices about a certificate say its names, where it is installed, the CA and the owner.
+- A halted or paused agent upgrade also takes back orders without maintenance windows, and an agent installs a fetched build only when the control plane still gives the order at that moment and the window is open.
+- On Windows, withdrawing the upgrade consent (`trstctl-agent upgrade-setup --off`) survives a repair or update of the installer, and a consent file that an ordinary account made or may change does not count. A publisher key in a folder that another account can change is refused.
+- The agent refuses a folder that became a link on the way to a certificate or key file. A host with links by design names them in `allowed_links` in its host profile; a destination that was delivered through a link all along keeps renewing and says so.
+- A certificate that a host kept from before the first delivery is offered for rollback only when it shares a name with the delivered certificate.
+- One address holds only a few downloads of agent builds at a time; an agent that is told to wait keeps its order.
+- An approved revocation list of the emergency CA is signed once, a request prepared before the newest list is refused, and the signer names serials that a new list leaves out. Prepare list requests with this version.
+- The source archive of the GPL packages is fetched over `https` and checked against Debian's signed index and Alpine's commit identifiers.
 - A move of certificates to another CA has one reviewed step that revokes everything that is left, with a result
   for each certificate and the list of what the old CA refused (`lifecycle issuer-moves leftovers` and
   `revoke-leftovers`).

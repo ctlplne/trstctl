@@ -22,15 +22,21 @@ type UpgradeFetch struct {
 
 	mu      sync.Mutex
 	link    JobLeaseMaintainer // of the connection that is open now
-	current *fetching
+	current *pendingFetch
 	wg      sync.WaitGroup
+}
+
+type pendingFetch struct {
+	done chan struct{}
+	run  *fetching // set before done is closed
 }
 
 type fetching struct {
 	order  upgradeOrder
-	done   chan struct{}
 	staged string
 	err    error
+	// release ends the claim on the order; the run keeps it until then.
+	release func()
 }
 
 // NewUpgradeFetch returns the runner; ctx ends the download when the agent
@@ -79,33 +85,40 @@ func (f *UpgradeFetch) busy() bool {
 }
 
 func (f *UpgradeFetch) start(su *SelfUpgrade, client *http.Client, order upgradeOrder) {
-	run := &fetching{order: order, done: make(chan struct{})}
+	pending := &pendingFetch{done: make(chan struct{})}
 	f.mu.Lock()
-	f.current = run
+	f.current = pending
 	f.mu.Unlock()
 	f.wg.Add(1)
 	go func() {
 		defer f.wg.Done()
-		defer close(run.done)
-		run.staged, run.err = su.fetchWhileClaimed(f.ctx, f, client, order)
+		defer close(pending.done)
+		pending.run = su.fetchWhileClaimed(f.ctx, f, client, order)
 	}()
 }
 
-// finished takes the order whose download has ended, if one has.
+// finished returns the order whose download has ended, if one has. It stays
+// until settled.
 func (f *UpgradeFetch) finished() *fetching {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	run := f.current
-	if run == nil {
+	if f.current == nil {
 		return nil
 	}
 	select {
-	case <-run.done:
-		f.current = nil
-		return run
+	case <-f.current.done:
+		return f.current.run
 	default:
 		return nil
 	}
+}
+
+// settled ends the claim of a finished order and forgets it.
+func (f *UpgradeFetch) settled(run *fetching) {
+	run.release()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.current = nil
 }
 
 // claimBesideFetch hands a finished download to the upgrade guard, or claims
@@ -120,7 +133,11 @@ func claimBesideFetch(ctx context.Context, ch Channel, su *SelfUpgrade, kinds []
 			}
 		}
 		if run := su.Fetch.finished(); run != nil && ctx.Err() == nil {
-			if su.handOver(ctx, ch, run.order, run.staged, run.err) {
+			handed, later := su.handOver(ctx, ch, run)
+			if !later {
+				su.Fetch.settled(run)
+			}
+			if handed {
 				return nil, true, nil
 			}
 		}

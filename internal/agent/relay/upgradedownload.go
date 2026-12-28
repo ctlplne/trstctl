@@ -51,7 +51,9 @@ const partPrefix = ".trstctl-agent-upgrade-"
 
 // downloadUpgradeArtifact fetches the artifact next to its destination and
 // verifies its digest. It asks again after 429, 503 and a broken connection,
-// resuming where it stopped, until ctx ends. It returns the staged temp path.
+// resuming where it stopped, until ctx ends or the download limit has passed.
+// Time that the server asked it to wait does not count against the limit: the
+// order is kept. It returns the staged temp path.
 func (su *SelfUpgrade) downloadUpgradeArtifact(ctx context.Context, client *http.Client, artifact fleet.Artifact, destination string) (string, error) {
 	// The client's overall limit would cut a long download; a connection that
 	// stops sending is ended below instead.
@@ -62,10 +64,13 @@ func (su *SelfUpgrade) downloadUpgradeArtifact(ctx context.Context, client *http
 	removeOtherDownloads(d.part)
 	wait := orElse(su.DownloadWait, downloadFirstWait)
 	resumed := false
+	deadline := time.Now().Add(orElse(su.DownloadLimit, fleet.DownloadLimit))
 	for {
 		before := d.size()
 		resumed = resumed || before > 0
-		err := d.try(ctx)
+		attempt, end := context.WithDeadline(ctx, deadline)
+		err := d.try(attempt)
+		end()
 		switch {
 		case err == nil:
 			err = d.verify()
@@ -89,10 +94,16 @@ func (su *SelfUpgrade) downloadUpgradeArtifact(ctx context.Context, client *http
 		}
 		pause := max(wait, d.asked)
 		pause += rand.N(pause/2 + 1) // #nosec G404 -- spreads the retries of a fleet; nothing secret (CWE-338)
+		if d.asked > 0 {
+			deadline = deadline.Add(pause)
+		}
+		limit, stop := context.WithDeadline(ctx, deadline)
 		select {
-		case <-ctx.Done():
-			return "", fmt.Errorf("%w: gave up: %w", err, ctx.Err())
+		case <-limit.Done():
+			stop()
+			return "", fmt.Errorf("%w: gave up: %w", err, limit.Err())
 		case <-time.After(pause):
+			stop()
 		}
 		wait = min(wait*2, downloadLongWait)
 	}

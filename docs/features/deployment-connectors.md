@@ -485,6 +485,33 @@ and the step to add one: add the folder to `allowed_roots` in the host's executi
 restart the agent. An older agent that reports no folders changes nothing; the host still decides
 when the job runs.
 
+### Folders that are links
+
+The agent remembers where each folder of a delivered file leads. An account that may change a
+folder on the way could put a link to another service's folder there, so the agent refuses a link
+that was not there before: it reads and writes nothing, and the delivery report names the link.
+A new destination is also refused when an account other than root could have made the link.
+A destination that the agent has delivered to through a link all along keeps renewing, and its
+delivery report says so until you name the link or name the real folder.
+
+When a link is there by design, for example a `current` folder that each release of your
+application points somewhere else, name it in the host profile and restart the agent:
+
+```json
+{
+  "allowed_roots": ["/srv/web"],
+  "allowed_links": ["/srv/web/current"],
+  "actions": []
+}
+```
+
+A named link, or any link below a named folder, may lead anywhere inside `allowed_roots`. A
+certificate or key file that is itself a link, as under `/etc/letsencrypt/live`, is still
+refused: name the real file, or let one tool own it.
+
+The certificate that the agent kept from before its first delivery is offered for rollback only
+when it shares a name with the delivered one.
+
 ```json
 {
   "logical_name": "caddy",

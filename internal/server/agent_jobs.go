@@ -644,6 +644,15 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "load agent job claim: %v", err)
 	}
+	if held && claim.Destination == agentJobKindUpgrade {
+		// The rollout may have stopped since the agent last asked: its hand-over
+		// is then only recorded, and the agent installs nothing.
+		stopped, err := a.store.AgentUpgradeOrderStopped(ctx, info.TenantID, req.JobID)
+		if err != nil {
+			return nil, status.Errorf(codes.Unavailable, "check the rollout of this order: %v", err)
+		}
+		held = !stopped
+	}
 	if !held {
 		return a.acceptLateTerminalReceipt(ctx, info, agentID, req, now)
 	}
@@ -1032,7 +1041,7 @@ func (a *agentService) recordAgentConnectorDelivery(
 	adopted := ""
 	if !failed {
 		var err error
-		if adopted, err = a.recordAdoptedHostPredecessor(ctx, info, intent, req); err != nil {
+		if adopted, err = a.recordAdoptedHostPredecessor(ctx, info, intent, fingerprint, req); err != nil {
 			return err
 		}
 	}
@@ -1964,9 +1973,10 @@ func (a *agentService) adoptedFromStranger(ctx context.Context, tenantID, identi
 // leaf is recorded as an observation so the predecessor is named in the
 // inventory and the rollback path can accept it. It returns the fingerprint
 // the receipt records, or "" when the report carried no adoption, or adopted a
-// certificate that belongs to another identity.
+// certificate that belongs to another identity or shares no name with the
+// delivered one.
 func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mtls.PeerCertInfo,
-	intent relay.DeployIntent, req *transport.ReportJobResultRequest) (string, error) {
+	intent relay.DeployIntent, delivered string, req *transport.ReportJobResultRequest) (string, error) {
 	fingerprint := strings.ToLower(strings.TrimSpace(req.AdoptedPredecessorFingerprint))
 	if fingerprint == "" {
 		return "", nil
@@ -1986,6 +1996,9 @@ func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mt
 	// name an authority of its own, so it is not adopted; the delivery it reports stands.
 	if leaf.IsCA {
 		return "", nil
+	}
+	if ours, err := a.sharesADeliveredName(ctx, info.TenantID, delivered, leaf); err != nil || !ours {
+		return "", err
 	}
 	if a.orch == nil {
 		return "", errors.New("adopted predecessor recording is not configured")

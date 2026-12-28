@@ -1,4 +1,5 @@
 import { SecretValue } from "@/components/SecretValue";
+import { shellArg } from "@/lib/agentInstall";
 import { DesktopReplay } from "@/components/access/DesktopReplay";
 import { sshReachMessage } from "@/lib/sshReach";
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The four named overflow evidence regions must accept keyboard focus so users can scroll them; Route 040 axe tests enforce the resulting behavior. */
@@ -2698,7 +2699,7 @@ function PAMFormDialog({
             <DetailRow term={t("admin.access.gatewayConnect")}>
               <span className="grid gap-1">
                 <span>{t(created.target_type === "webconsole" ? "admin.access.gatewayConnectWebHelp" : "admin.access.gatewayConnectHelp")}</span>
-                <code className="break-all font-mono text-xs">{t("admin.access.gatewayConnectCommand", { id: created.id })}</code>
+                <code className="break-all font-mono text-xs">{t("admin.access.gatewayConnectCommand", { id: shellArg(created.id) })}</code>
               </span>
             </DetailRow>
           ) : null}

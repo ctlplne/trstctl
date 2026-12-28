@@ -33,7 +33,10 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"trstctl.com/trstctl/internal/agent/transport"
@@ -285,6 +288,67 @@ func (p *windowsProof) diagnose() {
 	p.foreground()
 }
 
+// consentStaysWithdrawn withdraws the consent, plays what a repair of the
+// installer writes, and then lets an ordinary account change the file.
+func (p *windowsProof) consentStaysWithdrawn() {
+	p.t.Helper()
+	key, existed, err := registry.CreateKey(registry.LOCAL_MACHINE, installerKey, registry.ALL_ACCESS|registry.WOW64_64KEY)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer func() {
+		_ = key.Close()
+		if !existed {
+			_ = registry.DeleteKey(registry.LOCAL_MACHINE, installerKey)
+		}
+	}()
+	// The installer's memory of ALLOWUPGRADES=1.
+	if err := key.SetStringValue("AllowUpgrades", "1"); err != nil {
+		p.t.Fatal(err)
+	}
+	p.t.Log(p.run(p.binary, "upgrade-setup", "--off"))
+	if remembered, _, err := key.GetStringValue("AllowUpgrades"); err != nil || remembered != "0" {
+		p.t.Fatalf("after --off the installer remembers %q (%v), want 0", remembered, err)
+	}
+	consent := upgradeguard.DefaultConsentFile()
+	createIniLine(p.t, consent, "upgrade", "allow", "yes")
+	p.file(consent)
+	if got, err := upgradeguard.ReadConsent(consent); err != nil || got.Allow {
+		p.t.Fatalf("after --off and what a repair writes: %+v %v", got, err)
+	}
+	p.t.Log("WINDOWS_AGENT_CONSENT_STAYS_WITHDRAWN")
+	p.run("icacls.exe", consent, "/grant", "*S-1-5-32-545:(M)")
+	if got, err := upgradeguard.ReadConsent(consent); err == nil {
+		p.t.Fatalf("a consent file that every user may change counts: %+v", got)
+	} else {
+		p.t.Logf("a consent file of an ordinary account is refused: %v", err)
+	}
+	p.t.Log("WINDOWS_AGENT_CONSENT_OF_A_USER_REFUSED")
+}
+
+// createIniLine writes what the installer's action createLine writes: the line,
+// only when its section does not have the key yet, through the same functions.
+func createIniLine(t *testing.T, path, section, key, value string) {
+	t.Helper()
+	text := func(s string) uintptr {
+		p, err := windows.UTF16PtrFromString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return uintptr(unsafe.Pointer(p)) // #nosec G103 -- the argument of a Windows call (CWE-242)
+	}
+	kernel := windows.NewLazySystemDLL("kernel32.dll")
+	found := make([]uint16, 16)
+	n, _, _ := kernel.NewProc("GetPrivateProfileStringW").Call(text(section), text(key), text(""),
+		uintptr(unsafe.Pointer(&found[0])), uintptr(len(found)), text(path)) // #nosec G103 -- the buffer of a Windows call (CWE-242)
+	if n != 0 {
+		return
+	}
+	if ok, _, err := kernel.NewProc("WritePrivateProfileStringW").Call(text(section), text(key), text(value), text(path)); ok == 0 {
+		t.Fatal(err)
+	}
+}
+
 func TestWindowsServiceUpgradeProof(t *testing.T) {
 	if os.Getenv("TRSTCTL_WINDOWS_UPGRADE_PROOF") != "1" {
 		t.Skip("needs a disposable Windows machine and an administrator: set TRSTCTL_WINDOWS_UPGRADE_PROOF=1")
@@ -453,6 +517,7 @@ func TestWindowsServiceUpgradeProof(t *testing.T) {
 			t.Errorf("the event log misses %q:\n%s", want, events)
 		}
 	}
+	p.consentStaysWithdrawn()
 	raw, err := os.ReadFile(serviceLogFile()) // #nosec G304 -- the agent's log (CWE-22)
 	if err != nil || !strings.Contains(string(raw), "trstctl-agent: connected to ") {
 		t.Errorf("the service's log %s (%v) misses the connection:\n%s", serviceLogFile(), err, raw)

@@ -52,6 +52,29 @@ type HostRollbackStore struct {
 	tenantID string
 	locks    sync.Map // map[tenant\x00connector\x00targetID]*sync.Mutex
 	files    *ManagedFiles
+	folders  *connector.FolderMemory
+}
+
+// destination is the host profile for one destination's work: with what the
+// host remembers about its folders, and whether it delivered there before.
+func (s *HostRollbackStore) destination(profile connector.LocalOpsConfig, connectorName, targetID string) connector.LocalOpsConfig {
+	if s == nil {
+		return profile
+	}
+	profile.Folders, profile.Notes = s.folders, &connector.LinkNotes{}
+	connectorName, targetID, _, err := normalizeHostRollbackIdentity(connectorName, targetID, "unused")
+	if err != nil {
+		return profile
+	}
+	lock := s.targetLock(connectorName, targetID)
+	lock.Lock()
+	defer lock.Unlock()
+	// A ledger holds a state only once something was installed.
+	if state, err := s.load(connectorName, targetID); err == nil {
+		wipeHostRollbackState(state)
+		profile.Delivered = true
+	}
+	return profile
 }
 
 // Files is the watch over the files this agent installed.
@@ -643,7 +666,11 @@ func NewHostRollbackStore(root, tenantID string) (*HostRollbackStore, error) {
 	if len(raw) != 32 {
 		return nil, errors.New("relay: host rollback sealing key has the wrong length")
 	}
-	store := &HostRollbackStore{root: clean, tenantID: tenantID}
+	folders, err := connector.OpenFolderMemory(filepath.Join(clean, "linked-folders.json"))
+	if err != nil {
+		return nil, fmt.Errorf("relay: read where the delivered folders led: %w", err)
+	}
+	store := &HostRollbackStore{root: clean, tenantID: tenantID, folders: folders}
 	store.files = newManagedFiles(store)
 	return store, nil
 }

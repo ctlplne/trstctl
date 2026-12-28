@@ -129,7 +129,7 @@ func TestAdoptedPredecessorKeepsIdentityCertificateBinding(t *testing.T) {
 	}
 	agent := &agentService{orch: h.orch, store: h.store}
 	adopted, err := agent.recordAdoptedHostPredecessor(ctx, mtls.PeerCertInfo{TenantID: h.tenant},
-		relay.DeployIntent{IdentityID: second.ID, TargetID: "second-target", Connector: "nginx"},
+		relay.DeployIntent{IdentityID: second.ID, TargetID: "second-target", Connector: "nginx"}, info.SHA256Fingerprint,
 		&transport.ReportJobResultRequest{
 			AdoptedPredecessorFingerprint: info.SHA256Fingerprint,
 			AdoptedPredecessorPEM:         pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.DER}),

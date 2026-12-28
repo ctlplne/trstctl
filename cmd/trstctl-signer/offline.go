@@ -246,7 +246,7 @@ func runOfflinePrepareCRL(kitPath, serials, requester, reason string, validity t
 	return writeOfflineJSON(output, offline.CRLRequest{ID: hex.EncodeToString(random), TenantID: kit.Policy.TenantID,
 		DeploymentID: kit.Policy.DeploymentID, Epoch: kit.Policy.Epoch, CAKeySHA256: crypto.SHA256Hex(kit.PublicKeyDER),
 		Requester: requester, Reason: reason, Serials: listed, ValiditySeconds: int64(validity / time.Second),
-		ExpiresAt: time.Now().UTC().Add(time.Hour)})
+		PreparedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)})
 }
 
 // signOfflineCRL signs the approved list and says where it goes.
@@ -262,7 +262,7 @@ func signOfflineCRL(vault *signing.OfflineBreakglassVault, requestPath, approval
 	if err := readOfflineJSON(approvalsPath, &approvals); err != nil {
 		return err
 	}
-	der, nextUpdate, err := vault.SignCRL(request, approvals)
+	der, nextUpdate, dropped, err := vault.SignCRL(request, approvals)
 	if err != nil {
 		return err
 	}
@@ -279,6 +279,10 @@ func signOfflineCRL(vault *signing.OfflineBreakglassVault, requestPath, approval
 	}
 	fmt.Printf("list=%s\nserials=%d\nnext_update=%s\nNow %s. Sign a new list before %s.\n",
 		output, len(request.Serials), nextUpdate.Format(time.RFC3339), where, nextUpdate.Format(time.RFC3339))
+	if len(dropped) > 0 {
+		fmt.Printf("Warning: the last list revoked these serials and this one does not: %s\n"+
+			"Do not publish it unless that is meant; prepare a list that names them instead.\n", strings.Join(dropped, ", "))
+	}
 	return nil
 }
 

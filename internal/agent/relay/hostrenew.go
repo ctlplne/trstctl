@@ -517,6 +517,7 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		// A245-L2: the listener's sessions against the renewal's start.
 		detail, evidence = withListenerSessions(installIntent, detail, evidence, deployStarted)
 	}
+	detail = profile.Notes.AppendTo(detail)
 	record, err := HostRenewCustody(intent.Connector, intent.KeyCustody, "")
 	if err != nil {
 		report(ctx, ch, job, OutcomeFailed, "the installed key custody could not be classified")

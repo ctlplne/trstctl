@@ -3702,8 +3702,8 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	mux.Handle("/v1/", apiHandler)
 	// Agent builds are large and slow to fetch, so they have places of their
 	// own and never keep a sign-in or a token exchange waiting.
-	mux.Handle("GET "+fleet.ReleasePath+"{version}/{file}", bulkheadHandlerRetryAfter(s.bulk, bulkhead.SubsystemAgentDownloads,
-		downloadRetryAfter, releaseDownloads(s.agentReleases, downloadMinBytesPerSecond, downloadGrace)))
+	mux.Handle("GET "+fleet.ReleasePath+"{version}/{file}", agentDownloads(s.bulk,
+		releaseDownloads(s.agentReleases, downloadMinBytesPerSecond, downloadGrace)))
 	mux.Handle("/auth/", publicHandler)
 	// Only the status route: /setup itself is the console page that claims the install.
 	mux.Handle("GET /setup/status", publicHandler)

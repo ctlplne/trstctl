@@ -6,6 +6,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"trstctl.com/trstctl/internal/agent/servicelog"
 	"trstctl.com/trstctl/internal/agent/upgradeguard"
@@ -116,6 +119,31 @@ func prepareUpgradeFolders(layout upgradeguard.Layout, _ string) error {
 	// The platform's folder above them also holds the consent and the log.
 	if layout == upgradeguard.DefaultLayout() {
 		return secretfile.GiveToAdministrators(filepath.Dir(layout.Root))
+	}
+	return nil
+}
+
+// installerKey is where the Windows installer remembers its settings.
+const installerKey = `Software\trstctl\agent`
+
+// rememberConsent tells the installer what the owner said last. Without this it
+// would write the consent of an earlier installation again at the next repair
+// or update. A machine that the installer did not set up has no such key.
+func rememberConsent(allow bool) error {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, installerKey, registry.SET_VALUE|registry.WOW64_64KEY)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("tell the installer about the consent: %w", err)
+	}
+	defer func() { _ = key.Close() }()
+	value := "0"
+	if allow {
+		value = "1"
+	}
+	if err := key.SetStringValue("AllowUpgrades", value); err != nil {
+		return fmt.Errorf("tell the installer about the consent: %w", err)
 	}
 	return nil
 }

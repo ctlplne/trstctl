@@ -1140,6 +1140,8 @@ jobs:
           $upgradeOutput | ForEach-Object { Write-Output $_ }
           if ($LASTEXITCODE -ne 0) { throw 'Agent upgrade proof on Windows failed; the log above has the guard log, its journal and the service state' }
           if (($upgradeOutput -join "`n") -notmatch 'WINDOWS_AGENT_UPGRADE_OK') { throw 'Required agent upgrade proof marker missing' }
+          if (($upgradeOutput -join "`n") -notmatch 'WINDOWS_AGENT_CONSENT_STAYS_WITHDRAWN') { throw 'Required withdrawn-consent proof marker missing' }
+          if (($upgradeOutput -join "`n") -notmatch 'WINDOWS_AGENT_CONSENT_OF_A_USER_REFUSED') { throw 'Required foreign-consent proof marker missing' }
 
   # A267: native SCM service APIs and functional work on an owned local account.
   # Samba proves the directory separately; this does not qualify an AD forest.
@@ -3406,6 +3408,8 @@ jobs:
 
       - name: Verify that a release with a missing setting stops at its start
         run: python3 scripts/release/check-owner-settings_selftest.py
+      - name: Image source collector refuses a lying server
+        run: python3 scripts/release/os-sources_selftest.py
 
       - name: Verify that the table of release files refuses a bad release
         run: python3 scripts/release/artifact-manifest_selftest.py

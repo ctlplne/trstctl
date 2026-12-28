@@ -75,18 +75,26 @@ func newClientConcurrencyLimit(perClient int) *clientConcurrencyLimit {
 }
 
 func (l *clientConcurrencyLimit) wrap(next http.Handler) http.Handler {
+	limited := l.wrapEvery(next, "1")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			limited.ServeHTTP(w, r)
 		default:
 			next.ServeHTTP(w, r)
-			return
 		}
+	})
+}
+
+// wrapEvery limits every request, for a route where a read holds a place as
+// long as its reader likes.
+func (l *clientConcurrencyLimit) wrapEvery(next http.Handler, retryAfter string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		client := netsec.ClientLimiterKey(r)
 		l.mu.Lock()
 		if l.active[client] >= l.perClient {
 			l.mu.Unlock()
-			w.Header().Set("Retry-After", "1")
+			w.Header().Set("Retry-After", retryAfter)
 			_ = problem.New(http.StatusTooManyRequests, "too many in-flight requests from this client").Write(w)
 			return
 		}

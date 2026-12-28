@@ -200,22 +200,39 @@ func (r relayChannel) ReportJobResult(ctx context.Context, jobID int64, attempt 
 		defer value.Destroy()
 		return r.retainAndSendReport(ctx, value)
 	}
-	// The tenant and the name come off the agent's OWN certificate, not off
-	// config: the server rebuilds the signed statement from the certificate it
-	// verified, so anything else would produce a receipt that cannot verify —
-	// and an agent signing for a tenant it was not issued for.
-	id := r.id()
-	if id == nil {
-		return false, errors.New("trstctl-agent: cannot sign a job receipt before enrollment")
-	}
-	req, err := transport.SignedReport(id, id.TenantID(), id.CommonName(),
-		jobID, attempt, outcome, detail, evidenceDigest, r.clock().Unix())
+	req, err := r.signedReport(jobID, attempt, outcome, detail, evidenceDigest)
 	if err != nil {
 		return false, err
 	}
 	accepted, _, err := r.sendSignedReport(ctx, req)
 	return accepted, err
 }
+
+// signedReport signs a report in the name that the agent's OWN certificate
+// carries, not the one in its config: the server rebuilds the signed statement
+// from the certificate it verified, so anything else would produce a receipt
+// that cannot verify — and an agent signing for a tenant it was not issued for.
+func (r relayChannel) signedReport(jobID int64, attempt int, outcome, detail, evidenceDigest string) (*transport.ReportJobResultRequest, error) {
+	id := r.id()
+	if id == nil {
+		return nil, errors.New("trstctl-agent: cannot sign a job receipt before enrollment")
+	}
+	return transport.SignedReport(id, id.TenantID(), id.CommonName(),
+		jobID, attempt, outcome, detail, evidenceDigest, r.clock().Unix())
+}
+
+// ReportHandOver sends the report that hands an upgrade over, without keeping
+// it for later.
+func (r relayChannel) ReportHandOver(ctx context.Context, jobID int64, attempt int, detail string) (bool, error) {
+	req, err := r.signedReport(jobID, attempt, transport.JobOutcomeExecuted, detail, "")
+	if err != nil {
+		return false, err
+	}
+	accepted, _, err := r.sendSignedReport(ctx, req)
+	return accepted, err
+}
+
+var _ relay.HandOverReporter = relayChannel{}
 
 func (r relayChannel) ReportJobResultWithCustody(ctx context.Context, jobID int64, attempt int,
 	outcome, detail, evidenceDigest, credentialFingerprint string, record custody.Record) (bool, error) {

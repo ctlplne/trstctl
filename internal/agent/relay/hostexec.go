@@ -109,6 +109,9 @@ type HostProfile struct {
 	// AllowedRoots are the only directories a connector may write into. Every
 	// path is canonicalized and symlinked parents fail closed.
 	AllowedRoots []string `json:"allowed_roots"`
+	// AllowedLinks names the links that are on the way to a delivered file by
+	// design. Any other link that was not there before is refused.
+	AllowedLinks []string `json:"allowed_links,omitempty"`
 	// ServiceReadGroups grants read access to individual installed files.
 	ServiceReadGroups []filepolicy.ReadGroup `json:"service_read_groups,omitempty"`
 	// Actions bind a connector's logical command ("reload") to one exact
@@ -399,6 +402,7 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 		WindowsDependentProbes:        profile.WindowsDependentProbes,
 		WindowsDependentSIDs:          profile.WindowsDependentSIDs,
 		AllowedRoots:                  profile.AllowedRoots,
+		AllowedLinks:                  profile.AllowedLinks,
 		ServiceReadGroups:             profile.ServiceReadGroups,
 		Actions:                       actions,
 		Containments:                  containments,

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { shellArg } from "@/lib/agentInstall";
 import { useAuth } from "@/auth/AuthProvider";
 import { ScrollableRegion } from "@/components/ScrollableTableRegion";
 import { Button } from "@/components/ui/button";
@@ -55,7 +56,7 @@ export function CAExampleSetup({ example }: { example: CAExample }) {
       {copied === false && <p role="alert">{t("vaultSetup.failed")}</p>}
       <p className="text-sm">{t("caExample.checkFile")}</p>
       <pre className="whitespace-pre-wrap break-all rounded-control bg-muted p-2 text-caption">
-        <code>{`TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config --expect-external-ca ${entryID}`}</code>
+        <code>{`TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config --expect-external-ca ${shellArg(entryID)}`}</code>
       </pre>
       <p className="text-sm">{t("caExample.thenCheck")}</p>
       <CACheck id={entryID} name={entryID} />

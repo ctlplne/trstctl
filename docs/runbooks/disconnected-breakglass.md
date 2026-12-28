@@ -128,6 +128,10 @@ certificates, the custodians sign a list of that CA on the recovery signer.
    --kek <offline-kek> --offline-output <emergency.crl>`. It writes the list in DER
    form and says where to put it: at `crl_url` when the policy names one. Without
    `crl_url` no client looks for it; give it to each program that checks lists.
+   An approved request is signed once: asking again gives the same list. A
+   request that was prepared before the newest list is refused; prepare it again.
+   When the new list leaves out serials of the last one, the command names them.
+   Check the clocks of the computer that prepares requests and of the signer.
 5. Sign a new list before the date it prints as `next_update`.
 
 ## Recover the control plane

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -162,4 +163,19 @@ func TestSelfUpgradeLeavesANewerReleaseAlone(t *testing.T) {
 		t.Fatalf("reports %+v", ch.reports)
 	}
 	untouched(t, guard)
+}
+
+// An agent that was told to wait keeps its order: the wait is not counted
+// against the download limit.
+func TestSelfUpgradeKeepsItsOrderWhileItIsToldToWait(t *testing.T) {
+	var tries atomic.Int32
+	ch, got := fetchUpgrade(t, func(w http.ResponseWriter, r *http.Request) {
+		if tries.Add(1) <= 2 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		http.ServeContent(w, r, "build", time.Time{}, bytes.NewReader(publishedBuild))
+	}, func(su *relay.SelfUpgrade, _ string) { su.DownloadLimit = 500 * time.Millisecond })
+	staged(t, ch, got)
 }

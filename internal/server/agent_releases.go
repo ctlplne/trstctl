@@ -8,6 +8,7 @@ import (
 	"time"
 
 	fleet "trstctl.com/trstctl/internal/agentupgrade"
+	"trstctl.com/trstctl/internal/bulkhead"
 )
 
 // releaseFolders are the folders that builds are served from: the operator's
@@ -32,7 +33,18 @@ const (
 	// slowest accepted download of one ends within an hour.
 	downloadMinBytesPerSecond = 32 << 10
 	downloadGrace             = 30 * time.Second
+	// downloadPlacesPerAddress is how many of the places one address may hold,
+	// so that a few slow connections cannot keep every agent from its build. A
+	// site behind one address shares them: its agents wait their turn.
+	downloadPlacesPerAddress = 4
 )
+
+// agentDownloads puts the release downloads behind their own places, and few of
+// them for each address.
+func agentDownloads(set *bulkhead.Set, releases http.Handler) http.Handler {
+	return newClientConcurrencyLimit(downloadPlacesPerAddress).wrapEvery(
+		bulkheadHandlerRetryAfter(set, bulkhead.SubsystemAgentDownloads, downloadRetryAfter, releases), downloadRetryAfter)
+}
 
 // releaseDownloads serves the builds that a release lists, and nothing else.
 // They are public and signed, so no login is asked: an agent checks the

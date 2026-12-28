@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode"
 )
 
 // machineGroups carry rights over the whole machine, so the agent never asks to
@@ -96,6 +97,10 @@ func (e ownerError) Error() string {
 	if restart {
 		command += " && sudo systemctl restart trstctl-agent"
 	}
+	if slices.ContainsFunc(e.files, func(f ownedFile) bool { return strings.ContainsFunc(f.path, unicode.IsControl) }) {
+		return fmt.Sprintf("%s %s not replaced, and the agent runs as %s, which may not give a new file that owner and group. The name has control characters: look at its folder and give the file to the agent by hand, or run the agent as root",
+			strings.Join(names, " and "), is, self)
+	}
 	return fmt.Sprintf("%s %s not replaced. Give %s to the agent once, if the service can still read %s then (%s), or run the agent as root (sudo /usr/lib/trstctl-agent/enable-root). Why: %s, and the agent runs as %s, which may not give a new file that owner and group",
 		strings.Join(names, " and "), is, it, it, command, strings.Join(states, ", "), self)
 }
@@ -124,10 +129,10 @@ func (e ownerError) handOver(self string) (command string, restart bool) {
 	}
 	var steps []string
 	if len(join) > 0 {
-		steps = append(steps, fmt.Sprintf("sudo usermod -a -G %s %s", strings.Join(join, ","), self))
+		steps = append(steps, fmt.Sprintf("sudo usermod -a -G %s %s", ShellWord(strings.Join(join, ",")), ShellWord(self)))
 	}
 	for _, group := range order {
-		steps = append(steps, fmt.Sprintf("sudo chown %s:%s %s", self, group, strings.Join(paths[group], " ")))
+		steps = append(steps, fmt.Sprintf("sudo chown %s %s", ShellWord(self+":"+group), strings.Join(paths[group], " ")))
 	}
 	return strings.Join(steps, " && "), len(join) > 0
 }

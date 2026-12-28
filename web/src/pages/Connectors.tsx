@@ -1,4 +1,5 @@
 import { FailedInstallations } from "@/components/certs/FailedInstallations";
+import { shellArg } from "@/lib/agentInstall";
 import { ChangedHostFiles } from "@/components/ChangedHostFiles";
 import { useIdentityNames } from "@/components/identityNames";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -1210,7 +1211,7 @@ export function Connectors() {
                                         {translateNow("connectors.module.pending")}: {(plugin.module.pending_permissions ?? []).join("; ")}
                                       </span>
                                       <span className="mt-1 block text-muted-foreground">
-                                        {translateNow("connectors.module.approveHint", { name: plugin.name })}
+                                        {translateNow("connectors.module.approveHint", { name: shellArg(plugin.name) })}
                                       </span>
                                     </>
                                   ) : null}

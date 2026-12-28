@@ -24,16 +24,19 @@ const (
 // CRLRequest is the exact list every custodian reviews and signs. It names every serial the
 // list carries: a serial left out is no longer revoked for those who read the list.
 type CRLRequest struct {
-	ID              string    `json:"id"`
-	TenantID        string    `json:"tenant_id"`
-	DeploymentID    string    `json:"deployment_id"`
-	Epoch           uint64    `json:"epoch"`
-	CAKeySHA256     string    `json:"ca_public_key_sha256"`
-	Requester       string    `json:"requester"`
-	Reason          string    `json:"reason"`
-	Serials         []string  `json:"serials"`
-	ValiditySeconds int64     `json:"validity_seconds"`
-	ExpiresAt       time.Time `json:"expires_at"`
+	ID              string   `json:"id"`
+	TenantID        string   `json:"tenant_id"`
+	DeploymentID    string   `json:"deployment_id"`
+	Epoch           uint64   `json:"epoch"`
+	CAKeySHA256     string   `json:"ca_public_key_sha256"`
+	Requester       string   `json:"requester"`
+	Reason          string   `json:"reason"`
+	Serials         []string `json:"serials"`
+	ValiditySeconds int64    `json:"validity_seconds"`
+	// PreparedAt is when the request was written, so before anybody approved it. The
+	// signer refuses a request that is older than the newest list it signed.
+	PreparedAt time.Time `json:"prepared_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
 }
 
 // CanonicalBytes has one encoding, separated by its domain from a certificate request, so
@@ -41,6 +44,9 @@ type CRLRequest struct {
 func (r CRLRequest) CanonicalBytes() ([]byte, error) {
 	if r.ExpiresAt.IsZero() {
 		return nil, errors.New("breakglass: offline list request expiry is required")
+	}
+	if r.PreparedAt.IsZero() {
+		return nil, errors.New("breakglass: the offline list request does not say when it was prepared; prepare it again")
 	}
 	return json.Marshal(struct {
 		Domain          string   `json:"domain"`
@@ -53,9 +59,10 @@ func (r CRLRequest) CanonicalBytes() ([]byte, error) {
 		Reason          string   `json:"reason"`
 		Serials         []string `json:"serials"`
 		ValiditySeconds int64    `json:"validity_seconds"`
+		PreparedAt      int64    `json:"prepared_at_unix_nano"`
 		ExpiresAt       int64    `json:"expires_at_unix_nano"`
 	}{"trstctl.breakglass.offline.crl.v1", r.ID, r.TenantID, r.DeploymentID, r.Epoch, r.CAKeySHA256, r.Requester,
-		r.Reason, r.Serials, r.ValiditySeconds, r.ExpiresAt.UTC().UnixNano()})
+		r.Reason, r.Serials, r.ValiditySeconds, r.PreparedAt.UTC().UnixNano(), r.ExpiresAt.UTC().UnixNano()})
 }
 
 // NormalizeSerials reads serial numbers in hexadecimal, as openssl and the console print
@@ -97,6 +104,9 @@ func VerifyCRLApprovals(policy OfflinePolicy, request CRLRequest, approvals []Of
 		!policy.KnowsRequester(request.Requester) || request.ValiditySeconds <= 0 ||
 		request.ValiditySeconds > int64(MaxCRLValidity/time.Second) {
 		return errors.New("breakglass: offline list request identity, reason, serials or lifetime is invalid")
+	}
+	if request.PreparedAt.After(now.Add(5 * time.Minute)) {
+		return errors.New("breakglass: offline list request was prepared in the future; check the clocks and prepare it again")
 	}
 	if !request.ExpiresAt.After(now) || request.ExpiresAt.After(now.Add(24*time.Hour)) {
 		return errors.New("breakglass: offline list request has expired or exceeds the approval window")

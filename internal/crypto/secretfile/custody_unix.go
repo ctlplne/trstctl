@@ -11,6 +11,7 @@ import (
 
 func validateNonUnixParent(string, os.FileInfo) error { return nil }
 func validateNonUnixFile(string, os.FileInfo) error   { return nil }
+func validateNonUnixFolder(string) error              { return nil }
 
 func securePrivateDirectoryPermissions(path string) error {
 	// #nosec G302 -- this is a directory; owner execute is required to traverse it, and 0700 grants nothing to group/other (CWE-276)

@@ -351,14 +351,16 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	if hostRollback == nil {
 		return dispatchJob(ctx, ch, client, hostProfile, plugins, selfUp, nil, job)
 	}
+	files := job
 	if job.Kind == orderedrollout.JobStep {
-		return runWatched(hostProfile, hostRollback, stepFiles(job), func(profile connector.LocalOpsConfig) bool {
-			return dispatchJob(ctx, ch, client, profile, plugins, selfUp, hostRollback, job)
-		})
+		files = stepFiles(job)
 	}
+	var destination jobFiles
+	_ = json.Unmarshal(files.Payload, &destination)
+	hostProfile = hostRollback.destination(hostProfile, destination.Connector, destination.TargetID)
 	switch job.Kind {
-	case KindConnectorDeploy, KindEndpointRenew, KindConnectorRollback, KindPQCPosture, KindPQCPostureRollback, KindEndpointPurge, KindConnectorTakedown:
-		return runWatched(hostProfile, hostRollback, job, func(profile connector.LocalOpsConfig) bool {
+	case KindConnectorDeploy, KindEndpointRenew, KindConnectorRollback, KindPQCPosture, KindPQCPostureRollback, KindEndpointPurge, KindConnectorTakedown, orderedrollout.JobStep:
+		return runWatched(hostProfile, hostRollback, files, func(profile connector.LocalOpsConfig) bool {
 			return dispatchJob(ctx, ch, client, profile, plugins, selfUp, hostRollback, job)
 		})
 	}
@@ -696,6 +698,7 @@ func dispatchJob(ctx context.Context, ch Channel, client *http.Client, hostProfi
 		// the certificate this deploy replaced.
 		detail, evidence = withListenerSessions(intent, detail, evidence, deployStarted)
 	}
+	detail = hostProfile.Notes.AppendTo(detail)
 
 	// E2: and whether the APPLIANCE agrees. The handshake says what a client
 	// gets; this says what the device thinks it has, and the two together

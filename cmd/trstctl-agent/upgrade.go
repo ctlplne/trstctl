@@ -275,6 +275,11 @@ func upgradeSetupCommand(args []string, out io.Writer) error {
 	if err := consent.Write(orString(*consentFile, upgradeguard.DefaultConsentFile())); err != nil {
 		return fmt.Errorf("upgrade-setup: %w", err)
 	}
+	if *consentFile == "" {
+		if err := rememberConsent(*allow); err != nil {
+			return fmt.Errorf("upgrade-setup: %w", err)
+		}
+	}
 	if !*noService {
 		if err := switchGuardService(context.Background(), *allow); err != nil {
 			return fmt.Errorf("upgrade-setup: %w", err)

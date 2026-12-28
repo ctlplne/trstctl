@@ -16,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/ca/digicert"
 	"trstctl.com/trstctl/internal/ca/sectigo"
+	"trstctl.com/trstctl/internal/connector/native/fileaccess"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
@@ -64,7 +65,7 @@ func (a *API) endpointIssuanceRequirement(ctx context.Context, tenantID string, 
 			}
 		}
 		if selectedProfile != "" && selectedProfile != req.ProfileName {
-			return orchestrator.ProfileApprovalRequirement{}, errStatus(http.StatusConflict, "the existing identity follows the certificate profile "+req.ProfileName+", not "+selectedProfile+". Change its profile first with 'trstctl-cli identities profile "+existing.ID+"' (or leave the profile field empty to keep "+req.ProfileName+"), then preview again")
+			return orchestrator.ProfileApprovalRequirement{}, errStatus(http.StatusConflict, "the existing identity follows the certificate profile "+req.ProfileName+", not "+selectedProfile+". Change its profile first with 'trstctl-cli identities profile "+fileaccess.ShellWord(existing.ID)+"' (or leave the profile field empty to keep "+req.ProfileName+"), then preview again")
 		}
 		return req, nil
 	}

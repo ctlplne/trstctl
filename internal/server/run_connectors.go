@@ -242,6 +242,9 @@ func buildLocalConnector(r nativeConnectorRuntime, ctx context.Context, name str
 		AllowedRoots:      profile.AllowedRoots,
 		Actions:           actions,
 		ServiceReadGroups: profile.ServiceReadGroups,
+		// The control plane keeps no memory of where a folder led, so a link
+		// that its own profile's destinations go through stays in use.
+		Delivered: true,
 	})
 	if err != nil {
 		return nil, nil, nil, err

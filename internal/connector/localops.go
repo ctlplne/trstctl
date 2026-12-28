@@ -111,7 +111,19 @@ type LocalOpsConfig struct {
 	// host profile. Tenant target/job JSON cannot set process authority.
 	TLSProbeOpenSSL string
 	AllowedRoots    []string
-	Actions         []LocalAction
+	// AllowedLinks names links, or folders with links, that are on the way to a
+	// delivered file by design, such as a "current" folder that a release moves.
+	AllowedLinks []string
+	// Folders is where each delivered folder led before. Nil remembers for the
+	// life of this value only.
+	Folders *FolderMemory
+	// Delivered says that this host has delivered to the destination before, so
+	// a link that it has been writing through all along stays accepted.
+	Delivered bool
+	// Notes, when set, takes what the job's report says about a link that
+	// AllowedLinks does not name.
+	Notes   *LinkNotes
+	Actions []LocalAction
 	// Containments are operator-owned bindings between one enrolled target,
 	// its local TLS listener and an exact stop action. Job payloads cannot add
 	// or override these bindings.
@@ -250,10 +262,14 @@ func PreflightLocalOps(cfg LocalOpsConfig, grant pluginhost.Grant, actions []Loc
 }
 
 type localOps struct {
-	readGroups map[string]filepolicy.ReadGroup
-	roots      []string
-	actions    map[string]LocalAction
-	written    func(paths []string)
+	readGroups   map[string]filepolicy.ReadGroup
+	roots        []string
+	actions      map[string]LocalAction
+	written      func(paths []string)
+	allowedLinks []string
+	folders      *FolderMemory
+	delivered    bool
+	notes        *LinkNotes
 }
 
 var (
@@ -396,7 +412,16 @@ func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 		seenListeners[listener] = true
 		seenStopActions[actionName] = true
 	}
-	ops := &localOps{roots: roots, actions: actions, written: cfg.Written}
+	links, err := namedLinks(cfg.AllowedLinks)
+	if err != nil {
+		return nil, err
+	}
+	folders := cfg.Folders
+	if folders == nil {
+		folders = &FolderMemory{led: map[string]string{}}
+	}
+	ops := &localOps{roots: roots, actions: actions, written: cfg.Written,
+		allowedLinks: links, folders: folders, delivered: cfg.Delivered, notes: cfg.Notes}
 	if err := ops.bindReadGroups(cfg.ServiceReadGroups); err != nil {
 		return nil, err
 	}
@@ -439,15 +464,27 @@ func (o *localOps) openConfined(clean string) (*os.Root, string, error) {
 	return nil, "", refusedPath("connector: local path %q is outside operator-approved roots", clean)
 }
 
+// openConfinedFolder opens the folder that holds clean, one step at a time and
+// without following a link, and returns it with the file's name in it. clean is
+// a name without links, so a link that appears now is one that was just put there.
+func (o *localOps) openConfinedFolder(clean string) (*os.Root, string, error) {
+	handle, rel, err := o.openConfined(clean)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = handle.Close() }()
+	return openFolder(handle, rel)
+}
+
 // readConfined reads one regular file through the root handle: the descriptor
 // is opened first and checked with fstat, so the file read is the file checked.
 func (o *localOps) readConfined(clean string) ([]byte, error) {
-	handle, rel, err := o.openConfined(clean)
+	folder, name, err := o.openConfinedFolder(clean)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = handle.Close() }()
-	f, err := handle.Open(rel)
+	defer func() { _ = folder.Close() }()
+	f, err := folder.Open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -510,7 +547,7 @@ func (o *localOps) writeConfined(files []FileWrite) (err error) {
 		}
 	}()
 	for _, file := range files {
-		handle, rel, err := o.openConfined(file.Path)
+		handle, rel, err := o.openConfinedFolder(file.Path)
 		if err != nil {
 			return atPath(file.Path, err)
 		}
@@ -660,7 +697,10 @@ func (o *localOps) zeroConfined(clean string) error {
 // removeConfined removes clean through the root handle after checking, on the
 // opened descriptor, that it is a regular file holding the expected bytes.
 func (o *localOps) removeConfined(clean string, expected []byte) error {
-	handle, rel, err := o.openConfined(clean)
+	handle, rel, err := o.openConfinedFolder(clean)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -766,6 +806,9 @@ func (o *localOps) allowedPath(raw string) (string, error) {
 	for _, root := range o.roots {
 		relative, err := filepath.Rel(root, clean)
 		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			if err := o.checkLinks(filepath.Dir(filepath.Clean(raw)), parent); err != nil {
+				return "", err
+			}
 			if info, statErr := os.Lstat(clean); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 				return "", refusedPath("connector: local path %q is a symlink", clean)
 			}
@@ -773,6 +816,23 @@ func (o *localOps) allowedPath(raw string) (string, error) {
 		}
 	}
 	return "", refusedPath("connector: local path %q is outside operator-approved roots: allowed_roots in the host profile lists %s", clean, strings.Join(o.roots, ", "))
+}
+
+// namedLinks reads allowed_links: each is written as the machine names the
+// folder that holds it.
+func namedLinks(raw []string) ([]string, error) {
+	out := make([]string, 0, len(raw))
+	for _, name := range raw {
+		clean := filepath.Clean(strings.TrimSpace(name))
+		if !filepath.IsAbs(clean) || filepath.Dir(clean) == clean {
+			return nil, fmt.Errorf("connector: allowed_links %q must be an absolute path below the root folder", name)
+		}
+		if parent, err := filepath.EvalSymlinks(filepath.Dir(clean)); err == nil {
+			clean = filepath.Join(parent, filepath.Base(clean))
+		}
+		out = append(out, clean)
+	}
+	return out, nil
 }
 
 func canonicalExistingDir(raw string) (string, error) {

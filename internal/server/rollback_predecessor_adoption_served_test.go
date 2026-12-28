@@ -204,6 +204,20 @@ func TestServedHostPredecessorFallsBackToTheEarlierAgentsDelivery(t *testing.T) 
 // predecessor, and the served rollback queues a restore of exactly it. A
 // report whose public leaf does not match the signed fingerprint is refused.
 func TestServedFirstHostDeployReportsAdoptedPredecessorAndRollsBackToIt(t *testing.T) {
+	firstDeployWithAdoptedPair(t, "adopt.example.test")
+}
+
+// A pair that carries none of the names of the certificate delivered there is
+// another service's, whatever folder the host read it from. The delivery stands
+// and no rollback to that pair is offered.
+func TestServedAdoptedPairWithOtherNamesIsNoRollbackTarget(t *testing.T) {
+	firstDeployWithAdoptedPair(t, "payroll.example.test")
+}
+
+// firstDeployWithAdoptedPair reports a first deploy of adopt.example.test whose
+// host kept an installed certificate for adoptedName.
+func firstDeployWithAdoptedPair(t *testing.T, adoptedName string) {
+	t.Helper()
 	ctx := context.Background()
 	h := newRoleHarness(t, []string{mtls.AgentRoleHost}, "connector.deploy", "connector.rollback")
 	token := seedScopedToken(t, h.store, h.tenant, "connectors:write", "connectors:read", "owners:write", "identities:write", "certs:read")
@@ -269,7 +283,7 @@ func TestServedFirstHostDeployReportsAdoptedPredecessorAndRollsBackToIt(t *testi
 	// The pair the host served before trstctl: issued by someone else, unknown
 	// to the inventory until the agent reports it.
 	adoptedCert, err := testExternalCACertificate(ca.IssueRequest{
-		CSR: serverTestCSR(t, "adopt.example.test", nil), DNSNames: []string{"adopt.example.test"}, TTL: 48 * time.Hour,
+		CSR: serverTestCSR(t, adoptedName, nil), DNSNames: []string{adoptedName}, TTL: 48 * time.Hour,
 	}, "Pre-trstctl Issuer")
 	if err != nil {
 		t.Fatal(err)
@@ -318,6 +332,18 @@ func TestServedFirstHostDeployReportsAdoptedPredecessorAndRollsBackToIt(t *testi
 		t.Fatalf("adoption report accepted=%v err=%v", accepted != nil && accepted.Accepted, err)
 	}
 
+	if adoptedName != "adopt.example.test" {
+		evidence, found, err := h.store.LastSuccessfulHostDeployEvidence(ctx, h.tenant, target.ID)
+		if err != nil || !found || evidence.Fingerprint != deployed || evidence.PredecessorFingerprint != "" {
+			t.Fatalf("evidence = %+v found=%v err=%v; want the delivery without a predecessor", evidence, found, err)
+		}
+		status, body = secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/connectors/targets/"+target.ID+"/rollback", token, "a45-other-names",
+			map[string]any{"identity_id": ident.ID, "reason": "restore the pre-trstctl pair"})
+		if status < 400 || status >= 500 {
+			t.Fatalf("rollback to a certificate with other names = %d %s", status, body)
+		}
+		return
+	}
 	// The adopted leaf is now an observed certificate, the first deploy's
 	// receipt names it, and the target is rollable to it.
 	recorded, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, adoptedFP)
@@ -477,7 +503,7 @@ func TestServedAdoptionAcceptsSelfSignedAndAlreadyKnownPredecessors(t *testing.T
 
 	// A leaf the inventory already holds as issued: named, not re-recorded.
 	knownFP, knownPEM := issuedLeaf("known.a45.test")
-	deployAdopting(newTarget("a45-known"), "known-target.a45.test", knownFP, knownPEM)
+	deployAdopting(newTarget("a45-known"), "known.a45.test", knownFP, knownPEM)
 	if recorded, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, knownFP); err != nil || recorded.Source != "issued" {
 		t.Fatalf("known predecessor after adoption = %+v err=%v; want the original issued record", recorded, err)
 	}

@@ -284,16 +284,21 @@ func trustFilePath(ref string) string {
 }
 
 // addByHand is the command that makes a host trust the new root, saved as newRootFile.
+// The path comes from a host's report, like the one of removeByHand.
 func addByHand(path string) string {
 	switch {
+	case strings.ContainsFunc(path, unicode.IsControl):
+		return "The name of the file with the old root has control characters. Look at its folder on the host and add the new root there by hand."
 	case strings.HasPrefix(path, "/usr/local/share/ca-certificates/"), strings.HasPrefix(path, "/etc/ssl/certs/"):
 		return "sudo cp " + newRootFile + " /usr/local/share/ca-certificates/new-root.crt && sudo update-ca-certificates"
 	case strings.HasPrefix(path, "/etc/pki/ca-trust/"):
 		return "sudo cp " + newRootFile + " /etc/pki/ca-trust/source/anchors/new-root.pem && sudo update-ca-trust extract"
 	case strings.Contains(path, `\`):
 		return "certutil -addstore -f Root " + newRootFile
+	case strings.HasPrefix(path, "-"):
+		return "cat " + newRootFile + " | sudo tee -a -- " + fileaccess.ShellWord(path) + " >/dev/null"
 	default:
-		return "cat " + newRootFile + " | sudo tee -a '" + path + "' >/dev/null"
+		return "cat " + newRootFile + " | sudo tee -a " + fileaccess.ShellWord(path) + " >/dev/null"
 	}
 }
 

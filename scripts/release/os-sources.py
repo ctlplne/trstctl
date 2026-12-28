@@ -8,9 +8,17 @@ the package database of each image, takes every package under a GNU license, and
 fetches the exact source of that version:
 
   * Debian: the files of the source package from the dated Debian snapshot that
-    the images are built from, checked against the SHA-256 of its index;
+    the images are built from, checked against the SHA-256 of its index. The
+    index is taken only when the Release file that names it carries a signature
+    of Debian's archive keys;
   * Alpine: the build folder of the package at the commit that the package
-    records, and the upstream files it names, checked against its SHA-512.
+    records, taken with git, which checks every file against that commit's
+    identifier, and the upstream files it names, checked against the SHA-512 in
+    that folder.
+
+Everything is read over https. Debian's archive keys come from the Debian image
+that .github/base-image-digests.env pins, or from --debian-keyring. The script
+needs docker, git and gpgv.
 
 Usage: os-sources.py [--platform P]... <version> <outdir> <image>...   (collect and fetch)
        os-sources.py --list <image>...                                (show what it would fetch)
@@ -28,6 +36,7 @@ import http.client
 import io
 import json
 import lzma
+import os
 import re
 import subprocess
 import sys
@@ -43,8 +52,13 @@ SNAPSHOT = "20261201T000000Z"
 DEBIAN_ARCHIVES = (
     ("debian", "bookworm"), ("debian", "bookworm-updates"), ("debian-security", "bookworm-security"),
 )
-SNAPSHOT_URL = "http://snapshot.debian.org"
-APORTS = "https://gitlab.alpinelinux.org/alpine/aports/-/archive"
+SNAPSHOT_URL = "https://snapshot.debian.org"
+# Where a version that the dated suites no longer list may have been published.
+EARLIER_SUITES = {
+    "debian": ("bookworm-proposed-updates", "bookworm", "bookworm-updates", "unstable"),
+    "debian-security": ("bookworm-security",),
+}
+APORTS = "https://gitlab.alpinelinux.org/alpine/aports.git"
 DISTFILES = "https://distfiles.alpinelinux.org/distfiles"
 AGENT = {"User-Agent": "release-source-collector"}
 
@@ -178,49 +192,140 @@ def checked(url: str, algorithm: str, digest: str) -> bytes:
     return body
 
 
-def debian_index() -> dict:
-    """(source, version) -> (folder URL, {file: sha256}) of the dated snapshot."""
+def debian_keyring(folder: Path) -> Path:
+    """Debian's archive keys, out of the Debian image that this repository pins."""
+    pins = (Path(__file__).resolve().parents[2] / ".github/base-image-digests.env").read_text()
+    pin = re.search(r"(?m)^DEBIAN_BOOKWORM_SLIM=(sha256:[0-9a-f]{64})$", pins)
+    if not pin:
+        raise SystemExit("base-image-digests.env pins no DEBIAN_BOOKWORM_SLIM image")
+    container = subprocess.check_output(["docker", "create", f"debian@{pin.group(1)}", "/unused"], text=True).strip()
+    keyring = folder / "debian-archive-keyring.gpg"
+    try:
+        subprocess.run(["docker", "cp", "-L", f"{container}:/usr/share/keyrings/{keyring.name}", str(keyring)],
+                       check=True, stdout=subprocess.DEVNULL)
+    finally:
+        subprocess.run(["docker", "rm", container], stdout=subprocess.DEVNULL, check=True)
+    return keyring
+
+
+def signed_text(document: bytes, keyring: Path) -> str:
+    """The text of a clear-signed file, once one of the keys signed it."""
+    with tempfile.TemporaryDirectory() as folder:
+        signed = Path(folder) / "InRelease"
+        signed.write_bytes(document)
+        done = subprocess.run(
+            ["gpgv", "--homedir", folder, "--status-fd", "2", "--keyring", str(keyring.resolve()),
+             "--output", "-", str(signed)], capture_output=True, check=False)
+    # A Release file is signed by several keys, and the keyring need not hold
+    # each of them: one good signature counts, a bad or revoked one never.
+    status = [line.split()[1] for line in done.stderr.decode(errors="replace").splitlines() if line.startswith("[GNUPG:] ")]
+    if "VALIDSIG" not in status or "BADSIG" in status or "REVKEYSIG" in status or not done.stdout:
+        raise SystemExit("the Release file carries no good signature of Debian's archive keys")
+    return done.stdout.decode("utf-8", "replace")
+
+
+def suite_index(archive: str, suite: str, stamp: str, keyring: Path) -> dict:
+    """(source, version) -> (folder URL, {file: sha256}) of one signed suite."""
+    base = f"{SNAPSHOT_URL}/archive/{archive}/{stamp}"
+    release = signed_text(fetch(f"{base}/dists/{suite}/InRelease"), keyring)
+    listed = re.search(r"(?m)^SHA256:\n((?:[ \t].*\n?)+)", release)
+    digests = {line.split()[2]: line.split()[0] for line in (listed.group(1).splitlines() if listed else []) if line.strip()}
+    name = "main/source/Sources.xz"
+    if name not in digests:
+        raise SystemExit(f"the signed Release file of {archive} {suite} names no {name}")
+    text = lzma.decompress(checked(f"{base}/dists/{suite}/{name}", "sha256", digests[name])).decode("utf-8", "replace")
     index = {}
-    for archive, suite in DEBIAN_ARCHIVES:
-        base = f"{SNAPSHOT_URL}/archive/{archive}/{SNAPSHOT}"
-        text = lzma.decompress(fetch(f"{base}/dists/{suite}/main/source/Sources.xz")).decode("utf-8", "replace")
-        for block in records(text):
-            section = re.search(r"(?m)^Checksums-Sha256:\n((?:[ \t].*\n?)+)", block)
-            if not section:
-                continue
-            files = {line.split()[2]: line.split()[0] for line in section.group(1).splitlines() if line.strip()}
-            index[(field(block, "Package"), field(block, "Version"))] = (f"{base}/{field(block, 'Directory')}", files)
+    for block in records(text):
+        section = re.search(r"(?m)^Checksums-Sha256:\n((?:[ \t].*\n?)+)", block)
+        if not section:
+            continue
+        files = {line.split()[2]: line.split()[0] for line in section.group(1).splitlines() if line.strip()}
+        index[(field(block, "Package"), field(block, "Version"))] = (f"{base}/{field(block, 'Directory')}", files)
     return index
 
 
-def debian_files(package: dict, index: dict) -> list[tuple[str, bytes]]:
+def debian_index(keyring: Path) -> dict:
+    """The signed source indexes of the dated snapshot."""
+    index = {}
+    for archive, suite in DEBIAN_ARCHIVES:
+        index.update(suite_index(archive, suite, SNAPSHOT, keyring))
+    return index
+
+
+def earlier_entry(key: tuple[str, str], keyring: Path, seen: dict) -> tuple | None:
+    """The signed entry of a version that the dated suites no longer list: in a
+    suite of the day on which the snapshot service first saw its files. The
+    service only says where to look; the signature decides."""
+    listing = json.loads(fetch(f"{SNAPSHOT_URL}/mr/package/{urllib.parse.quote(key[0])}/"
+                               f"{urllib.parse.quote(key[1])}/srcfiles?fileinfo=1"))
+    places = {(info["archive_name"], info["first_seen"])
+              for infos in listing["fileinfo"].values() for info in infos if info["name"].endswith(".dsc")}
+    for archive, stamp in sorted(places):
+        for suite in EARLIER_SUITES.get(archive, ()):
+            if not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", stamp):
+                continue
+            if (archive, suite, stamp) not in seen:
+                try:
+                    seen[(archive, suite, stamp)] = suite_index(archive, suite, stamp, keyring)
+                except FileNotFoundError:
+                    seen[(archive, suite, stamp)] = {}
+            if key in seen[(archive, suite, stamp)]:
+                return seen[(archive, suite, stamp)][key]
+    return None
+
+
+def debian_files(package: dict, index: dict, keyring: Path, seen: dict) -> list[tuple[str, bytes]]:
     key = (package["source"], package["version"])
-    if key in index:
-        folder, files = index[key]
-        return [(name, checked(f"{folder}/{name}", "sha256", digest)) for name, digest in sorted(files.items())]
-    # A version that the dated suites no longer list: the snapshot service still
-    # holds every file it ever published, by its SHA-1.
-    listing = json.loads(fetch(f"{SNAPSHOT_URL}/mr/package/{key[0]}/{urllib.parse.quote(key[1])}/srcfiles?fileinfo=1"))
-    out = []
-    for item in listing["result"]:
-        name = listing["fileinfo"][item["hash"]][0]["name"]
-        out.append((name, checked(f"{SNAPSHOT_URL}/file/{item['hash']}", "sha1", item["hash"])))
-    return sorted(out)
+    entry = index.get(key) or earlier_entry(key, keyring, seen)
+    if not entry:
+        raise SystemExit(f"no signed Debian index names {key[0]} {key[1]}: its source cannot be checked")
+    folder, files = entry
+    return [(name, checked(f"{folder}/{name}", "sha256", digest))
+            for name, digest in sorted(files.items())]
 
 
-def alpine_files(package: dict) -> list[tuple[str, bytes]]:
+def git(repository: Path, *arguments: str) -> bytes:
+    """Run git on the collector's own repository, with nobody's settings."""
+    environment = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+    for delay in (0, 5, 15, 45):
+        time.sleep(delay)
+        done = subprocess.run(["git", "-c", "transfer.fsckObjects=true", "--git-dir", str(repository), *arguments],
+                              capture_output=True, env=environment, check=False)
+        if done.returncode == 0:
+            return done.stdout
+    raise SystemExit(f"git {arguments[0]} failed: {done.stderr.decode(errors='replace')[-500:]}")
+
+
+def aports_repository(folder: Path) -> Path:
+    """An empty repository that fetches from Alpine's build files what is asked."""
+    repository = folder / "aports.git"
+    subprocess.run(["git", "init", "--quiet", "--bare", str(repository)], check=True)
+    git(repository, "remote", "add", "origin", APORTS)
+    return repository
+
+
+def alpine_files(package: dict, repository: Path) -> list[tuple[str, bytes]]:
     name, commit = package["source"], package["commit"]
+    if not re.fullmatch(r"[0-9a-f]{40}", commit) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", name):
+        raise SystemExit(f"the image records no usable build commit for {name}")
+    # git names each object by its content, so a server cannot answer for this
+    # commit with another folder.
+    git(repository, "fetch", "--quiet", "--depth=1", "--filter=blob:none", "origin", commit)
     folder: dict[str, bytes] = {}
-    for repository in ("main", "community"):
-        try:
-            body = fetch(f"{APORTS}/{commit}/aports-{commit}.tar.gz?path={repository}/{name}")
-        except FileNotFoundError:
-            continue
-        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as tar:
-            for entry in tar:
-                _, marker, rest = entry.name.partition(f"/{repository}/{name}/")
-                if marker and entry.isfile():
-                    folder[rest] = tar.extractfile(entry).read()
+    for place in (f"main/{name}", f"community/{name}"):
+        wanted = {}
+        for line in git(repository, "ls-tree", "-r", "-z", commit, "--", place).split(b"\0"):
+            if not line:
+                continue
+            meta, path = line.decode().split("\t", 1)
+            mode, kind, identifier = meta.split()
+            if kind == "blob" and mode != "120000":
+                wanted[path.removeprefix(place + "/")] = identifier
+        if wanted:
+            # One request for the folder's files, not one for each.
+            git(repository, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=blob:none",
+                "origin", *sorted(set(wanted.values())))
+        folder = {path: git(repository, "cat-file", "blob", identifier) for path, identifier in wanted.items()}
         if "APKBUILD" in folder:
             break
     if "APKBUILD" not in folder:
@@ -239,8 +344,13 @@ def alpine_files(package: dict) -> list[tuple[str, bytes]]:
     return out
 
 
-def archive(version: str, packages: list[dict], destination: Path) -> None:
-    index = debian_index() if any(p["system"] == "debian" for p in packages) else {}
+def archive(version: str, packages: list[dict], destination: Path, keyring: Path | None = None) -> None:
+    work, seen, index, repository = destination.parent, {}, {}, None
+    if any(p["system"] == "debian" for p in packages):
+        keyring = keyring or debian_keyring(work)
+        index = debian_index(keyring)
+    if any(p["system"] == "alpine" for p in packages):
+        repository = aports_repository(work)
     lines = []
     with destination.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0,
                                                       compresslevel=1) as packed:
@@ -254,7 +364,8 @@ def archive(version: str, packages: list[dict], destination: Path) -> None:
 
             for package in packages:
                 folder = f"{package['system']}/{package['source']}_{package['version'].replace(':', '_')}"
-                files = debian_files(package, index) if package["system"] == "debian" else alpine_files(package)
+                files = debian_files(package, index, keyring, seen) if package["system"] == "debian" \
+                    else alpine_files(package, repository)
                 if not files:
                     raise SystemExit(f"no source file for {package['source']} {package['version']}")
                 lines.append(f"{package['system']} {package['source']} {package['version']} "
@@ -276,6 +387,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--list", action="store_true", help="print the packages and fetch nothing")
     parser.add_argument("--platform", action="append", help="read each image for this platform (repeat)")
+    parser.add_argument("--debian-keyring", type=Path, help="Debian's archive keys, instead of the pinned image's")
     parser.add_argument("arguments", nargs="+")
     args = parser.parse_args()
     version, out, images = "", None, args.arguments
@@ -299,7 +411,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     name = f"trstctl_{version}_os-source.tar.gz"
     with tempfile.TemporaryDirectory(dir=out) as work:
-        archive(version, ordered, Path(work) / name)
+        archive(version, ordered, Path(work) / name, args.debian_keyring)
         (Path(work) / name).replace(out / name)
     digest = hashlib.sha256()
     with (out / name).open("rb") as stream:

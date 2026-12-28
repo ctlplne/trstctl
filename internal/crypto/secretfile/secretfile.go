@@ -135,6 +135,29 @@ func LoadOrCreate(path string, generate func() ([]byte, error)) ([]byte, error) 
 	return fresh, nil
 }
 
+// ValidateFolders refuses a path whose folders another account could swap it
+// in: what is read from it is then no longer what an administrator put there.
+// The folders are those that the path leads to, so a caller resolves its links
+// first. On Windows a folder that others may add entries to passes, because
+// they cannot replace a file that is already there.
+func ValidateFolders(path string) error {
+	if supportsUnixModeCustody() {
+		return validateParents(path)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	for dir := filepath.Dir(abs); ; dir = filepath.Dir(dir) {
+		if err := validateNonUnixFolder(dir); err != nil {
+			return err
+		}
+		if filepath.Dir(dir) == dir {
+			return nil
+		}
+	}
+}
+
 func validateParents(path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {

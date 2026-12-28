@@ -140,13 +140,20 @@ func TestFetchedBuildWaitsForTheMaintenanceWindow(t *testing.T) {
 		}
 		b.ch.lost.Store(takenBack)
 		clock.Store(closed.AddDate(0, 0, 7).Add(-90 * time.Minute).Unix()) // the next window
-		b.until(t, func() bool { return len(b.ch.reports) > 0 })
-		want := relay.OutcomeExecuted
 		if takenBack {
-			want = relay.OutcomeFailed
+			// The order is dropped without a word; the agent then asks for upgrades again.
+			b.ch.asked = nil
+			b.until(t, func() bool {
+				return len(b.ch.asked) > 0 && slices.Contains(b.ch.asked[len(b.ch.asked)-1], relay.KindAgentUpgrade)
+			})
+			if len(b.ch.reports) != 0 || b.started.Load() {
+				t.Fatalf("taken back: reports %+v, guard started %v", b.ch.reports, b.started.Load())
+			}
+			continue
 		}
-		if b.ch.reports[0].outcome != want || b.started.Load() == takenBack {
-			t.Fatalf("taken back %v: reports %+v, guard started %v", takenBack, b.ch.reports, b.started.Load())
+		b.until(t, b.started.Load)
+		if len(b.ch.reports) != 1 || b.ch.reports[0].outcome != relay.OutcomeExecuted {
+			t.Fatalf("reports %+v", b.ch.reports)
 		}
 	}
 }

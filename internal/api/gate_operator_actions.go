@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/connector/native/fileaccess"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -47,7 +48,7 @@ func (a *API) ruleOfFirstIssuance(ctx context.Context, tenantID, identityID stri
 	rule, err := a.ruleForUnnamedRequest(ctx, tenantID, "")
 	var several *apiError
 	if errors.As(err, &several) {
-		refusal := errStatus(several.status, "this organization has several certificate rules and "+identity.Name+" names none; choose one on its page or with 'trstctl-cli identities profile "+identityID+"', then issue again")
+		refusal := errStatus(several.status, "this organization has several certificate rules and "+identity.Name+" names none; choose one on its page or with 'trstctl-cli identities profile "+fileaccess.ShellWord(identityID)+"', then issue again")
 		refusal.cause = errRuleNotChosen
 		return "", refusal
 	}

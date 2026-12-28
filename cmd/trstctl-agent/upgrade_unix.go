@@ -75,6 +75,10 @@ func prepareUpgradeFolders(layout upgradeguard.Layout, account string) error {
 	return os.Chown(layout.Inbox(), uid, gid)
 }
 
+// rememberConsent has nothing to keep here: the packages keep no copy of the
+// consent beside its file.
+func rememberConsent(bool) error { return nil }
+
 // guardNotify is nil: the guard's lines are in the journal or the log already.
 func guardNotify() func(upgradeguard.Notice) { return nil }
 
