@@ -406,6 +406,9 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		notices := append(cfg.RevocationNotices(), cfg.AlertNotices()...)
 		notices = append(notices, cfg.RecordingNotices()...)
 		notices = append(notices, databaseHostNotices(context.Background(), cfg.SecretIntegrations.DynamicProviders, net.DefaultResolver.LookupHost)...)
+		if found := cfg.EvaluationSettings(); len(found) > 0 {
+			_, _ = fmt.Fprintf(stdout, "Not yet a production installation (%s):\n  - %s\n", config.ProductionGuide, strings.Join(found, "\n  - "))
+		}
 		for _, notice := range notices {
 			_, _ = fmt.Fprintf(stdout, "notice: %s\n", notice)
 		}

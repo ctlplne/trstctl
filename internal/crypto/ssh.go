@@ -3,11 +3,13 @@
 package crypto
 
 import (
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -119,7 +121,56 @@ func sshSignerFromDigestSigner(ds DigestSigner) (ssh.Signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("crypto: build SSH authority signer: %w", err)
 	}
-	return signer, nil
+	algorithms, ok := signer.(ssh.MultiAlgorithmSigner)
+	if !ok {
+		return nil, fmt.Errorf("crypto: the SSH authority key offers no signature algorithm")
+	}
+	return showingSSHSigner{MultiAlgorithmSigner: algorithms, adapter: adapter}, nil
+}
+
+// showingSSHSigner keeps the bytes being signed with their digest on the way to
+// the key, so an approval authority can read the certificate or revocation list
+// it is asked about. The SSH library hands its crypto.Signer only the digest.
+type showingSSHSigner struct {
+	ssh.MultiAlgorithmSigner
+	adapter *x509Signer
+}
+
+func (s showingSSHSigner) Sign(random io.Reader, data []byte) (*ssh.Signature, error) {
+	return s.SignWithAlgorithm(random, data, "")
+}
+
+func (s showingSSHSigner) SignWithAlgorithm(random io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
+	signer, err := ssh.NewSignerFromSigner(messageSigner{x509Signer: s.adapter, message: data})
+	if err != nil {
+		return nil, fmt.Errorf("crypto: build SSH authority signer: %w", err)
+	}
+	withAlgorithm, ok := signer.(ssh.AlgorithmSigner)
+	if !ok {
+		return nil, fmt.Errorf("crypto: the SSH authority key offers no signature algorithm")
+	}
+	return withAlgorithm.SignWithAlgorithm(random, data, algorithm)
+}
+
+// messageSigner is an x509Signer whose caller knows the content behind the digest.
+type messageSigner struct {
+	*x509Signer
+	message []byte
+}
+
+func (s messageSigner) Sign(random io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
+	if opts.HashFunc() == 0 {
+		return s.x509Signer.Sign(random, digest, opts)
+	}
+	h, err := hashFromCrypto(opts.HashFunc())
+	if err != nil {
+		return nil, err
+	}
+	options := SignOptions{Hash: h}
+	if s.isRSA {
+		options.RSAPadding = RSAPKCS1v15
+	}
+	return SignDigestOfMessage(s.inner, s.message, digest, options)
 }
 
 // GenerateSSHClientKey generates an Ed25519 key pair for an SSH certificate

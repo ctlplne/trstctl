@@ -1,0 +1,43 @@
+[Unit]
+Description=trstctl approval authority
+Documentation=https://trstctl.com/docs/approval-authority/
+After=network-online.target
+Wants=network-online.target
+# Only a host that "trstctl-authority init" prepared runs it.
+ConditionPathExists=/var/lib/trstctl-authority/rules.yaml
+
+[Service]
+# It holds the signer's authorization secret. Run it on a host of its own, not
+# beside the control plane or the signer.
+Type=simple
+User=trstctl
+Group=trstctl
+StateDirectory=trstctl-authority
+StateDirectoryMode=0700
+ExecStart=/usr/bin/trstctl-authority serve
+Restart=on-failure
+RestartSec=1s
+UMask=0077
+LimitMEMLOCK=67108864
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

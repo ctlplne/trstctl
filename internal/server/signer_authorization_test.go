@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"trstctl.com/trstctl/internal/approvalauthority"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/signing"
@@ -161,7 +162,7 @@ func TestSignTokenCommandHandsTheHelperTheSignedContent(t *testing.T) {
 	}
 	content := []byte("to-be-signed certificate body")
 	base := crypto.SignIntent{KeyHandle: "issuing-ca", Purpose: int32(signing.PurposeCASign), Hash: crypto.SHA256, Digest: crypto.SHA256Sum(content)}
-	ask := func(intent crypto.SignIntent) signTokenCommandIntent {
+	ask := func(intent crypto.SignIntent) approvalauthority.Request {
 		t.Helper()
 		if _, err := newSignTokenCommand(script).Authorize(intent); err != nil {
 			t.Fatalf("Authorize: %v", err)
@@ -170,7 +171,7 @@ func TestSignTokenCommandHandsTheHelperTheSignedContent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got signTokenCommandIntent
+		var got approvalauthority.Request
 		if err := json.Unmarshal(raw, &got); err != nil {
 			t.Fatalf("helper input %q: %v", raw, err)
 		}
@@ -193,7 +194,7 @@ func TestSignTokenCommandHandsTheHelperTheSignedContent(t *testing.T) {
 	if got := ask(named); got.TenantID != "tenant-a" || got.Principal != "alice" || got.OperationID != "op-1" {
 		t.Fatalf("helper was not told whom the signature is for: %+v", got)
 	}
-	large := bytes.Repeat([]byte{1}, signTokenCommandMessageLimit+1)
+	large := bytes.Repeat([]byte{1}, approvalauthority.MessageLimit+1)
 	oversized := crypto.SignIntent{KeyHandle: "issuing-ca", Hash: crypto.SHA256, Digest: crypto.SHA256Sum(large)}.WithMessage(large)
 	if got := ask(oversized); got.MessageB64 != "" || got.MessageOmitted != "too_large" {
 		t.Fatalf("an oversized body reached the helper as omitted=%q with %d bytes", got.MessageOmitted, len(got.MessageB64))
@@ -208,7 +209,7 @@ func TestSignerTokenCommandHelper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode helper secret: %v", err)
 	}
-	var req signTokenCommandIntent
+	var req approvalauthority.Request
 	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
 		t.Fatalf("decode signer intent: %v", err)
 	}

@@ -12863,6 +12863,14 @@ export const messages = {
   "admin.system.serviceEventLog": { defaultMessage: "NATS event log", description: "JetStream readiness probe." },
   "admin.system.serviceProjection": { defaultMessage: "Read model", description: "Ordered projection readiness probe." },
   "admin.system.serviceSigner": { defaultMessage: "Signing service", description: "Isolated signer readiness probe." },
+  "admin.system.serviceAuthority": {
+    defaultMessage: "Approval authority",
+    description: "The separate service that approves each privileged signature.",
+  },
+  "admin.system.checkAuthority": {
+    defaultMessage: "Run the check command on the approval authority's host. What it reports is below.",
+    description: "Approval authority recovery step.",
+  },
   "admin.system.checkDatabase": {
     defaultMessage: "Check that PostgreSQL is accepting connections from the control plane.",
     description: "Database readiness recovery step.",

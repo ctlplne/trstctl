@@ -109,6 +109,20 @@ data:
   {{- else }}
   TRSTCTL_SIGNER_SOCKET: "/run/trstctl/private/signer.sock"
   {{- end }}
+  {{- if eq (include "trstctl.authorityUsed" .) "true" }}
+  {{- if .Values.signer.authority.addresses }}
+  TRSTCTL_SIGNER_AUTHORITY_ADDRESSES: "{{ range $i, $address := .Values.signer.authority.addresses }}{{ if $i }},{{ end }}{{ $address }}{{ end }}"
+  {{- else if eq (printf "%v" .Values.signer.authority.replicas) "1" }}
+  {{- $name := printf "%s-authority" (include "trstctl.fullname" .) }}
+  TRSTCTL_SIGNER_AUTHORITY_ADDRESSES: "{{ $name }}-0.{{ $name }}:9450"
+  {{- else }}
+  {{- $name := printf "%s-authority" (include "trstctl.fullname" .) }}
+  TRSTCTL_SIGNER_AUTHORITY_ADDRESSES: "{{ $name }}-0.{{ $name }}:9450,{{ $name }}-1.{{ $name }}:9450"
+  {{- end }}
+  TRSTCTL_SIGNER_AUTHORITY_CERT_FILE: "/etc/trstctl/authority-client/client.crt"
+  TRSTCTL_SIGNER_AUTHORITY_KEY_FILE: "/etc/trstctl/authority-client/client.key"
+  TRSTCTL_SIGNER_AUTHORITY_CA_FILE: "/etc/trstctl/authority-client/ca.pem"
+  {{- end }}
   {{- with .Values.signer.auth.tokenCommand }}
   TRSTCTL_SIGNER_AUTH_TOKEN_COMMAND: {{ . | quote }}
   {{- end }}

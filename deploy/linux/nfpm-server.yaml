@@ -41,6 +41,15 @@ contents:
     dst: /usr/bin/trstctl-signer
     file_info:
       mode: 0755
+  # The approval authority, for a host of its own.
+  - src: ${PKG_STAGE}/trstctl-authority
+    dst: /usr/bin/trstctl-authority
+    file_info:
+      mode: 0755
+  - src: ${PKG_STAGE}/trstctl-authority.service
+    dst: /usr/lib/systemd/system/trstctl-authority.service
+    file_info:
+      mode: 0644
   - src: ${PKG_STAGE}/trstctl-cli
     dst: /usr/bin/trstctl-cli
     file_info:

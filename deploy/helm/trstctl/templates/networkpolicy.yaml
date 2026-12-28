@@ -152,6 +152,15 @@ spec:
     # networkPolicy.egress.extra
     {{- toYaml . | nindent 4 }}
     {{- end }}
+    {{- if and (eq (include "trstctl.authorityUsed" .) "true") .Values.signer.authority.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "trstctl.authoritySelectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9450
+    {{- end }}
     {{- if eq .Values.signer.mode "isolated" }}
     # Isolated signer mTLS channel (AN-4 / SIGNER-005). Without this rule the
     # default-deny egress policy would render a valid-looking isolated topology

@@ -98,6 +98,8 @@ nav:
           - Configuration: configuration.md
           - Observability: observability.md
           - Operations and resilience: operations.md
+          - A production installation: production.md
+          - The approval authority: approval-authority.md
           - Prove isolation (trstctl doctor): operations/doctor.md
           - Evaluate on your endpoint (trstctl evaluate): operations/evaluate.md
           - SDK packages from a local registry: operations/sdk-packages.md

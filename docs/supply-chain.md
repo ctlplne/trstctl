@@ -27,7 +27,8 @@ its Mozilla Public License modules is `trstctl_<version>_source.tar.gz`.
 A version tag (`vX.Y.Z`) drives `.github/workflows/release.yml`, which:
 
 - builds a reproducible distroless image (`CGO_ENABLED=0`, `-trimpath`, layer
-  timestamps pinned to the commit) under a 300,000,000-byte exported-runtime-filesystem cap;
+  timestamps pinned to the commit) under a 300,000,000-byte exported-runtime-filesystem cap. The image and the Linux server
+  package carry the approval authority (`trstctl-authority`) beside the control plane and signer;
 - pushes it to GHCR (with an optional Docker Hub mirror) under a per-commit
   candidate tag, and adds the version tag and `latest` only after the image is
   signed and its SBOM attested;

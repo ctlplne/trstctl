@@ -587,6 +587,32 @@ signer:
   # privileged handles. Production control planes must NOT mount this verifier
   # secret. They must call an independent token provider through tokenCommand
   # instead. Evaluation can explicitly opt into the co-resident authorizer path.
+  # The approval authority (trstctl-authority) approves each privileged
+  # signature by its content and your rule file. Production uses it. It holds
+  # the authorization secret above, which the control plane then never mounts.
+  # See docs/approval-authority.md.
+  authority:
+    # true runs the authority in this cluster, as a StatefulSet of its own.
+    enabled: false
+    # One or two host:port of an authority that runs elsewhere, instead.
+    addresses: []
+    replicas: 1
+    # The Secret made from the tls folder of "trstctl-authority init".
+    serverSecret: ""
+    # The Secret made from its control-plane folder.
+    clientSecret: ""
+    # A ConfigMap with the key rules.yaml.
+    rulesConfigMap: ""
+    # Room for the decision log of each instance.
+    storage: 2Gi
+    storageClass: ""
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
   auth:
     existingSecret: ""
     existingSecretKey: sign-auth.bin

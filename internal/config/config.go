@@ -102,7 +102,10 @@ type Config struct {
 	// and regulated CA configuration. It is process state, never a config-file key.
 	RuntimeFIPSRequired bool `json:"-"`
 	// UnknownSettings are the names in the settings file that no setting has.
-	UnknownSettings    []UnknownSetting         `json:"-"`
+	UnknownSettings []UnknownSetting `json:"-"`
+	// Production declares a production installation: the start is refused
+	// while any evaluation setting remains.
+	Production         bool                     `json:"production,omitempty"`
 	CBOM               CBOM                     `json:"cbom"`
 	Server             Server                   `json:"server"`
 	Postgres           Postgres                 `json:"postgres"`
@@ -3997,6 +4000,9 @@ type Signer struct {
 	// AuthTokenCommand is an independent approval-token authority. The control
 	// plane writes sign-intent JSON to stdin and reads a base64 token from stdout.
 	AuthTokenCommand string `json:"auth_token_command,omitempty"`
+	// Authority is the approval authority the control plane asks before each
+	// privileged signature.
+	Authority SignerAuthority `json:"authority,omitempty"`
 	// TenantApproversDir is a directory of "<tenant-id>.pem" files the child
 	// signer pins: the public keys of each listed tenant's own sign approver.
 	// A CA key sealed to a listed tenant signs only with that tenant's fresh
@@ -4549,7 +4555,7 @@ func Load(getenv func(string) string) (*Config, error) {
 // default child signer has it on, so setting signer.auth_token_command alone
 // used to be refused as conflicting with a setting the operator never chose.
 func (c *Config) preferIndependentSignerTokens() {
-	if strings.TrimSpace(c.Signer.AuthTokenCommand) != "" {
+	if strings.TrimSpace(c.Signer.AuthTokenCommand) != "" || c.Signer.Authority.Configured() {
 		c.Signer.AllowCoResidentAuthorizer = false
 	}
 }
@@ -4677,6 +4683,13 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setString(getenv, "TRSTCTL_SIGNER_KEY_STORE_DIR", &c.Signer.KeyStoreDir)
 	setString(getenv, "TRSTCTL_SIGNER_AUTH_SECRET_FILE", &c.Signer.AuthSecretFile)
 	setString(getenv, "TRSTCTL_SIGNER_AUTH_TOKEN_COMMAND", &c.Signer.AuthTokenCommand)
+	setCSV(getenv, "TRSTCTL_SIGNER_AUTHORITY_ADDRESSES", &c.Signer.Authority.Addresses)
+	setString(getenv, "TRSTCTL_SIGNER_AUTHORITY_SERVER_NAME", &c.Signer.Authority.ServerName)
+	setString(getenv, "TRSTCTL_SIGNER_AUTHORITY_CERT_FILE", &c.Signer.Authority.CertFile)
+	setString(getenv, "TRSTCTL_SIGNER_AUTHORITY_KEY_FILE", &c.Signer.Authority.KeyFile)
+	setString(getenv, "TRSTCTL_SIGNER_AUTHORITY_CA_FILE", &c.Signer.Authority.CAFile)
+	setString(getenv, "TRSTCTL_SIGNER_AUTHORITY_PIN", &c.Signer.Authority.Pin)
+	setBool(getenv, "TRSTCTL_PRODUCTION", &c.Production)
 	setString(getenv, "TRSTCTL_SIGNER_TENANT_APPROVERS_DIR", &c.Signer.TenantApproversDir)
 	setString(getenv, "TRSTCTL_SIGNER_TENANT_APPROVAL_COMMAND", &c.Signer.TenantApprovalCommand)
 	setBool(getenv, "TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER", &c.Signer.AllowCoResidentAuthorizer)
@@ -5652,6 +5665,8 @@ func (c *Config) Validate() error {
 		validateOptionalServices,
 		validateBulkheadConfig,
 		validateSignerConfig,
+		validateSignerAuthority,
+		validateProduction,
 		validateSetupConfig,
 		validateAuthLocalConfig,
 		validateServedSurfaces,
@@ -6377,10 +6392,10 @@ func validateSignerConfig(c *Config) []error {
 	}
 	if c.NATS.Mode == NATSExternal && !c.NATS.AllowSingleReplica {
 		if c.Signer.AllowCoResidentAuthorizer {
-			errs = append(errs, errors.New("signer.allow_co_resident_authorizer is evaluation-only; production external NATS deployments must use signer.auth_token_command or another independent token provider"))
+			errs = append(errs, errors.New("signer.allow_co_resident_authorizer is evaluation-only; production external NATS deployments must use signer.authority, signer.auth_token_command or another independent token provider"))
 		}
-		if c.Signer.AuthTokenCommand == "" {
-			errs = append(errs, errors.New("signer.auth_token_command is required for production external NATS deployments so privileged signer handles have an independent token provider"))
+		if c.Signer.AuthTokenCommand == "" && !c.Signer.Authority.Configured() {
+			errs = append(errs, errors.New("production external NATS deployments need an independent approval authority so privileged signer handles have an independent token provider: set signer.authority (run \"trstctl-authority init\") or signer.auth_token_command"))
 		}
 	}
 	if c.Signer.TrustOperatorCommand != "" && (c.Signer.Mode != SignerExternal || c.Server.TLS.Mode == TLSDisabled || len(c.Signer.TrustOperatorCommand) > 4096) {

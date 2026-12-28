@@ -117,6 +117,11 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	for _, notice := range cfg.RevocationNotices() {
 		logger.Warn(notice)
 	}
+	// An installation that already runs on its own database and event log is
+	// meant for real use: say in one place what is still an evaluation setting.
+	if found := cfg.EvaluationSettings(); len(found) > 0 && cfg.Postgres.Mode == config.PostgresExternal && cfg.NATS.Mode == config.NATSExternal {
+		logger.Warn("this installation still has evaluation settings; see "+config.ProductionGuide, slog.Any("settings", found))
+	}
 	if threshold := memlimit.Apply(); threshold > 0 {
 		logger.Info("the heap stays inside this container's memory limit", slog.Int64("bytes", threshold))
 	}
@@ -704,6 +709,9 @@ func openAuditSigningRuntimeFor(ctx context.Context, cfg *config.Config, attachL
 }
 
 func buildSignTokenProvider(cfg *config.Config) (signing.SignTokenProvider, error) {
+	if cfg.Signer.Authority.Configured() {
+		return newApprovalAuthorityClient(cfg.Signer.Authority)
+	}
 	if cfg.Signer.AuthTokenCommand != "" {
 		return newSignTokenCommand(cfg.Signer.AuthTokenCommand), nil
 	}

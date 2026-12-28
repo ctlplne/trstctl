@@ -7712,6 +7712,16 @@ Directory domain controller; a Windows forest is the remaining proof.
 
 ## CA key custody
 
+**One signer at a time, one signer per installation.** Two signers must not run at once on copies of one
+key store: each keeps its own record of what it has signed, so a repeated request could be signed twice.
+A second signer host is a standby that stays stopped. Losing the signer stops every signature until it, or
+the standby, runs; reading keeps working. The way back is in [what may fail
+alone](runbooks/failover-rehearsal.md#what-may-fail-alone). The [approval
+authority](approval-authority.md#what-it-protects-against-and-what-it-does-not) can run twice, and counts
+per hour and waiting requests are then per instance. It reads what is signed, not whether it is true: a
+false revocation list or status answer inside the allowed lifetime is approved, and a code signature is
+judged by its key alone.
+
 The assembled issuing CA's key is persisted, sealed at rest in the signer's
 key store: a signer restart preserves the CA instead of silently rotating
 it, and the key survives across restarts. Root/intermediate m-of-n

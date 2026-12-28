@@ -460,7 +460,7 @@ func (k *SigningKey) signDigestJWS(kind string, payload []byte) (string, error) 
 	}
 	signingInput := encodeSegment(hdr) + "." + encodeSegment(payload)
 	sum := sha256.Sum256([]byte(signingInput))
-	sig, err := k.signer.SignDigest(sum[:], boundarycrypto.SignOptions{
+	sig, err := boundarycrypto.SignDigestOfMessage(k.signer, []byte(signingInput), sum[:], boundarycrypto.SignOptions{
 		Hash:       boundarycrypto.SHA256,
 		RSAPadding: boundarycrypto.RSAPKCS1v15,
 	})

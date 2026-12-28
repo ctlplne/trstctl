@@ -267,7 +267,7 @@ func SignOCSPResponseWithNonce(caCertDER []byte, caSigner DigestSigner, status, 
 		encoding := *caCert
 		encoding.PublicKey = adapter.Public()
 		caCert = &encoding
-	} else if adapter, err = newX509Signer(caSigner); err != nil {
+	} else if adapter, err = newX509Signer(unsignedResponse{caSigner}); err != nil {
 		return nil, err
 	}
 	extra, err := ocspNonceExtensions(nonce)
@@ -292,10 +292,8 @@ func SignOCSPResponseWithNonce(caCertDER []byte, caSigner DigestSigner, status, 
 	if err != nil {
 		return nil, fmt.Errorf("crypto: sign OCSP response: %w", err)
 	}
-	if pure {
-		if der, err = resignPureOCSPResponse(caSigner, der); err != nil {
-			return nil, fmt.Errorf("crypto: sign OCSP response: %w", err)
-		}
+	if der, err = signOCSPResponseData(caSigner, der); err != nil {
+		return nil, fmt.Errorf("crypto: sign OCSP response: %w", err)
 	}
 	return der, nil
 }

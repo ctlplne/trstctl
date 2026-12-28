@@ -1,0 +1,111 @@
+# The services of the two-host production example, one profile per role. Each
+# machine runs its own profiles with its own folder from make-secrets.sh:
+#
+#   app1: docker compose --profile postgres --profile nats --profile signer --profile replica up -d
+#   app2: docker compose --profile postgres --profile nats --profile replica up -d
+#   ctl:  docker compose --profile nats --profile authority --profile balancer up -d
+#
+# Set in .env: SECRETS (this machine's folder), HOST (app1, app2 or ctl),
+# TRSTCTL_IMAGE (a release image by digest), ROUTE1 and ROUTE2 (the other two
+# NATS servers), and on app2 PRIMARY_HOST (app1). See docs/production.md.
+name: trstctl-production
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  postgres:
+    <<: *restart
+    profiles: [postgres]
+    image: postgres:16.15-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+    entrypoint: ["sh", "/usr/local/lib/trstctl/postgres-entrypoint.sh"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+      PGDATA: /var/lib/postgresql/data/pg
+      PRIMARY_HOST: "${PRIMARY_HOST:-}"
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-entrypoint.sh:/usr/local/lib/trstctl/postgres-entrypoint.sh:ro
+      - ./postgres-init.sh:/usr/local/lib/trstctl/postgres-init.sh:ro
+      - ${SECRETS}:/run/secrets:ro
+
+  nats:
+    <<: *restart
+    profiles: [nats]
+    image: nats:2.11-alpine@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
+    command: ["--config", "/etc/nats/nats.conf"]
+    environment:
+      SERVER_NAME: "${HOST}"
+      CLIENT_NAME: "${NAME}:4222"
+      CLUSTER_NAME_PORT: "${NAME}:6222"
+      ROUTE1: "${ROUTE1}"
+      ROUTE2: "${ROUTE2}"
+    ports: ["4222:4222", "6222:6222"]
+    volumes:
+      - natsdata:/data
+      - ./nats.conf:/etc/nats/nats.conf:ro
+      - ${SECRETS}:/etc/nats/tls:ro
+
+  signer:
+    <<: *restart
+    profiles: [signer]
+    image: "${TRSTCTL_IMAGE}"
+    user: "65532:65532"
+    entrypoint: ["/usr/local/bin/trstctl-signer"]
+    command:
+      - --mtls-listen=:9443
+      - --mtls-cert=/etc/trstctl/signer.crt
+      - --mtls-key=/etc/trstctl/signer.key
+      - --mtls-peer-ca=/etc/trstctl/ca.pem
+      - --mtls-peer-pin=${SIGNER_PEER_PIN}
+      - --keystore=/data/signer/keys
+      - --kek=/etc/trstctl/signer-kek.bin
+      - --auth-secret=/etc/trstctl/sign-auth.bin
+    ports: ["9443:9443"]
+    volumes:
+      - signerdata:/data
+      - ${SECRETS}:/etc/trstctl:ro
+
+  authority:
+    <<: *restart
+    profiles: [authority]
+    image: "${TRSTCTL_IMAGE}"
+    user: "65532:65532"
+    entrypoint: ["/usr/local/bin/trstctl-authority"]
+    command: ["serve", "--dir=/var/lib/trstctl-authority"]
+    ports: ["9450:9450"]
+    volumes:
+      - ${SECRETS}/authority:/var/lib/trstctl-authority
+
+  replica:
+    <<: *restart
+    profiles: [replica]
+    image: "${TRSTCTL_IMAGE}"
+    user: "65532:65532"
+    env_file:
+      # Present on app1 and app2; the other machine has no replica.
+      - {path: "${SECRETS}/replica.env", required: false}
+      - {path: "${SECRETS}/authority-client/settings.env", required: false}
+    ports: ["8443:8443"]
+    volumes:
+      - replicadata:/data
+      - ${SECRETS}:/etc/trstctl:ro
+      - ${SECRETS}/authority-client:/etc/trstctl/authority-client:ro
+
+  balancer:
+    <<: *restart
+    profiles: [balancer]
+    image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    ports: ["443:443"]
+    volumes:
+      - ./load-balancer.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${SECRETS}:/etc/nginx/tls:ro
+
+volumes:
+  pgdata:
+  natsdata:
+  signerdata:
+  replicadata:

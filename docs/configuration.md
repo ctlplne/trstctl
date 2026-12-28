@@ -156,7 +156,7 @@ data directory. The socket directory is removed after a clean stop.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TRSTCTL_POSTGRES_MODE` | `bundled` | `bundled` (embedded single-node eval on a manifest-pinned host archive; downloads once and fails closed if unpinned) or `external` (managed cluster; recommended for production). |
-| `TRSTCTL_POSTGRES_DSN` | — | Connection string; **required** when mode is `external`. A host that is not loopback or a Unix socket must use `sslmode=require` or stronger (`verify-full` with `sslrootcert` is recommended): `disable`, `allow`, `prefer` and a DSN with no `sslmode` (which means `prefer`) let an on-path attacker force a plaintext session, so startup refuses them. |
+| `TRSTCTL_POSTGRES_DSN` | — | Connection string; **required** when mode is `external`. A host that is not loopback or a Unix socket must use `sslmode=require` or stronger (`verify-full` with `sslrootcert` is recommended): `disable`, `allow`, `prefer` and a DSN with no `sslmode` (which means `prefer`) let an on-path attacker force a plaintext session, so startup refuses them. The database account needs `BYPASSRLS` (or superuser): the migrations and the upkeep across organizations fail without it. |
 | `TRSTCTL_POSTGRES_ALLOW_PLAINTEXT` | `false` | Evaluation only. Lets an external DSN keep a weaker `sslmode` against a non-loopback host (the Compose evaluation stacks set it). Never set it in production. JSON: `postgres.allow_plaintext`. |
 | `TRSTCTL_POSTGRES_REWRAP_OLD_LOGIN_ROLE` | — | Login role used by the retired control-plane build before tenant or deployment key rewrap. The owner disables LOGIN and drains its sessions before the rewrap. |
 | `TRSTCTL_POSTGRES_REWRAP_NEW_LOGIN_ROLE` | — | Distinct login role used by the current control-plane build. It must equal PostgreSQL `session_user`; both login roles must explicitly belong to `trstctl_app`. |
@@ -6278,6 +6278,12 @@ two ways:
 | `TRSTCTL_SIGNER_CALL_TIMEOUT` | `10s` | Bounds every signer RPC that lacks a tighter caller deadline (OPS-TIMEOUTS-001), so a hung signer fails closed instead of stalling issuance. Accepts `1s`..`2m`. |
 | `TRSTCTL_SIGNER_KEY_STORE_DIR` | `data/signer/keys` | Directory where the signer **seals its keys at rest** (child mode passes it to the signer; in external mode set it on the signer service). With an external signer, a replica keeps its own sealed control plane key (`agid-control-plane`) in the directory that this names. A full backup and a restore use `TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR` for the signer's own directory. |
 | `TRSTCTL_SIGNER_AUTH_SECRET_FILE` | `data/signer/sign-auth.bin` | Signer-side content-authorization verifier secret. The signer uses it to verify dual-control tokens before using privileged handles. Do not mount it into the control plane in production. |
+| `TRSTCTL_SIGNER_AUTHORITY_ADDRESSES` | — | `host:port` of the [approval authority](approval-authority.md), or two separated by a comma, tried in this order. |
+| `TRSTCTL_SIGNER_AUTHORITY_SERVER_NAME` | `trstctl-authority` | The name in the authority's certificate. |
+| `TRSTCTL_SIGNER_AUTHORITY_CERT_FILE` / `TRSTCTL_SIGNER_AUTHORITY_KEY_FILE` | — | The control plane's certificate and key for that channel. |
+| `TRSTCTL_SIGNER_AUTHORITY_CA_FILE` | — | The CA that the authority's certificate chains to. |
+| `TRSTCTL_SIGNER_AUTHORITY_PIN` | — | Hex SHA-256 of the authority's public key. |
+| `TRSTCTL_PRODUCTION` | `false` | Declares a production installation: the start is refused while any [evaluation setting](production.md#evaluation-settings) remains. |
 | `TRSTCTL_SIGNER_AUTH_TOKEN_COMMAND` | — | Independent approval-token command used by the control plane in production. The command receives sign-intent JSON on stdin and returns the raw token as base64 on stdout. |
 | `TRSTCTL_SIGNER_TENANT_APPROVERS_DIR` | — | Child-signer directory of `<tenant-id>.pem` files: the public keys of each listed tenant's own sign approver. A CA key sealed to a listed tenant signs only with that tenant's fresh approval. An external signer takes the directory as `--tenant-approvers` on its own host. See [When someone else runs your control plane](custody.md#when-someone-else-runs-your-control-plane). |
 | `TRSTCTL_SIGNER_TENANT_APPROVAL_COMMAND` | — | Absolute path of the messenger command that carries a signing request to the tenant's approver. It receives the request JSON on stdin and returns the approval as base64 on stdout; a non-zero exit is the tenant's refusal. Required when `TRSTCTL_SIGNER_TENANT_APPROVERS_DIR` is set. |
@@ -6327,6 +6333,10 @@ keyed with the raw bytes of the signer's authorization secret (the signer's
 the digest, where every field except the purpose is preceded by its length as a
 4-byte big-endian integer. The signer recomputes it and refuses a privileged
 signature without a match.
+
+trstctl ships such an authority: [the approval authority](approval-authority.md),
+reached with `signer.authority` settings instead of this command. Use the command
+only when you have an approval service of your own.
 
 The command is a messenger. The decision belongs to an authority outside the
 control plane's reach (its own host or service holding the secret), which

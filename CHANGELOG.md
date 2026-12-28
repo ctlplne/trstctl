@@ -21,6 +21,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - [Ordered rollouts](docs/features/ordered-rollouts.md): save once the order in which a renewed
   certificate reaches several destinations, such as a firewall that inspects TLS and the server behind
   it. Each renewal then follows that order, stops only where traffic works, and leaves a signed record.
+- The approval authority now comes with the product. `trstctl-authority` runs apart from the control plane and the
+  signer, reads what is to be signed, decides by a rule file you write, asks a person for CA certificates and
+  destroyed keys, and keeps a signed log. [Set it up](docs/approval-authority.md). The approval-token command still
+  works.
+- [A production installation, from beginning to end](docs/production.md), for two hosts and Kubernetes.
+  `TRSTCTL_PRODUCTION=true` refuses to start while any evaluation setting remains, and names them all.
+- Status answers, SSH certificates, tokens and managed-key signatures now show the approval-token command the
+  content to be signed, as certificates and revocation lists already did.
 - Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
   [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
   license it needs and what stays when a license ends. The support status now says what is offered,

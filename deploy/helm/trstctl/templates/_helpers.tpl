@@ -336,6 +336,7 @@ startup because their Secret references were never rendered.
 {{- $signerMode := "sidecar" -}}
 {{- $signerTokenCommand := "" -}}
 {{- $signerAllowCoResident := false -}}
+{{- $authority := eq (include "trstctl.authorityUsed" .) "true" -}}
 {{- with .Values.signer -}}
 {{- with .mode -}}{{- $signerMode = . -}}{{- end -}}
 {{- with .auth -}}
@@ -346,14 +347,25 @@ startup because their Secret references were never rendered.
 {{- if and $signerTokenCommand $signerAllowCoResident -}}
 {{- fail "CRYPTO-001: signer.auth.tokenCommand and signer.auth.allowCoResidentAuthorizer are mutually exclusive. Production must use the independent token command; evaluation may explicitly choose the co-resident authorizer." -}}
 {{- end -}}
+{{- if and $authority (or $signerTokenCommand $signerAllowCoResident) -}}
+{{- fail "signer.authority replaces signer.auth.tokenCommand and signer.auth.allowCoResidentAuthorizer. Set one of the three." -}}
+{{- end -}}
+{{- if $authority -}}
+{{- if not .Values.signer.authority.clientSecret -}}
+{{- fail "signer.authority.clientSecret is required: the Secret made from the control-plane folder that \"trstctl-authority init\" writes." -}}
+{{- end -}}
+{{- if and .Values.signer.authority.enabled (or (not .Values.signer.authority.serverSecret) (not .Values.signer.authority.rulesConfigMap)) -}}
+{{- fail "signer.authority.enabled runs the approval authority, which needs signer.authority.serverSecret (the tls folder of \"trstctl-authority init\") and signer.authority.rulesConfigMap (your rules.yaml)." -}}
+{{- end -}}
+{{- end -}}
 {{- if and $signerAllowCoResident (ne $signerMode "sidecar") -}}
 {{- fail "CRYPTO-001: signer.auth.allowCoResidentAuthorizer is only supported for single-pod sidecar evaluation. Isolated signer deployments must use signer.auth.tokenCommand." -}}
 {{- end -}}
 {{- if and (not .Values.nats.allowSingleReplica) $signerAllowCoResident -}}
-{{- fail "CRYPTO-001: signer.auth.allowCoResidentAuthorizer is evaluation-only. Production-style external NATS values (nats.allowSingleReplica=false) must use signer.auth.tokenCommand." -}}
+{{- fail "CRYPTO-001: signer.auth.allowCoResidentAuthorizer is evaluation-only. Production-style external NATS values (nats.allowSingleReplica=false) must use signer.authority or signer.auth.tokenCommand." -}}
 {{- end -}}
-{{- if and (not .Values.nats.allowSingleReplica) (not $signerTokenCommand) -}}
-{{- fail "CRYPTO-001: signer.auth.tokenCommand is required for production-style external NATS values so privileged CA handles use an independent signer authorization token provider. For a single-node evaluation, set nats.allowSingleReplica=true and signer.auth.allowCoResidentAuthorizer=true." -}}
+{{- if and (not .Values.nats.allowSingleReplica) (not $signerTokenCommand) (not $authority) -}}
+{{- fail "CRYPTO-001: signer.authority (or signer.auth.tokenCommand) is required for production-style external NATS values so privileged CA handles use an independent signer authorization token provider. For a single-node evaluation, set nats.allowSingleReplica=true and signer.auth.allowCoResidentAuthorizer=true." -}}
 {{- end -}}
 {{- if eq (include "trstctl.signerKekMode" .) "unset" -}}
 {{- fail "C0032: signer.kek.existingSecret is required. The signer seals CA keys under its own key-encryption key, in a Secret only the signer mounts, so a compromised control plane holding a copy of the key store cannot unseal it. Create that Secret (32 random bytes under key kek.bin) and set signer.kek.existingSecret; an install whose key store is sealed under the deployment KEK also sets signer.kek.migrateFromDeploymentKek=true for one rollout. Or set externalKMS.enabled=true. signer.kek.shared=true keeps the legacy shared KEK." -}}
@@ -425,4 +437,13 @@ setting there rolls the pods; envFrom alone never does.
 */}}
 {{- define "trstctl.configChecksum" -}}
 {{- include (print .Template.BasePath "/configmap.yaml") . | sha256sum -}}
+{{- end -}}
+
+{{- define "trstctl.authorityUsed" -}}
+{{- with .Values.signer -}}{{- with .authority -}}{{- if or .enabled .addresses -}}true{{- end -}}{{- end -}}{{- end -}}
+{{- end -}}
+
+{{- define "trstctl.authoritySelectorLabels" -}}
+{{ include "trstctl.baseSelectorLabels" . }}
+app.kubernetes.io/component: approval-authority
 {{- end -}}

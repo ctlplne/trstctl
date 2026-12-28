@@ -1572,8 +1572,8 @@ screens are in `ee/web/src`. In a copy of the sources without the folder `ee/`,
 `make web-core` shows that console from a checkout that still has `ee/`: it
 builds it in a throwaway copy.
 
-`make build` produces all eight repository commands in `./bin`: `trstctl`,
-`trstctl-signer`, `trstctl-agent`, `trstctl-cli`, `trstctl-operator`,
+`make build` produces all nine repository commands in `./bin`: `trstctl`,
+`trstctl-signer`, `trstctl-authority`, `trstctl-agent`, `trstctl-cli`, `trstctl-operator`,
 `trstctl-license`, `terraform-provider-trstctl`, and
 `trstctl-spire-upstream-authority`. Install only the roles this host needs; do
 not place the vendor-side license signer on a control-plane host. In child-signer

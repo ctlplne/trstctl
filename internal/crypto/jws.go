@@ -95,7 +95,7 @@ func signJWTBytes(signer DigestSigner, kid, typ string, claims any) ([]byte, err
 	signingInput = base64.RawURLEncoding.AppendEncode(signingInput, cb)
 	defer secret.Wipe(signingInput)
 	digest := hashBytes(hash, signingInput)
-	raw, err := signer.SignDigest(digest, SignOptions{Hash: hash, RSAPadding: RSAPKCS1v15})
+	raw, err := SignDigestOfMessage(signer, signingInput, digest, SignOptions{Hash: hash, RSAPadding: RSAPKCS1v15})
 	if err != nil {
 		return nil, fmt.Errorf("crypto: sign JWT: %w", err)
 	}

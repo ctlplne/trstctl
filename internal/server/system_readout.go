@@ -70,6 +70,9 @@ func (s *Server) systemReadout(ctx context.Context) api.SystemReadout {
 		}
 		readout.Dependencies = append(readout.Dependencies, dep)
 	}
+	if problem, configured := s.approvalAuthorityHealth(probeCtx); configured {
+		readout.Dependencies = append(readout.Dependencies, api.SystemDependency{Name: approvalAuthorityDependency, Ready: problem == "", Error: problem})
+	}
 	return readout
 }
 

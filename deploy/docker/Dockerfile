@@ -114,10 +114,11 @@ RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstc
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64}" -o /out/trstctl-signer   ./cmd/trstctl-signer
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}" -o /out/trstctl-agent    ./cmd/trstctl-agent
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-operator ./cmd/trstctl-operator
+RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-authority ./cmd/trstctl-authority
 # License texts, third-party notices and the source address of what the image
 # holds, read from the programs' own build records and from the console's build.
 RUN GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" GOFIPS140=off go run ./tools/notices \
-      -version "${VERSION}" -commit "${COMMIT}" -console -binary /out/trstctl -binary /out/trstctl-signer -binary /out/trstctl-agent -binary /out/trstctl-operator -out /out/licenses
+      -version "${VERSION}" -commit "${COMMIT}" -console -binary /out/trstctl -binary /out/trstctl-signer -binary /out/trstctl-agent -binary /out/trstctl-operator -binary /out/trstctl-authority -out /out/licenses
 # The packages of the base system, and where the source of the GPL ones is.
 COPY --from=base-packages /var/lib/dpkg/status.d /tmp/base/var/lib/dpkg/status.d
 RUN sh deploy/docker/os-packages.sh "${VERSION}" /tmp/base /out/licenses/OS_PACKAGES.txt
@@ -128,7 +129,7 @@ RUN if [ "${GOFIPS140}" != "off" ]; then \
           printf '%s\n' "$config" | grep -Fx 'crypto.fips.module_active: true' >/dev/null \
           || { echo 'FIPS image control plane did not activate the Go module' >&2; exit 1; }; \
       fi; \
-      for binary in trstctl trstctl-signer trstctl-agent trstctl-operator; do \
+      for binary in trstctl trstctl-signer trstctl-agent trstctl-operator trstctl-authority; do \
         modules="$(go version -m "/out/${binary}")" && \
           printf '%s\n' "$modules" | grep -F "GOFIPS140=${GOFIPS140}" >/dev/null \
           || { echo "FIPS image ${binary} lacks the selected Go module" >&2; exit 1; }; \
@@ -228,6 +229,9 @@ COPY --from=build /out/trstctl-agent    /usr/local/bin/trstctl-agent
 # overriding the entrypoint to /usr/local/bin/trstctl-operator
 # (deploy/operator/operator.yaml). One image still serves every topology (OPS-002).
 COPY --from=build /out/trstctl-operator /usr/local/bin/trstctl-operator
+# The approval authority runs apart from the control plane and the signer, by
+# overriding the entrypoint to /usr/local/bin/trstctl-authority.
+COPY --from=build /out/trstctl-authority /usr/local/bin/trstctl-authority
 
 COPY --from=build /out/licenses /usr/share/licenses/trstctl
 

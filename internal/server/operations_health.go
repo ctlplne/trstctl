@@ -29,6 +29,9 @@ func (s *Server) OperationsHealth(ctx context.Context) (api.OperationsHealth, er
 			out.Dependencies = append(out.Dependencies, dep)
 		}
 	}
+	if problem, configured := s.approvalAuthorityHealth(ctx); configured {
+		out.Dependencies = append(out.Dependencies, api.OperationsDependency{Name: approvalAuthorityDependency, Healthy: problem == "", Detail: problem})
+	}
 	if s.log != nil {
 		head, err := s.log.LastSequence(ctx)
 		if err != nil {

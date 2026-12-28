@@ -254,6 +254,13 @@ spec:
             - configMapRef:
                 name: {{ include "trstctl.fullname" . }}
           env:
+            {{- if eq (include "trstctl.authorityUsed" .) "true" }}
+            - name: TRSTCTL_SIGNER_AUTHORITY_PIN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.signer.authority.clientSecret }}
+                  key: peer-pin
+            {{- end }}
             {{- with .Values.fips }}{{- if .required }}
             - name: TRSTCTL_FIPS
               value: "1"
@@ -360,6 +367,11 @@ spec:
             - name: signer-auth
               mountPath: /etc/trstctl/signer-auth
               subPath: material
+              readOnly: true
+            {{- end }}
+            {{- if eq (include "trstctl.authorityUsed" .) "true" }}
+            - name: authority-client
+              mountPath: /etc/trstctl/authority-client
               readOnly: true
             {{- end }}
             {{- if eq .Values.signer.mode "isolated" }}
@@ -510,6 +522,12 @@ spec:
               - key: {{ .Values.nats.caKey }}
                 path: material/{{ .Values.nats.caKey }}
               {{- end }}
+        {{- end }}
+        {{- if eq (include "trstctl.authorityUsed" .) "true" }}
+        - name: authority-client
+          secret:
+            secretName: {{ .Values.signer.authority.clientSecret }}
+            defaultMode: 0440
         {{- end }}
         {{- if eq .Values.signer.mode "sidecar" }}
         {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}

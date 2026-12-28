@@ -169,8 +169,12 @@ for arch in $arches; do
 					-o "${stage}/trstctl-signer" ./cmd/trstctl-signer
 				CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
 					go build -trimpath -buildvcs=false -ldflags "$ldflags" \
+					-o "${stage}/trstctl-authority" ./cmd/trstctl-authority
+				CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+					go build -trimpath -buildvcs=false -ldflags "$ldflags" \
 					-o "${stage}/trstctl-cli" ./cmd/trstctl-cli
 				cp deploy/linux/systemd/trstctl.service "${stage}/trstctl.service"
+				cp deploy/linux/systemd/trstctl-authority.service "${stage}/trstctl-authority.service"
 				cp deploy/linux/scripts/server-service.sh "${stage}/server-service.sh"
 				sh -n "${stage}/server-service.sh"
 				stage_conf deploy/linux/etc/trstctl.env "${stage}/trstctl.env"
@@ -190,7 +194,7 @@ for arch in $arches; do
 				carried=()
 				if [ -n "$releases" ]; then carried=("$releases/$version_input"/trstctl-agent_*); fi
 				scripts/release/legal-files.sh "$version_input" "${stage}/licenses" --console \
-					"${stage}/trstctl" "${stage}/trstctl-signer" "${stage}/trstctl-cli" ${carried[@]+"${carried[@]}"} ;;
+					"${stage}/trstctl" "${stage}/trstctl-signer" "${stage}/trstctl-authority" "${stage}/trstctl-cli" ${carried[@]+"${carried[@]}"} ;;
 		esac
 		deb="${pkg_name}_${version}_${arch}.deb"
 		rpm="${pkg_name}-${version}-1.${rpm_arch}.rpm"

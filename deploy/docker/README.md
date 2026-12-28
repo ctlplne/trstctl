@@ -187,7 +187,7 @@ or outbox waves.
   create a container and measure `docker export | wc -c` so retained layers do
   not inflate the result on a particular Docker builder.
 - **Contents:** `trstctl`, `trstctl-signer`, `trstctl-agent`,
-  and `trstctl-operator`, with the embedded web UI (the signer's KMS wrap adapter
+  `trstctl-operator` and `trstctl-authority` (the [approval authority](../../docs/approval-authority.md)), with the embedded web UI (the signer's KMS wrap adapter
   is `trstctl-signer kms-wrap`, the signer running its own executable again as a
   separate child process). In single-node mode the
   control plane supervises the signer as a child process (AN-4); shipping both in

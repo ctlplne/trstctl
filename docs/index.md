@@ -52,6 +52,8 @@ complete task, choose a journey:
 - [Manage application secrets](journeys/manage-secrets.md)
 - [Issue and trust SSH at scale](journeys/ssh-at-scale.md)
 - [Replace your existing certificate authority (optional)](journeys/migrate-from-existing-ca.md)
+- [Set up a production installation](production.md), with its own signer and the
+  [approval authority](approval-authority.md).
 
 Starting from a specific place? [Web servers: Apache, NGINX, and IIS on one host](start-here/web-servers.md),
 [Certificates you already have](start-here/existing-estate.md),

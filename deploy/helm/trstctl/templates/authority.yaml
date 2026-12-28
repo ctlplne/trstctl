@@ -1,0 +1,132 @@
+{{- with .Values.signer.authority }}{{- if .enabled }}{{- with $ }}
+{{- $name := printf "%s-authority" (include "trstctl.fullname" .) }}
+{{- $signerAuthKey := .Values.signer.auth.existingSecretKey | default "sign-auth.bin" }}
+# The approval authority. It holds the authorization secret and its rules, and
+# reaches nothing: the control plane asks it, over mutually pinned TLS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "trstctl.authoritySelectorLabels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "trstctl.authoritySelectorLabels" . | nindent 4 }}
+  ports:
+    - name: authority
+      port: 9450
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "trstctl.authoritySelectorLabels" . | nindent 4 }}
+spec:
+  serviceName: {{ $name }}
+  replicas: {{ .Values.signer.authority.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "trstctl.authoritySelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "trstctl.authoritySelectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: authority
+          image: {{ include "trstctl.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/trstctl-authority"]
+          args:
+            - serve
+            - "--dir=/var/lib/trstctl-authority"
+            - "--rules=/etc/trstctl/authority/rules/rules.yaml"
+            - "--secret=/etc/trstctl/authority/secret/sign-auth.bin"
+            - "--tls-dir=/etc/trstctl/authority/tls"
+          ports:
+            - name: authority
+              containerPort: 9450
+          readinessProbe:
+            tcpSocket:
+              port: authority
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.signer.authority.resources | nindent 12 }}
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/trstctl-authority
+            - name: rules
+              mountPath: /etc/trstctl/authority/rules
+              readOnly: true
+            - name: secret
+              mountPath: /etc/trstctl/authority/secret
+              subPath: material
+              readOnly: true
+            - name: tls
+              mountPath: /etc/trstctl/authority/tls
+              readOnly: true
+      volumes:
+        - name: rules
+          configMap:
+            name: {{ .Values.signer.authority.rulesConfigMap }}
+        - name: secret
+          secret:
+            secretName: {{ include "trstctl.signerAuthSecretName" . }}
+            defaultMode: 0440
+            items:
+              - key: {{ $signerAuthKey }}
+                path: material/sign-auth.bin
+        - name: tls
+          secret:
+            secretName: {{ .Values.signer.authority.serverSecret }}
+            defaultMode: 0440
+  volumeClaimTemplates:
+    - metadata:
+        name: state
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.signer.authority.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.signer.authority.storage }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "trstctl.authoritySelectorLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "trstctl.authoritySelectorLabels" . | nindent 6 }}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "trstctl.selectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9450
+  egress: []
+{{- end }}{{- end }}{{- end }}

@@ -349,6 +349,7 @@ export function AdminSystem() {
                       {t("admin.system.serviceNotReady", { service: copy ? t(copy.labelKey) : dependency.name })}
                     </span>{" "}
                     {copy ? t(copy.recoveryKey) : null}
+                    {dependency.name === "approval_authority" ? <span className="block">{dependency.error}</span> : null}
                   </li>
                 );
               })}
@@ -983,6 +984,7 @@ const dependencyMessages = new Map<string, { labelKey: MessageKey; recoveryKey: 
   ["projection", { labelKey: "admin.system.serviceProjection", recoveryKey: "admin.system.checkProjection" }],
   ["signer", { labelKey: "admin.system.serviceSigner", recoveryKey: "admin.system.checkSigner" }],
   ["federation_import", { labelKey: "admin.system.serviceFederation", recoveryKey: "admin.system.checkFederation" }],
+  ["approval_authority", { labelKey: "admin.system.serviceAuthority", recoveryKey: "admin.system.checkAuthority" }],
 ]);
 
 function SystemCheck({ label, value, issue }: { label: string; value: string; issue: boolean }) {

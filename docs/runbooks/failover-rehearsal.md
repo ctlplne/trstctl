@@ -235,6 +235,86 @@ start_signer --kms-provider=awskms --kms-key-ref="$key" "${license[@]}"
 issue 8444 six.example.test
 ```
 
+## What may fail alone
+
+This is for the [production layout](../production.md). "Stops" means signing and changes; the
+console and lists keep working unless said otherwise. The pauses are what certificate issuance in a
+loop saw in the rehearsals below, with three machines simulated on one computer. Measure your own.
+
+| Lost | What stops | What a person does | Pause seen |
+| --- | --- | --- | --- |
+| The leading replica | Nothing for users; background work moves to the other. | Start it again. | 3 s |
+| The authority (one) | Every privileged signature. Requests are accepted and wait. | Start it again. With two, nothing. | a 1 s restart: 2 s; 30 s away: 31 s, no error to the caller |
+| The signer | Every signature. Reading works; `/readyz` turns `503`. | Start it again, or start the standby signer and point the replicas at it. | 30 s with the move to the standby |
+| PostgreSQL primary | Everything, the console too. | Stop it for good, then promote the standby. | 14 s when promoted 12 s after the loss |
+| One NATS server | Nothing. | Start it again. | none |
+| Two NATS servers | Every change. Requests answer an error until two servers run. | Start them again. | the outage plus 5 s |
+| The load balancer | All access by the shared name. | Start it, or point the name at one replica. | not rehearsed |
+
+In every rehearsal each name got one certificate: none was lost and none was issued twice.
+
+**When is a renewal late?** trstctl starts a renewal 30 days before the end, or in the last third of
+the life, whichever is shorter, and keeps trying. So an outage may last almost that long: 30 days for
+a 90-day certificate, 2 days for a 7-day one, 8 hours for a 24-hour one, 20 minutes for a 1-hour one.
+Renewals by hosts that are due during an outage run when it ends.
+
+**Never two active.** Two signers on copies of one key store, or two PostgreSQL primaries, do damage
+that a restart does not undo. Before you start the standby signer or promote the standby database,
+make sure the first one cannot come back by itself.
+
+## Rehearse each failure
+
+Do this on a rehearsal installation that follows [the production page](../production.md), or in a
+maintenance window. Keep issuing certificates for test names in a loop while you break one thing at
+a time, with a new `Idempotency-Key` for each certificate and the same key when you send one again.
+At the end, count: one certificate for each name.
+
+**Authority.** On `ctl`:
+
+```bash
+docker compose stop authority; sleep 30; docker compose start authority
+docker compose exec authority /usr/local/bin/trstctl-authority verify-log --dir /var/lib/trstctl-authority
+```
+
+**Signer, moved to the second host.** Copy the key store first ([Backup](../production.md#backup)).
+Then:
+
+```bash
+# app1: the first signer must not come back
+docker compose stop signer
+# app2
+docker compose --profile signer up -d signer
+# app1 and app2, in secrets/replica.env: TRSTCTL_SIGNER_MTLS_ADDRESS=app2.example.internal:9443
+docker compose --profile replica up -d replica
+```
+
+To move back, do the same the other way, after copying the key store back to `app1`.
+
+**PostgreSQL.** Stop the primary and promote the standby:
+
+```bash
+docker compose stop postgres                      # app1; a lost app1 must not start again with its old data
+docker compose exec -u postgres postgres pg_ctl promote -D /var/lib/postgresql/data/pg   # app2
+```
+
+The replicas find the new primary by themselves. The old primary must join again as an empty
+standby, never with its old data: on `app1` remove its volume, set
+`PRIMARY_HOST=app2.example.internal` in `.env`, and start it. Wait until
+`SELECT application_name, state FROM pg_stat_replication` on `app2` says `streaming`, and only then:
+
+```bash
+docker compose exec postgres psql -U postgres -c "ALTER SYSTEM SET synchronous_standby_names = 'standby'" -c "SELECT pg_reload_conf()"
+```
+
+Set it earlier and every change waits until the standby has copied everything. If the standby is
+lost for longer, set the value to `''` so that changes go on, and set it again when it is back.
+
+**NATS.** On one machine `docker compose stop nats`, then `start`. To see what two lost servers do,
+stop two, then start them. `docker compose logs nats` shows the servers finding each other.
+
+**Replica.** On the machine that leads (`trstctl-cli platform system`):
+`docker compose kill replica`, then `docker compose start replica`.
+
 ## Behind a load balancer
 
 A production layout puts a load balancer in front of the replicas, so that people and agents use one name. Set
