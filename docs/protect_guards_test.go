@@ -4309,7 +4309,7 @@ func TestSurfaceStrengthGuardsStayRequired(t *testing.T) {
 	packageJSON := read(t, "../web/package.json")
 	check("web/package.json", packageJSON,
 		`"gen:api": "node scripts/gen-api-types.mjs"`,
-		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && node scripts/typecheck.mjs --build && vite build"`,
+		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && node scripts/typecheck.mjs --build && vite build && node scripts/check-chunk-cycles.mjs"`,
 		`"test:coverage": "vitest run --coverage"`,
 	)
 	genScript := read(t, "../web/scripts/gen-api-types.mjs")
@@ -5160,7 +5160,7 @@ func TestReleaseGuardrailCommandsStayFirstClass(t *testing.T) {
 
 	webPackage := read(t, "../web/package.json")
 	for _, want := range []string{
-		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && node scripts/typecheck.mjs --build && vite build"`,
+		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && node scripts/typecheck.mjs --build && vite build && node scripts/check-chunk-cycles.mjs"`,
 		`"lint": "eslint . --max-warnings=0 && node scripts/lint-paid.mjs"`,
 		`"format:check": "prettier --config .prettierrc.json --check . ../ee/web --no-error-on-unmatched-pattern"`,
 		`"typecheck": "node scripts/typecheck.mjs"`,
