@@ -153,6 +153,12 @@ assembly against the release's `linux/arm64` control plane and cgo HSM signer. I
 is exempt from the required set until it has run green on that runner; adding it
 to `.github/branch-protection.json` is then the repository owner's decision.
 
+`license states on the release archive and package` runs on every push. It builds
+both files as a release builds them, with a license key of the run, and takes
+them through every state of a license. It is exempt from the required set until
+it has run green; adding it to `.github/branch-protection.json` is then the
+repository owner's decision.
+
 ### Release-time gate
 
 A version tag never ships an unverified commit. `release.yml` runs three blockers

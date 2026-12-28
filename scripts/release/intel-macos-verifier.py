@@ -50,6 +50,10 @@ def main():
         license_file = stage / f"slsa-verifier-{version}-LICENSE.txt"
         shutil.copyfile(source / "LICENSE", license_file)
         license_file.replace(out / license_file.name)
+        # What is linked into the program, from its own build record.
+        legal = stage / "legal"
+        subprocess.run([Path(__file__).resolve().parent / "legal-files.sh", version, legal, binary], check=True)
+        (legal / "THIRD_PARTY_NOTICES.txt").replace(out / f"slsa-verifier-{version}-THIRD_PARTY_NOTICES.txt")
         binary.replace(out / binary.name)
 
 

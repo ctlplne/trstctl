@@ -58,6 +58,9 @@ COPY . .
 RUN npm --prefix web run build
 
 # ---- build stage ----------------------------------------------------------
+# The package database of the runtime base, which has no shell to read it in.
+FROM ${BASE_IMAGE} AS base-packages
+
 FROM --platform=$BUILDPLATFORM ${BUILD_IMAGE} AS build
 WORKDIR /src
 
@@ -115,6 +118,10 @@ RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-ope
 # holds, read from the programs' own build records and from the console's build.
 RUN GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" GOFIPS140=off go run ./tools/notices \
       -version "${VERSION}" -commit "${COMMIT}" -console -binary /out/trstctl -binary /out/trstctl-signer -binary /out/trstctl-agent -binary /out/trstctl-operator -out /out/licenses
+# The packages of the base system, and where the source of the GPL ones is.
+COPY --from=base-packages /var/lib/dpkg/status.d /tmp/base/var/lib/dpkg/status.d
+RUN sh deploy/docker/os-packages.sh "${VERSION}" /tmp/base /out/licenses/OS_PACKAGES.txt
+
 RUN if [ "${GOFIPS140}" != "off" ]; then \
       if [ "${TARGETOS}/${TARGETARCH}" = "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" ]; then \
         config="$(/out/trstctl --check-config 2>/dev/null)" && \

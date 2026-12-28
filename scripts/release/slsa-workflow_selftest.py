@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import zipfile
 from textwrap import dedent
 
 
@@ -37,7 +38,7 @@ for name, body in jobs.items():
         f"{name} must send provenance to the draft release"
     )
 
-assert found == 13, found
+assert found == 14, found
 
 # Run the actual MSI verification step. Git Bash and MSYS2 can map an absolute
 # /tmp path to different directories. Model a second runtime that only shares
@@ -58,13 +59,20 @@ msiextract() {
     changed) echo changed >> "$2/Program Files/trstctl/trstctl-agent.exe" ;;
     duplicate) cp dist/trstctl-agent.exe "$2/trstctl-agent.exe" ;;
   esac
+  mkdir -p "$2/Program Files/trstctl/licenses"
+  case "$CASE" in
+    unlicensed) ;;
+    other-license) echo other > "$2/Program Files/trstctl/licenses/LICENSE" ;;
+    *) echo terms > "$2/Program Files/trstctl/licenses/LICENSE" ;;
+  esac
 }
 cmp() {
   [[ "$2" == dist/* ]] || { echo 'payload outside the shared checkout' >&2; return 2; }
   command cmp "$@"
 }
 """
-for case in ("valid", "changed", "missing", "duplicate", "wrong-version", "wrong-checksum"):
+for case in ("valid", "changed", "missing", "duplicate", "unlicensed", "other-license", "wrong-version",
+             "wrong-checksum"):
     with tempfile.TemporaryDirectory() as tmp:
         dist = Path(tmp) / "dist"
         dist.mkdir()
@@ -73,6 +81,8 @@ for case in ("valid", "changed", "missing", "duplicate", "wrong-version", "wrong
             data = name.encode()
             (dist / name).write_bytes(data)
             sums.append(hashlib.sha256(data).hexdigest() + "  " + name)
+        with zipfile.ZipFile(dist / "trstctl-agent-windows-licenses.zip", "w") as legal:
+            legal.writestr("licenses/LICENSE", "terms\n")
         (dist / "SHA256SUMS").write_text("\n".join(sums) + "\n")
         if case == "wrong-checksum":
             (dist / "trstctl-agent.msi").write_bytes(b"wrong")
@@ -81,7 +91,8 @@ for case in ("valid", "changed", "missing", "duplicate", "wrong-version", "wrong
         result = subprocess.run(["bash", "-c", msi_tools + msi_check], cwd=tmp, env=env,
                                 capture_output=True, text=True, timeout=10)
         assert (result.returncode == 0) == (case == "valid"), (case, result.stdout, result.stderr)
-        assert sorted(p.name for p in dist.iterdir()) == ["SHA256SUMS", "trstctl-agent.exe", "trstctl-agent.msi"]
+        assert sorted(p.name for p in dist.iterdir()) == [
+            "SHA256SUMS", "trstctl-agent-windows-licenses.zip", "trstctl-agent.exe", "trstctl-agent.msi"]
 
 # GitHub can acknowledge a draft before either read path sees it. Run the
 # actual step with a local gh stand-in and count every attempted write.
@@ -278,7 +289,8 @@ assert "compose-install" in jobs["publish-release"] and "trstctl-compose.yaml" i
 check_downloads = repo / "scripts/release/check-standalone-downloads.sh"
 expected = sorted(f"trstctl_1.2.3_{platform}{suffix}" for platform in platforms
                   for suffix in (".tar.gz", ".cdx.json", "_SHA256SUMS"))
-expected.extend(["slsa-verifier-v0.1.2-darwin-amd64", "slsa-verifier-v0.1.2-LICENSE.txt"])
+expected.extend(["slsa-verifier-v0.1.2-darwin-amd64", "slsa-verifier-v0.1.2-LICENSE.txt",
+                 "slsa-verifier-v0.1.2-THIRD_PARTY_NOTICES.txt"])
 direct_downloads = [f"trstctl_{platform}.tar.gz" for platform in sorted(platforms)]
 readme_start = (repo / "README.md").read_text().split("## The 60-second version")[0]
 for name in direct_downloads:

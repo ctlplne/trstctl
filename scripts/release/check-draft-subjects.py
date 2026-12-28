@@ -40,7 +40,8 @@ def verify(assets, env):
     for producer in ("trstctl-standalone", "trstctl-cli", "trstctl-agent-unix", "trstctl-os-packages",
                      "trstctl-agent-macos", "trstctl-github-action", "trstctl-container-and-manifest",
                      "trstctl-agent-windows", "trstctl-spire-upstream-authority", "terraform-provider-trstctl",
-                     "trstctl-python-sdk", "trstctl-sdk-packages", "trstctl-helm-chart"):
+                     "trstctl-python-sdk", "trstctl-sdk-packages", "trstctl-helm-chart",
+                     "trstctl-os-sources"):
         records.add(producer + ".intoto.jsonl")
         files = read_hashes(env["SLSA_" + producer.upper().replace("-", "_")])
         if producer == "trstctl-container-and-manifest":
@@ -55,7 +56,7 @@ def verify(assets, env):
             files = {"trstctl-compose.yaml": files["trstctl-compose.yaml"]}
         if producer == "trstctl-agent-windows":
             if env["WINDOWS_SIGNED"] not in ("false", "true") or set(files) != {
-                "trstctl-agent.exe", "trstctl-agent.msi", "SHA256SUMS"
+                "trstctl-agent.exe", "trstctl-agent.msi", "trstctl-agent-windows-licenses.zip", "SHA256SUMS"
             }:
                 raise ValueError("unknown Windows signing status or subjects")
             if env["WINDOWS_SIGNED"] == "false":

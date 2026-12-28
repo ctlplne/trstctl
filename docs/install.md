@@ -1746,7 +1746,10 @@ Get-AuthenticodeSignature .\trstctl-agent.msi   # Status must be 'Valid'
 ```
 
 The protected release workflow publishes the signed Windows agent files as durable
-GitHub Release assets: `trstctl-agent.exe`, `trstctl-agent.msi`, and `SHA256SUMS`.
+GitHub Release assets: `trstctl-agent.exe`, `trstctl-agent.msi`,
+`trstctl-agent-windows-licenses.zip` and `SHA256SUMS`. The zip holds the license
+texts and notices of the program. The installer puts the same files into the
+`licenses` folder beside the program.
 On any platform you can verify the published checksums against those release assets,
 and (when present) the signature with `osslsigncode`:
 

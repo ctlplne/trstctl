@@ -7242,7 +7242,8 @@ This is a deliberate, documented trust boundary, not an accident.
   opens and approves each ceremony through the API. The plugin binary is built
   by `make build` and published from every release tag as
   `trstctl-spire-upstream-authority-linux-{amd64,arm64}` GitHub Release
-  assets with a SHA-256 manifest and SLSA provenance. SPIRE loads it from its
+  assets with a SHA-256 manifest, SLSA provenance and their license files
+  (`trstctl-spire-upstream-authority-licenses.tar.gz`). SPIRE loads it from its
   own host filesystem (`plugin_cmd`), so it ships as a standalone binary and
   is **not** part of the trstctl container image. The plugin also publishes
   each SPIRE server's JWT signing key to `/api/v1/spiffe/upstream-jwt-keys`

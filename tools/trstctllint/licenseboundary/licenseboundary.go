@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package licenseboundary enforces PACKAGING-007: BUSL-1.1 core files, MPL-2.0
-// client files under clients/, proprietary ee/ files, and no core imports of ee/.
+// client files under clients/, proprietary ee/ files, copied code
+// under its upstream license, and no core imports of ee/.
 package licenseboundary
 
 import (
@@ -20,6 +21,7 @@ const (
 	clientSPDX = "SPDX-License-Identifier: MPL-2.0"
 	eeSPDX     = "SPDX-License-Identifier: LicenseRef-trstctl-EE"
 	mitSPDX    = "SPDX-License-Identifier: MIT"
+	apacheSPDX = "SPDX-License-Identifier: Apache-2.0"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -95,6 +97,12 @@ func checkSPDX(pass *analysis.Pass, file *ast.File, sourcePath string, isEE, isC
 		}
 		return
 	}
+	if isCopiedWorkloadAPI(sourcePath) {
+		if !strings.Contains(header, apacheSPDX) || strings.Contains(header, coreSPDX) || strings.Contains(header, clientSPDX) || strings.Contains(header, eeSPDX) {
+			pass.Reportf(file.Package, "copied SPIFFE Workload API file must preserve upstream %s", apacheSPDX)
+		}
+		return
+	}
 	if isClient {
 		// The client tree (SDKs, embedded client, GitHub Action) stays MPL-2.0 so it
 		// can be embedded in a customer's own software without the core's BSL use
@@ -127,6 +135,17 @@ func isClientPath(sourcePath string) bool {
 
 func isEmbeddedPostgresSource(sourcePath string) bool {
 	return strings.HasPrefix(sourcePath, "third_party/embedded-postgres/")
+}
+
+// isCopiedWorkloadAPI names the one folder of generated code copied from
+// go-spiffe. It holds those two files and no code of this repository.
+func isCopiedWorkloadAPI(sourcePath string) bool {
+	switch sourcePath {
+	case "internal/protocols/spiffe/workloadpb/workload.pb.go",
+		"internal/protocols/spiffe/workloadpb/workload_grpc.pb.go":
+		return true
+	}
+	return false
 }
 
 func spdxHeaderWindow(body string) string {

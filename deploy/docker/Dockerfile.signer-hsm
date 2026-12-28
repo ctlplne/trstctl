@@ -92,8 +92,8 @@ COPY --from=build /out/trstctl-signer-hsm /usr/local/bin/trstctl-signer-hsm
 # PKCS#11 as well as the cloud KMS providers), run as a separate child process.
 COPY --from=build /out/licenses /usr/share/licenses/trstctl
 # The packages of this image and where their source is.
-RUN mkdir -p /usr/share/licenses/trstctl \
- && printf '%s\n' 'Debian packages in this image (name=version, source package). Copyright files: /usr/share/doc/<package>/.' 'Source: https://snapshot.debian.org/package/<source package>/<source version>/' '' > /usr/share/licenses/trstctl/OS_PACKAGES.txt \
- && dpkg-query -W -f '${Package}=${Version} (source ${source:Package} ${source:Version})\n' | sort >> /usr/share/licenses/trstctl/OS_PACKAGES.txt
+ARG VERSION=dev
+COPY deploy/docker/os-packages.sh /tmp/os-packages.sh
+RUN sh /tmp/os-packages.sh "${VERSION}" / /usr/share/licenses/trstctl/OS_PACKAGES.txt && rm /tmp/os-packages.sh
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/trstctl-signer-hsm"]

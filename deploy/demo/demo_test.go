@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1877,7 +1878,14 @@ func TestPartnerLabLicensedProfileDeliversAnOperatorLicenseTheCustomerWay(t *tes
 		}
 	}
 	dockerfile := read(t, "..", "docker", "Dockerfile")
-	for _, want := range []string{"ARG LICENSE_KEYS_B64=\"\"", "builtinPubKeysB64=${LICENSE_KEYS_B64} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}\" -o /out/trstctl ", "builtinPubKeysB64=${LICENSE_KEYS_B64}\" -o /out/trstctl-signer"} {
+	for _, program := range []string{"trstctl", "trstctl-signer"} {
+		// Other values may follow the license keys in the same -ldflags.
+		baked := regexp.MustCompile(`(?m)^RUN go build .*builtinPubKeysB64=\$\{LICENSE_KEYS_B64\}[ "].* -o /out/` + program + ` `)
+		if !baked.MatchString(dockerfile) {
+			t.Fatalf("Dockerfile must bake LICENSE_KEYS_B64 into the release %s", program)
+		}
+	}
+	for _, want := range []string{"ARG LICENSE_KEYS_B64=\"\""} {
 		if !strings.Contains(dockerfile, want) {
 			t.Fatalf("Dockerfile must bake LICENSE_KEYS_B64 into the release control plane and signer (%q missing)", want)
 		}

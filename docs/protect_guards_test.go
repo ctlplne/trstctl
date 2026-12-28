@@ -3962,7 +3962,7 @@ func TestSupplyChainStrengthGuardsStayRequired(t *testing.T) {
 		"cosign sign \"${repo}@${digest}\"",
 	)
 	check("Helm chart package helper", read(t, "../scripts/release/helm-chart-assets.sh"),
-		"helm package deploy/helm/trstctl", "--version \"$version\"", "--app-version \"$version\"",
+		"cp -R deploy/helm/trstctl", "helm package \"$work/trstctl\"", "--version \"$version\"", "--app-version \"$version\"",
 		"sha256sum -c", "shasum -a 256 -c")
 
 	makefile := read(t, "../Makefile")

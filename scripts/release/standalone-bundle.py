@@ -53,7 +53,8 @@ def main():
                        env=dict(os.environ, CGO_ENABLED="0", GOOS=goos, GOARCH=goarch), check=True)
         legal = Path(tmp, "licenses")
         subprocess.run([str(Path(__file__).resolve().parent / "legal-files.sh"), args.tag, str(legal), "--console",
-                        *(str(stage / name) for name in PROGRAMS)], check=True)
+                        *(str(stage / name) for name in PROGRAMS),
+                        str(EXAMPLE_SOURCE / "example-appliance.wasm")], check=True)
         legal_names = [name for name in LEGAL if (legal / name).is_file()]
         with archive.open("wb") as raw, gzip.GzipFile(fileobj=raw, filename="", mode="wb", mtime=0) as gz:
             with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tar:

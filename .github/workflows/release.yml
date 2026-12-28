@@ -35,11 +35,57 @@ env:
   MAX_IMAGE_BYTES: "300000000"
 
 jobs:
+  # First and short: what only the owner can set, and what stops a release
+  # anyway, so that nobody learns it after hours of tests. A secret that lives
+  # in an environment is read from that environment, so the two environments
+  # are named by jobs of their own below.
+  settings:
+    name: release / check the owner's settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the installer that the guides pin is an earlier commit
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: false
+
+      # Alone in its step: nothing else that this job runs sees the key.
+      - name: Check the owner's settings
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          TRSTCTL_LICENSE_KEYS_B64: ${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
+          AGENT_RELEASE_PUBLIC_KEY_B64: ${{ vars.AGENT_RELEASE_PUBLIC_KEY_B64 }}
+          AGENT_RELEASE_PRIVATE_KEY: ${{ secrets.AGENT_RELEASE_PRIVATE_KEY }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TERRAFORM_GPG_PRIVATE_KEY: ${{ secrets.TERRAFORM_GPG_PRIVATE_KEY }}
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+          WINDOWS_CODESIGN_URL: ${{ vars.WINDOWS_CODESIGN_URL }}
+        run: python3 -I scripts/release/check-owner-settings.py "$GITHUB_REF_NAME"
+
+      - name: Check the paid code list, the guides' installer and the release evidence
+        if: ${{ !cancelled() && github.ref_type == 'tag' }}
+        run: |
+          set -euo pipefail
+          status=0
+          go run ./tools/paidcode -release || status=1
+          python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-guides || status=1
+          python3 scripts/usability/verify-release-evidence.py --release-notes-text "trstctl ${GITHUB_REF_NAME}" || status=1
+          exit "$status"
+
   # v0.7 tags exercise the installer and Compose lanes. Full releases run the
   # captured soak, spine burst and served load gates. The exact commit must
   # also have all required main checks, including functional PAM and secrets.
   test:
     name: re-run test suite (gate the release)
+    needs: [settings]
     uses: ./.github/workflows/ci.yml
     with:
       release_gates: true
@@ -61,6 +107,7 @@ jobs:
   # looks for this draft and keeps it private until publish-release succeeds.
   draft-release:
     name: release / create draft GitHub release
+    needs: [settings]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -112,6 +159,7 @@ jobs:
 
   required-checks:
     name: required checks / live CI preflight
+    needs: [settings]
     runs-on: ubuntu-latest
     timeout-minutes: 90 # TEST-003 (waits for full CI/security contexts on the tag SHA)
     permissions:
@@ -881,6 +929,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: false
+
+      - name: Download and verify Go modules
+        run: scripts/ci/go-mod-download.sh && go mod verify
+
       - name: Verify and package the composite Action
         run: |
           set -euo pipefail
@@ -1163,6 +1220,9 @@ jobs:
           context: .
           file: deploy/docker/Dockerfile.${{ matrix.service }}
           platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
           outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true
           provenance: true
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
@@ -1549,6 +1609,76 @@ jobs:
             docker compose --env-file .env -f compose.yaml down --volumes
           fi
 
+  # The images hold packages under the GPL and LGPL. Their exact source goes
+  # onto the release page beside them, so that somebody without internet access
+  # gets it from the same place as the images.
+  os-sources:
+    name: image sources / collect + attach
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [image, hsm-signer-image, agent-pkcs11-image, compose-data-images]
+    permissions:
+      contents: write # attach the archive to the draft release
+      packages: read
+    outputs:
+      slsa_subjects: ${{ steps.slsa_subjects.outputs.encoded }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Collect the source of the GPL and LGPL packages in the images
+        run: |
+          set -euo pipefail
+          scripts/release/os-sources.py --platform linux/amd64 --platform linux/arm64 \
+            "$GITHUB_REF_NAME" dist/os-sources \
+            "${GHCR_IMAGE}:${GITHUB_REF_NAME}" \
+            "${GHCR_IMAGE}-signer-hsm:${GITHUB_REF_NAME}" \
+            "${GHCR_IMAGE}-agent-pkcs11:${GITHUB_REF_NAME}" \
+            "${GHCR_IMAGE}:eval-postgres-${GITHUB_REF_NAME}" \
+            "${GHCR_IMAGE}:eval-nats-${GITHUB_REF_NAME}"
+
+      - name: Compute SLSA subjects (image sources)
+        id: slsa_subjects
+        run: |
+          set -euo pipefail
+          subject_file="${RUNNER_TEMP}/trstctl-os-sources.subjects"
+          scripts/release/slsa-subjects.sh files "$subject_file" dist/os-sources/*
+          echo "encoded=$(scripts/release/slsa-subjects.sh encode "$subject_file")" >> "$GITHUB_OUTPUT"
+
+      - name: Attach the image sources to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
+          gh release upload "$GITHUB_REF_NAME" dist/os-sources/* --clobber
+
+  os-sources-provenance:
+    name: slsa / image sources provenance
+    needs: [os-sources]
+    if: ${{ github.ref_type == 'tag' }}
+    permissions:
+      contents: write
+      id-token: write
+      actions: read
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
+    with:
+      compile-generator: true
+      base64-subjects: ${{ needs.os-sources.outputs.slsa_subjects }}
+      provenance-name: trstctl-os-sources.intoto.jsonl
+      upload-assets: true
+      draft-release: "true"
+      upload-tag-name: ${{ github.ref_name }}
+
   # The privileged agent runs as a LocalSystem Windows service / root systemd unit
   # on customer infrastructure and holds an mTLS identity to the control plane, so
   # its release artifacts must be authenticated, not just shipped (SUPPLY-001). This
@@ -1641,7 +1771,7 @@ jobs:
       - name: Verify the checksum manifest
         run: |
           set -euo pipefail
-          for art in dist/trstctl-agent.exe dist/trstctl-agent.msi dist/SHA256SUMS; do
+          for art in dist/trstctl-agent.exe dist/trstctl-agent.msi dist/trstctl-agent-windows-licenses.zip dist/SHA256SUMS; do
             test -s "$art"
           done
           ( cd dist && sha256sum -c SHA256SUMS )
@@ -1664,6 +1794,15 @@ jobs:
             exit 1
           fi
           cmp dist/trstctl-agent.exe "${files[0]}"
+          # The installer and the zip carry the same license files.
+          unzip -q -d "$extracted/zip" dist/trstctl-agent-windows-licenses.zip
+          for legal in "$extracted/zip/licenses/"*; do
+            installed="$(find "$extracted" -type f -path "*/trstctl/licenses/$(basename "$legal")" -print)"
+            if [[ -z "$installed" ]] || ! cmp "$legal" "$installed"; then
+              echo "::error::the MSI does not install the license file $(basename "$legal")"
+              exit 1
+            fi
+          done
 
       - name: Compute SLSA subjects (Windows agent assets)
         id: slsa_subjects
@@ -1673,6 +1812,7 @@ jobs:
           scripts/release/slsa-subjects.sh files "$subject_file" \
             dist/trstctl-agent.exe \
             dist/trstctl-agent.msi \
+            dist/trstctl-agent-windows-licenses.zip \
             dist/SHA256SUMS
           echo "encoded=$(scripts/release/slsa-subjects.sh encode "$subject_file")" >> "$GITHUB_OUTPUT"
 
@@ -1693,6 +1833,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" \
             dist/trstctl-agent.exe \
             dist/trstctl-agent.msi \
+            dist/trstctl-agent-windows-licenses.zip \
             dist/SHA256SUMS \
             --clobber
 
@@ -1704,7 +1845,7 @@ jobs:
         run: |
           set -euo pipefail
           assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
-          for name in trstctl-agent.exe trstctl-agent.msi SHA256SUMS; do
+          for name in trstctl-agent.exe trstctl-agent.msi trstctl-agent-windows-licenses.zip SHA256SUMS; do
             present=false
             if grep -Fxq "$name" <<<"$assets"; then present=true; fi
             if [[ "$present" != "$SIGNED" ]]; then
@@ -1791,6 +1932,20 @@ jobs:
           ( cd dist/spire && sha256sum trstctl-spire-upstream-authority-linux-* > trstctl-spire-upstream-authority-SHA256SUMS )
           ( cd dist/spire && sha256sum -c trstctl-spire-upstream-authority-SHA256SUMS )
 
+      # The plugin is downloaded as a plain program, so its license files travel
+      # beside it, written from both builds.
+      - name: Package the license files of the plugin
+        run: |
+          set -euo pipefail
+          scripts/release/legal-files.sh "$GITHUB_REF_NAME" dist/spire-licenses \
+            dist/spire/trstctl-spire-upstream-authority-linux-amd64 \
+            dist/spire/trstctl-spire-upstream-authority-linux-arm64
+          scripts/release/legal-archive.py dist/spire-licenses dist/spire/trstctl-spire-upstream-authority-licenses.tar.gz
+          cd dist/spire
+          sha256sum trstctl-spire-upstream-authority-linux-* trstctl-spire-upstream-authority-licenses.tar.gz \
+            > trstctl-spire-upstream-authority-SHA256SUMS
+          sha256sum -c trstctl-spire-upstream-authority-SHA256SUMS
+
       - name: Compute SLSA subjects (SPIRE plugin assets)
         id: slsa_subjects
         run: |
@@ -1799,6 +1954,7 @@ jobs:
           scripts/release/slsa-subjects.sh files "$subject_file" \
             dist/spire/trstctl-spire-upstream-authority-linux-amd64 \
             dist/spire/trstctl-spire-upstream-authority-linux-arm64 \
+            dist/spire/trstctl-spire-upstream-authority-licenses.tar.gz \
             dist/spire/trstctl-spire-upstream-authority-SHA256SUMS
           echo "encoded=$(scripts/release/slsa-subjects.sh encode "$subject_file")" >> "$GITHUB_OUTPUT"
 
@@ -1815,6 +1971,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" \
             dist/spire/trstctl-spire-upstream-authority-linux-amd64 \
             dist/spire/trstctl-spire-upstream-authority-linux-arm64 \
+            dist/spire/trstctl-spire-upstream-authority-licenses.tar.gz \
             dist/spire/trstctl-spire-upstream-authority-SHA256SUMS \
             --clobber
 
@@ -1824,7 +1981,7 @@ jobs:
         run: |
           set -euo pipefail
           assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
-          for name in trstctl-spire-upstream-authority-linux-amd64 trstctl-spire-upstream-authority-linux-arm64 trstctl-spire-upstream-authority-SHA256SUMS; do
+          for name in trstctl-spire-upstream-authority-linux-amd64 trstctl-spire-upstream-authority-linux-arm64 trstctl-spire-upstream-authority-licenses.tar.gz trstctl-spire-upstream-authority-SHA256SUMS; do
             if ! grep -qx "$name" <<<"$assets"; then
               echo "::error::GitHub Release $GITHUB_REF_NAME is missing SPIRE plugin asset $name"
               exit 1
@@ -1974,6 +2131,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: false
+
+      - name: Download and verify Go modules
+        run: scripts/ci/go-mod-download.sh && go mod verify
+
       # The hash lock is compiled for this Python and platform (C0021).
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -1995,6 +2161,11 @@ jobs:
             -r scripts/release/python-sdk-release-requirements.txt
           sed -i "s/^version = \"[^\"]*\"/version = \"${VERSION}\"/" clients/sdk/python/pyproject.toml
           grep -q "^version = \"${VERSION}\"" clients/sdk/python/pyproject.toml
+          # The wheel and the source archive carry the license of clients/ and
+          # where their source is; setuptools takes both names up by itself.
+          scripts/release/legal-files.sh "$GITHUB_REF_NAME" dist/python-legal --client --source-only
+          cp dist/python-legal/LICENSE clients/sdk/python/LICENSE
+          cp dist/python-legal/SOURCE.txt clients/sdk/python/NOTICE.source.txt
           python3 -m build --no-isolation --outdir dist/python clients/sdk/python
           python3 -m twine check dist/python/*
 
@@ -2154,6 +2325,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: false
+
+      - name: Download and verify Go modules
+        run: scripts/ci/go-mod-download.sh && go mod verify
+
       # C0021: helm from its official archive, checked against a committed
       # SHA-256 before it runs.
       - name: Set up Helm
@@ -2242,6 +2422,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30 # Includes signed-out downloads of the complete release after publication.
     needs:
+      - settings
       - draft-release
       - test
       - required-checks
@@ -2279,6 +2460,8 @@ jobs:
       - sdk-packages-provenance
       - helm-chart
       - helm-chart-provenance
+      - os-sources
+      - os-sources-provenance
     permissions:
       contents: write # publish the draft release
     steps:
@@ -2362,6 +2545,7 @@ jobs:
           SLSA_TRSTCTL_PYTHON_SDK: ${{ needs.python-sdk.outputs.slsa_subjects }}
           SLSA_TRSTCTL_SDK_PACKAGES: ${{ needs.sdk-packages.outputs.slsa_subjects }}
           SLSA_TRSTCTL_HELM_CHART: ${{ needs.helm-chart.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_OS_SOURCES: ${{ needs.os-sources.outputs.slsa_subjects }}
         run: |
           set -euo pipefail
           [ -n "${RELEASE_ID}" ]
@@ -2405,6 +2589,8 @@ jobs:
             "trstctl-${GITHUB_REF_NAME#v}.tgz" \
             "trstctl-${GITHUB_REF_NAME#v}.tgz.sha256" \
             trstctl-helm-chart.intoto.jsonl \
+            trstctl-os-sources.intoto.jsonl \
+            "trstctl_${GITHUB_REF_NAME#v}_os-source.tar.gz" \
             "trstctl-agent-releases_${GITHUB_REF_NAME#v}.tar.gz"; do
             if ! grep -Fqx -- "$name" <<<"$assets"; then
               echo "::error::draft release ${GITHUB_REF_NAME} is missing ${name}; not publishing"

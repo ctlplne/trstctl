@@ -12,6 +12,20 @@ mkdir -p "$work/bin"
 cat > "$work/bin/go" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+# The notices of a provider are written from its build record, which a stand-in
+# program has not; tools/notices has its own tests.
+if [[ "$1" == env ]]; then exit 0; fi
+if [[ "$1" == run && "$2" == ./tools/notices ]]; then
+  while (($#)); do
+    if [[ "$1" == -out ]]; then
+      printf 'terms\n' > "$2/LICENSE"
+      printf 'notices\n' > "$2/THIRD_PARTY_NOTICES.txt"
+      printf 'source\n' > "$2/SOURCE.txt"
+    fi
+    shift
+  done
+  exit 0
+fi
 [[ "$1" == -C && "$2" == clients/terraform && "$3" == build ]]
 while (($#)); do
   if [[ "$1" == -o ]]; then
@@ -60,7 +74,7 @@ for platform in platforms:
     if platform.startswith('windows_'):
         name += '.exe'
     with zipfile.ZipFile(archive) as zf:
-        assert zf.namelist() == [name]
+        assert zf.namelist() == [name, 'LICENSE', 'SOURCE.txt', 'THIRD_PARTY_NOTICES.txt']
         assert zf.read(name) == f'provider {platform.replace("_", "/")}\n'.encode()
 assert len(list(out.glob('*.zip'))) == len(platforms)
 assert (out / 'terraform-provider-trstctl_0.7.2_SHA256SUMS.sig').read_text() == 'test signature\n'

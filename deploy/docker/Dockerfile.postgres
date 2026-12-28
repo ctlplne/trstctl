@@ -32,6 +32,16 @@ RUN mkdir -p /out/trust \
  && CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o /tmp/trust/trustbundle ./internal/trustbundlecmd/trustbundle \
  && /tmp/trust/trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 112
 
+# The license files of what trstctl adds to the base image, and the license of
+# the program the base image was chosen for, which it does not ship itself.
+ARG VERSION=dev
+ARG COMMIT=none
+COPY LICENSE NOTICE ./
+COPY tools/notices ./tools/notices
+RUN CGO_ENABLED=0 GOFLAGS=-mod=mod go run ./tools/notices -source-only \
+      -version "${VERSION}" -commit "${COMMIT}" -out /out/licenses \
+ && cp tools/notices/texts/postgresql-16.15/COPYRIGHT /out/licenses/LICENSE.PostgreSQL
+
 FROM scratch AS patches
 # The pinned Alpine packages in this stage come from ALPINE_MIRROR (TOOL-O1).
 ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
@@ -54,4 +64,8 @@ RUN rm -f /usr/local/bin/gosu && test ! -e /usr/local/bin/gosu
 # The image's trust store: Mozilla's current websites roots and nothing on the
 # distrust list, built by the trust stage above.
 COPY --from=trust /out/trust/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=trust /out/licenses /usr/share/licenses/trstctl
+ARG VERSION=dev
+COPY deploy/docker/os-packages.sh /tmp/os-packages.sh
+RUN --network=none sh /tmp/os-packages.sh "${VERSION}" / /usr/share/licenses/trstctl/OS_PACKAGES.txt && rm /tmp/os-packages.sh
 USER postgres

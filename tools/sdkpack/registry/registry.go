@@ -159,6 +159,26 @@ func readFiles(repo string, files []string, prefix string) (map[string][]byte, e
 	return out, nil
 }
 
+// ReadFolder reads the regular files of a folder, keyed by their names.
+func ReadFolder(dir string) (map[string][]byte, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{}
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name())) // #nosec G304 -- the license files that the release script wrote (CWE-22)
+		if err != nil {
+			return nil, err
+		}
+		out[e.Name()] = raw
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("registry: %s holds no file", dir)
+	}
+	return out, nil
+}
+
 // ReadFileList reads a newline-separated list of repo-relative paths, as
 // `git ls-files` prints them.
 func ReadFileList(path string) ([]string, error) {

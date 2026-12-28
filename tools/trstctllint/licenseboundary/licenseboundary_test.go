@@ -3,7 +3,10 @@
 package licenseboundary
 
 import (
+	"go/ast"
 	"testing"
+
+	"golang.org/x/tools/go/analysis"
 )
 
 func TestRepoSourcePathIgnoresCheckoutParentNames(t *testing.T) {
@@ -85,6 +88,34 @@ func TestVendoredEmbeddedPostgresLicenseBoundaryIsExact(t *testing.T) {
 	} {
 		if isEmbeddedPostgresSource(path) {
 			t.Fatalf("unrelated source acquired the MIT boundary: %s", path)
+		}
+	}
+}
+
+// Copied code keeps its own terms in its header. The exception is the two
+// generated files of one folder: not another file there, not another folder.
+func TestCopiedWorkloadAPIKeepsItsUpstreamLicense(t *testing.T) {
+	reported := func(path, header string) int {
+		count := 0
+		pass := &analysis.Pass{Report: func(analysis.Diagnostic) { count++ }}
+		checkSPDX(pass, &ast.File{}, path, false, false, "// "+header+"\n\npackage x\n")
+		return count
+	}
+	const folder = "internal/protocols/spiffe/workloadpb/"
+	for _, name := range []string{"workload.pb.go", "workload_grpc.pb.go"} {
+		if reported(folder+name, apacheSPDX) != 0 {
+			t.Errorf("%s with its upstream license was reported", name)
+		}
+		if reported(folder+name, coreSPDX) != 1 {
+			t.Errorf("%s under the core license was accepted", name)
+		}
+	}
+	for _, path := range []string{folder + "extra.go", "internal/protocols/spiffe/grpc.go", "internal/api/workload.pb.go"} {
+		if reported(path, apacheSPDX) != 1 {
+			t.Errorf("%s was allowed to carry %s", path, apacheSPDX)
+		}
+		if reported(path, coreSPDX) != 0 {
+			t.Errorf("%s under the core license was reported", path)
 		}
 	}
 }

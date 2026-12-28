@@ -876,6 +876,10 @@ dist-windows: ## Build the Windows agent + MSI, remote-sign when WINDOWS_CODESIG
 	else \
 		echo ">> WINDOWS_CODESIGN_URL not set; leaving trstctl-agent.exe unsigned"; \
 	fi
+	@# The license files of the program: inside the installer, and in a zip beside
+	@# the plain download.
+	bash scripts/release/legal-files.sh "$(VERSION)" $(DIST_DIR)/licenses $(DIST_DIR)/trstctl-agent.exe
+	python3 scripts/release/legal-archive.py $(DIST_DIR)/licenses $(DIST_DIR)/trstctl-agent-windows-licenses.zip
 	@# Native WiX v3 supports all service and upgrade elements in the template.
 	@if command -v candle.exe >/dev/null 2>&1 && command -v light.exe >/dev/null 2>&1; then \
 		set -eu; \
@@ -895,7 +899,7 @@ dist-windows: ## Build the Windows agent + MSI, remote-sign when WINDOWS_CODESIG
 		echo ">> built Windows executable; use native WiX v3 on Windows for the MSI"; \
 	fi
 	@echo ">> publish SHA-256 sums"
-	@( cd $(DIST_DIR) && sha256sum $$(ls trstctl-agent.exe trstctl-agent.msi 2>/dev/null) > SHA256SUMS && cat SHA256SUMS )
+	@( cd $(DIST_DIR) && sha256sum $$(ls trstctl-agent.exe trstctl-agent.msi trstctl-agent-windows-licenses.zip 2>/dev/null) > SHA256SUMS && cat SHA256SUMS )
 
 .PHONY: tools
 tools: ## Install developer tooling (golangci-lint v2, govulncheck, actionlint)

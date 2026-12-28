@@ -14,6 +14,7 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   `revoke-leftovers`).
 - A certificate transparency source saved with the other discovery sources is polled without a second step.
 - The certificate page, the identity and the identity list say when the next renewal is planned and why.
+- Every download now carries its license texts and notices or has them beside it, the Windows installer, SPIRE plugin, Terraform provider, SDKs, chart and images included, and each release publishes the source of the GPL and LGPL packages of its images.
 - Approving an assistant's request now shows every argument, hides only what may hold a secret, says what the change would do, and refuses impossible changes before anybody is asked. The assistant reads why issuing, renewing, installing, delivering or notifying failed, searches the audit log newest first, and `notifications channels test` needs no request body.
 
 ### Highlights

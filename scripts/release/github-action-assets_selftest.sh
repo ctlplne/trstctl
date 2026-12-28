@@ -31,7 +31,9 @@ digest, listed = (first / checksum_name).read_text().strip().split(maxsplit=1)
 assert listed == archive_name
 assert digest == hashlib.sha256((first / archive_name).read_bytes()).hexdigest()
 with tarfile.open(first / archive_name, 'r:gz') as bundle:
-    assert bundle.getnames() == expected
+    legal = ['clients/github-action/LICENSE', 'clients/github-action/SOURCE.txt']
+    assert bundle.getnames() == expected + legal
+    assert bundle.extractfile(legal[0]).read().startswith(b'Mozilla Public License Version 2.0\n')
     for relative in expected:
         assert bundle.extractfile(relative).read() == (root / relative).read_bytes()
 PY

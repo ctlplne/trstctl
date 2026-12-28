@@ -14,7 +14,13 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
-helm package deploy/helm/trstctl --destination "$out" --version "$version" --app-version "$version"
+# The chart carries the license and the source address beside its templates.
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cp -R deploy/helm/trstctl "$work/trstctl"
+scripts/release/legal-files.sh "$tag" "$work/legal" --source-only
+cp "$work"/legal/* "$work/trstctl/"
+helm package "$work/trstctl" --destination "$out" --version "$version" --app-version "$version"
 chart="$out/trstctl-$version.tgz"
 test -s "$chart"
 metadata="$(helm show chart "$chart")"

@@ -30,9 +30,24 @@ const (
 	ownModule       = "trstctl.com/trstctl"
 	repositoryURL   = "https://github.com/ctlplne/trstctl"
 	embeddedPGPath  = ownModule + "/third_party/embedded-postgres"
+	workloadPBPath  = ownModule + "/internal/protocols/spiffe/workloadpb"
 	sessionBPFPath  = ownModule + "/internal/agent/sessionobserve"
 	paidPackagePath = ownModule + "/ee/"
+	// bpfLicenseSection is what the compiled observer object declares to the
+	// kernel, so a program that carries it carries the object.
+	bpfLicenseSection = "Dual BSD/GPL"
 )
+
+// copied lists code of other people that sits in this tree. A program that holds
+// the package also holds their terms.
+var copied = []struct{ pkg, name, version, dir string }{
+	{embeddedPGPath, "embedded-postgres (vendored in third_party/)", "", "third_party/embedded-postgres"},
+	{workloadPBPath, "SPIFFE Workload API code copied from go-spiffe (changed, in internal/protocols/spiffe/workloadpb)",
+		"v2.6.0", "internal/protocols/spiffe/workloadpb"},
+}
+
+// wasmMagic starts every WebAssembly module.
+var wasmMagic = []byte("\x00asm")
 
 var legalFile = regexp.MustCompile(`(?i)^(licen[sc]e|copying|notice|patents|copyright)([-._].*)?$`)
 
@@ -67,6 +82,12 @@ type options struct {
 	console  bool
 	version  string
 	commit   string
+	// client marks a package of the clients/ tree, which is under the Mozilla
+	// Public License 2.0 and holds nothing of the rest of the repository.
+	client bool
+	// sourceOnly marks a package that holds files of this repository and no
+	// program.
+	sourceOnly bool
 }
 
 // inspect reads the programs' own build records, the same records the SBOM
@@ -76,7 +97,17 @@ func inspect(o options) (artifact, error) {
 	seen := map[string]bool{}
 	others := map[string]component{}
 	for _, path := range o.binaries {
-		info, err := buildinfo.ReadFile(path)
+		body, err := os.ReadFile(path) // #nosec G304 -- developer tool reading the programs it is pointed at (CWE-22)
+		if err != nil {
+			return a, err
+		}
+		if bytes.HasPrefix(body, wasmMagic) {
+			if err := wasmComponents(o, path, body, others); err != nil {
+				return a, err
+			}
+			continue
+		}
+		info, err := buildinfo.Read(bytes.NewReader(body))
 		if err != nil {
 			return a, fmt.Errorf("read the build record of %s: %w", path, err)
 		}
@@ -101,18 +132,25 @@ func inspect(o options) (artifact, error) {
 			return a, err
 		}
 		others[goc.name+goc.version] = goc
-		body, err := os.ReadFile(path) // #nosec G304 -- developer tool reading the programs it is pointed at (CWE-22)
-		if err != nil {
-			return a, err
-		}
 		a.paid = a.paid || bytes.Contains(body, []byte(paidPackagePath))
-		a.bpf = a.bpf || bytes.Contains(body, []byte(sessionBPFPath+"."))
-		if bytes.Contains(body, []byte(embeddedPGPath+".")) {
-			c, err := readTexts("embedded-postgres (vendored in third_party/)", "", filepath.Join(o.root, "third_party/embedded-postgres"))
+		for _, tree := range copied {
+			if !bytes.Contains(body, []byte(tree.pkg+".")) {
+				continue
+			}
+			c, err := readTexts(tree.name, tree.version, filepath.Join(o.root, tree.dir))
 			if err != nil {
 				return a, err
 			}
 			others[c.name] = c
+		}
+		if bytes.Contains(body, []byte(sessionBPFPath+".")) && bytes.Contains(body, []byte(bpfLicenseSection)) {
+			c, err := readTexts("TLS session observer (eBPF program, GPL-2.0-only OR BSD-3-Clause)", "",
+				filepath.Join(o.root, "internal/agent/sessionobserve/bpf"))
+			if err != nil {
+				return a, err
+			}
+			others[c.name] = c
+			a.bpf = true
 		}
 	}
 	if o.console {
@@ -132,7 +170,38 @@ func inspect(o options) (artifact, error) {
 	}
 	byName(a.modules)
 	byName(a.others)
+	if o.client && a.paid {
+		return a, errors.New("a client package holds paid code")
+	}
 	return a, nil
+}
+
+// wasmComponents names what a WebAssembly module carries of other people's
+// work. Such a module has no Go build record; its compiler writes its name into
+// the "producers" section, and the text of each compiler release is kept beside
+// this tool.
+func wasmComponents(o options, path string, body []byte, others map[string]component) error {
+	version, err := tinyGoVersion(body)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	c, err := readTexts("TinyGo runtime and standard library", version,
+		filepath.Join(o.root, "tools/notices/texts/tinygo-"+version))
+	if err != nil {
+		return err
+	}
+	others[c.name+c.version] = c
+	return nil
+}
+
+var tinyGoProducer = regexp.MustCompile(`TinyGo.([0-9]+\.[0-9]+\.[0-9]+)`)
+
+func tinyGoVersion(body []byte) (string, error) {
+	m := tinyGoProducer.FindSubmatch(body)
+	if m == nil {
+		return "", errors.New("a WebAssembly module that TinyGo did not build: its notices are not known")
+	}
+	return string(m[1]), nil
 }
 
 func moduleComponent(o options, dep, mod *debug.Module) (component, error) {
@@ -170,7 +239,7 @@ func readTexts(name, version, dir string) (component, error) {
 		if !e.Type().IsRegular() || !legalFile.MatchString(e.Name()) || strings.HasSuffix(e.Name(), ".go") {
 			continue
 		}
-		body, err := os.ReadFile(filepath.Join(dir, e.Name())) // #nosec G304 -- developer tool reading dependency license files (CWE-22)
+		body, err := os.ReadFile(filepath.Join(dir, e.Name())) // #nosec G304 G703 -- developer tool reading dependency license files (CWE-22)
 		if err != nil {
 			return c, err
 		}
@@ -220,19 +289,13 @@ func write(o options, a artifact, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- public files in a package (CWE-276)
 		return err
 	}
-	files := map[string][]byte{}
-	copies := map[string]string{licenseName: "LICENSE", noticeName: "NOTICE"}
-	if a.paid {
-		copies[eeLicenseName] = "ee/LICENSE"
+	files, err := termsFiles(o, a)
+	if err != nil {
+		return err
 	}
-	for name, source := range copies {
-		body, err := os.ReadFile(filepath.Join(o.root, source)) // #nosec G304 -- developer tool reading the repository (CWE-22)
-		if err != nil {
-			return err
-		}
-		files[name] = body
+	if !o.sourceOnly {
+		files[thirdPartyName] = thirdParty(o, a)
 	}
-	files[thirdPartyName] = thirdParty(o, a)
 	files[sourceName] = sourceText(o, a)
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil { // #nosec G306 -- public files in a package (CWE-276)
@@ -240,6 +303,41 @@ func write(o options, a artifact, dir string) error {
 		}
 	}
 	return nil
+}
+
+// termsFiles are the license texts of this repository that go with an artifact.
+func termsFiles(o options, a artifact) (map[string][]byte, error) {
+	sources := map[string]string{licenseName: "LICENSE", noticeName: "NOTICE"}
+	if o.client {
+		sources = map[string]string{licenseName: "LICENSE"}
+	}
+	if a.paid {
+		sources[eeLicenseName] = "ee/LICENSE"
+	}
+	files := map[string][]byte{}
+	for name, source := range sources {
+		body, err := os.ReadFile(filepath.Join(o.root, source)) // #nosec G304 -- developer tool reading the repository (CWE-22)
+		if err != nil {
+			return nil, err
+		}
+		if o.client {
+			if body, err = mozillaText(body); err != nil {
+				return nil, err
+			}
+		}
+		files[name] = body
+	}
+	return files, nil
+}
+
+// mozillaText is the unmodified Mozilla Public License 2.0 that the
+// repository's LICENSE file ends with: the terms of the clients/ tree.
+func mozillaText(license []byte) ([]byte, error) {
+	i := bytes.Index(license, []byte("\nMozilla Public License Version 2.0\n====="))
+	if i < 0 {
+		return nil, errors.New("LICENSE no longer holds the text of the Mozilla Public License 2.0")
+	}
+	return license[i+1:], nil
 }
 
 func thirdParty(o options, a artifact) []byte {
@@ -302,30 +400,35 @@ func check(o options, a artifact, dir string) error {
 	read := func(name string) ([]byte, error) {
 		return os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- developer tool reading the folder it is pointed at (CWE-22)
 	}
-	same := map[string]string{licenseName: "LICENSE", noticeName: "NOTICE"}
-	if a.paid {
-		same[eeLicenseName] = "ee/LICENSE"
+	terms, err := termsFiles(o, a)
+	if err != nil {
+		return err
 	}
-	for name, source := range same {
+	for name, want := range terms {
 		got, err := read(name)
 		if err != nil {
 			return fmt.Errorf("missing %s: %w", name, err)
 		}
-		want, err := os.ReadFile(filepath.Join(o.root, source)) // #nosec G304 -- developer tool reading the repository (CWE-22)
+		if !bytes.Equal(got, want) {
+			return fmt.Errorf("%s differs from the repository's terms for this package", name)
+		}
+	}
+	if o.client {
+		for _, name := range []string{eeLicenseName, noticeName} {
+			if _, err := read(name); !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("%s does not belong in a client package", name)
+			}
+		}
+	}
+	if !o.sourceOnly {
+		notices, err := read(thirdPartyName)
 		if err != nil {
 			return err
 		}
-		if !bytes.Equal(got, want) {
-			return fmt.Errorf("%s differs from %s", name, source)
-		}
-	}
-	notices, err := read(thirdPartyName)
-	if err != nil {
-		return err
-	}
-	for _, c := range append(append([]component{}, a.modules...), a.others...) {
-		if !bytes.Contains(notices, []byte("\n"+c.name+" "+c.version+"\n")) {
-			return fmt.Errorf("%s does not name %s %s, which the programs carry", thirdPartyName, c.name, c.version)
+		for _, c := range append(append([]component{}, a.modules...), a.others...) {
+			if !bytes.Contains(notices, []byte("\n"+c.name+" "+c.version+"\n")) {
+				return fmt.Errorf("%s does not name %s %s, which the programs carry", thirdPartyName, c.name, c.version)
+			}
 		}
 	}
 	source, err := read(sourceName)

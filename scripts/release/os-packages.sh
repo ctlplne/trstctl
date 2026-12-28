@@ -185,8 +185,12 @@ for arch in $arches; do
 		esac
 		case "$product" in
 			agent) scripts/release/legal-files.sh "$version_input" "${stage}/licenses" "${stage}/trstctl-agent" ;;
-			server) scripts/release/legal-files.sh "$version_input" "${stage}/licenses" --console \
-				"${stage}/trstctl" "${stage}/trstctl-signer" "${stage}/trstctl-cli" ;;
+			server)
+				# The signed agent builds that the package carries are programs of it too.
+				carried=()
+				if [ -n "$releases" ]; then carried=("$releases/$version_input"/trstctl-agent_*); fi
+				scripts/release/legal-files.sh "$version_input" "${stage}/licenses" --console \
+					"${stage}/trstctl" "${stage}/trstctl-signer" "${stage}/trstctl-cli" ${carried[@]+"${carried[@]}"} ;;
 		esac
 		deb="${pkg_name}_${version}_${arch}.deb"
 		rpm="${pkg_name}-${version}-1.${rpm_arch}.rpm"

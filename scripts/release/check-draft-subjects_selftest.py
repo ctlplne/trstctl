@@ -33,11 +33,12 @@ evidence = ["trstctl-chaos-evidence.txt", "npm-audit-dependency-surfaces.json",
             "embedded-postgres-security-linux-amd64.tar.gz"]
 env["EVIDENCE_HASHES"] = encoded(evidence)
 names = list(evidence)
-windows = ["trstctl-agent.exe", "trstctl-agent.msi", "SHA256SUMS"]
+windows = ["trstctl-agent.exe", "trstctl-agent.msi", "trstctl-agent-windows-licenses.zip", "SHA256SUMS"]
 for producer in ("trstctl-standalone", "trstctl-cli", "trstctl-agent-unix", "trstctl-os-packages",
                  "trstctl-agent-macos", "trstctl-github-action", "trstctl-container-and-manifest",
                  "trstctl-agent-windows", "trstctl-spire-upstream-authority", "terraform-provider-trstctl",
-                 "trstctl-python-sdk", "trstctl-sdk-packages", "trstctl-helm-chart"):
+                 "trstctl-python-sdk", "trstctl-sdk-packages", "trstctl-helm-chart",
+                 "trstctl-os-sources"):
     names.append(producer + ".intoto.jsonl")
     key = "SLSA_" + producer.upper().replace("-", "_")
     if producer == "trstctl-container-and-manifest":

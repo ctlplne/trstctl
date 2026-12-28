@@ -3,6 +3,7 @@
 package docker
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -14,6 +15,15 @@ func assertPostgresPatchConstruction(t *testing.T, df string) {
 	for _, problem := range postgresPatchConstructionErrors(df) {
 		t.Error(problem)
 	}
+}
+
+// reviewedPostgresRuns are the only commands the PostgreSQL Dockerfile starts.
+var reviewedPostgresRuns = []string{
+	`RUN --network=none apk add --no-network /tmp/trstctl-postgres-patches/*.apk \`,
+	"RUN rm -f /usr/local/bin/gosu && test ! -e /usr/local/bin/gosu",
+	`RUN mkdir -p /out/trust \`,
+	`RUN CGO_ENABLED=0 GOFLAGS=-mod=mod go run ./tools/notices -source-only \`,
+	`RUN --network=none sh /tmp/os-packages.sh "${VERSION}" / /usr/share/licenses/trstctl/OS_PACKAGES.txt && rm /tmp/os-packages.sh`,
 }
 
 func postgresPatchConstructionErrors(df string) []string {
@@ -43,17 +53,25 @@ func postgresPatchConstructionErrors(df string) []string {
 		"COPY --from=trust-source /ca-certificates-bundle-20261020-r0.apk /tmp/trust/ca-certificates-bundle.apk",
 		"trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 112",
 		"COPY --from=trust /out/trust/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt",
+		// The image's license files: the texts of what trstctl adds, written in
+		// the trust stage, and the list of the base packages, written from the
+		// final package database without network.
+		"COPY LICENSE NOTICE ./",
+		"COPY tools/notices ./tools/notices",
+		"COPY --from=trust /out/licenses /usr/share/licenses/trstctl",
+		"COPY deploy/docker/os-packages.sh /tmp/os-packages.sh",
+		"&& cp tools/notices/texts/postgresql-16.15/COPYRIGHT /out/licenses/LICENSE.PostgreSQL",
 	}
 	for _, want := range required {
 		if !strings.Contains(df, want) {
 			problems = append(problems, "missing immutable PostgreSQL package construction: "+want)
 		}
 	}
-	if strings.Count(df, "ADD ") != 7 || strings.Count(df, "COPY ") != 7 || strings.Count(df, " apk add ") != 1 {
+	if strings.Count(df, "ADD ") != 7 || strings.Count(df, "COPY ") != 11 || strings.Count(df, " apk add ") != 1 {
 		problems = append(problems, "unexpected PostgreSQL package input or installation command")
 	}
 	for _, line := range strings.Split(df, "\n") {
-		if strings.HasPrefix(line, "RUN ") && line != `RUN --network=none apk add --no-network /tmp/trstctl-postgres-patches/*.apk \` && line != "RUN rm -f /usr/local/bin/gosu && test ! -e /usr/local/bin/gosu" && line != `RUN mkdir -p /out/trust \` {
+		if strings.HasPrefix(line, "RUN ") && !slices.Contains(reviewedPostgresRuns, line) {
 			problems = append(problems, "unreviewed PostgreSQL runtime construction: "+line)
 		}
 	}

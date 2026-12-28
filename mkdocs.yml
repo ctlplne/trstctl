@@ -181,6 +181,7 @@ nav:
           - Accepted advisory debt: security-exceptions.md
           - Dependency freshness: security/dependency-freshness.md
           - Supply chain: supply-chain.md
+          - Cut a release: releasing.md
           - Branch protection and required checks: branch-protection.md
           - Signing service design: design/signing-service.md
           - PCAS conformance: pcas-succession.md

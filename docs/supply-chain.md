@@ -4,6 +4,24 @@ trstctl ships a signed, attested, scanned supply chain. This page is the
 source of truth for what is signed, what is scanned, and how to verify it —
 nothing here is aspirational, and every gate below runs in CI.
 
+## License files and source in every package
+
+Each file that a release publishes carries its license texts, the notices of
+what is inside and where its source is, or has them beside it when it is a plain
+program (`trstctl-agent-windows-licenses.zip` and
+`trstctl-spire-upstream-authority-licenses.tar.gz`). The notices are written from
+the built programs. Files from `clients/` carry the Mozilla Public License 2.0
+alone. In the images they are in `/usr/share/licenses/trstctl/`, and
+`OS_PACKAGES.txt` there lists the packages of the base system.
+
+The images hold packages under the GPL and LGPL. Each release publishes their
+exact source as `trstctl_<version>_os-source.tar.gz`, with its build record
+`trstctl-os-sources.intoto.jsonl`. Download it together with the images when you
+take them into a network without internet access. The source of trstctl and of
+its Mozilla Public License modules is `trstctl_<version>_source.tar.gz`.
+
+[Cut a release](releasing.md) is the page for maintainers.
+
 ## Signed, reproducible releases
 
 A version tag (`vX.Y.Z`) drives `.github/workflows/release.yml`, which:

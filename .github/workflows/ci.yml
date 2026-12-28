@@ -2177,6 +2177,33 @@ jobs:
       - name: Try every paid feature with the locks removed
         run: scripts/ci/paid-locks-removed.py
 
+  # The license states on the files as a release builds them, with a key that
+  # exists only during the job.
+  license-release-rehearsal:
+    name: license states on the release archive and package
+    if: ${{ !inputs.release_gates_only && !inputs.windows_agent_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        env:
+          GOTOOLCHAIN: local # see the note at the top of this workflow
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: true
+      - name: Prefetch dependencies (retries a transient module-proxy failure)
+        run: scripts/ci/go-mod-download.sh
+
+      - name: Take the finished archive and package through every license state
+        run: |
+          set -euo pipefail
+          TRSTCTL_NFPM_INSTALL_DIR="${RUNNER_TEMP}/nfpm" scripts/release/install-nfpm.sh
+          TRSTCTL_NFPM="${RUNNER_TEMP}/nfpm/nfpm" scripts/ci/license-release-rehearsal.sh
+
   # OPS-RESTORE-001: the full DR loop must work every PR — backup from a
   # populated instance, restore through the shipped binary's flags into a
   # fresh instance, boot it, read old data, issue NEW credentials, and prove a
@@ -3133,6 +3160,14 @@ jobs:
             --set nats.url='tls://nats:4222' --set nats.existingSecret=trstctl-nats-identity --set kek.generate=true \
             --set signer.auth.tokenCommand=/opt/trstctl-auth/bin/signer-token-provider
 
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        env:
+          GOTOOLCHAIN: local # see the note at the top of this workflow
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: false
+
       - name: Verify release chart package version and checksum
         run: bash scripts/release/helm-chart-assets_selftest.sh
 
@@ -3144,6 +3179,12 @@ jobs:
 
       - name: Verify pinned SLSA builder configuration
         run: python3 scripts/release/slsa-workflow_selftest.py
+
+      - name: Verify that a release with a missing setting stops at its start
+        run: python3 scripts/release/check-owner-settings_selftest.py
+
+      - name: Verify that the table of release files refuses a bad release
+        run: python3 scripts/release/artifact-manifest_selftest.py
 
       # Expand the exact release template before a tag is cut. This parses
       # the Compose model locally and never starts a service or pulls an image.

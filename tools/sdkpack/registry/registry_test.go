@@ -76,7 +76,7 @@ func TestGoModuleTree(t *testing.T) {
 	})
 	writeTree(t, repo, map[string]string{"sdk/go/untracked.go": "package sdk\n"})
 	at := time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC)
-	pkg, err := GoModule(repo, files, "sdk/go", "example.test/sdk", "v1.2.3", at, out)
+	pkg, err := GoModule(repo, files, "sdk/go", "example.test/sdk", "v1.2.3", nil, at, out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,10 +100,10 @@ func TestGoModuleTree(t *testing.T) {
 			t.Fatalf("%s = %q, %v", name, raw, err)
 		}
 	}
-	if _, err := GoModule(repo, files, "sdk/go", "example.test/other", "v1.2.3", at, out); err == nil {
+	if _, err := GoModule(repo, files, "sdk/go", "example.test/other", "v1.2.3", nil, at, out); err == nil {
 		t.Fatal("a module path the go.mod does not declare was packaged")
 	}
-	if _, err := GoModule(repo, files, "sdk/go", "example.test/sdk", "1.2.3", at, out); err == nil {
+	if _, err := GoModule(repo, files, "sdk/go", "example.test/sdk", "1.2.3", nil, at, out); err == nil {
 		t.Fatal("a Go version without its v was packaged")
 	}
 }
@@ -151,7 +151,7 @@ where = ["src"]
 		"sdk/py/src/demo_sdk/sub/__init__.py":            "",
 		"sdk/py/src/demo_sdk/sub/data/template.json.txt": "{}",
 	})
-	pkg, err := Wheel(repo, files, "sdk/py", "1.4.0", out)
+	pkg, err := Wheel(repo, files, "sdk/py", "1.4.0", nil, out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,10 +335,10 @@ func TestRegistriesHoldSeveralVersions(t *testing.T) {
 	writeTree(t, repo, map[string]string{"x.jar": "jar", "x.pom": "<project/>"})
 	at := time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC)
 	for _, v := range []string{"1.10.0", "1.2.0", "1.9.3"} {
-		if _, err := GoModule(repo, files, "g", "example.test/m", "v"+v, at, out); err != nil {
+		if _, err := GoModule(repo, files, "g", "example.test/m", "v"+v, nil, at, out); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Wheel(repo, files, "p", v, out); err != nil {
+		if _, err := Wheel(repo, files, "p", v, nil, out); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := Maven(jar, pom, "com.example", "demo", v, at, out); err != nil {
@@ -357,5 +357,41 @@ func TestRegistriesHoldSeveralVersions(t *testing.T) {
 	if err != nil || !strings.Contains(string(meta), "<latest>1.10.0</latest>") ||
 		!strings.Contains(string(meta), "<version>1.2.0</version>\n      <version>1.9.3</version>\n      <version>1.10.0</version>") {
 		t.Fatalf("Maven metadata = %s, %v", meta, err)
+	}
+}
+
+// Every package carries the license files that it is given: the module at its
+// root, the wheel in its dist-info folder with the metadata naming them.
+func TestPackagesCarryTheirLicenseFiles(t *testing.T) {
+	repo, out := t.TempDir(), t.TempDir()
+	files := writeTree(t, repo, map[string]string{
+		"go/go.mod":              "module example.test/m\n\ngo 1.22\n",
+		"py/pyproject.toml":      "[project]\nname = \"x-y\"\nlicense = { text = \"MPL-2.0\" }\n",
+		"py/README.md":           "read me",
+		"py/src/x_y/__init__.py": "",
+	})
+	legal := map[string][]byte{"LICENSE": []byte("terms"), "SOURCE.txt": []byte("source")}
+	at := time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC)
+	module, err := GoModule(repo, files, "go", "example.test/m", "v1.0.0", legal, at, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wheel, err := Wheel(repo, files, "py", "1.0.0", legal, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for pkg, folder := range map[Package]string{module: "example.test/m@v1.0.0/", wheel: "x_y-1.0.0.dist-info/licenses/"} {
+		entries := zipFiles(t, filepath.Join(out, filepath.FromSlash(pkg.File)))
+		for name, want := range legal {
+			if got := entries[folder+name]; !bytes.Equal(got, want) {
+				t.Errorf("%s holds %q as %s%s", pkg.File, got, folder, name)
+			}
+		}
+	}
+	metadata := string(zipFiles(t, filepath.Join(out, filepath.FromSlash(wheel.File)))["x_y-1.0.0.dist-info/METADATA"])
+	for _, want := range []string{"Metadata-Version: 2.4\n", "License: MPL-2.0\n", "License-File: LICENSE\n", "License-File: SOURCE.txt\n"} {
+		if !strings.Contains(metadata, want) {
+			t.Errorf("METADATA lacks %q", want)
+		}
 	}
 }
