@@ -614,9 +614,9 @@ func pamCheckoutNotRetiredAlert(c store.PAMCheckout, ref, why string) (orchestra
 	payload, err := json.Marshal(notify.Alert{
 		Kind: notify.KindCheckoutRotationBlocked, TenantID: c.TenantID, OperationID: key,
 		Subject: c.TargetType + "/" + c.TargetID, Severity: notify.AlertSeverityCritical,
-		Detail: fmt.Sprintf("Check-out %s of %s/%s, shown to %s, has ended, and %s still signs in or still exists: the rotation "+
-			"that should retire it did not (%s). %s Or remove it at the target, or change its password there.",
-			c.RequestID, c.TargetType, c.TargetID, c.RequestedBy, account, why, next),
+		Detail: fmt.Sprintf("The check-out of %s/%s, shown to %s, has ended (check-out %s), and %s still signs in or still exists: "+
+			"the rotation that should retire it did not (%s). %s Or remove it at the target, or change its password there.",
+			c.TargetType, c.TargetID, c.RequestedBy, c.RequestID, account, why, next),
 	})
 	if err != nil {
 		return orchestrator.Entry{}, err
@@ -633,10 +633,10 @@ func pamCheckoutRotationBlockedAlert(c store.PAMCheckout, cause error) (orchestr
 	payload, err := json.Marshal(notify.Alert{
 		Kind: notify.KindCheckoutRotationBlocked, TenantID: c.TenantID, OperationID: key,
 		Subject: c.TargetType + "/" + c.TargetID, Severity: notify.AlertSeverityCritical,
-		Detail: fmt.Sprintf("Check-out %s of %s/%s, revealed to %s, passed its deadline and its credential still signs in: "+
-			"the rotation that retires it could not be queued (%s). Restore the account's rotation provider or role, "+
+		Detail: fmt.Sprintf("The check-out of %s/%s, revealed to %s, passed its deadline (check-out %s) and its credential "+
+			"still signs in: the rotation that retires it could not be queued (%s). Restore the account's rotation provider or role, "+
 			"or rotate the account; the check-out ends at the next expiry tick once a rotation can be queued.",
-			c.RequestID, c.TargetType, c.TargetID, c.RequestedBy, why),
+			c.TargetType, c.TargetID, c.RequestedBy, c.RequestID, why),
 	})
 	if err != nil {
 		return orchestrator.Entry{}, err

@@ -2053,6 +2053,15 @@ workspace, then global. A manual rule only applies when selected explicitly.
 This lookup sends nothing. Check a real delivery receipt before relying on
 a channel.
 
+A message that goes out names people, certificates, identities, destinations,
+agents and sessions, and ends with the page to act on. Set the public address of
+the installation to get a link; without it the message names the page. Mail,
+Slack, Teams and webhook messages carry people's names. Paging, ticket and
+collector channels get the records' IDs for people, and a message to one person
+who may not read people (`access:read`) does too. A webhook also lists the ID
+behind each name in `references`. The queued alert keeps only IDs, so a message
+sent after a person was erased does not name them.
+
 For an approval request, open **Review details**. A reviewer can see the
 target, action, status and deadline. Check the requested change in
 **Approvals** before acting. If the status is unavailable, ask a reviewer

@@ -41,6 +41,7 @@ import (
 	"trstctl.com/trstctl/internal/servedstatus"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenancy"
+	"trstctl.com/trstctl/internal/ticketintake"
 )
 
 // The served job claim protocol (epic A1).
@@ -2396,6 +2397,9 @@ func (a *agentService) projectClaimedJobPayload(job store.AgentJob) ([]byte, err
 }
 
 func (a *agentService) projectClaimedJobPayloadContext(ctx context.Context, job store.AgentJob) ([]byte, error) {
+	if job.Destination == ticketintake.NoteJobKind {
+		return a.nameTicketDecider(ctx, job)
+	}
 	if job.Destination == relay.KindADCSNestedGroups || job.Destination == relay.KindADCSEndpointProbe {
 		if a.orch == nil {
 			return nil, errors.New("AD CS nested source verifier is unavailable")

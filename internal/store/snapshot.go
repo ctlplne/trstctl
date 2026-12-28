@@ -480,7 +480,9 @@ import (
 // certificates were used, how old a sign-in may be before a person's own keys rest, and which
 // certificate on a destination a person called theirs, and which emergency certificates
 // somebody asked to revoke; an earlier snapshot has no value for any of these columns.
-const SnapshotFormatVersion = 179
+// Version 180 keeps which keys people make for their own assistants; an earlier snapshot
+// has no value for that column.
+const SnapshotFormatVersion = 180
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 

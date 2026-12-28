@@ -11798,6 +11798,26 @@ export const messages = {
     defaultMessage: "A key lets the command line, an SDK or the assistant act as you, with no more than your own rights. It ends on its own.",
     description: "Explains personal access keys.",
   },
+  "ownKeys.assistant": { defaultMessage: "For my own assistant", description: "Choice that makes a key for the person's assistant." },
+  "ownKeys.assistantName": { defaultMessage: "Name of the assistant", description: "Field for what the records call the assistant." },
+  "ownKeys.assistantReads": {
+    defaultMessage: "This key reads and changes nothing. Choose nothing to let it read all that you can read, except secret values.",
+    description: "What an assistant's key may do when the organization allows reading only.",
+  },
+  "ownKeys.assistantPropose": {
+    defaultMessage:
+      "Choose nothing to let this key read all that you can read, except secret values. A change that the assistant asks for is only a proposal, which a person decides.",
+    description: "What an assistant's key may do when the organization allows proposals.",
+  },
+  "ownKeys.assistantOff": {
+    defaultMessage: "Your organization lets only administrators make keys for assistants. Ask an administrator for one.",
+    description: "Shown instead of the assistant choice.",
+  },
+  "ownKeys.assistantKey": { defaultMessage: "For the assistant {name}", description: "Marks a key in the list as an assistant's." },
+  "ownKeys.assistantRule": { defaultMessage: "Keys that people make for their own assistants", description: "Organization setting." },
+  "ownKeys.assistantRuleOff": { defaultMessage: "Only administrators make them", description: "Organization setting choice." },
+  "ownKeys.assistantRuleRead": { defaultMessage: "Allowed for reading only", description: "Organization setting choice." },
+  "ownKeys.assistantRulePropose": { defaultMessage: "Allowed to read and to propose changes", description: "Organization setting choice." },
   "ownKeys.create": { defaultMessage: "Create key", description: "Button that makes a personal key." },
   "ownKeys.copyNow": { defaultMessage: "Copy the key now. It is shown only once.", description: "Above a newly made key." },
   "ownKeys.hide": { defaultMessage: "Done, hide it", description: "Button that hides a newly made key." },

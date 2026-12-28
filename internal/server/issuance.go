@@ -529,6 +529,9 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 			if m.Destination == notify.DestinationApproval && d.slackApprovals != nil {
 				var alert notify.Alert
 				if json.Unmarshal(m.Payload, &alert) == nil {
+					if d.notifications != nil {
+						alert = d.notifications.Worded(ctx, "slack", alert)
+					}
 					posted, err := d.slackApprovals(ctx, m.TenantID, alert)
 					if err != nil {
 						return err

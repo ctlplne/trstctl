@@ -327,6 +327,8 @@ type DeliveryReceiptLedger interface {
 // retry (at-least-once).
 type Dispatcher struct {
 	linkBase      string
+	names         NameLookup
+	mayReadPeople MayReadPeople
 	expiryOwners  *ExpiryOwners
 	channels      []Notifier
 	resolver      PolicyResolver
@@ -527,6 +529,7 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		maxParallelChannels = 16
 		perChannelTimeout   = 5 * time.Second
 	)
+	words := d.wordings(ctx, alert)
 	type channelResult struct {
 		index      int
 		err        error
@@ -550,10 +553,11 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 				channelCtx, sent := netsec.TraceSend(channelCtx)
 				attempt := ready[index]
 				var err error
+				worded := words.forChannel(attempt.notifier.Name())
 				if channel, ok := attempt.notifier.(DeliveryNotifier); ok {
-					err = channel.NotifyDelivery(channelCtx, alert, attempt.receipt)
+					err = channel.NotifyDelivery(channelCtx, worded, attempt.receipt)
 				} else {
-					err = attempt.notifier.Notify(channelCtx, alert)
+					err = attempt.notifier.Notify(channelCtx, worded)
 				}
 				cancel()
 				// An error status, a refusal before the request was written, or a
@@ -1034,12 +1038,12 @@ func FormatMessage(a Alert) string {
 	if a.Kind == KindApprovalRequest && strings.Contains(a.Detail, "\n") {
 		// The detail says who asks for what, one fact to a line. The subject is
 		// only the internal resource identifier the approval is bound to.
-		return "Approval requested: " + a.Detail
+		return "Approval requested: " + a.Detail + linkAfter(a, "\n")
 	}
 	if (a.Kind == KindOwnershipRoleRequest || a.Kind == KindKeyCompromised || a.Kind == KindCompromiseDeclared || a.Kind == KindEmergencyCertificate ||
 		a.Kind == KindProviderAccess || a.Kind == KindSitesHandedOver || a.Kind == KindAccessReviewWaiting) && a.Detail != "" {
 		// Whole sentences: who asks for what, and what to do.
-		return a.Detail
+		return a.Detail + linkAfter(a, " — ")
 	}
 	if a.Kind == KindUrgentRisk && strings.Contains(a.Detail, "\n") {
 		// A message that ends a scan lists its findings one to a line under its summary.
@@ -1047,7 +1051,7 @@ func FormatMessage(a Alert) string {
 		if owner := ownerLabel(a); owner != "" {
 			line += " — owner " + owner
 		}
-		return line + "\n" + a.Detail
+		return line + "\n" + a.Detail + linkAfter(a, "\n")
 	}
 	var b strings.Builder
 	switch a.Kind {
@@ -1180,7 +1184,11 @@ func FormatMessage(a Alert) string {
 	}
 	if refs := a.ContainmentReferences(); refs != nil {
 		if refs.IdentityID != "" {
-			b.WriteString(" [identity " + refs.IdentityID + "]")
+			name := refs.IdentityID
+			if a.IdentityName != "" {
+				name = flattenText(a.IdentityName)
+			}
+			b.WriteString(" [identity " + name + "]")
 		}
 		if refs.CertificateFingerprint != "" {
 			b.WriteString(" [certificate SHA-256 " + refs.CertificateFingerprint + "]")
@@ -1192,7 +1200,8 @@ func FormatMessage(a Alert) string {
 	if a.Detail != "" {
 		b.WriteString(" — " + a.Detail)
 	}
-	if a.RecordingPath != "" {
+	// A link to the recording's page stands for its path.
+	if a.RecordingPath != "" && !strings.Contains(a.Link, a.RecordingPath) {
 		b.WriteString(" — recording: " + a.RecordingPath)
 	}
 	if a.Kind == KindCertificateExpiry {
@@ -1200,7 +1209,15 @@ func FormatMessage(a Alert) string {
 			b.WriteString(" — " + link)
 		}
 	}
-	return b.String()
+	return b.String() + linkAfter(a, " — ")
+}
+
+// linkAfter is the way to the page, set off from what stands before it.
+func linkAfter(a Alert, separator string) string {
+	if a.Link == "" {
+		return ""
+	}
+	return separator + a.Link
 }
 
 // CertificateLink says where a person finds the certificate of an alert in the console: the

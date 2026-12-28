@@ -55380,9 +55380,17 @@
       },
       "OwnAPIKeyRequest": {
         "properties": {
+          "assistant": {
+            "description": "Ask for a key for your own assistant. It works only with the assistant interface.",
+            "type": "boolean"
+          },
           "expires_at": {
             "description": "Left out, the key lasts as long as the organization allows.",
             "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "description": "What the records call your assistant; \"assistant\" when left out.",
             "type": "string"
           },
           "scopes": {
@@ -55392,9 +55400,6 @@
             "type": "array"
           }
         },
-        "required": [
-          "scopes"
-        ],
         "type": "object"
       },
       "Owner": {
@@ -65477,6 +65482,15 @@
       },
       "PersonalKeySetting": {
         "properties": {
+          "assistant_keys": {
+            "description": "Which keys people make for their own assistants: none, keys that only read (the default), or also keys that propose changes. A change that leaves it out keeps it.",
+            "enum": [
+              "off",
+              "read",
+              "propose"
+            ],
+            "type": "string"
+          },
           "edit_revision": {
             "description": "Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first.",
             "type": "string"

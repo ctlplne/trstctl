@@ -348,7 +348,7 @@ func TestServedSlackAppApprovesFromButtonsN8(t *testing.T) {
 		t.Fatalf("recorded Slack decision = %+v %v", message, err)
 	}
 	stand.mu.Lock()
-	updated := len(stand.updates) == 1 && strings.Contains(fmt.Sprint(stand.updates[0]["text"]), "approved by slack-reviewer@example.test")
+	updated := len(stand.updates) == 1 && strings.Contains(fmt.Sprint(stand.updates[0]["text"]), "slack-reviewer@example.test approved the request to issue n8-api.example.test (request ")
 	if updated {
 		decided, _ := json.Marshal(stand.updates[0]["blocks"])
 		updated = strings.HasSuffix(string(decided), `{"elements":[{"text":"Powered by trstctl","type":"mrkdwn"}],"type":"context"}]`)
@@ -445,7 +445,8 @@ func TestServedSlackAppApprovesFromButtonsN8(t *testing.T) {
 	stand.mu.Lock()
 	deniedText := fmt.Sprint(stand.updates[len(stand.updates)-1]["text"])
 	stand.mu.Unlock()
-	if !strings.Contains(deniedText, "denied by slack-reviewer@example.test: the change window is closed") {
+	if !strings.Contains(deniedText, "slack-reviewer@example.test denied the request to issue n8l2-api.example.test (request ") ||
+		!strings.HasSuffix(deniedText, "Reason: the change window is closed") {
 		t.Fatalf("the denied message reads %q", deniedText)
 	}
 

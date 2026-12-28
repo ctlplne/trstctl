@@ -5,6 +5,7 @@ import { useAuth } from "@/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { hasPermission } from "@/lib/access";
 import { api, type PersonalKeySetting } from "@/lib/api";
@@ -70,6 +71,17 @@ export function PersonalKeyRule() {
             value={setting.sign_in_days ?? 30}
             onChange={(event) => setSetting({ ...setting, sign_in_days: Number(event.target.value) })}
           />
+        </label>
+        <label className="grid gap-1">
+          {t("ownKeys.assistantRule")}
+          <Select
+            value={setting.assistant_keys ?? "read"}
+            onChange={(event) => setSetting({ ...setting, assistant_keys: event.target.value as PersonalKeySetting["assistant_keys"] })}
+          >
+            <option value="off">{t("ownKeys.assistantRuleOff")}</option>
+            <option value="read">{t("ownKeys.assistantRuleRead")}</option>
+            <option value="propose">{t("ownKeys.assistantRulePropose")}</option>
+          </Select>
         </label>
         <Button type="submit" variant="outline" size="sm" disabled={busy}>
           {t("ownKeys.save")}

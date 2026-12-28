@@ -31329,12 +31329,16 @@ export interface components {
             items: components["schemas"]["OutboxReconciliationConflict"][];
         };
         OwnAPIKeyRequest: {
+            /** @description Ask for a key for your own assistant. It works only with the assistant interface. */
+            assistant?: boolean;
             /**
              * Format: date-time
              * @description Left out, the key lasts as long as the organization allows.
              */
             expires_at?: string;
-            scopes: string[];
+            /** @description What the records call your assistant; "assistant" when left out. */
+            name?: string;
+            scopes?: string[];
         };
         Owner: {
             /**
@@ -34167,6 +34171,11 @@ export interface components {
             to_state?: string;
         };
         PersonalKeySetting: {
+            /**
+             * @description Which keys people make for their own assistants: none, keys that only read (the default), or also keys that propose changes. A change that leaves it out keeps it.
+             * @enum {string}
+             */
+            assistant_keys?: "off" | "read" | "propose";
             /** @description Changes when a field that an edit replaces changes. Send it in If-Match with an edit to have the edit refused when somebody else changed the record first. */
             edit_revision?: string;
             enabled: boolean;

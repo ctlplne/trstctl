@@ -31,8 +31,37 @@ trstctl-cli ai status
 
 ## 2. Create a key for the assistant
 
-Do not give the assistant your own token or an access key. Make a **key for an
-assistant**. It is a different kind of credential:
+Do not give the assistant your own token or an access key. Make a **key for your
+own assistant**; you need no administrator for it. In the console, open the account
+menu, choose **My access keys**, tick **For my own assistant**, give it a name and
+create the key. On the command line, save this as `my-assistant.json`:
+
+```json
+{ "assistant": true, "name": "chat" }
+```
+
+```
+trstctl-cli access my-keys create -f my-assistant.json
+```
+
+The key reads what you can read, except secret values, and changes nothing. It never
+does more than you may do now, ends within your organization's limit for your own
+keys, shows administrators that it is yours, and stops when you leave. Revoke it
+with `trstctl-cli access my-keys revoke <id> --force`.
+
+An administrator decides what people may make, with
+`trstctl-cli access my-keys set-rule -f rule.json`:
+
+```json
+{ "enabled": true, "assistant_keys": "read" }
+```
+
+`read` (the default) allows keys that only read, `propose` also keys that can ask
+for changes (see [step 7](#7-let-it-propose-changes)), and `off` leaves assistant
+keys to administrators. `"enabled": false` switches off every kind of key that
+people make for themselves. A change applies to new keys.
+
+A key for an assistant is a different kind of credential:
 
 - Only the assistant interface accepts it (`trstctl-cli mcp serve` and
   `trstctl-cli mcp tools`). The API, the command line, the console, the
@@ -50,8 +79,9 @@ assistant**. It is a different kind of credential:
 A release of trstctl without this kind of key does not accept it. After you go
 back to such a release, the assistant stops working until you upgrade again.
 
-In the console, open **Access**, choose **Create access key** and select **This
-key is for an AI assistant**. On the command line, save the request as
+An administrator can also make one for a team, with any scopes they hold. In the
+console, open **Access**, choose **Create access key** and select **This key is for
+an AI assistant**. On the command line, save the request as
 `assistant-key.json`:
 
 ```json

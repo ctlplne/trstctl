@@ -14965,7 +14965,9 @@ OutboxReconciliationConflictList = TypedDict(
 OwnAPIKeyRequest = TypedDict(
     'OwnAPIKeyRequest',
     {
+        'assistant': bool,
         'expires_at': str,
+        'name': str,
         'scopes': list[str],
     },
     total=False,
@@ -18064,6 +18066,7 @@ PendingApprovalRequest = TypedDict(
 PersonalKeySetting = TypedDict(
     'PersonalKeySetting',
     {
+        'assistant_keys': str,
         'edit_revision': str,
         'enabled': bool,
         'max_lifetime_days': int,

@@ -303,15 +303,21 @@ type Alert struct {
 	Place string `json:"place,omitempty"`
 	// LinkBase is the public address of the console, set by the dispatcher for one
 	// delivery. It is never stored or sent on.
-	LinkBase           string    `json:"-"`
-	NotAfter           time.Time `json:"not_after,omitempty"`
-	Detail             string    `json:"detail,omitempty"`
-	Severity           string    `json:"severity,omitempty"`
-	RoutingPolicyID    string    `json:"routing_policy_id,omitempty"`
-	TargetChannel      string    `json:"target_channel,omitempty"`
-	TestChannelBinding string    `json:"test_channel_binding,omitempty"`
-	ThresholdDays      *int      `json:"threshold_days,omitempty"`
-	OwnerID            string    `json:"owner_id,omitempty"`
+	LinkBase string `json:"-"`
+	// Link leads to the page to act on, IdentityName is what the identity is called, and
+	// References are the IDs behind the names in the texts. All three are set for one
+	// delivery, never stored.
+	Link               string           `json:"link,omitempty"`
+	IdentityName       string           `json:"-"`
+	References         []AlertReference `json:"references,omitempty"`
+	NotAfter           time.Time        `json:"not_after,omitempty"`
+	Detail             string           `json:"detail,omitempty"`
+	Severity           string           `json:"severity,omitempty"`
+	RoutingPolicyID    string           `json:"routing_policy_id,omitempty"`
+	TargetChannel      string           `json:"target_channel,omitempty"`
+	TestChannelBinding string           `json:"test_channel_binding,omitempty"`
+	ThresholdDays      *int             `json:"threshold_days,omitempty"`
+	OwnerID            string           `json:"owner_id,omitempty"`
 	// MoreOwnerIDs are further owners whose names are in what the alert is about.
 	MoreOwnerIDs []string `json:"more_owner_ids,omitempty"`
 	OwnerName    string   `json:"owner_name,omitempty"`

@@ -1121,7 +1121,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		{EventProviderAccessConsented, 1}: providerAccessConsent,
 		{EventControlPlaneKeygenSet, 1}:   controlPlaneKeygen,
 		{EventPersonalKeysSet, 1}: privacyRules(privacyRule("/enabled", opaque), privacyRule("/max_lifetime_seconds", opaque),
-			privacyRule("/sign_in_max_age_seconds", opaque), privacyRule("/set_by", exact), privacyRule("/set_at", opaque)),
+			privacyRule("/sign_in_max_age_seconds", opaque), privacyRule("/assistant_keys", opaque), privacyRule("/set_by", exact), privacyRule("/set_at", opaque)),
 		{EventACMECAAPolicySet, 1}:                                   acmeCAAPolicy,
 		{EventSingleOperatorSet, 1}:                                  singleOperator,
 		{EventProviderPermissionsSet, 1}:                             providerPermissions,

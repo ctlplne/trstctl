@@ -500,9 +500,32 @@ func (s *Store) CountActiveAPITokensForSubject(ctx context.Context, tenantID, su
 	return n, err
 }
 
+// ListOwnAPIKeysPage returns the keys that are a person's own: those made for their
+// name, and those they made for their assistants, whose names start with assistantPrefix.
+func (s *Store) ListOwnAPIKeysPage(ctx context.Context, tenantID, afterID, person, assistantPrefix string, includeRevoked bool, limit int) ([]APITokenRecord, error) {
+	return s.listAPITokens(ctx, tenantID, afterID,
+		`(subject = $3 OR (minted_by = $3 AND starts_with(subject, $6)))`, person, includeRevoked, limit, assistantPrefix)
+}
+
+// APITokenSubjectOfAnother reports whether somebody other than person made a key under
+// this subject that still counts.
+func (s *Store) APITokenSubjectOfAnother(ctx context.Context, tenantID, subject, person string) (bool, error) {
+	var taken bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM api_tokens WHERE tenant_id = $1 AND subject = $2 AND minted_by <> $3
+			AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))`, tenantID, subject, person).Scan(&taken)
+	})
+	return taken, err
+}
+
 // ListAPITokensPage returns a tenant-scoped page of token metadata. It never
 // returns token secrets.
 func (s *Store) ListAPITokensPage(ctx context.Context, tenantID, afterID, subject string, includeRevoked bool, limit int) ([]APITokenRecord, error) {
+	return s.listAPITokens(ctx, tenantID, afterID, `($3 = '' OR subject = $3)`, subject, includeRevoked, limit)
+}
+
+// listAPITokens pages the keys that match, a fixed condition on the parameter $3.
+func (s *Store) listAPITokens(ctx context.Context, tenantID, afterID, match, value string, includeRevoked bool, limit int, more ...any) ([]APITokenRecord, error) {
 	var out []APITokenRecord
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
@@ -512,11 +535,11 @@ func (s *Store) ListAPITokensPage(ctx context.Context, tenantID, afterID, subjec
 			   FROM api_tokens
 			  WHERE tenant_id = $1
 			    AND id > $2
-			    AND ($3 = '' OR subject = $3)
+			    AND `+match+`
 			    AND ($4 OR revoked_at IS NULL)
 			    AND ($4 OR expires_at IS NULL OR expires_at > now())
 			  ORDER BY api_tokens.id LIMIT $5`,
-			tenantID, afterID, subject, includeRevoked, limit)
+			append([]any{tenantID, afterID, value, includeRevoked, limit}, more...)...)
 		if err != nil {
 			return err
 		}

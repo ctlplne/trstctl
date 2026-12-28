@@ -329,7 +329,13 @@ func (c *Channel) NotifyDelivery(ctx context.Context, alert notify.Alert, delive
 	}
 	// The reserved domain is an identifier namespace, not a delivery address.
 	messageID := "<" + crypto.SHA256Base64URL(binding) + "@trstctl.invalid>"
-	body := notify.FormatMessage(alert) + expiryReview(alert, delivery)
+	// Approvals, role requests, provider notices and owner records end with their own
+	// link below; every other message carries the one the alert has.
+	text := alert
+	if path, _ := consolePath(alert.Kind); path != "" || alert.Kind == notify.KindApprovalRequest && alert.RequestBinding != "" {
+		text.Link = ""
+	}
+	body := notify.FormatMessage(text) + expiryReview(alert, delivery)
 	// A shared SMTP receiver is not an authenticated reviewer. Include
 	// only a same-console path, never an approval token or a guessed host.
 	if alert.Kind == notify.KindApprovalRequest && alert.TenantID != "" && alert.RequestBinding != "" {

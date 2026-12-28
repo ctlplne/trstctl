@@ -10869,8 +10869,10 @@ export interface OutboxReconciliationConflictList {
 }
 
 export interface OwnAPIKeyRequest {
+  assistant?: boolean;
   expires_at?: string;
-  scopes: string[];
+  name?: string;
+  scopes?: string[];
 }
 
 export interface Owner {
@@ -13048,6 +13050,7 @@ export interface PendingApprovalRequest {
 }
 
 export interface PersonalKeySetting {
+  assistant_keys?: "off" | "read" | "propose";
   edit_revision?: string;
   enabled: boolean;
   max_lifetime_days?: number;

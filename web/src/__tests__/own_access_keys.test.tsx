@@ -61,6 +61,28 @@ describe("a person's own access keys", () => {
     expect(await within(dialog).findByText("You have no access keys.")).toBeInTheDocument();
   });
 
+  it("makes a key for the person's own assistant, which reads only", async () => {
+    apiMock.ownAPIKeys.mockResolvedValueOnce({ items: [] }).mockResolvedValue({ items: [{ ...key, subject: "assistant:chat" }] });
+    apiMock.createOwnAPIKey.mockResolvedValue({ ...key, token: "shown-once" });
+    const user = userEvent.setup();
+    show(<MyAccessKeysDialog onClose={vi.fn()} returnFocusRef={createRef()} />);
+    await user.click(screen.getByLabelText("For my own assistant"));
+    await user.type(screen.getByLabelText("Name of the assistant"), "chat");
+    expect(screen.queryByLabelText(/certs:request/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(apiMock.createOwnAPIKey).toHaveBeenCalledWith({ assistant: true, name: "chat", scopes: [] }, expect.any(String));
+    expect(await screen.findByText("For the assistant chat")).toBeInTheDocument();
+  });
+
+  it("says who makes assistant keys when people may not", async () => {
+    auth.user.permissions = ["access:read"];
+    apiMock.ownAPIKeys.mockResolvedValue({ items: [] });
+    apiMock.personalKeys.mockResolvedValue({ enabled: true, assistant_keys: "off" });
+    show(<MyAccessKeysDialog onClose={vi.fn()} returnFocusRef={createRef()} />);
+    expect(await screen.findByText(/only administrators make keys for assistants/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("For my own assistant")).not.toBeInTheDocument();
+  });
+
   it("repeats a request whose answer was lost under the same key and says why it was refused", async () => {
     apiMock.ownAPIKeys.mockResolvedValue({ items: [] });
     apiMock.createOwnAPIKey.mockRejectedValue(new ApiError(403, JSON.stringify({ detail: "your organization has switched personal access keys off" })));

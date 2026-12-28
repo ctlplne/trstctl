@@ -250,6 +250,13 @@ func TestMigration0723KeepsThePersonalKeyRule(t *testing.T) {
 		 VALUES ($1, true, 86400, 'admin', '2026-12-01T08:00:00Z')`)
 }
 
+// A rule set before people made keys for their assistants allows keys that only read.
+func TestMigration0728LetsAssistantKeysRead(t *testing.T) {
+	addedColumnKeepsRows(t, 728, "tenant_personal_keys", "assistant_keys", "read",
+		`INSERT INTO tenant_personal_keys (tenant_id, enabled, max_lifetime_seconds, set_by, set_at)
+		 VALUES ($1, true, 86400, 'admin', '2026-12-01T08:00:00Z')`)
+}
+
 // An emergency certificate that was reconciled before has no serial recorded, and nobody
 // asked to revoke it.
 func TestMigration0726KeepsEmergencyCertificates(t *testing.T) {

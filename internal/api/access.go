@@ -543,7 +543,7 @@ func (a *API) listAPITokens(w http.ResponseWriter, r *http.Request) {
 	}
 	subject := r.URL.Query().Get("subject")
 	includeRevoked := r.URL.Query().Get("include_revoked") == "true"
-	a.writeAPITokenPage(w, r, tenantID, after, subject, includeRevoked, limit)
+	a.writeAPITokenPage(w, r, tenantID, after, subject, includeRevoked, false, limit)
 }
 
 //trstctl:mutation

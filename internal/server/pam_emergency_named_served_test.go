@@ -136,7 +136,7 @@ func TestServedEmergencyAccessNotifiesEachApproverByNameA258L2(t *testing.T) {
 		if strings.Contains(msg, reason) {
 			t.Fatalf("N0256: the notice to %s carries the tenant-written reason:\n%s", address, msg)
 		}
-		if !strings.Contains(msg, "To: "+address+"\r\n") || !strings.Contains(msg, "You are notified as an approver") || !strings.Contains(msg, responderSubject) {
+		if !strings.Contains(msg, "To: "+address+"\r\n") || !strings.Contains(msg, "You are notified as an approver") || !strings.Contains(msg, "oncall <oncall.a258l2@ops.example> opened emergency access") {
 			t.Fatalf("the notice to %s reads:\n%s", address, msg)
 		}
 	}

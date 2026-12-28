@@ -1121,14 +1121,23 @@
   "schema": "OwnAPIKeyRequest",
   "fields": [
    {
+    "name": "assistant",
+    "type": "boolean",
+    "description": "Ask for a key for your own assistant"
+   },
+   {
     "name": "expires_at",
     "type": "string (date-time)",
     "description": "Left out, the key lasts as long as the organization allows"
    },
    {
+    "name": "name",
+    "type": "string",
+    "description": "What the records call your assistant; \"assistant\" when left out"
+   },
+   {
     "name": "scopes",
-    "type": "array of string",
-    "required": true
+    "type": "array of string"
    }
   ]
  },
@@ -12825,6 +12834,16 @@
  "PUT /api/v1/access/personal-keys": {
   "schema": "PersonalKeySetting",
   "fields": [
+   {
+    "name": "assistant_keys",
+    "type": "string",
+    "enum": [
+     "off",
+     "read",
+     "propose"
+    ],
+    "description": "Which keys people make for their own assistants: none, keys that only read (the default), or also keys that propose changes"
+   },
    {
     "name": "edit_revision",
     "type": "string",
