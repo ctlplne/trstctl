@@ -198,10 +198,12 @@ export const messages = {
     defaultMessage: "Sites that cannot be moved from here: {count}. Each says why. Replace those certificates where they are managed.",
     description: "Summary of a move's sites by what they need.",
   },
-  "move.truncated": {
-    defaultMessage: "Only the first {count} sites are listed. Move these, then list the sites again.",
+  "move.page": {
+    defaultMessage: "Sites {from} to {to} of {total}. {more} more follow. One move takes the sites of one page.",
     description: "Moving the certificates of one authority.",
   },
+  "move.pageBack": { defaultMessage: "Previous sites", description: "Moving the certificates of one authority." },
+  "move.pageNext": { defaultMessage: "Next sites", description: "Moving the certificates of one authority." },
   "move.newAuthority": { defaultMessage: "New authority", description: "Moving the certificates of one authority." },
   "move.choose": { defaultMessage: "Choose", description: "Moving the certificates of one authority." },
   "move.rule": { defaultMessage: "Rule for the new certificates", description: "Moving the certificates of one authority." },
@@ -312,7 +314,7 @@ export const messages = {
     description: "Moving the certificates of one authority.",
   },
   "move.leftovers.superseded": {
-    defaultMessage: "{name}: serial {serial}, issued by {issuer}, ends {end}. A renewal replaced it.",
+    defaultMessage: "{name}: serial {serial}, issued by {issuer}, ends {end}. Nothing uses it any more.",
     description: "Moving the certificates of one authority.",
   },
   "move.leftovers.revoke": {

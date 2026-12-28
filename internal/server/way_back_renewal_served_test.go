@@ -17,8 +17,18 @@ import (
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
+
+// After going back, the certificate that the site serves is the current one of the inventory
+// and the one that was taken back is not, so the site can be moved a second time.
+func TestServedASiteThatWasTakenBackCanMoveAgain(t *testing.T) {
+	for _, way := range []string{"move taken back, moved again", "failed install taken back, moved again",
+		"one destination rolled back, moved again", "one destination rolled back, delivered again", "restore not yet settled, moved again"} {
+		t.Run(way, func(t *testing.T) { runWayBack(t, way) })
+	}
+}
 
 // Every way back from a move leaves the site renewed: a move to another authority, a way
 // back, and then the renewal that falls due is issued by the authority of before. The
@@ -211,9 +221,12 @@ func runWayBack(t *testing.T, way string) {
 	}
 	var moved view
 	call(http.MethodPost, "/api/v1/lifecycle/issuer-moves", move, http.StatusCreated, &moved)
-	installed := way == "move taken back" || way == "one destination rolled back" || way == "move taken back after a late confirmation"
+	way, again := strings.CutSuffix(way, ", moved again")
+	way, redelivered := strings.CutSuffix(way, ", delivered again")
+	second := ""
+	installed := way == "restore not yet settled" || way == "move taken back" || way == "one destination rolled back" || way == "move taken back after a late confirmation"
 	if installed {
-		host(transport.JobOutcomeVerified)
+		second = host(transport.JobOutcomeVerified)
 	} else if way == "listener check failed" {
 		host(transport.JobOutcomeVerifyFailed)
 	} else {
@@ -231,6 +244,31 @@ func runWayBack(t *testing.T, way string) {
 	for _, identity := range identities {
 		if identity.ID != replacement {
 			source.ID = identity.ID
+		}
+	}
+
+	if way == "restore not yet settled" {
+		// The receipt of the restore is recorded and the program stops before it records what
+		// that changed. The next sweep does it, once.
+		d, err := h.srv.issuanceDispatch()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.recordConnectorDelivery(ctx, h.tenant, connectorDeliveryEvidence{IdentityID: &replacement, Destination: "connector.rollback",
+			Connector: "nginx", Target: name, Fingerprint: first, IdempotencyKey: "way-back-unsettled", Attempts: 1}, "rolled_back", "rolled_back"); err != nil {
+			t.Fatal(err)
+		}
+		recorded := eventCount(t, h.log, h.tenant, projections.EventCertificateInServiceAgain)
+		if got, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, second); err != nil || got.Status != "active" || recorded != 0 {
+			t.Fatalf("before the sweep: %+v, %d events, %v", got, recorded, err)
+		}
+		for range 2 {
+			if _, err := h.srv.runLifecycleOnceAt(ctx, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := eventCount(t, h.log, h.tenant, projections.EventCertificateInServiceAgain); got != 1 {
+			t.Fatalf("the sweep recorded what the restore changed %d times", got)
 		}
 	}
 
@@ -255,6 +293,83 @@ func runWayBack(t *testing.T, way string) {
 		call(http.MethodPost, "/api/v1/connectors/targets/"+target.ID+"/rollback",
 			map[string]any{"identity_id": replacement, "reason": "a client does not trust it"}, http.StatusOK, nil)
 		restore()
+	}
+
+	status := func(fingerprint string) string {
+		t.Helper()
+		certificate, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, fingerprint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return certificate.Status
+	}
+	if redelivered {
+		// The same certificate is installed again and confirmed, so it is the current one again.
+		if _, err := h.srv.orch.RecordConnectorDelivery(ctx, h.tenant, store.ConnectorDeliveryReceipt{IdentityID: &replacement,
+			Destination: "connector.deploy", Connector: "nginx", Target: name, Fingerprint: second,
+			Status: "verified", IdempotencyKey: "way-back-installed-again"}); err != nil {
+			t.Fatal(err)
+		}
+		if status(second) != "active" || status(first) != "superseded" {
+			t.Fatalf("after installing it again: %s, and the certificate of before %s", status(second), status(first))
+		}
+		return
+	}
+	if again {
+		// A rebuild from the log gives the inventory that the live path wrote.
+		sameAfterRebuild(t, h.srv, h.store, h.log, h.tenant)
+		// The receipt is in the log and the record of what it restored is not, as after a stop
+		// between the two: the next pass writes it, once.
+		recorded := eventCount(t, h.log, h.tenant, projections.EventCertificateInServiceAgain)
+		if err := h.srv.orch.RecordRestoredByRollback(ctx, h.tenant, replacement, name, first); err != nil {
+			t.Fatal(err)
+		}
+		if got := eventCount(t, h.log, h.tenant, projections.EventCertificateInServiceAgain); got != recorded {
+			t.Fatalf("recording it again appended %d more events", got-recorded)
+		}
+		var takenBack string
+		if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT fingerprint FROM certificates WHERE tenant_id = $1 AND fingerprint <> $2 AND $2 <> ''
+				AND subject <> issuer AND issuer <> $3 ORDER BY created_at DESC LIMIT 1`, h.tenant, first, original.Issuer).Scan(&takenBack)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if status(first) != "active" || status(takenBack) != "superseded" {
+			t.Fatalf("after going back the served certificate is %s and the one taken back is %s", status(first), status(takenBack))
+		}
+		var left struct {
+			Certificates []struct {
+				IdentityID string `json:"identity_id"`
+			} `json:"certificates"`
+		}
+		call(http.MethodGet, "/api/v1/lifecycle/issuer-moves/"+moved.ID+"/leftovers", nil, http.StatusOK, &left)
+		if way != "one destination rolled back" && way != "restore not yet settled" && (len(left.Certificates) != 1 || left.Certificates[0].IdentityID != replacement) {
+			t.Fatalf("what is left of the move: %+v", left)
+		}
+		delete(move, "preview_digest")
+		var second struct {
+			Digest  string `json:"digest"`
+			Movable int    `json:"movable"`
+			Items   []struct {
+				Reason string `json:"reason"`
+			} `json:"items"`
+		}
+		call(http.MethodPost, "/api/v1/lifecycle/issuer-moves/preview", move, http.StatusOK, &second)
+		if second.Movable != 1 {
+			t.Fatalf("the site cannot move again: %+v", second)
+		}
+		move["preview_digest"] = second.Digest
+		var secondMove view
+		call(http.MethodPost, "/api/v1/lifecycle/issuer-moves", move, http.StatusCreated, &secondMove)
+		if secondMove.ID == moved.ID {
+			t.Fatal("the second move continued the one that was taken back")
+		}
+		fingerprint := host(transport.JobOutcomeVerified)
+		call(http.MethodGet, "/api/v1/lifecycle/issuer-moves/"+secondMove.ID, nil, http.StatusOK, &secondMove)
+		if secondMove.Sites[0].State != "served" || status(fingerprint) != "active" {
+			t.Fatalf("the second move: %+v new=%s", secondMove.Sites, status(fingerprint))
+		}
+		return
 	}
 
 	due := original.NotAfter.Add(-30 * time.Minute)

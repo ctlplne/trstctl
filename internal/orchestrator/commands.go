@@ -3333,6 +3333,13 @@ func (o *Orchestrator) recordConnectorDelivery(
 	r.TenantID = tenantID
 	r.CreatedAt = ev.Time
 	r.UpdatedAt = ev.Time
+	// A confirmed installation of a certificate that was taken back puts it into service again.
+	// A failure goes back to the reporter, whose repeated report records it.
+	if r.Destination == "connector.deploy" && r.Status == "verified" && r.Fingerprint != "" && r.IdentityID != nil {
+		if err := o.recordRestoredByRedelivery(ctx, tenantID, *r.IdentityID, r.Fingerprint); err != nil {
+			return store.ConnectorDeliveryReceipt{}, err
+		}
+	}
 	return r, nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"trstctl.com/trstctl/internal/agent/discovery"
@@ -80,6 +81,7 @@ type issuerSiteList struct {
 	Items      []issuerSite `json:"items"`
 	Total      int          `json:"total"`
 	Truncated  bool         `json:"truncated,omitempty"`
+	NextCursor string       `json:"next_cursor,omitempty"`
 }
 
 // issuerMatch resolves a selector to its stable name, the name shown to people, and the
@@ -242,10 +244,26 @@ func (a *API) managedIssuerSites(ctx context.Context, tenantID string, certs map
 			sites = append(sites, site)
 		}
 		if len(page) < issuerSitePage {
-			return sites, written, nil
+			break
 		}
 		after = page[len(page)-1].IdentityID
 	}
+	// A destination that went back to a certificate that only a scan knew is a site of it again.
+	restored, err := a.store.ListRestoredFoundSites(ctx, tenantID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, row := range restored {
+		to, bound := destinations[row.TargetID]
+		cert, affected := certs[strings.ToLower(row.Fingerprint)]
+		if bound && affected {
+			sites = append(sites, issuerSite{Key: "identity:" + row.IdentityID, Kind: issuerSiteManaged, Name: row.IdentityName,
+				CertificateID: cert.ID, Fingerprint: cert.Fingerprint, OwnerID: row.OwnerID, IdentityID: row.IdentityID,
+				TargetID: row.TargetID, TargetName: to.name, Connector: to.connector, AgentID: to.agentID,
+				CertPath: to.certPath, KeyPath: to.keyPath})
+		}
+	}
+	return sites, written, nil
 }
 
 // sightings are the places the scans still see one certificate.
@@ -354,7 +372,7 @@ func (s *issuerScan) sightings(ctx context.Context, fingerprints []string) (map[
 		if err != nil {
 			return err
 		}
-		if scan != "filesystem" {
+		if scan != discovery.SourceFilesystem {
 			if _, _, err := net.SplitHostPort(row.Ref); err == nil && !slices.Contains(seen.addresses, row.Ref) {
 				seen.addresses = append(seen.addresses, row.Ref)
 			}
@@ -363,23 +381,21 @@ func (s *issuerScan) sightings(ctx context.Context, fingerprints []string) (map[
 		if !known {
 			return nil
 		}
-		var meta struct {
-			SPKI string `json:"spki_sha256"`
-			IsCA string `json:"is_ca"`
-		}
+		var meta map[string]any
 		if len(row.Metadata) > 0 {
 			_ = json.Unmarshal(row.Metadata, &meta)
 		}
-		if meta.IsCA == "true" {
+		if meta["is_ca"] == "true" {
 			seen.authority = true
 			return nil
 		}
+		spki, _ := meta[discovery.MetadataSPKI].(string)
 		site := issuerSite{Key: "file:" + agent.ID + ":" + row.Ref, Kind: issuerSiteFound, AgentID: agent.ID,
-			AgentName: agent.Name, CertPath: row.Ref, hostProves: heldkey.AgentProves(agent), spki: meta.SPKI}
+			AgentName: agent.Name, CertPath: row.Ref, hostProves: heldkey.AgentProves(agent), spki: spki}
 		if !slices.Contains(agent.Roles, "host") {
 			site.Kind, site.Reason = issuerSiteCannotMove, "Agent "+agent.Name+" cannot install certificates. Start it with the host role, then list the sites again."
 		}
-		files = append(files, foundFile{site, row.Fingerprint, meta.SPKI})
+		files = append(files, foundFile{site, row.Fingerprint, spki})
 		return nil
 	})
 	if err != nil {
@@ -413,7 +429,7 @@ type agentKey struct{ agentID, spki string }
 func (s *issuerScan) keyFiles(ctx context.Context, spkis []string) (map[agentKey]string, error) {
 	found := map[agentKey]string{}
 	several := map[agentKey]bool{}
-	err := s.findings(ctx, store.DiscoveryFindingFilter{Kind: "private_key"}, spkis, func(row store.DiscoveryFinding) error {
+	err := s.findings(ctx, store.DiscoveryFindingFilter{Kind: discovery.FindingKindPrivateKey}, spkis, func(row store.DiscoveryFinding) error {
 		agent, scan, known, err := s.reporter(ctx, row.SourceID)
 		if err != nil || !known || scan != discovery.SourcePrivateKey {
 			return err
@@ -431,7 +447,8 @@ func (s *issuerScan) keyFiles(ctx context.Context, spkis []string) (map[agentKey
 	return found, err
 }
 
-// issuerSites lists every site of the selected certificates in a stable order.
+// issuerSites lists every site of the selected certificates in a stable order, those that
+// can move first.
 func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSelector) (issuerSiteList, error) {
 	authority, name, match, err := a.issuerMatch(ctx, tenantID, sel)
 	if err != nil {
@@ -455,6 +472,11 @@ func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSe
 		fingerprints = append(fingerprints, fingerprint)
 	}
 	sort.Strings(fingerprints)
+	managedAt := map[string][]issuerSite{}
+	for _, site := range managed {
+		fingerprint := strings.ToLower(site.Fingerprint)
+		managedAt[fingerprint] = append(managedAt[fingerprint], site)
+	}
 	places, err := scan.sightings(ctx, fingerprints)
 	if err != nil {
 		return out, err
@@ -466,16 +488,12 @@ func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSe
 			continue
 		}
 		current, _ := certificateKeySize(cert)
-		managedHere := 0
-		for i := range managed {
-			if strings.EqualFold(managed[i].Fingerprint, fingerprint) {
-				managedHere++
-				managed[i].CurrentKey = current
-				if len(seen.addresses) == 1 {
-					managed[i].Address = seen.addresses[0]
-				}
-				out.Items = append(out.Items, managed[i])
+		for _, site := range managedAt[fingerprint] {
+			site.CurrentKey = current
+			if len(seen.addresses) == 1 {
+				site.Address = seen.addresses[0]
 			}
+			out.Items = append(out.Items, site)
 		}
 		for _, site := range seen.files {
 			if written[site.AgentID+"\x00"+site.CertPath] {
@@ -504,7 +522,7 @@ func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSe
 			out.Items = append(out.Items, site)
 		}
 		// A file that a destination already writes holds a newer certificate than the scan read.
-		if managedHere > 0 || len(seen.files) > 0 {
+		if len(managedAt[fingerprint]) > 0 || len(seen.files) > 0 {
 			continue
 		}
 		site := issuerSite{Key: "certificate:" + cert.ID, Kind: issuerSiteCannotMove, Name: siteDNSName(cert),
@@ -518,7 +536,9 @@ func (a *API) issuerSites(ctx context.Context, tenantID string, sel issuerMoveSe
 		}
 		out.Items = append(out.Items, site)
 	}
-	return firstIssuerSites(out), nil
+	orderIssuerSites(out.Items)
+	out.Total = len(out.Items)
+	return out, nil
 }
 
 const (
@@ -559,18 +579,32 @@ func (a *API) platformCADER() []byte {
 	return a.platformCA()
 }
 
-// firstIssuerSites keeps as many sites as one move holds. Those that can move come first, so
-// that running the move again reaches the rest however many cannot.
-func firstIssuerSites(list issuerSiteList) issuerSiteList {
-	list.Total = len(list.Items)
+// orderIssuerSites puts the sites that can move first, so that moving the first page again
+// reaches the rest however many cannot.
+func orderIssuerSites(items []issuerSite) {
 	order := []string{issuerSiteManaged, issuerSiteFound, issuerSiteCannotMove}
-	slices.SortStableFunc(list.Items, func(a, b issuerSite) int {
+	slices.SortStableFunc(items, func(a, b issuerSite) int {
 		return slices.Index(order, a.Kind) - slices.Index(order, b.Kind)
 	})
-	if len(list.Items) > maxEndpointBindingBatch {
-		list.Items, list.Truncated = list.Items[:maxEndpointBindingBatch], true
+}
+
+// issuerSitePageAfter is one page of the list, as many sites as one move holds. The cursor
+// is the number of sites on the pages before it.
+func issuerSitePageAfter(list issuerSiteList, cursor string) (issuerSiteList, error) {
+	start := 0
+	if cursor != "" {
+		n, err := strconv.Atoi(cursor)
+		if err != nil || n < 0 {
+			return list, errStatus(http.StatusBadRequest, "cursor is not one of this list")
+		}
+		start = min(n, len(list.Items))
 	}
-	return list
+	end := min(start+maxEndpointBindingBatch, len(list.Items))
+	if list.Truncated = end < len(list.Items); list.Truncated {
+		list.NextCursor = strconv.Itoa(end)
+	}
+	list.Items = list.Items[start:end]
+	return list, nil
 }
 
 // hostFileConnector reports whether a connector installs certificate files through a host agent.
@@ -583,6 +617,9 @@ func (a *API) listIssuerMoveSites(w http.ResponseWriter, r *http.Request, tenant
 	q := r.URL.Query()
 	list, err := a.issuerSites(r.Context(), tenantID, issuerMoveSelector{DistrustEntry: q.Get("distrust_entry"),
 		Issuer: q.Get("issuer"), AuthorityID: q.Get("authority_id")})
+	if err == nil {
+		list, err = issuerSitePageAfter(list, q.Get("cursor"))
+	}
 	if err != nil {
 		a.writeError(w, err)
 		return

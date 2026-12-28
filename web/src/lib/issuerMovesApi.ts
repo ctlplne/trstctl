@@ -40,7 +40,8 @@ function post<T>(path: string, body: unknown, key?: string) {
 }
 
 export const issuerMovesApi = {
-  sites: (selector: IssuerSelector) => req<IssuerSiteList>(moves + "/sites?" + new URLSearchParams(selector as Record<string, string>)),
+  sites: (selector: IssuerSelector, cursor = "") =>
+    req<IssuerSiteList>(moves + "/sites?" + new URLSearchParams({ ...(selector as Record<string, string>), ...(cursor ? { cursor } : {}) })),
   preview: (input: IssuerMoveRequest) => post<IssuerMovePreview>(moves + "/preview", input),
   start: (input: IssuerMoveRequest, key: string) => post<IssuerMove>(moves, input, key),
   list: () => req<IssuerMoveList>(moves),

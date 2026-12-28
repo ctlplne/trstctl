@@ -215,8 +215,9 @@ func (s *Store) certificatesReplacedByScanTx(ctx context.Context, tx pgx.Tx, ten
 }
 
 // replacedAtItsPlaceSQL holds for a certificate c that a scan found in a file where trstctl has since
-// installed a certificate that it issued, for the endpoint of a live identity. Hosts of one kind share
-// their paths, so the agent that read the file must be the one that the destination names.
+// installed a certificate that it issued, for the endpoint of a live identity that has not put c
+// back. Hosts of one kind share their paths, so the agent that read the file must be the one that
+// the destination names.
 const replacedAtItsPlaceSQL = `EXISTS (
 	SELECT 1 FROM discovery_findings old
 	  JOIN discovery_runs seen_by ON seen_by.tenant_id = old.tenant_id AND seen_by.id = old.run_id
@@ -227,7 +228,8 @@ const replacedAtItsPlaceSQL = `EXISTS (
 	  JOIN certificates n ON n.tenant_id = d.tenant_id AND n.fingerprint = d.fingerprint
 	 WHERE old.tenant_id = c.tenant_id AND old.kind = 'x509_certificate' AND lower(old.fingerprint) = c.fingerprint
 	   AND d.destination = 'connector.deploy' AND d.status IN ('delivered', 'verified')
-	   AND n.issuance_idempotency_key <> '' AND n.fingerprint <> c.fingerprint AND n.status <> 'revoked')`
+	   AND n.issuance_idempotency_key <> '' AND n.fingerprint <> c.fingerprint AND n.status <> 'revoked'
+	   AND c.fingerprint IS DISTINCT FROM ` + lastServedFingerprintSQL + `)`
 
 // foundByScanOnlySQL holds for an active certificate c that nothing but a scan told us about.
 const foundByScanOnlySQL = `c.status = 'active' AND c.issuance_idempotency_key = '' AND (c.source LIKE 'discovery:%' OR c.source LIKE 'host-adopted:%')`

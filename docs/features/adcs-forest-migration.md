@@ -118,8 +118,8 @@ trstctl-cli adcs-forests programs preview PROGRAM_ID
 trstctl-cli adcs-forests programs get PROGRAM_ID
 ```
 
-The preview changes nothing. It says for each group which sites would move, which cannot and why, and
-whether an unknown forest holds the group back. The approver reads the group and copies its `digest`:
+The preview changes nothing. It says for each group which sites would move, which cannot and why,
+whether an unknown forest holds the group back, and which of two servers with one DNS name moves. The approver reads the group and copies its `digest`:
 
 ```sh
 echo '{"approve": true, "reason": "checked with the app team", "digest": "DIGEST"}' > ok.json
@@ -139,8 +139,9 @@ trstctl-cli adcs-forests programs start PROGRAM_ID 1
 
 Each approved group starts its own move. Each site gets a key made on the host, a certificate from
 the new issuer, installation and a check at the listener, as on **Move certificates**. A group that
-cannot start says why and does not stop the others. A move takes 100 sites; start the wave again for
-the rest. If the control plane stops in the middle, start the wave again: it continues the same move.
+cannot start says why and does not stop the others. A move takes 100 sites of one issuer name. When
+they serve the new certificate, start the wave again for the next 100; the group says how many wait.
+If the control plane stops in the middle, start the wave again: it continues the same move.
 
 ```sh
 trstctl-cli adcs-forests programs continue PROGRAM_ID GROUP_ID
@@ -149,8 +150,10 @@ trstctl-cli adcs-forests programs rollback PROGRAM_ID GROUP_ID -f back.json
 ```
 
 `continue` retries failed sites and carries approved ones on. `rollback` puts the group's old
-certificates back and checks the listener; other groups keep what they have. A group does not move
-a site a second time after taking it back.
+certificates back and checks the listener; other groups keep what they have. Once a host serves its
+old certificate again, the inventory counts that one as current and the site can move a second time:
+preview the program, and start the wave again. If the preview shows other sites than before, the
+approver approves the group again.
 
 ### 7. Retire the old authorities
 
@@ -220,12 +223,14 @@ export the evidence. Nothing new is read, planned, approved or started.
 ## Limits
 
 - trstctl keeps one managed identity for each DNS name. When two forests serve exactly the same DNS
-  name (such as `intranet.corp.example` behind split DNS), the preview says so. The first forest that
-  moves takes the name. The second forest's site then cannot move from here: add its host as another
-  server of that identity on **Destinations**, which gives it the same issuer. Names such as
-  `web01.a.example` and `web01.b.example` do not meet this.
-- A certificate that was moved and taken back is not offered for another move by the program. The
-  free list of moves does not name it again either.
+  name (such as `intranet.corp.example` behind split DNS) on hosts that trstctl does not manage yet,
+  only the first one that moves takes the name. The preview says before anything starts which server
+  that is. For the other one, after the first has moved: open **Destinations**, add a destination with
+  that host's certificate and key files, choose **Add another server**, pick the first server and confirm the certificate that the file holds now. It
+  gets the same new authority as the first, so this works when both groups name the same issuer. A
+  server that needs another authority needs a DNS name of its own. Afterwards, accept its old
+  certificate under **Retirement**. Servers that trstctl already manages each move on their own, and
+  names such as `web01.a.example` and `web01.b.example` do not meet this.
 - Templates and enrollment rights come from the free AD CS discovery source of each forest. Trusts
   are those of the forest's root domain.
 - Expired and revoked certificates are not listed.

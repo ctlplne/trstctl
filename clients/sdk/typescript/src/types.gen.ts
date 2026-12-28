@@ -29482,7 +29482,7 @@ export interface components {
                 not_after?: string;
                 serial: string;
                 site: string;
-                /** @description A renewal replaced this certificate. Revoking what is left takes it too. */
+                /** @description A renewal replaced this certificate, or it was taken back. Revoking what is left takes it too. */
                 superseded: boolean;
             }[];
             digest: string;
@@ -29550,7 +29550,7 @@ export interface components {
                 target_name?: string;
             }[];
             movable: number;
-            /** @description How many of the total sites the request names; all of them when it names none. */
+            /** @description How many of the total sites the request takes: those it names, or those of the first page. */
             selected: number;
             total: number;
             truncated?: boolean;
@@ -29565,7 +29565,7 @@ export interface components {
             preview_digest?: string;
             profile_name?: string;
             reason?: string;
-            /** @description Name sites to move only those. Without it every site moves. */
+            /** @description Name up to 100 sites, from any page of the list, to move only those. Without it the sites of the first page move. */
             sites?: {
                 cert_path?: string;
                 /** @description A person knows that this host serves the site. A found site whose proof is person is moved only with it, because the scan is the word of that host's own agent. */
@@ -29602,7 +29602,7 @@ export interface components {
                 site: string;
                 /** @enum {string} */
                 status: "revoked" | "skipped" | "failed";
-                /** @description A renewal replaced this certificate. Revoking what is left takes it too. */
+                /** @description A renewal replaced this certificate, or it was taken back. Revoking what is left takes it too. */
                 superseded: boolean;
             }[];
         };
@@ -29643,6 +29643,7 @@ export interface components {
                 target_id?: string;
                 target_name?: string;
             }[];
+            next_cursor?: string;
             total: number;
             truncated?: boolean;
         };
@@ -70440,6 +70441,8 @@ export interface operations {
                 issuer?: string;
                 /** @description certificates issued by this certificate authority of trstctl */
                 authority_id?: string;
+                /** @description next_cursor of the page before; a page holds up to 100 sites */
+                cursor?: string;
             };
             header?: never;
             path?: never;

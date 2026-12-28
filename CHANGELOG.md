@@ -23,6 +23,10 @@
 
 - A renewal with `key_generation=appliance` now reaches the appliance: the relay could not fetch the appliance's
   sign-in for it, so it stopped before asking for a key.
+- Moving certificates reaches every site of an issuer: the list of sites is read 100 at a time, a move can name sites
+  of any page, and a migration across forests reads all of them. After a site is taken back, the certificate that it
+  serves counts as the current one again and the site can move a second time. The preview of a migration says which of
+  two servers with one DNS name moves and what the other needs.
 
 - A delivery is checked before it is sent: certificate first, issuers in order, the matching key, and RSA or ECDSA for
   appliances and cloud stores. F5 and NetScaler now install the intermediates, F5 removes what it uploads, A10 can

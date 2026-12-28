@@ -242,13 +242,9 @@ function Group({
         <div className="text-sm">
           <p>{preview.can_start ? t("adcsForests.canStart") : t("adcsForests.cannotStart", { why: preview.why ?? "" })}</p>
           {preview.plan_note ? <p>{preview.plan_note}</p> : null}
-          {preview.shared_names?.length ? (
-            <p>
-              {t("adcsForests.sharedNames", {
-                list: preview.shared_names.join(" "),
-              })}
-            </p>
-          ) : null}
+          {preview.shared_names?.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
           <ul className="list-disc pl-5">
             {preview.planned.map((s) => (
               <li key={s.key} className="break-all">

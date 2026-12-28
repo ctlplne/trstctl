@@ -353,10 +353,6 @@ export const messages = {
     defaultMessage: "{name} is saved. Each approver now approves their group.",
     description: "Forest migration page.",
   },
-  "adcsForests.sharedNames": {
-    defaultMessage: "{list} One name is one managed identity: move the first forest, then add the other host as another server of it.",
-    description: "Forest migration page.",
-  },
   "adcsForests.site": {
     defaultMessage: "{name} at {place}: {state}.",
     description: "Forest migration page.",

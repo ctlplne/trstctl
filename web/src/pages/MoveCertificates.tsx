@@ -21,6 +21,8 @@ import { RevokeLeftovers } from "@/pages/movecertificates/RevokeLeftovers";
 import { who } from "@/lib/people";
 
 const postQuantumKeys = ["ML-DSA-65", "ML-DSA-87"];
+// As many sites as one move holds, and as one page of the list.
+const sitesPerPage = 100;
 
 type Site = IssuerSiteList["items"][number];
 type Choice = NonNullable<IssuerMoveRequest["sites"]>[number];
@@ -95,7 +97,11 @@ function MoveReview({ selector, onStarted }: { selector: IssuerSelector; onStart
   const canConfigure = useCan("connectors:write");
   const canIssue = useCan("certs:issue");
   const canWrite = canConfigure && canIssue;
-  const sites = useApiQuery(["issuer-move-sites", selector], () => issuerMovesApi.sites(selector), { retry: false });
+  // A move takes the sites of one page. The cursor is the number of sites before it.
+  const [offset, setOffset] = useState(0);
+  const sites = useApiQuery(["issuer-move-sites", selector, offset], () => issuerMovesApi.sites(selector, offset ? String(offset) : ""), {
+    retry: false,
+  });
   const owners = useApiQuery(["issuer-move-owners"], ({ signal }) => api.owners({ signal }), { retry: false });
   const profiles = useApiQuery(["issuer-move-profiles"], () => api.profiles(), { retry: false });
   const privateCAs = useApiQuery(["issuer-move-private-cas"], ({ signal }) => api.caAuthorities({ signal }), { retry: false });
@@ -122,6 +128,14 @@ function MoveReview({ selector, onStarted }: { selector: IssuerSelector; onStart
     (item) => item.available && !(item.source === "private" && item.id === selector.authority_id),
   );
   const found = list.items.some((site) => site.kind === "found");
+  const movable = list.items.filter((site) => site.kind !== "cannot_move");
+  // A request that names no site moves the first page, so a later page names its sites.
+  const nothingHere = offset > 0 && movable.length === 0;
+  const turn = (to: number) => {
+    setReview(null);
+    setChoices({});
+    setOffset(to);
+  };
   const hostConnectors = (catalog.data?.items ?? []).filter((item) => item.target_vantage === "host_agent");
 
   // Any change makes the review stale: it is what the confirmation is bound to.
@@ -150,9 +164,7 @@ function MoveReview({ selector, onStarted }: { selector: IssuerSelector; onStart
       host_profile: hostProfile.trim() || undefined,
       // A request that names sites moves only those, so once a choice is made every
       // movable site is named with it.
-      sites: Object.keys(choices).length
-        ? list.items.filter((site) => site.kind !== "cannot_move").map((site) => choices[site.key] ?? { key: site.key })
-        : undefined,
+      sites: offset > 0 || Object.keys(choices).length ? movable.map((site) => choices[site.key] ?? { key: site.key }) : undefined,
     };
     setBusy(true);
     setError("");
@@ -195,7 +207,24 @@ function MoveReview({ selector, onStarted }: { selector: IssuerSelector; onStart
         {waiting > 0 && <li>{t("move.proof.person", { count: waiting })}</li>}
         {cannotMove > 0 && <li>{t("move.proof.cannot", { count: cannotMove })}</li>}
       </ul>
-      {list.truncated && <p role="status">{t("move.truncated", { count: list.items.length })}</p>}
+      {list.total > list.items.length && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <p role="status">
+            {t("move.page", {
+              from: offset + 1,
+              to: offset + list.items.length,
+              total: list.total,
+              more: list.total - offset - list.items.length,
+            })}
+          </p>
+          <Button type="button" variant="secondary" disabled={busy || offset === 0} onClick={() => turn(Math.max(0, offset - sitesPerPage))}>
+            {t("move.pageBack")}
+          </Button>
+          <Button type="button" variant="secondary" disabled={busy || !list.next_cursor} onClick={() => turn(Number(list.next_cursor))}>
+            {t("move.pageNext")}
+          </Button>
+        </div>
+      )}
       <div className="grid gap-3 rounded-control border border-border p-3 sm:grid-cols-2">
         <Field label={t("move.newAuthority")} required>
           {(control) => (
@@ -283,7 +312,7 @@ function MoveReview({ selector, onStarted }: { selector: IssuerSelector; onStart
         </div>
       )}
       <div>
-        <Button type="submit" variant={review ? "secondary" : "default"} disabled={busy || !canWrite || !issuer}>
+        <Button type="submit" variant={review ? "secondary" : "default"} disabled={busy || !canWrite || !issuer || nothingHere}>
           {t("move.review")}
         </Button>
         {!canWrite && <p className="text-sm text-muted-foreground">{t("move.needsAccess")}</p>}

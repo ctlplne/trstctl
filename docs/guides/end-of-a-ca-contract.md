@@ -41,6 +41,10 @@ trstctl-cli lifecycle issuer-moves preview --file move.json
 
 The preview changes nothing. It says what happens on each host and gives a `digest`.
 
+One move takes up to 100 sites. With more, the list of sites comes 100 at a time: the console has
+**Next sites**, and `issuer-moves sites` takes the answer's `next_cursor` as `--cursor`. A request
+that names no site moves the first 100; a site of a later page moves when the request names it.
+
 ## 3. Move in groups
 
 Start with a few sites by naming them in the request (`"sites": [{"key": "..."}]`), preview
@@ -66,7 +70,9 @@ echo '{"reason": "a client does not trust the new CA", "sites": [0]}' > back.jso
 trstctl-cli lifecycle issuer-moves rollback MOVE_ID --file back.json
 ```
 
-The host puts back the certificate it had. That certificate is renewed from the old CA again,
+The host puts back the certificate it had. It counts as the current one again, the site can be
+moved a second time, and the taken-back certificate is listed as left over. That certificate is
+renewed from the old CA again,
 as before the move; the new one is no longer renewed. A site whose new certificate was never
 installed can be taken back the same way.
 

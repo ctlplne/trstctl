@@ -6735,6 +6735,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCertificateSCTInclusion:                  {1: true},
 	EventCertificateDERRecovered:                  {1: true},
 	EventCertificatePresenceChanged:               {1: true},
+	EventCertificateInServiceAgain:                {1: true},
 	EventCARolloverDrafted:                        {1: true},
 	EventTenantCustomRoleUpserted:                 {1: true},
 	EventTenantCustomRoleDeleted:                  {1: true},
@@ -7488,6 +7489,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return err
 	}
 	if handled, err := p.applyCertificateSCTTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyCertificateInServiceAgainTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyCertificatePresenceChangedTx(ctx, tx, e); handled {
@@ -10447,11 +10451,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		if pl.Destination == "connector.rollback" && pl.Status == "rolled_back" && pl.Fingerprint != "" {
-			// A180: and about a rollback, which changes what the endpoint serves.
 			identityID := ""
 			if pl.IdentityID != nil {
 				identityID = *pl.IdentityID
 			}
+			// A180: and about a rollback, which changes what the endpoint serves.
 			if err := p.store.QueueObserverEventTx(ctx, tx, store.ObserverEvent{
 				ID: "rollback:" + pl.ID, Type: store.ObserverEventRollbackCompleted, TenantID: e.TenantID,
 				OccurredAt: e.Time, IdentityID: identityID, CurrentFingerprint: pl.Fingerprint, RollbackReceiptID: pl.ID,

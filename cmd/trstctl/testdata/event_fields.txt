@@ -58,7 +58,7 @@ adcs.forest.removed v1: /forest_id=none
 adcs.forest.saved v1: /ca_configs=none /dns_name=none /forest_id=none /name=subject_token /relay_agent_id=none /source_id=none
 adcs.program.authority_retired v1: /ca_config=none /criteria/*/detail=free_text_clear /criteria/*/name=none /criteria/*/step=free_text_clear /forest_id=none /program_id=none
 adcs.program.exception_accepted v1: /ca_config=none /forest_id=none /program_id=none /reason=free_text_clear /serial=none
-adcs.program.group_decided v1: /digest=none /group_id=none /program_id=none /reason=free_text_clear /sites/*/fingerprint=none /sites/*/key=none
+adcs.program.group_decided v1: /digest=none /group_id=none /program_id=none /reason=free_text_clear
 adcs.program.group_outcome v1: /detail=free_text_clear /group_id=none /move_id=none /outcome=none /program_id=none
 adcs.program.group_starting v1: /group_id=none /move_id=none /program_id=none /sites/*/fingerprint=none /sites/*/key=none
 adcs.program.removed v1: /program_id=none
@@ -262,6 +262,7 @@ certificate.expiring v1: /certificate_id=opaque_exact /not_after=opaque_exact /s
 certificate.external_issue_held v1: /authority_id=opaque_exact /dns_names=subject_token /issue_key=opaque_exact /key_origin=opaque_exact /request_binding=opaque_exact
 certificate.external_issue_held v2: /authority_id=opaque_exact /dns_names=subject_token /email_addresses=subject_token /ip_addresses=subject_token /issue_key=opaque_exact /key_origin=opaque_exact /profile_digest=opaque_exact /profile_name=opaque_exact /protocol=opaque_exact /request_binding=opaque_exact /requested_ekus=opaque_exact /subject_spki_sha256=opaque_exact /uris=subject_token
 certificate.external_issue_resumed v1: /authority_id=opaque_exact /serial=opaque_exact /status=opaque_exact
+certificate.in_service_again v1: /restored=opaque_exact /superseded=opaque_exact
 certificate.key_vault_disable_requested v1: /certificate_id=opaque_exact /id=opaque_exact /reason=free_text_clear /requested_by=identity_exact /resource_id=opaque_exact /source_id=opaque_exact
 certificate.key_vault_disabled v1: /id=opaque_exact /vault_updated_at=opaque_exact
 certificate.presence.changed v1: /in_use=opaque_exact /not_found=opaque_exact /replaced=opaque_exact /replaced_by_scan/*/address=opaque_exact /replaced_by_scan/*/by=opaque_exact /replaced_by_scan/*/fingerprint=opaque_exact /run_id=opaque_exact

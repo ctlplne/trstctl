@@ -18,6 +18,7 @@ func addTransparencyPrivacyShapes(shapes map[privacyEventPolicyKey]events.Privac
 // addCertificatePresencePrivacyShapes closes what a finished scan says about certificates.
 func addCertificatePresencePrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {
 	shapes[privacyEventPolicyKey{EventType: EventCertificatePresenceChanged, Version: 1}] = privacyPayloadShape[CertificatePresenceChanged]()
+	shapes[privacyEventPolicyKey{EventType: EventCertificateInServiceAgain, Version: 1}] = privacyPayloadShape[CertificateInServiceAgain]()
 }
 
 // addCertificatePresencePrivacyPolicies declares what a finished scan says about certificates:
@@ -30,4 +31,6 @@ func addCertificatePresencePrivacyPolicies(policies map[privacyEventPolicyKey]ev
 		rules = append(rules, privacyRule(path, events.PrivacyFieldOpaqueExact))
 	}
 	policies[privacyEventPolicyKey{EventType: EventCertificatePresenceChanged, Version: 1}] = privacyRules(rules...)
+	policies[privacyEventPolicyKey{EventType: EventCertificateInServiceAgain, Version: 1}] = privacyRules(
+		privacyRule("/restored", events.PrivacyFieldOpaqueExact), privacyRule("/superseded/*", events.PrivacyFieldOpaqueExact))
 }

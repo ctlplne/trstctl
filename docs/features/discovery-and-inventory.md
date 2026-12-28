@@ -951,8 +951,10 @@ endpoint binding, with that binding's checks and approvals. The move is kept on 
 reload or a second browser shows the same progress; only the person who reviewed it can continue
 it after an approval. **Roll back** restores the certificate that each installed site had before.
 The old certificates are not revoked: revoke them at their authority once the sites have changed.
-A move lists at most 100 sites; run it again for the rest. When two scanned hosts share one DNS
-name, move one first and add the other on the Destinations page. Rollback needs a destination
+A site that was rolled back can move again. A move takes up to 100 sites. With more, the list of
+sites comes 100 at a time (**Next sites**, or `--cursor` with the answer's `next_cursor`), and a move
+takes the sites of one page. When two scanned hosts share one DNS name, move one first and add the
+other on the Destinations page. Rollback needs a destination
 whose connector can restore a predecessor; where it cannot, the page says why.
 
 On the command line:

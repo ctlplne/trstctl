@@ -19,6 +19,8 @@ type UnfinishedReplacement struct {
 	// Restored says that the host put the original certificate back. Otherwise the
 	// replacement was never installed.
 	Restored bool
+	// Target and Fingerprint say where the restore was and which certificate it put back.
+	Target, Fingerprint string
 }
 
 // ListUnfinishedReplacements reads the replacements of one tenant, or one of them when id
@@ -31,11 +33,11 @@ func (s *Store) ListUnfinishedReplacements(ctx context.Context, tenantID, id str
 		rows, err := tx.Query(ctx, `
 			SELECT i.id::text, original.id::text, coalesce(i.attributes->>'deployment_target_id', ''),
 			       coalesce(i.attributes->'renewal_paused'->(i.attributes->>'deployment_target_id')->>'reason', ''),
-			       last.destination = 'connector.rollback'
+			       last.destination = 'connector.rollback', last.target, last.fingerprint
 			  FROM identities i
 			  JOIN identities original ON original.tenant_id = $1
 			   AND original.id::text = i.attributes->>'endpoint_replaces_identity_id'
-			  JOIN LATERAL (SELECT r.destination, r.status, r.fingerprint FROM connector_delivery_receipts r
+			  JOIN LATERAL (SELECT r.destination, r.status, r.fingerprint, r.target FROM connector_delivery_receipts r
 			        WHERE r.tenant_id = $1 AND r.identity_id = i.id
 			          AND ((r.destination = 'connector.rollback' AND r.status = 'rolled_back')
 			            OR (r.destination = 'connector.deploy' AND r.status IN ('delivered', 'verified', 'failed', 'verify_failed')))
@@ -54,7 +56,7 @@ func (s *Store) ListUnfinishedReplacements(ctx context.Context, tenantID, id str
 			return err
 		}
 		var item UnfinishedReplacement
-		_, err = pgx.ForEachRow(rows, []any{&item.IdentityID, &item.OriginalID, &item.TargetID, &item.PauseReason, &item.Restored}, func() error {
+		_, err = pgx.ForEachRow(rows, []any{&item.IdentityID, &item.OriginalID, &item.TargetID, &item.PauseReason, &item.Restored, &item.Target, &item.Fingerprint}, func() error {
 			out = append(out, item)
 			return nil
 		})

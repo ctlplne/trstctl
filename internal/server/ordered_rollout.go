@@ -296,11 +296,6 @@ func (s *Server) settleOrderedRolloutIdentity(ctx context.Context, tenantID stri
 	if run.Step != orderedrollout.StepUndone && run.Step != orderedrollout.StepEnded {
 		return nil
 	}
-	if run.Step == orderedrollout.StepUndone || len(run.Switched) == 0 {
-		if err := s.recordKeptCertificate(ctx, tenantID, run); err != nil {
-			return err
-		}
-	}
 	state, err := s.orch.State(ctx, tenantID, run.IdentityID)
 	if err != nil || state != orchestrator.StateRenewing {
 		return err
@@ -353,7 +348,10 @@ func (s *Server) recordKeptCertificate(ctx context.Context, tenantID string, run
 			Destination: orchestrator.DestinationConnectorRollback, Connector: home.Connector, Target: home.TargetName,
 			Fingerprint: run.Old.Fingerprint, Status: servedstatus.ConnectorRolledBack, Reason: "ordered_rollout_kept_the_certificate_in_service",
 			IdempotencyKey: key})
-	return err
+	if err != nil {
+		return err
+	}
+	return s.orch.RecordInServiceAgain(ctx, tenantID, run.Old.Fingerprint)
 }
 
 // signedLeafEnd reads when a signed certificate ends.

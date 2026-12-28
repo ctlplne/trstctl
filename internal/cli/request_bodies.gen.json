@@ -7924,7 +7924,7 @@
    {
     "name": "sites",
     "type": "array of object",
-    "description": "Name sites to move only those"
+    "description": "Name up to 100 sites, from any page of the list, to move only those"
    },
    {
     "name": "subject_key_algorithm",
@@ -8008,7 +8008,7 @@
    {
     "name": "sites",
     "type": "array of object",
-    "description": "Name sites to move only those"
+    "description": "Name up to 100 sites, from any page of the list, to move only those"
    },
    {
     "name": "subject_key_algorithm",

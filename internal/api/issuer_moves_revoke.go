@@ -23,7 +23,7 @@ type issuerMoveLeftover struct {
 	Serial     string     `json:"serial"`
 	Issuer     string     `json:"issuer"`
 	NotAfter   *time.Time `json:"not_after,omitempty"`
-	// Superseded: a renewal replaced it.
+	// Superseded: a renewal replaced it, or it was taken back.
 	Superseded bool `json:"superseded"`
 }
 
@@ -208,7 +208,7 @@ func issuerMoveLeftoverSchemas() map[string]*Schema {
 	}
 	certificate := func() map[string]*Schema {
 		return map[string]*Schema{"site": str(), "identity_id": str(), "serial": str(), "issuer": str(), "not_after": stamp(),
-			"superseded": {Type: "boolean", Description: "A renewal replaced this certificate. Revoking what is left takes it too."}}
+			"superseded": {Type: "boolean", Description: "A renewal replaced this certificate, or it was taken back. Revoking what is left takes it too."}}
 	}
 	result := certificate()
 	result["status"], result["error"], result["notice"] = &Schema{Type: "string", Enum: []string{"revoked", "skipped", "failed"}}, str(), str()

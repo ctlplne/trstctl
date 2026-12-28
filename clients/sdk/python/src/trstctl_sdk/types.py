@@ -12168,6 +12168,7 @@ IssuerSiteList = TypedDict(
         'authority': str,
         'issuer_name': str,
         'items': list[dict[str, Any]],
+        'next_cursor': str,
         'total': int,
         'truncated': bool,
     },

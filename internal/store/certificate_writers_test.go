@@ -29,6 +29,7 @@ var certificateWriters = map[string]string{
 	"internal/store/certificate_not_found.go:applyReplacedByScanTx":                    "certificate.presence.changed",
 	"internal/store/certificate_recording.go:ApplyCertificateRecordingHeadTx":          "part of recording a certificate; writes cursor columns that need no order",
 	"internal/store/certificate_reprotection.go:ApplyCertificateReprotectionCutoverTx": "certificate.reprotection.cutover",
+	"internal/store/certificate_restored.go:ApplyCertificateInServiceAgainTx":          "certificate.in_service_again",
 	"internal/store/certificate_supersede.go:SupersedeObservedCertificatesAtTx":        "endpoint.verified",
 	"internal/store/certificate_taken_back.go:MarkCertificateTakenBackTx":              "taken_back_at only, which needs no order",
 	"internal/store/client_renewal.go:supersedeByClientSQL":                            "part of recording a certificate",

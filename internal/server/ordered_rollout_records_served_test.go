@@ -170,6 +170,10 @@ func TestServedOrderedRolloutTakeBackIsInTheRecords(t *testing.T) {
 	}
 	oldEnds, oldCert := ends(old)
 	newEnds, newCert := ends(next)
+	if oldCert.Status != "active" {
+		t.Errorf("the certificate that was put back is %s in the inventory", oldCert.Status)
+	}
+	sameAfterRebuild(t, lab.srv, lab.store, lab.servedHarness.log, lab.tenant)
 	if !oldEnds || newEnds || newCert.Status != "superseded" || newCert.RevokedAt != nil {
 		t.Errorf("old ends in service %v; new ends %v, status %s, revoked %v", oldEnds, newEnds, newCert.Status, newCert.RevokedAt)
 	}

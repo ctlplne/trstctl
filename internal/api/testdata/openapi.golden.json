@@ -45454,7 +45454,7 @@
                   "type": "string"
                 },
                 "superseded": {
-                  "description": "A renewal replaced this certificate. Revoking what is left takes it too.",
+                  "description": "A renewal replaced this certificate, or it was taken back. Revoking what is left takes it too.",
                   "type": "boolean"
                 }
               },
@@ -45697,7 +45697,7 @@
             "type": "integer"
           },
           "selected": {
-            "description": "How many of the total sites the request names; all of them when it names none.",
+            "description": "How many of the total sites the request takes: those it names, or those of the first page.",
             "type": "integer"
           },
           "total": {
@@ -45749,7 +45749,7 @@
             "type": "string"
           },
           "sites": {
-            "description": "Name sites to move only those. Without it every site moves.",
+            "description": "Name up to 100 sites, from any page of the list, to move only those. Without it the sites of the first page move.",
             "items": {
               "properties": {
                 "cert_path": {
@@ -45861,7 +45861,7 @@
                   "type": "string"
                 },
                 "superseded": {
-                  "description": "A renewal replaced this certificate. Revoking what is left takes it too.",
+                  "description": "A renewal replaced this certificate, or it was taken back. Revoking what is left takes it too.",
                   "type": "boolean"
                 }
               },
@@ -46004,6 +46004,9 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
           },
           "total": {
             "type": "integer"
@@ -132724,6 +132727,14 @@
             "description": "certificates issued by this certificate authority of trstctl",
             "in": "query",
             "name": "authority_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "next_cursor of the page before; a page holds up to 100 sites",
+            "in": "query",
+            "name": "cursor",
             "schema": {
               "type": "string"
             }

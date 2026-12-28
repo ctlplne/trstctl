@@ -4,6 +4,7 @@ package adcsforests
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -63,7 +64,7 @@ type GroupMove struct {
 type groupRecord struct {
 	Decision, DecidedBy, Reason, PlanDigest, Outcome, Detail string
 	DecidedAt                                                *time.Time
-	Approved                                                 []SiteRef
+	Approved                                                 []byte
 	Moves                                                    []GroupMove
 }
 
@@ -274,7 +275,8 @@ type GroupView struct {
 	Cannot   []SiteView `json:"cannot_move"`
 	Moved    []SiteView `json:"moved"`
 	Unplaced int        `json:"unplaced"`
-	// Held is how many of the pending sites wait for the next start, because one move takes 100.
+	// Held is how many of the pending sites wait for a later start, because one move takes
+	// 100 sites of one issuer name.
 	Held int `json:"held,omitempty"`
 }
 
@@ -320,6 +322,7 @@ func (s *Service) state(ctx context.Context, moves Moves, tenantID string, g Gro
 	}
 	// What the group's moves did, and which certificates they took.
 	taken := map[string]bool{}
+	blocked := map[string]bool{}
 	rolledBack, restoring, unfinished, attention, active := 0, 0, 0, 0, 0
 	for _, move := range rec.Moves {
 		status, started, err := moves.IssuerMoveStatus(ctx, tenantID, move.ID)
@@ -340,6 +343,11 @@ func (s *Service) state(ctx context.Context, moves Moves, tenantID string, g Gro
 			fingerprints[site.Key] = strings.ToLower(site.Fingerprint)
 		}
 		for _, site := range status.Sites {
+			// A site that the move could not take stays where it was, to be moved later.
+			if site.State == "cannot_move" {
+				blocked[site.Key] = true
+				continue
+			}
 			if !move.RolledBack {
 				taken[fingerprints[site.Key]] = true
 				switch site.State {
@@ -375,7 +383,7 @@ func (s *Service) state(ctx context.Context, moves Moves, tenantID string, g Gro
 			if site.Kind == siteRolledBack || site.Kind == "cannot_move" {
 				view.State, view.Detail = "cannot_move", site.Reason
 				if site.Kind == siteRolledBack {
-					view.Detail = "Taken back: the host serves the old certificate again. This program does not move it a second time."
+					view.Detail = "Taken back. It can move again once the host has put the old certificate back."
 				}
 				out.view.Cannot = append(out.view.Cannot, view)
 				continue
@@ -391,8 +399,10 @@ func (s *Service) state(ctx context.Context, moves Moves, tenantID string, g Gro
 		}
 	}
 	sort.Slice(out.pending, func(i, j int) bool { return out.pending[i].Key < out.pending[j].Key })
-	if len(out.pending) > movePage {
-		out.view.Held = len(out.pending) - movePage
+	for _, sites := range out.issuers {
+		// Sites that a move could not take go last, so that they do not keep the others waiting.
+		slices.SortStableFunc(sites, func(a, b api.MoveSite) int { return boolOrder(blocked[a.Key]) - boolOrder(blocked[b.Key]) })
+		out.view.Held += max(0, len(sites)-movePage)
 	}
 	settings := g
 	settings.Name, settings.Wave = "", 0
@@ -418,7 +428,7 @@ func (s *Service) state(ctx context.Context, moves Moves, tenantID string, g Gro
 			view.Why = "Installed, and not checked at the listener. Add the listener's address for those sites to the group, or check them yourself."
 		}
 	case len(out.pending) == 0 && rolledBack > 0 && rolledBack == len(rec.Moves):
-		view.State, view.Why = "rolled_back", "The hosts serve the old certificates again. This program does not move these sites a second time."
+		view.State, view.Why = "rolled_back", "Taken back. The hosts are not listed as sites that can move yet."
 	case len(out.pending) == 0:
 		view.State, view.Why = "nothing_to_move", "No certificate of this authority is installed where it can be moved."
 	case rec.Decision != "approved":
@@ -438,10 +448,40 @@ func (s *Service) state(ctx context.Context, moves Moves, tenantID string, g Gro
 	return out, nil
 }
 
+func boolOrder(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// coverBytes is as much of a site's hash as an approval keeps.
+const coverBytes = 16
+
+func siteCover(site SiteRef) [coverBytes]byte {
+	var out [coverBytes]byte
+	_, _ = hex.Decode(out[:], []byte(crypto.SHA256Hex([]byte(site.Key + "\x00" + site.Fingerprint))[:2*coverBytes]))
+	return out
+}
+
+// coverOf is what an approval keeps of the sites that it was given on.
+func coverOf(sites []SiteRef) []byte {
+	out := make([]byte, 0, len(sites)*coverBytes)
+	for _, site := range sites {
+		cover := siteCover(site)
+		out = append(out, cover[:]...)
+	}
+	return out
+}
+
 // covered says whether every pending certificate was among those approved.
-func covered(pending, approved []SiteRef) bool {
+func covered(pending []SiteRef, approved []byte) bool {
+	among := make(map[[coverBytes]byte]bool, len(approved)/coverBytes)
+	for ; len(approved) >= coverBytes; approved = approved[coverBytes:] {
+		among[[coverBytes]byte(approved[:coverBytes])] = true
+	}
 	for _, p := range pending {
-		if !slices.Contains(approved, p) {
+		if !among[siteCover(p)] {
 			return false
 		}
 	}
@@ -498,7 +538,8 @@ type GroupPreview struct {
 	Planned  []PlanSite `json:"planned"`
 	// PlanNote says why the sites were not planned, when they were not.
 	PlanNote string `json:"plan_note,omitempty"`
-	// SharedNames says which DNS names another forest serves too.
+	// SharedNames says which servers of other forests share a DNS name with the group's,
+	// which of them moves, and what the others need.
 	SharedNames []string `json:"shared_names,omitempty"`
 }
 
@@ -538,26 +579,79 @@ func sortedKeys(m map[string][]api.MoveSite) []string {
 	return out
 }
 
-// sharedNames lists the names of pending sites that another forest of the
-// program serves too. The free product keeps one managed identity per DNS name,
-// so the person has to know before the second forest moves.
-func sharedNames(view GroupView, states []groupState) []string {
-	out := []string{}
-	for _, site := range view.Pending {
-		for _, other := range states {
-			if other.view.ForestID == view.ForestID {
+// nameSite is one server of a DNS name in a group of a program.
+type nameSite struct {
+	group          int
+	key, place     string
+	moved, managed bool
+}
+
+// nameNotes says what has to be known before anything starts about the DNS names that servers
+// of several forests share. A server that trstctl already manages moves on its own. Of the
+// others only one can: one managed identity carries a DNS name, so the first to move takes it.
+// The result holds the notes of each group, and for the servers that cannot move from the
+// program the step that they need, by site.
+func nameNotes(states []groupState) (map[int][]string, map[string]string) {
+	names := map[string][]nameSite{}
+	order := []string{}
+	for i, state := range states {
+		add := func(s SiteView, moved bool) {
+			name := strings.ToLower(s.Name)
+			if name == "" {
+				return
+			}
+			if names[name] == nil {
+				order = append(order, name)
+			}
+			names[name] = append(names[name], nameSite{group: i, key: s.Key, place: s.Place, moved: moved, managed: strings.HasPrefix(s.Key, "identity:")})
+		}
+		for _, s := range state.view.Moved {
+			if s.State != "rolled_back" {
+				add(s, true)
+			}
+		}
+		for _, s := range state.view.Pending {
+			add(s, false)
+		}
+	}
+	notes, steps := map[int][]string{}, map[string]string{}
+	for _, name := range order {
+		sites := names[name]
+		forest := func(s nameSite) string { return states[s.group].view.Forest }
+		if !slices.ContainsFunc(sites, func(s nameSite) bool { return forest(s) != forest(sites[0]) }) {
+			continue
+		}
+		taker := max(0, slices.IndexFunc(sites, func(s nameSite) bool { return s.moved }))
+		if !sites[taker].moved {
+			taker = max(0, slices.IndexFunc(sites, func(s nameSite) bool { return s.managed }))
+		}
+		first := sites[taker]
+		verb := " moves"
+		if first.moved {
+			verb = " has moved"
+		}
+		for i, other := range sites {
+			if i == taker || other.moved || other.managed {
 				continue
 			}
-			same := func(s SiteView) bool { return strings.EqualFold(s.Name, site.Name) }
-			if slices.ContainsFunc(other.view.Pending, same) || slices.ContainsFunc(other.view.Moved, same) {
-				note := site.Name + " is also served in the forest " + other.view.Forest + "."
-				if !slices.Contains(out, note) {
-					out = append(out, note)
-				}
+			step := name + ": " + other.place + " in " + forest(other) + " cannot move from this program. One managed certificate carries a DNS name, and " +
+				first.place + " in " + forest(first) + " takes it. After that one has moved, open Destinations, add the certificate and key files of " +
+				other.place + ", choose Add another server, pick " + first.place + " as the first server and confirm the certificate that is there now. "
+			mine, theirs := states[other.group].view.Group, states[first.group].view.Group
+			if mine.IssuerSource == theirs.IssuerSource && mine.IssuerID == theirs.IssuerID {
+				step += "It then gets the same new authority. Then accept its old certificate under Retirement."
+			} else {
+				step += "It would get the authority of " + forest(first) + "'s group, not the one that this group names. If it needs this one, give it a DNS name of its own."
+			}
+			steps[other.key] = step
+			notes[other.group] = append(notes[other.group], step)
+			if other.group != first.group {
+				notes[first.group] = append(notes[first.group], name+": "+first.place+" in "+forest(first)+verb+". The server "+
+					other.place+" in "+forest(other)+" needs a step by hand, which its group names.")
 			}
 		}
 	}
-	return out
+	return notes, steps
 }
 
 // Preview says what starting each group would do now. It changes nothing.
@@ -572,8 +666,9 @@ func (s *Service) Preview(moves Moves, r *http.Request, tenantID, id string) (Pr
 		return ProgramPreview{}, err
 	}
 	out := ProgramPreview{Windows: nonNil(p.Plan.Windows), Groups: []GroupPreview{}}
-	for _, state := range states {
-		g := GroupPreview{GroupView: state.view, Planned: []PlanSite{}}
+	notes, steps := nameNotes(states)
+	for i, state := range states {
+		g := GroupPreview{GroupView: state.view, Planned: []PlanSite{}, SharedNames: notes[i]}
 		for _, issuer := range sortedKeys(state.issuers) {
 			plan, err := moves.PlanIssuerMove(r, tenantID, s.request(state.view.Group, issuer, state.issuers[issuer]))
 			if err != nil {
@@ -584,14 +679,17 @@ func (s *Service) Preview(moves Moves, r *http.Request, tenantID, id string) (Pr
 				continue
 			}
 			for _, site := range plan.Sites {
-				g.Planned = append(g.Planned, PlanSite{Key: site.Key, Name: site.Name, Place: site.Place, Movable: site.Movable, Reason: site.Reason})
+				planned := PlanSite{Key: site.Key, Name: site.Name, Place: site.Place, Movable: site.Movable, Reason: site.Reason}
+				if step := steps[site.Key]; step != "" {
+					planned.Movable, planned.Reason = false, step
+				}
+				g.Planned = append(g.Planned, planned)
 			}
 		}
 		g.CanStart = (state.view.State == "approved" || state.view.State == "rolled_back") && len(state.pending) > 0
 		if why := waits(state.view); why != "" {
 			g.CanStart, g.Why = false, why
 		}
-		g.SharedNames = sharedNames(state.view, states)
 		out.Groups = append(out.Groups, g)
 	}
 	return out, nil
@@ -662,7 +760,7 @@ func (s *Service) Decide(ctx context.Context, moves Moves, tenantID, programID, 
 		return refuse("The group changed since you read it. Read it again, then decide.")
 	}
 	return record(ctx, s.Store, s.Log, tenantID, command, EventGroupDecided, GroupDecided{ProgramID: programID, GroupID: groupID,
-		Approved: req.Approve, Reason: req.Reason, Digest: state.planDigest, Sites: state.pending}, nil)
+		Approved: req.Approve, Reason: req.Reason, Digest: state.planDigest, Covers: coverOf(state.pending)}, nil)
 }
 
 // GroupResult is what a start did with one group.

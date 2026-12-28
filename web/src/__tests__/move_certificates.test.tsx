@@ -111,7 +111,7 @@ it("takes a person from a distrusted authority through one review and one confir
 
   open("/move-certificates?distrust_entry=Old+CA");
   expect(await screen.findByText("3 sites hold a certificate from Old CA.")).toBeInTheDocument();
-  expect(listSites).toHaveBeenCalledWith({ distrust_entry: "Old CA" });
+  expect(listSites).toHaveBeenCalledWith({ distrust_entry: "Old CA" }, "");
   expect(screen.getByText("Seen only over the network.")).toBeInTheDocument();
 
   fireEvent.change(await screen.findByLabelText(/New authority/), { target: { value: "private:ca-new" } });
@@ -167,6 +167,30 @@ it("chooses a found site whose host proves the key, and lets a person leave it o
   expect(summary).not.toHaveTextContent("wait for your confirmation");
   fireEvent.click(box);
   expect(box).not.toBeChecked();
+});
+
+it("says how many more sites there are and moves the ones of a later page by name", async () => {
+  vi.spyOn(issuerMovesApi, "list").mockResolvedValue({ items: [] });
+  const page = (from: number, count: number, next?: string): IssuerSiteList => ({
+    ...sites,
+    total: 130,
+    truncated: Boolean(next),
+    next_cursor: next,
+    items: Array.from({ length: count }, (_, i) => site(`identity:${from + i}`, "managed", `host-${from + i}.example.test`, { target_name: "nginx" })),
+  });
+  const listSites = vi.spyOn(issuerMovesApi, "sites").mockImplementation(async (_, cursor) => (cursor ? page(101, 30) : page(1, 100, "100")));
+  const review = vi.spyOn(issuerMovesApi, "preview").mockResolvedValue(preview(false));
+
+  open("/move-certificates?distrust_entry=Old+CA");
+  expect(await screen.findByText(/Sites 1 to 100 of 130\. 30 more follow\./)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Next sites" }));
+  expect(await screen.findByText(/Sites 101 to 130 of 130\. 0 more follow\./)).toBeInTheDocument();
+  expect(listSites).toHaveBeenLastCalledWith({ distrust_entry: "Old CA" }, "100");
+  fireEvent.change(await screen.findByLabelText(/New authority/), { target: { value: "private:ca-new" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review the move" }));
+  await waitFor(() => expect(review).toHaveBeenCalled());
+  expect(review.mock.calls[0][0].sites).toHaveLength(30);
+  expect(review.mock.calls[0][0].sites?.[0]).toEqual({ key: "identity:101" });
 });
 
 it("shows the progress of a kept move after a reload and rolls a site back with a reason", async () => {

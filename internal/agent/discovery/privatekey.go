@@ -18,6 +18,15 @@ import (
 // discovery. It reports metadata only; key bytes never leave the host.
 const SourcePrivateKey = "private-key"
 
+// The agent writes these names into its reports and the control plane reads them back:
+// a certificate file and its key file are one site only while both sides agree.
+const (
+	FindingKindPrivateKey = "private_key"
+	// MetadataSPKI is the public key of a certificate finding. A key finding carries the
+	// same value as its fingerprint.
+	MetadataSPKI = "spki_sha256"
+)
+
 const maxPrivateKeyFileSize = 1 << 20
 
 // LockedKeyRiskReason says why an encrypted key file is rated below a plain one.

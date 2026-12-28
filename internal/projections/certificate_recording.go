@@ -390,6 +390,8 @@ var certificateMetadataEventTypes = [...]string{
 	EventCertificateDERRecovered,
 	// What a finished scan showed about certificates that the inventory holds.
 	EventCertificatePresenceChanged,
+	// A rollback or a repeated installation put a certificate back into service.
+	EventCertificateInServiceAgain,
 }
 
 // CertificateMetadataEventTypes is the source subject set the command recovery

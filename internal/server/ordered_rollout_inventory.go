@@ -32,6 +32,14 @@ func (s *Server) recordRolloutTakeBack(ctx context.Context, tenantID string, pla
 			return err
 		}
 	}
+	// A run that was taken back, or ended before any server was switched, leaves the
+	// certificate from before in service. This runs before the run is cleaned up, so a
+	// stop in between is made good by the next turn.
+	if run.Step == orderedrollout.StepUndone || run.Step == orderedrollout.StepEnded && len(run.Switched) == 0 {
+		if err := s.recordKeptCertificate(ctx, tenantID, run); err != nil {
+			return err
+		}
+	}
 	if run.Step != orderedrollout.StepUndone || run.New == nil || leftNewInService(plan, run) {
 		return nil
 	}

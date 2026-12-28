@@ -4,6 +4,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 
 	"trstctl.com/trstctl/internal/authz"
 )
@@ -18,7 +19,7 @@ func (a *API) issuerMoveRoutes() []route {
 	issue := requiredTenantPermissions(authz.CertsIssue)
 	review := requiredTenantPermissions(authz.CertsIssue, authz.CertsRead, authz.DiscoveryRead)
 	return []route{
-		{method: "GET", path: "/api/v1/lifecycle/issuer-moves/sites", opID: "listIssuerMoveSites", summary: "List where the certificates of one authority are installed: managed destinations, files that agent scans found, and sites that cannot be moved with the reason", handler: a.listIssuerMoveSitesGuarded, query: selector, resSchema: "IssuerSiteList", successCode: "200", perm: authz.CertsRead, alsoRequires: issuerMovePermissions()},
+		{method: "GET", path: "/api/v1/lifecycle/issuer-moves/sites", opID: "listIssuerMoveSites", summary: "List where the certificates of one authority are installed: managed destinations, files that agent scans found, and sites that cannot be moved with the reason", handler: a.listIssuerMoveSitesGuarded, query: append(slices.Clone(selector), param{name: "cursor", typ: "string", desc: "next_cursor of the page before; a page holds up to 100 sites"}), resSchema: "IssuerSiteList", successCode: "200", perm: authz.CertsRead, alsoRequires: issuerMovePermissions()},
 		{method: "POST", path: "/api/v1/lifecycle/issuer-moves/preview", opID: "previewIssuerMove", summary: "Review a move of one authority's certificates to another: each site's endpoint binding with its own preview, or why it cannot be moved. Changes nothing.", handler: a.previewIssuerMove, reqSchema: "IssuerMoveRequest", resSchema: "IssuerMovePreview", successCode: "200", readOnly: true, perm: authz.ConnectorsWrite, alsoRequires: review},
 		{method: "POST", path: "/api/v1/lifecycle/issuer-moves", opID: "startIssuerMove", summary: "Start a reviewed move: create each site's endpoint binding with its checks and approvals. The same preview digest continues the same move.", handler: a.startIssuerMove, reqSchema: "IssuerMoveRequest", resSchema: "IssuerMove", successCode: "201", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: review},
 		{method: "GET", path: "/api/v1/lifecycle/issuer-moves", opID: "listIssuerMoves", summary: "List moves, newest first: who started each, and how many sites were requested, wait for approval or failed when last run. Read one move for live progress.", handler: a.listIssuerMoves, resSchema: "IssuerMoveList", successCode: "200", perm: authz.ConnectorsRead},
@@ -83,15 +84,15 @@ func issuerMoveSchemas() map[string]*Schema {
 		"id", "authority", "issuer_name", "created_by", "created_at", "can_continue", "sites", "way_back")
 	return map[string]*Schema{
 		"IssuerSiteList": object(map[string]*Schema{"authority": str(), "issuer_name": str(), "items": list(object(siteProps(), siteRequired...)),
-			"total": integer(), "truncated": boolean()}, "authority", "issuer_name", "items", "total"),
+			"total": integer(), "truncated": boolean(), "next_cursor": str()}, "authority", "issuer_name", "items", "total"),
 		"IssuerMoveRequest": object(map[string]*Schema{"distrust_entry": str(), "issuer": str(), "authority_id": str(),
 			"to_issuer": ref("EndpointIssuer"), "profile_name": str(), "owner_id": str(), "subject_key_algorithm": str(),
-			"connector": str(), "host_profile": str(), "reason": str(), "sites": {Type: "array", Items: choice, Description: "Name sites to move only those. Without it every site moves."},
+			"connector": str(), "host_profile": str(), "reason": str(), "sites": {Type: "array", Items: choice, Description: "Name up to 100 sites, from any page of the list, to move only those. Without it the sites of the first page move."},
 			"preview_digest": str()}, "to_issuer"),
 		"IssuerMovePreview": object(map[string]*Schema{"authority": str(), "issuer_name": str(), "digest": str(),
 			"items":   list(object(planProps, append(siteRequired, "movable")...)),
 			"movable": integer(), "blocked": integer(), "total": integer(), "truncated": boolean(),
-			"selected": {Type: "integer", Description: "How many of the total sites the request names; all of them when it names none."}},
+			"selected": {Type: "integer", Description: "How many of the total sites the request takes: those it names, or those of the first page."}},
 			"authority", "issuer_name", "digest", "items", "movable", "blocked", "total", "selected"),
 		"IssuerMove": move,
 		"IssuerMoveList": object(map[string]*Schema{"items": list(object(map[string]*Schema{"id": str(), "authority": str(),

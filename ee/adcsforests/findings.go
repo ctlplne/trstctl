@@ -170,7 +170,8 @@ func (s *Service) movedSites(ctx context.Context, moves Moves, tenantID string) 
 					case move.RolledBack:
 						kind = siteRolledBack
 					}
-					if fingerprint := taken[site.Key]; fingerprint != "" {
+					// A later move of the same certificate says more than one that was taken back.
+					if fingerprint := taken[site.Key]; fingerprint != "" && (kind != siteRolledBack || out[fingerprint].Kind == "") {
 						out[fingerprint] = api.MoveSite{Key: site.Key, Kind: kind, Name: site.Name, Place: site.Place, Fingerprint: fingerprint}
 					}
 				}
@@ -218,7 +219,9 @@ func (s *Service) place(ctx context.Context, moves Moves, tenantID, forestID, ca
 		f := found{ledgerRow: r, inventory: held[r.Serial]}
 		if f.Fingerprint != "" {
 			f.Sites = sites[strings.ToLower(f.Fingerprint)]
-			if site, ok := moved[strings.ToLower(f.Fingerprint)]; ok {
+			// Once the hosts serve a taken-back certificate again, the free list names its
+			// sites; the move's own record stands in only until then.
+			if site, ok := moved[strings.ToLower(f.Fingerprint)]; ok && (site.Kind != siteRolledBack || len(f.placed()) == 0) {
 				f.Sites = []api.MoveSite{site}
 			}
 		}

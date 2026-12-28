@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -52,8 +53,16 @@ func (o *Orchestrator) EndReplacement(ctx context.Context, tenantID string, row 
 		}
 	}
 	why := "the host restored the certificate of the original"
-	if !row.Restored {
+	if row.Restored {
+		// Before the replacement ends: the sweep repeats this until it has.
+		if err := o.RecordRestoredByRollback(ctx, tenantID, row.IdentityID, row.Target, row.Fingerprint); err != nil {
+			return err
+		}
+	} else {
 		why = "it was never installed"
+		if err := o.supersedeNeverInstalled(ctx, tenantID, row.IdentityID); err != nil {
+			return err
+		}
 	}
 	payload, err := json.Marshal(projections.IdentityReplacementEnded{IdentityID: row.IdentityID,
 		OriginalID: row.OriginalID, TargetID: row.TargetID, Reason: why})
@@ -62,4 +71,18 @@ func (o *Orchestrator) EndReplacement(ctx context.Context, tenantID string, row 
 	}
 	_, err = o.emit(ctx, projections.EventIdentityReplacementEnded, tenantID, payload)
 	return err
+}
+
+// supersedeNeverInstalled records that what was signed for a replacement that no host installed
+// replaces nothing: the certificate of the original is the current one.
+func (o *Orchestrator) supersedeNeverInstalled(ctx context.Context, tenantID, identityID string) error {
+	for {
+		certificate, found, err := o.store.LatestActiveIdentityCertificate(ctx, tenantID, identityID)
+		if err != nil || !found {
+			return err
+		}
+		if err := o.SupersedeCertificate(ctx, tenantID, certificate.Fingerprint, certificate.Serial, "", time.Now()); err != nil {
+			return fmt.Errorf("orchestrator: retire a certificate that was never installed: %w", err)
+		}
+	}
 }

@@ -99,7 +99,8 @@ func moveRights(ctx context.Context, tenantID string) error {
 	return requireTenantReads(ctx, tenantID, authz.DiscoveryRead, authz.CertsRead)
 }
 
-// MoveSitesOfIssuer lists where the certificates of one issuer are installed.
+// MoveSitesOfIssuer lists every place where the certificates of one issuer are installed.
+// A move takes up to 100 of them.
 func (a *API) MoveSitesOfIssuer(ctx context.Context, tenantID, issuer string) ([]MoveSite, error) {
 	if err := requireTenantReads(ctx, tenantID, authz.DiscoveryRead, authz.CertsRead); err != nil {
 		return nil, err

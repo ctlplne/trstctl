@@ -8796,6 +8796,7 @@ export interface IssuerSiteList {
   authority: string;
   issuer_name: string;
   items: ({ address?: string; agent_id?: string; agent_name?: string; cert_path?: string; certificate_id: string; connector?: string; current_key?: string; fingerprint: string; identity_id?: string; key: string; key_path?: string; kind: "managed" | "found" | "cannot_move"; name: string; owner_id?: string; proof?: "host" | "person"; proof_note?: string; reason?: string; target_id?: string; target_name?: string })[];
+  next_cursor?: string;
   total: number;
   truncated?: boolean;
 }

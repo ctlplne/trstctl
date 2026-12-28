@@ -16,9 +16,11 @@ func TestSitesThatCanMoveComeFirst(t *testing.T) {
 	}
 	list.Items = append(list.Items, issuerSite{Key: "file:a", Kind: issuerSiteFound},
 		issuerSite{Key: "identity:a", Kind: issuerSiteManaged}, issuerSite{Key: "identity:b", Kind: issuerSiteManaged})
-	got := firstIssuerSites(list)
-	if got.Total != 153 || !got.Truncated || len(got.Items) != maxEndpointBindingBatch {
-		t.Fatalf("total %d, truncated %v, %d items", got.Total, got.Truncated, len(got.Items))
+	orderIssuerSites(list.Items)
+	list.Total = len(list.Items)
+	got, err := issuerSitePageAfter(list, "")
+	if err != nil || got.Total != 153 || !got.Truncated || got.NextCursor != "100" || len(got.Items) != maxEndpointBindingBatch {
+		t.Fatalf("total %d, truncated %v, %d items: %v", got.Total, got.Truncated, len(got.Items), err)
 	}
 	for i, want := range []string{"identity:a", "identity:b", "file:a", "certificate:0", "certificate:1"} {
 		if got.Items[i].Key != want {

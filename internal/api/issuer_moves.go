@@ -292,18 +292,15 @@ func (a *API) planIssuerMove(r *http.Request, tenantID string, req issuerMoveReq
 	if err != nil {
 		return issuerMovePreview{}, nil, err
 	}
-	choices := make(map[string]issuerMoveChoice, len(req.Sites))
-	for _, choice := range req.Sites {
-		if !slices.ContainsFunc(list.Items, func(found issuerSite) bool { return found.Key == choice.Key }) {
-			return issuerMovePreview{}, nil, errStatus(http.StatusBadRequest, "sites names "+choice.Key+", which is not a site of this authority; read the list of sites again")
-		}
-		choices[choice.Key] = choice
+	choices, shown, err := issuerMoveScope(list.Items, req.Sites)
+	if err != nil {
+		return issuerMovePreview{}, nil, err
 	}
 	out := issuerMovePreview{Authority: list.Authority, IssuerName: list.IssuerName, Total: list.Total,
-		Truncated: list.Truncated, Items: make([]issuerMovePlanSite, 0, len(list.Items))}
-	sites := make([]store.IssuerMoveSite, 0, len(list.Items))
+		Truncated: len(shown) < list.Total, Items: make([]issuerMovePlanSite, 0, len(shown))}
+	sites := make([]store.IssuerMoveSite, 0, len(shown))
 	names := map[string]bool{}
-	for _, found := range list.Items {
+	for _, found := range shown {
 		item := issuerMovePlanSite{issuerSite: found}
 		if found.Kind == issuerSiteFound {
 			item.Proof, item.ProofNote = issuerSiteProof(found, firstNonEmpty(choices[found.Key].Connector, req.Connector))
@@ -360,6 +357,31 @@ func (a *API) planIssuerMove(r *http.Request, tenantID string, req issuerMoveReq
 	}
 	out.Digest = "sha256:" + crypto.SHA256Hex(reviewed)
 	return out, sites, nil
+}
+
+// issuerMoveScope returns what the request says about each site it names, and the sites that
+// the review shows: the first page, and every named site beyond it. A request that names
+// none takes the first page.
+func issuerMoveScope(all []issuerSite, named []issuerMoveChoice) (map[string]issuerMoveChoice, []issuerSite, error) {
+	known := make(map[string]bool, len(all))
+	for _, site := range all {
+		known[site.Key] = true
+	}
+	choices := make(map[string]issuerMoveChoice, len(named))
+	for _, choice := range named {
+		if !known[choice.Key] {
+			return nil, nil, errStatus(http.StatusBadRequest, "sites names "+choice.Key+", which is not a site of this authority; read the list of sites again")
+		}
+		choices[choice.Key] = choice
+	}
+	first := min(len(all), maxEndpointBindingBatch)
+	shown := slices.Clone(all[:first])
+	for _, site := range all[first:] {
+		if _, ok := choices[site.Key]; ok {
+			shown = append(shown, site)
+		}
+	}
+	return choices, shown, nil
 }
 
 // reviewIssuerSite holds one site to the ordinary preview of its binding.
@@ -900,11 +922,25 @@ func (a *API) issuerSiteUnused(ctx context.Context, tenantID, identityID, state 
 	if err != nil || !found || identity.Status == string(orchestrator.StateRevoked) {
 		return nil, err
 	}
-	certificate, found, err := a.store.LatestActiveIdentityCertificate(ctx, tenantID, identity.ID)
+	certificate, found, err := a.unusedCertificate(ctx, tenantID, identity.ID, state)
 	if err != nil || !found {
 		return nil, err
 	}
 	return &issuerMoveUnused{IdentityID: identity.ID, Serial: certificate.Serial, Issuer: certificate.Issuer, NotAfter: certificate.NotAfter}, nil
+}
+
+// unusedCertificate is the certificate to name for an identity that nothing renews any more.
+// After going back the inventory calls the taken-back certificate superseded, and its CA still
+// calls it valid: the newest one that is not revoked is named.
+func (a *API) unusedCertificate(ctx context.Context, tenantID, identityID, state string) (store.Certificate, bool, error) {
+	if state != issuerStateRolledBack {
+		return a.store.LatestActiveIdentityCertificate(ctx, tenantID, identityID)
+	}
+	page, err := a.store.IdentityRevocationCertificatesPage(ctx, tenantID, identityID, nil, 1)
+	if err != nil || len(page) == 0 {
+		return store.Certificate{}, false, err
+	}
+	return page[0], true, nil
 }
 
 // issuerSiteLeftBehind is the identity of a site that nothing renews any more: after the

@@ -80,6 +80,13 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 	}); err != nil {
 		return err
 	}
+	// The report is repeated until it is accepted, so a stop between the receipt and this
+	// record is made good by the next one.
+	if r.Status == "rolled_back" && r.IdentityID != nil && r.Fingerprint != "" {
+		if err := o.RecordRestoredByRollback(ctx, tenantID, *r.IdentityID, r.Target, r.Fingerprint); err != nil {
+			return err
+		}
+	}
 	// A restored original takes its site back at once. The sweep does the same, so a
 	// failure here only delays it.
 	return o.EndRestoredReplacements(ctx, tenantID)

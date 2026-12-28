@@ -123,12 +123,14 @@ type SiteRef struct {
 
 // GroupDecided records the approver's answer on the sites it was shown.
 type GroupDecided struct {
-	ProgramID string    `json:"program_id"`
-	GroupID   string    `json:"group_id"`
-	Approved  bool      `json:"approved"`
-	Reason    string    `json:"reason"`
-	Digest    string    `json:"digest"`
-	Sites     []SiteRef `json:"sites"`
+	ProgramID string `json:"program_id"`
+	GroupID   string `json:"group_id"`
+	Approved  bool   `json:"approved"`
+	Reason    string `json:"reason"`
+	Digest    string `json:"digest"`
+	// Covers names the sites that were shown, compactly (coverOf): one event has to hold a
+	// group of any size.
+	Covers []byte `json:"covers"`
 }
 
 // GroupStarting records the move that a group is about to start, before it
@@ -336,7 +338,7 @@ func (p *Projection) ApplyTx(ctx context.Context, tx pgx.Tx, ev eventspec.Event)
 		if err != nil {
 			return err
 		}
-		sites, err := json.Marshal(nonNil(d.Sites))
+		sites, err := json.Marshal(d.Covers)
 		if err != nil {
 			return err
 		}
