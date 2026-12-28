@@ -47,7 +47,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintf(os.Stderr, "trstctl-authority: %v\n", err)
+		_, _ = fmt.Fprintf(os.Stderr, "trstctl-authority: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -159,12 +159,12 @@ func runCheck(ctx context.Context, flags *flag.FlagSet, dir *string, args []stri
 	}
 	rules, warnings, err := approvalauthority.Check(*dir, time.Now())
 	for _, warning := range warnings {
-		fmt.Fprintln(stdout, "warning:", warning)
+		_, _ = fmt.Fprintln(stdout, "warning:", warning)
 	}
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "folder %s is in order: mode %s, %d rules\n", *dir, rules.Mode, len(rules.Rules))
+	_, _ = fmt.Fprintf(stdout, "folder %s is in order: mode %s, %d rules\n", *dir, rules.Mode, len(rules.Rules))
 	if *address == "" {
 		return nil
 	}
@@ -203,7 +203,7 @@ func runServe(ctx context.Context, flags *flag.FlagSet, dir *string, args []stri
 		return err
 	}
 	if err := signing.Harden(); err != nil {
-		fmt.Fprintln(stderr, "trstctl-authority: memory protection:", err)
+		_, _ = fmt.Fprintln(stderr, "trstctl-authority: memory protection:", err)
 	}
 	secretPath := *secretFile
 	if secretPath == "" {
@@ -235,7 +235,7 @@ func runServe(ctx context.Context, flags *flag.FlagSet, dir *string, args []stri
 		return err
 	}
 	status := authority.Status()
-	fmt.Fprintf(stderr, "trstctl-authority: answering on %s, mode %s, log at %s\n", listener.Addr(), status.Mode, status.Log)
+	_, _ = fmt.Fprintf(stderr, "trstctl-authority: answering on %s, mode %s, log at %s\n", listener.Addr(), status.Mode, status.Log)
 	return authority.Serve(ctx, listener, tlsFiles)
 }
 
@@ -278,9 +278,9 @@ func runPending(flags *flag.FlagSet, dir *string, args []string, stdout io.Write
 }
 
 func printHeld(stdout io.Writer, held approvalauthority.Held) {
-	fmt.Fprintf(stdout, "%s  asked %s\n", held.ID, held.Last.Format(time.RFC3339))
+	_, _ = fmt.Fprintf(stdout, "%s  asked %s\n", held.ID, held.Last.Format(time.RFC3339))
 	for _, fact := range held.Facts {
-		fmt.Fprintf(stdout, "    %s\n", fact)
+		_, _ = fmt.Fprintf(stdout, "    %s\n", fact)
 	}
 }
 
@@ -311,7 +311,7 @@ func runApprove(flags *flag.FlagSet, dir *string, args []string, stdin io.Reader
 			continue
 		}
 		printHeld(stdout, held)
-		fmt.Fprint(stdout, "Type yes to allow exactly this, once, within an hour: ")
+		_, _ = fmt.Fprint(stdout, "Type yes to allow exactly this, once, within an hour: ")
 		line, err := bufio.NewReader(stdin).ReadString('\n')
 		if strings.TrimSpace(line) != "yes" {
 			return errors.Join(errors.New("not approved"), err)

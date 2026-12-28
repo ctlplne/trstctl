@@ -295,7 +295,7 @@ func TestLogShowsEveryChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(strings.Replace(string(whole), "one.apps", "two.apps", 1)), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(strings.Replace(string(whole), "one.apps", "two.apps", 1)), 0o600); err != nil { // #nosec G703 -- a file of this test (CWE-22)
 		t.Fatal(err)
 	}
 	if _, err := VerifyLog(state, ""); err == nil {

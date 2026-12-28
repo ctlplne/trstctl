@@ -393,7 +393,7 @@ func transitionViaSession(t *testing.T, baseURL string, jar http.CookieJar, iden
 // the SPA follows), plus an Idempotency-Key (AN-5).
 func mutateViaSession(t *testing.T, baseURL string, jar http.CookieJar, method, path string, body []byte, idemKey string) (int, []byte) {
 	t.Helper()
-	req, _ := http.NewRequest(method, baseURL+path, bytesReader(body))
+	req, _ := http.NewRequest(method, baseURL+path, bytesReader(body)) // #nosec G704 -- the address of this test's own server (CWE-918)
 	req.Header.Set("Idempotency-Key", idemKey)
 	u, _ := url.Parse(baseURL)
 	for _, c := range jar.Cookies(u) {
@@ -402,7 +402,7 @@ func mutateViaSession(t *testing.T, baseURL string, jar http.CookieJar, method, 
 		}
 	}
 	client := &http.Client{Jar: jar}
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // #nosec G704 -- the address of this test's own server (CWE-918)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}

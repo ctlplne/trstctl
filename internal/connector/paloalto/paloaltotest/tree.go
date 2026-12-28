@@ -88,7 +88,7 @@ func (n *node) find(path []step) *node {
 		return n
 	}
 	for _, c := range n.children {
-		if found := c.find(path[1:]); found != nil {
+		if found := c.find(path[1:]); found != nil { // #nosec G602 -- a path of one step returned above (CWE-125)
 			return found
 		}
 	}

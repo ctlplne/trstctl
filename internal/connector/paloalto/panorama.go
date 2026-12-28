@@ -681,7 +681,7 @@ func (r *phaseRun) pushGroup(ctx context.Context, group string, members []member
 	}
 	id, err := commitJobID(body)
 	if err != nil || id == "" {
-		set(cmpErr(err, errors.New("Panorama started no push")))
+		set(cmpErr(err, errors.New("no push was started on Panorama")))
 		return
 	}
 	r.proof["push_job"] = id
@@ -689,7 +689,7 @@ func (r *phaseRun) pushGroup(ctx context.Context, group string, members []member
 	for {
 		jobs, err := r.d.c.jobs(ctx, r.sb, id)
 		if err != nil || len(jobs) != 1 {
-			set(cmpErr(err, errors.New("Panorama does not know the push job")))
+			set(cmpErr(err, errors.New("the push job is not known to Panorama")))
 			return
 		}
 		job := jobs[0]

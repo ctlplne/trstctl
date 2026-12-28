@@ -363,13 +363,13 @@ func (s *Server) bash(line string) string {
 	if !ok {
 		return "bash: command not found"
 	}
-	switch {
-	case cmd == "run util fips-util info":
+	switch cmd {
+	case "run util fips-util info":
 		if s.hsm.card == nil {
 			return "No FIPS device found"
 		}
 		return fmt.Sprintf("Label:              F5-FIPS\nTotalUserKeys:      %d\nAvailableUserKeys:  %d\n", s.hsm.cardCapacity, s.hsm.cardCapacity-len(s.hsm.card))
-	case cmd == "show sys crypto fips key":
+	case "show sys crypto fips key":
 		if s.hsm.card == nil {
 			return "No FIPS device found"
 		}

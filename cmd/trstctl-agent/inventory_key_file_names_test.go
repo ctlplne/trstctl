@@ -33,7 +33,7 @@ func TestCertificateAndKeyScansNameOneKeyFileAsTheMoveListReadsIt(t *testing.T) 
 	if _, err := mtls.LoadOrCreateSelfSignedServerCert(combined, []string{"web.names.test"}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	pem, err := os.ReadFile(combined)
+	pem, err := os.ReadFile(combined) // #nosec G304 -- a file of this test (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}
