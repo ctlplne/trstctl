@@ -48,7 +48,7 @@ func (s *Server) admitPlatformCSR(ctx context.Context, der []byte) error {
 		return errors.New("server: platform CA requires a registered tenant")
 	}
 	tenantID := platformIssuanceTenant(ctx)
-	shared, err := s.builtInCAShared(ctx)
+	shared, err := s.builtInCASharedAmong(ctx, func(context.Context) (int, error) { return count, nil })
 	if err != nil {
 		return err
 	}
@@ -107,11 +107,17 @@ func (s *Server) builtInCANames(ctx context.Context, tenantID string, names []st
 // builtInCAShared reports whether the built-in issuing CA signs only assigned names: with
 // more than one tenant, or as soon as any name is assigned.
 func (s *Server) builtInCAShared(ctx context.Context) (bool, error) {
+	return s.builtInCASharedAmong(ctx, s.store.TenantCountUpToTwo)
+}
+
+// builtInCASharedAmong is builtInCAShared for a caller that says how to count the tenants,
+// so that one which has just counted them does not ask a second time.
+func (s *Server) builtInCASharedAmong(ctx context.Context, tenants func(context.Context) (int, error)) (bool, error) {
 	assigned, err := s.dnsNames.Assigned(ctx)
 	if err != nil || assigned {
 		return assigned, err
 	}
-	count, err := s.store.TenantCountUpToTwo(ctx)
+	count, err := tenants(ctx)
 	return count > 1, err
 }
 

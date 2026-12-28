@@ -1,0 +1,1 @@
+import{r}from"./rolldown-runtime-BlsbPO0-.js";import{L as s,Z as o}from"./transport-DTvH34KM.js";import{t}from"./utils-Boj-gVDG.js";var a=r(o(),1),e=s(),i=(0,a.forwardRef)(function({className:r,...s},o){return(0,e.jsx)("input",{ref:o,type:"radio",className:t("h-4 w-4 shrink-0 border-border",r),...s})});export{i as t};

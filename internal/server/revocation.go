@@ -859,22 +859,25 @@ func (s *revocationService) completeListScope(tenantID string) ([]string, bool) 
 
 func (s *revocationService) fullCRLScopeMatches(tenantID string, der []byte) bool {
 	want, ruled := s.completeListScope(tenantID)
-	if !ruled {
-		return true
-	}
+	return !ruled || s.fullCRLCarries(der, want)
+}
+
+// fullCRLCarries says whether der is a complete list with the scope want.
+func (s *revocationService) fullCRLCarries(der []byte, want []string) bool {
 	info, err := crypto.ParseCRL(der, s.caCertDER)
 	return err == nil && !info.HasDeltaCRLIndicator && slices.Equal(info.IssuingDistributionPointURLs, want)
 }
 
 func (s *revocationService) scopeRefreshDue(ctx context.Context, tenantID string) (bool, error) {
-	if _, ruled := s.completeListScope(tenantID); !ruled {
+	want, ruled := s.completeListScope(tenantID)
+	if !ruled {
 		return false, nil
 	}
 	latest, found, err := s.store.LatestCRL(ctx, tenantID, s.caID)
 	if err != nil {
 		return false, err
 	}
-	return !found || !s.fullCRLScopeMatches(tenantID, latest.DER), nil
+	return !found || !s.fullCRLCarries(latest.DER, want), nil
 }
 
 type crlManifestResponse struct {

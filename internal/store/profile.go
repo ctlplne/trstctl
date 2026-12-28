@@ -196,24 +196,19 @@ func (s *Store) EnrollmentProfileCandidates(ctx context.Context, tenantID string
 
 func (s *Store) activeProfiles(ctx context.Context, tenantID string, limit *int) ([]ProfileRecord, error) {
 	var out []ProfileRecord
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT id::text, tenant_id::text, name, version, spec, active, created_by, created_at
-			   FROM certificate_profiles WHERE tenant_id = $1 AND active ORDER BY name LIMIT $2`,
-			tenantID, limit)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var r ProfileRecord
-			if err := scanProfile(rows, &r); err != nil {
-				return err
+	err := s.tenantQuery(ctx, tenantID,
+		`SELECT id::text, tenant_id::text, name, version, spec, active, created_by, created_at
+		   FROM certificate_profiles WHERE tenant_id = $1 AND active ORDER BY name LIMIT $2`,
+		[]any{tenantID, limit}, func(rows pgx.Rows) error {
+			for rows.Next() {
+				var r ProfileRecord
+				if err := scanProfile(rows, &r); err != nil {
+					return err
+				}
+				out = append(out, r)
 			}
-			out = append(out, r)
-		}
-		return rows.Err()
-	})
+			return rows.Err()
+		})
 	return out, err
 }
 
