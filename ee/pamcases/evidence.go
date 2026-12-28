@@ -3,13 +3,10 @@
 package pamcases
 
 import (
-	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -19,49 +16,10 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/recordingproof"
 )
 
 const maxEvidenceLines = 500
-
-type recordingManifest struct {
-	SessionID      string    `json:"session_id"`
-	GatewayAgentID string    `json:"gateway_agent_id"`
-	StartedAt      time.Time `json:"started_at"`
-	SealedAt       time.Time `json:"sealed_at"`
-	Bytes          int64     `json:"bytes"`
-	Chunks         []struct {
-		SHA256 string `json:"sha256"`
-		Size   int    `json:"size"`
-	} `json:"chunks"`
-}
-
-// matchChunks checks that the frames of an export are the bytes whose digests
-// the signed manifest names, chunk by chunk. A browser that reads and writes the
-// file again keeps the order of the names and writes <, > and & as they are, so
-// the recorder's escaping of them is put back before the comparison.
-func matchChunks(m recordingManifest, frames []json.RawMessage) error {
-	changed := refuse("The recording does not hold what its signature covers: it was changed or cut.")
-	next := 0
-	for _, chunk := range m.Chunks {
-		var got []byte
-		for len(got) < chunk.Size && next < len(frames) {
-			var compact, line bytes.Buffer
-			if err := json.Compact(&compact, frames[next]); err != nil {
-				return changed
-			}
-			json.HTMLEscape(&line, compact.Bytes())
-			got = append(append(got, line.Bytes()...), '\n')
-			next++
-		}
-		if len(got) != chunk.Size || hex.EncodeToString(crypto.SHA256Sum(got)) != chunk.SHA256 {
-			return changed
-		}
-	}
-	if next != len(frames) {
-		return changed
-	}
-	return nil
-}
 
 // AddEvidence links a session of another installation: a recording exported
 // there, checked against the keys that the installation registered here.
@@ -91,12 +49,12 @@ func (s *Service) AddEvidence(ctx context.Context, who Caller, caseID, commandID
 	if err != nil {
 		return refuse("The signature does not verify with the keys of %s. Export the recording there again.", installation.Name)
 	}
-	var m recordingManifest
+	var m recordingproof.Manifest
 	if err := json.Unmarshal(payload, &m); err != nil || m.SessionID == "" || len(m.Chunks) == 0 {
 		return refuse("This is not the export of a recording.")
 	}
-	if err := matchChunks(m, in.Frames); err != nil {
-		return err
+	if err := recordingproof.MatchFrames(m, in.Frames); err != nil {
+		return refuse("The recording does not hold what its signature covers: it was changed or cut.")
 	}
 	added := EvidenceAdded{Head: Head{caseID, commandID, who.Subject},
 		EvidenceID: uuid.NewSHA1(idSpace, []byte(caseID+"\x00"+installation.ID+"\x00"+m.SessionID)).String(), InstallationID: installation.ID,

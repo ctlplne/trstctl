@@ -1948,6 +1948,11 @@ type PrivacyPayloadField struct {
 	Name          string
 	Path          string
 	Bytes         bool
+	// Text says that the field itself holds a word or a sentence.
+	Text bool
+	// Mode is what an erasure does with the field or with the object around it; empty
+	// where no rule speaks of it.
+	Mode PrivacyFieldMode
 }
 
 // PrivacyPayloadFields lists every field of every registered payload, so that a
@@ -1957,20 +1962,37 @@ func PrivacyPayloadFields() []PrivacyPayloadField {
 	defer privacyEventPolicies.RUnlock()
 	var out []PrivacyPayloadField
 	for key, policy := range privacyEventPolicies.values {
-		var walk func(node *privacyPayloadShapeNode, path string)
-		walk = func(node *privacyPayloadShapeNode, path string) {
+		modeAt := func(path []string, inherited PrivacyFieldMode) PrivacyFieldMode {
+			for _, rule := range policy.Rules {
+				if privacyPathMatches(parsePrivacyPath(rule.Path), path) {
+					return rule.Mode
+				}
+			}
+			return inherited
+		}
+		var walk func(node *privacyPayloadShapeNode, path []string, inherited PrivacyFieldMode)
+		walk = func(node *privacyPayloadShapeNode, path []string, inherited PrivacyFieldMode) {
 			if node == nil {
 				return
 			}
 			for name, child := range node.fields {
+				at := appendPrivacyPath(path, name)
+				mode := modeAt(at, inherited)
+				element := child
+				for element.element != nil {
+					element = element.element
+					at := appendPrivacyPath(at, "*")
+					mode = modeAt(at, mode)
+				}
 				out = append(out, PrivacyPayloadField{EventType: key.eventType, SchemaVersion: key.schemaVersion,
-					Name: name, Path: path + "/" + name, Bytes: child.bytes})
-				walk(child, path+"/"+name)
+					Name: name, Path: "/" + strings.Join(at, "/"), Bytes: child.bytes, Mode: mode,
+					Text: element.scalar == privacyPayloadScalarString && len(element.fields) == 0 && !child.bytes})
+				walk(child, at, modeAt(at, inherited))
 			}
-			walk(node.element, path+"/*")
+			walk(node.element, appendPrivacyPath(path, "*"), modeAt(appendPrivacyPath(path, "*"), inherited))
 		}
 		for _, root := range privacyPayloadShapeRoots(policy.PayloadShape) {
-			walk(root, "")
+			walk(root, nil, modeAt(nil, ""))
 		}
 	}
 	return out

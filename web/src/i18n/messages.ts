@@ -4683,6 +4683,18 @@ export const messages = {
     defaultMessage: "Use 3 to 64 letters, digits, dots, dashes, underscores or @.",
     description: "Claim form user name validation.",
   },
+  "auth.setup.email": {
+    defaultMessage: "Mail address (optional)",
+    description: "Label for the optional address of the first administrator.",
+  },
+  "auth.setup.emailHelp": {
+    defaultMessage: "Approval requests and emergency alerts that name you go here. Without it they do not reach you; you can add it later.",
+    description: "Help for the optional address.",
+  },
+  "auth.setup.emailInvalid": {
+    defaultMessage: "Enter one mail address, or leave the field empty.",
+    description: "Validation of the optional address.",
+  },
   "auth.setup.passphrase": { defaultMessage: "Passphrase", description: "Claim form passphrase label." },
   "auth.setup.passphraseHelp": {
     defaultMessage: "At least 12 characters. A few ordinary words work well. It cannot be your user name.",
@@ -5958,6 +5970,70 @@ export const messages = {
   "audit.feeds.disabled": {
     defaultMessage: "Disabled",
     description: "Audit feed disabled status.",
+  },
+  "audit.feeds.triesAgain": {
+    defaultMessage: "trstctl tries again by itself, with a longer pause after each failure. Save the feed to try at once.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.source": {
+    defaultMessage: "The records to send could not be read from the log.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.credential": {
+    defaultMessage: "The credential reference has no value on the server, or is not allowed for this address.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.receiverCa": {
+    defaultMessage: "The value behind the reference is not a readable CA certificate. Put the receiver’s CA certificate in PEM form there.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.clientCertificate": {
+    defaultMessage: "The client certificate and key could not be read. Put both in PEM form behind the reference.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.nameNotFound": {
+    defaultMessage: "The receiver’s name was not found. Check the address and DNS.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.connectionRefused": {
+    defaultMessage: "The receiver refused the connection. Check that it listens on this port.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.untrusted": {
+    defaultMessage: "The receiver’s certificate is not trusted or does not match its name. Check the CA certificate and the address.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.tls": {
+    defaultMessage: "The TLS connection failed. Check what the receiver asks of a client.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.endpoint": {
+    defaultMessage: "This address is not allowed for outgoing connections.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.records": {
+    defaultMessage: "The collector refused some records. Check its index and permissions.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.http": {
+    defaultMessage: "The collector answered with an error. Check the token and the address.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.timeout": {
+    defaultMessage: "The receiver did not answer in time.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.transport": {
+    defaultMessage: "The records could not be sent. Check the network path to the receiver.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.superseded": {
+    defaultMessage: "The settings changed. The next delivery uses the new ones.",
+    description: "Why an audit feed could not be delivered.",
+  },
+  "audit.feeds.reason.retry": {
+    defaultMessage: "The last attempt failed. Another one is planned.",
+    description: "Why an audit feed could not be delivered.",
   },
   "audit.feeds.recordCount": {
     defaultMessage: "{count} queued records",

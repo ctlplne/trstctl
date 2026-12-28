@@ -15102,6 +15102,7 @@
                 "access sessions recording-frames",
                 "access sessions recording-index",
                 "access sessions recording-export",
+                "access sessions verify-recording",
                 "access sessions recording-hold",
                 "access sessions recording-release",
                 "access sessions terminal-open",
@@ -21265,6 +21266,7 @@
                 "audit feeds preview",
                 "audit feeds set",
                 "audit feeds list",
+                "audit feeds compare",
                 "audit archives list",
                 "audit archives get"
             ],

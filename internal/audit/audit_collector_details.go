@@ -92,6 +92,18 @@ func withoutSealedRecordData(data json.RawMessage) (json.RawMessage, error) {
 	return withoutSealedValues(data)
 }
 
+// CollectorChain reads the records of the tenant's log after position after up to end, all of
+// them, with the hashes they have in a signed export, and the head just before the first. A
+// feed sends these hashes, so that what it delivered can be laid beside an export.
+func (s *Service) CollectorChain(ctx context.Context, tenantID string, after, end uint64) ([]Record, string, error) {
+	if tenantID == "" {
+		return nil, "", ErrMissingTenant
+	}
+	source := *s
+	source.checkpoints = nil // As CollectorDetails: a queued range outlives its online retention.
+	return source.SearchWithSeed(ctx, Query{TenantID: tenantID, AfterSequence: after, AsOfSequence: end})
+}
+
 // FeedProgressTypePrefixes are the records that delivering a feed writes. A feed leaves them
 // out, or each delivery would make the next one. The records of who set up or changed a feed
 // are sent like any other.

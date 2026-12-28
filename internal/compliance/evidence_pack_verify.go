@@ -3,9 +3,13 @@
 package compliance
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -68,6 +72,11 @@ func VerifyEvidencePack(pack, pinnedKeyDER []byte) (EvidencePackSummary, error) 
 	if err := json.Unmarshal(envelope.Manifest, &manifest); err != nil || manifest.TenantID == "" || manifest.Framework == "" {
 		return EvidencePackSummary{}, errors.New("compliance: the signed manifest does not name a tenant and a framework")
 	}
+	if len(outer.SignedExport) > 0 {
+		if err := checkReadableCopy(pack, envelope.Manifest, pinnedKeyDER); err != nil {
+			return EvidencePackSummary{}, err
+		}
+	}
 	out := EvidencePackSummary{
 		TenantID: manifest.TenantID, Framework: manifest.Framework, GeneratedAt: manifest.GeneratedAt,
 		From: manifest.EvidenceWindow.From, Through: manifest.EvidenceWindow.Through,
@@ -86,3 +95,48 @@ func VerifyEvidencePack(pack, pinnedKeyDER []byte) (EvidencePackSummary, error) 
 	}
 	return out, nil
 }
+
+// checkReadableCopy compares everything a saved pack shows beside its signed part with what was
+// signed. The signature does not cover those fields, so each must say what the manifest says,
+// and the file may hold nothing else.
+func checkReadableCopy(pack, manifest, pinnedKeyDER []byte) error {
+	var shown, signed map[string]any
+	if err := exactJSON(pack, &shown); err != nil {
+		return fmt.Errorf("compliance: read the evidence pack: %w", err)
+	}
+	if err := exactJSON(manifest, &signed); err != nil {
+		return fmt.Errorf("compliance: read the signed manifest: %w", err)
+	}
+	changed := func(field string) error {
+		return fmt.Errorf("compliance: %q in the file is not what was signed: the file was changed", field)
+	}
+	for field, value := range shown {
+		switch field {
+		case "signed_export":
+		case "format":
+			if text, ok := value.(string); !ok || !strings.HasPrefix(text, evidencePackFormatPrefix) {
+				return changed(field)
+			}
+		case "public_key_der":
+			if text, ok := value.(string); !ok || text != base64.StdEncoding.EncodeToString(pinnedKeyDER) {
+				return changed(field)
+			}
+		case "framework", "custody", "adcs", "crypto_readiness":
+			if !reflect.DeepEqual(value, signed[field]) {
+				return changed(field)
+			}
+		default:
+			return changed(field)
+		}
+	}
+	return nil
+}
+
+// exactJSON reads numbers as they are written, so that two large ones cannot compare as equal.
+func exactJSON(data []byte, into any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(into)
+}
+
+const evidencePackFormatPrefix = "trstctl.compliance.evidence-pack.v"

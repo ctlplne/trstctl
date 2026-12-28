@@ -35,6 +35,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/pamholds"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/recordingproof"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
@@ -45,7 +46,7 @@ const (
 	// recordingManifestArtifact is the signer-admitted manifest domain.
 	recordingManifestArtifact = jose.ArtifactPAMRecordingManifest
 	// Older stored manifests used this domain before signer-side admission.
-	recordingManifestLegacyArtifact = "pam-session-recording-manifest"
+	recordingManifestLegacyArtifact = recordingproof.LegacyArtifact
 	// recordingIdleSeal is how long a recording of an ended session may wait
 	// for its gateway's final chunk before the control plane seals it.
 	recordingIdleSeal = 2 * time.Minute
@@ -74,44 +75,12 @@ type pamRecordings struct {
 }
 
 // recordingManifest is what a sealed recording's signature covers.
-type recordingManifest struct {
-	Scope          string                   `json:"scope,omitempty"`
-	Kind           string                   `json:"kind"`
-	TenantID       string                   `json:"tenant_id"`
-	SessionID      string                   `json:"session_id"`
-	GatewayAgentID string                   `json:"gateway_agent_id"`
-	StartedAt      time.Time                `json:"started_at"`
-	LastChunkAt    time.Time                `json:"last_chunk_at"`
-	FinalReceived  bool                     `json:"final_received"`
-	Chunks         []recordingManifestChunk `json:"chunks"`
-	Bytes          int64                    `json:"bytes"`
-	ChainHead      string                   `json:"chain_head"`
-	SealedAt       time.Time                `json:"sealed_at"`
-}
+type (
+	recordingManifest      = recordingproof.Manifest
+	recordingManifestChunk = recordingproof.Chunk
+)
 
-type recordingManifestChunk struct {
-	Ord          int    `json:"ord"`
-	Attempt      int    `json:"attempt"`
-	Seq          int    `json:"seq"`
-	ObjectRef    string `json:"object_ref"`
-	SHA256       string `json:"sha256"`
-	SealedSHA256 string `json:"sealed_sha256"`
-	Size         int    `json:"size"`
-}
-
-var zeroChain = make([]byte, 32)
-
-// recordingChain extends a recording's chain by one chunk's digest.
-func recordingChain(prev string, sum []byte) (string, error) {
-	p := zeroChain
-	if prev != "" {
-		var err error
-		if p, err = hex.DecodeString(prev); err != nil || len(p) != 32 {
-			return "", errors.New("recording chain head is malformed")
-		}
-	}
-	return hex.EncodeToString(crypto.SHA256Sum(append(append([]byte(nil), p...), sum...))), nil
-}
+var recordingChain = recordingproof.Chain
 
 // recordingAAD binds a sealed chunk to its tenant, session, place and
 // plaintext digest: a chunk moved, swapped or replaced does not open.

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"trstctl.com/trstctl/internal/auditsink"
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/netsec"
@@ -1945,6 +1947,9 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 			store.StaticRotationClassUnreachable, store.StaticRotationClassUntrusted, store.StaticRotationClassRefusedSignIn, store.StaticRotationClassRefusedChange, store.StaticRotationClassAwaitingApproval,
 			"report_removal_refused", "report_removal_kept", "report_removal_unconfirmed",
 			"rekor_address_private", "rekor_connection_failed", "rekor_answer_refused", "rekor_receipt_not_matched":
+			return class, true
+		}
+		if slices.Contains(auditsink.FailureReasons(), class) {
 			return class, true
 		}
 	}

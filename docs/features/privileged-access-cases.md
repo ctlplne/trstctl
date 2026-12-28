@@ -204,6 +204,16 @@ jq --arg i "<installation-id>" '. + {installation_id: $i}' recording.json | \
   trstctl-cli access cases evidence add <case-id> -f -
 ```
 
+Whoever receives a saved recording checks it without a server:
+
+```sh
+trstctl-cli access sessions verify-recording --export recording.json --audit-jwks audit.jwks.json
+```
+
+It checks the signature with the audit keys you pinned (`audit verification-keys`), that the frames
+are the ones the signature covers, and prints the manifest's digest. A case export names each
+sealed recording of its sessions with the same digest, and `access cases verify-export` prints them.
+
 The signature is checked with the keys that installation registered, and the content against the
 signature. A changed or cut file is refused. Commands and statements join the timeline, at most 500
 of them. A case cannot tell who held a session elsewhere, so name those people as subjects yourself.

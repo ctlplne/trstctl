@@ -36,7 +36,8 @@ func init() {
 	store.RegisterPersonColumns(
 		[]string{"adcs_forest_certs.requester", "adcs_programs.created_by", "adcs_groups.decided_by", "adcs_groups.started_by",
 			"adcs_exceptions.accepted_by", "adcs_retirements.retired_by"},
-		[]string{"adcs_forest_certs.common_name", "adcs_groups.reason", "adcs_exceptions.reason", "adcs_programs.plan", "adcs_groups.moves"})
+		[]string{"adcs_forest_certs.common_name", "adcs_groups.reason", "adcs_exceptions.reason", "adcs_programs.plan", "adcs_groups.moves",
+			"adcs_forests.name", "adcs_programs.name", "adcs_groups.detail", "adcs_retirements.criteria"})
 }
 
 //go:embed migrations/*.sql

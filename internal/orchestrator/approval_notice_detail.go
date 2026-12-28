@@ -16,6 +16,8 @@ import (
 const (
 	noticeReasonRunes = 200
 	noticeFieldRunes  = 120
+	// noticeErasureKind is the resource kind of a request to erase a person.
+	noticeErasureKind = "privacy_subject"
 )
 
 // approvalNoticeDetail says who asks for what, so a reviewer can decide from
@@ -26,7 +28,11 @@ const (
 func approvalNoticeDetail(request projections.ApprovalRequested) string {
 	who := noticeText(request.Requester, noticeFieldRunes)
 	headline, lines := approvalNoticeFacts(request)
-	lines = append(lines, noticeLine("Reason", request.Reason, noticeReasonRunes))
+	// A mail stays where it is read and cannot be erased, so one about an erasure carries
+	// neither the person's names nor the reason, which may name them.
+	if request.ResourceKind != noticeErasureKind {
+		lines = append(lines, noticeLine("Reason", request.Reason, noticeReasonRunes))
+	}
 	if seconds := noticeEvidenceSeconds(request.EvidenceRefs); seconds > 0 {
 		lines = append(lines, "Lasts: "+noticeDuration(seconds))
 	}
@@ -74,6 +80,8 @@ func approvalNoticeFacts(request projections.ApprovalRequested) (string, []strin
 		}
 	case "secret":
 		return "to " + noticeText(request.Action, 40) + " a secret", []string{noticeLine("Secret", name, noticeFieldRunes)}
+	case noticeErasureKind:
+		return "to erase the records of a person", []string{"Open the request to see who, and why. This message names neither."}
 	case store.MCPApprovalKind:
 		return "for a change through an assistant", []string{noticeLine("Operation", name, noticeFieldRunes)}
 	case "managed_key":

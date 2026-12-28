@@ -131,7 +131,7 @@ func TestServedElasticAuditFeedAuthSchemesP5L4(t *testing.T) {
 		  WHERE f.tenant_id = $1 AND f.id = $2`, h.tenant, feeds[3].id).Scan(&lastError); err != nil {
 		t.Fatal(err)
 	}
-	if lastError != "external_delivery_failed" || strings.Contains(lastError, "p5l4-no-colon") {
+	if lastError != "credential_unavailable" || strings.Contains(lastError, "p5l4-no-colon") {
 		t.Fatalf("the waiting batch's reason = %q", lastError)
 	}
 }

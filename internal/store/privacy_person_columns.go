@@ -4,6 +4,8 @@ package store
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
@@ -35,6 +37,12 @@ const (
 	personColumn personColumnKind = iota
 	textColumn
 	clearedColumn
+	// A JSON column holds text that somebody wrote among its values; it is rewritten as a
+	// text column is, in its written form.
+	jsonColumn
+	// A bytes column holds a stored message or answer as readable JSON, which is rewritten in
+	// place; one that is sealed or binary is not readable and is left.
+	bytesColumn
 )
 
 type privacyPersonColumn struct {
@@ -48,6 +56,14 @@ type privacyPersonColumn struct {
 var privacyPersonNameColumns = []string{
 	"pam_recording_holds.subject", "pam_recording_holds.placed_by",
 	"access_bundle_activity.actor",
+	"access_bundle_activity.principal",
+	"access_bundle_grants.principal",
+	"access_bundle_runs.principal",
+	"ca_upstream_standing_approvals.principal",
+	"credential_usage.principal",
+	"machine_sessions.principal",
+	"misuse_findings.principal",
+	"misuse_incidents.principal",
 	"access_bundle_grants.granted_by",
 	"access_bundle_grants.removed_by",
 	"access_bundle_runs.issued_by",
@@ -190,6 +206,13 @@ var privacyFreeTextColumns = []string{
 	"access_bundle_standing_approvals.revoke_reason",
 	"adcs_request_decisions.reason",
 	"agent_cert_revocations.reason",
+	"api_tokens.revocation_reason",
+	"nhi_access_review_campaigns.name",
+	"issuance_requests.justification",
+	"misuse_incidents.note",
+	"operation_approval_decisions.reason",
+	"operation_approval_requests.reason",
+	"operation_approval_requests.resource_name",
 	"agent_job_receipts.reason",
 	"agent_upgrade_campaigns.reason",
 	"archive_legal_holds.reason",
@@ -258,6 +281,23 @@ var privacyFreeTextColumns = []string{
 	"ordered_rollouts.name",
 }
 
+// privacyFreeJSONColumns hold such text inside a JSON value.
+var privacyFreeJSONColumns = []string{
+	"operation_approval_requests.facts",
+}
+
+// The agent delegation tables are migrated by their own module, where it is part of the program.
+func init() {
+	RegisterPersonColumns(nil, []string{"agent_revocation_directives.reason", "agent_revocation_pending.reason"})
+}
+
+// privacyStoredMessages are what the queue was asked to send and what a repeated request is
+// answered with.
+var privacyStoredMessages = []string{
+	"idempotency_keys.result",
+	"outbox.payload",
+}
+
 // privacyReviewedColumns look like a person by their name and are not in the registry.
 var privacyReviewedColumns = map[string]string{ // #nosec G101 -- names of columns and the reason for each, no credential (CWE-798)
 	"adcs_template_posture.display_name":                      "the name of a certificate template in the directory, not of a person",
@@ -281,11 +321,12 @@ var privacyReviewedColumns = map[string]string{ // #nosec G101 -- names of colum
 	"certificate_scts.sct_reason":                             "the text a certificate transparency log gives for a signed timestamp",
 }
 
-// PrivacyPersonColumns lists the registry as "table.column", with its kind.
+// PrivacyPersonColumns lists the registry and the extension columns as "table.column", with
+// their kind.
 func PrivacyPersonColumns() map[string]string {
 	out := map[string]string{}
-	for _, c := range privacyRegistry() {
-		out[c.table+"."+c.column] = [...]string{"person", "text", "cleared"}[c.kind]
+	for _, c := range append(privacyRegistry(), extensionColumns...) {
+		out[c.table+"."+c.column] = [...]string{"person", "text", "cleared", "json", "bytes"}[c.kind]
 	}
 	return out
 }
@@ -335,6 +376,14 @@ func privacyRegistry() []privacyPersonColumn {
 		t, c := split(key)
 		out = append(out, privacyPersonColumn{table: t, column: c, kind: textColumn})
 	}
+	for _, key := range privacyFreeJSONColumns {
+		t, c := split(key)
+		out = append(out, privacyPersonColumn{table: t, column: c, kind: jsonColumn})
+	}
+	for _, key := range privacyStoredMessages {
+		t, c := split(key)
+		out = append(out, privacyPersonColumn{table: t, column: c, kind: bytesColumn})
+	}
 	return append(out, privacyPersonColumn{table: "ownership_role_answers", column: "reason", kind: clearedColumn, refColumn: "person_ref"})
 }
 
@@ -351,6 +400,8 @@ func (c privacyPersonColumn) predicate() string {
 		return c.column + " = $2"
 	case textColumn:
 		return "privacy_subject_text_match(" + c.column + ", $2)"
+	case jsonColumn:
+		return "privacy_subject_text_match(" + c.column + "::text, $2)"
 	}
 	return "(" + c.refColumn + " = $3 AND " + c.column + " <> '')"
 }
@@ -367,6 +418,15 @@ func RegisterUncountedPersonTables(tables ...string) {
 	}
 }
 
+// ownErasureRecords keeps the request to erase a person, and the decisions on it, out of the
+// count of what names them. A review would otherwise change by being approved, and the
+// approved erasure would be refused as changed. The erasure rewrites these records all the same.
+var ownErasureRecords = map[string]string{
+	"operation_approval_requests": " AND resource_kind <> 'privacy_subject'",
+	"operation_approval_decisions": ` AND request_id NOT IN (SELECT id FROM operation_approval_requests
+		WHERE tenant_id = $1 AND resource_kind = 'privacy_subject')`,
+}
+
 // countPersonColumns counts, for each table of the registry, the rows that name the subject.
 func countPersonColumns(ctx context.Context, tx pgx.Tx, tenantID, subject, subjectRef string) ([]PrivacyMention, error) {
 	registry, err := privacyRegistryTx(ctx, tx)
@@ -375,7 +435,9 @@ func countPersonColumns(ctx context.Context, tx pgx.Tx, tenantID, subject, subje
 	}
 	byTable := map[string][]string{}
 	for _, c := range registry {
-		if !uncountedTables[c.table] {
+		// Messages and answers are copies of records that are counted; approving the erasure
+		// writes more of them.
+		if c.kind != bytesColumn && !uncountedTables[c.table] {
 			byTable[c.table] = append(byTable[c.table], c.predicate())
 		}
 	}
@@ -387,7 +449,7 @@ func countPersonColumns(ctx context.Context, tx pgx.Tx, tenantID, subject, subje
 	var out []PrivacyMention
 	for _, t := range tables {
 		var rows int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM `+t+` WHERE tenant_id = $1 AND $2::text = $2 AND $3::text = $3 AND (`+strings.Join(byTable[t], " OR ")+`)`,
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM `+t+` WHERE tenant_id = $1 AND $2::text = $2 AND $3::text = $3 AND (`+strings.Join(byTable[t], " OR ")+`)`+ownErasureRecords[t],
 			tenantID, subject, subjectRef).Scan(&rows); err != nil {
 			return nil, err
 		}
@@ -446,6 +508,12 @@ func erasePersonColumns(ctx context.Context, tx pgx.Tx, tenantID, subjectRef, pl
 }
 
 func (c privacyPersonColumn) distinctSQL() string {
+	if c.kind == bytesColumn {
+		return `SELECT DISTINCT encode(` + c.column + `, 'hex') FROM ` + c.table + ` WHERE tenant_id = $1 AND ` + c.column + ` IS NOT NULL`
+	}
+	if c.kind == jsonColumn {
+		return `SELECT DISTINCT ` + c.column + `::text FROM ` + c.table + ` WHERE tenant_id = $1 AND ` + c.column + ` IS NOT NULL`
+	}
 	return `SELECT DISTINCT ` + c.column + ` FROM ` + c.table + ` WHERE tenant_id = $1 AND ` + c.column + ` IS NOT NULL AND ` + c.column + ` <> ''`
 }
 
@@ -455,6 +523,10 @@ func (c privacyPersonColumn) updateSQL() string {
 		return `UPDATE ` + c.table + ` SET ` + c.column + ` = '' WHERE tenant_id = $1 AND ` + c.refColumn + ` = $2 AND ` + c.column + ` <> ''`
 	case textColumn:
 		return `UPDATE ` + c.table + ` SET ` + c.column + ` = $3 WHERE tenant_id = $1 AND ` + c.column + ` = $2`
+	case jsonColumn:
+		return `UPDATE ` + c.table + ` SET ` + c.column + ` = $3::jsonb WHERE tenant_id = $1 AND ` + c.column + `::text = $2`
+	case bytesColumn:
+		return `UPDATE ` + c.table + ` SET ` + c.column + ` = decode($3, 'hex') WHERE tenant_id = $1 AND ` + c.column + ` = decode($2, 'hex')`
 	}
 	return `UPDATE ` + c.table + ` SET ` + c.column + ` = $3 WHERE tenant_id = $1 AND ` + c.column + ` = ANY($2::text[])`
 }
@@ -492,6 +564,9 @@ func (c privacyPersonColumn) erase(ctx context.Context, tx pgx.Tx, tenantID, sub
 		})
 		return err
 	}
+	if c.kind == bytesColumn {
+		return c.eraseMessages(ctx, tx, tenantID, subjectRef, placeholder, values)
+	}
 	for _, v := range values {
 		next := redactSubjectTokens(tenantID, subjectRef, placeholder, v)
 		if next == v {
@@ -499,7 +574,11 @@ func (c privacyPersonColumn) erase(ctx context.Context, tx pgx.Tx, tenantID, sub
 		}
 		// A text that the redaction makes too long for its CHECK becomes the placeholder alone. A
 		// column that takes neither holds a closed set of words, and none of them is a person.
-		for _, text := range []string{next, placeholder} {
+		fallback := placeholder
+		if c.kind == jsonColumn {
+			fallback = `["` + placeholder + `"]`
+		}
+		for _, text := range []string{next, fallback} {
 			done, err := admitted(ctx, tx, func() error {
 				_, err := tx.Exec(ctx, c.updateSQL(), tenantID, v, text)
 				return err
@@ -510,6 +589,27 @@ func (c privacyPersonColumn) erase(ctx context.Context, tx pgx.Tx, tenantID, sub
 			if done {
 				break
 			}
+		}
+	}
+	return nil
+}
+
+// eraseMessages rewrites the readable JSON messages among values, given in hexadecimal.
+func (c privacyPersonColumn) eraseMessages(ctx context.Context, tx pgx.Tx, tenantID, subjectRef, placeholder string, values []string) error {
+	for _, v := range values {
+		raw, err := hex.DecodeString(v)
+		if err != nil {
+			return err
+		}
+		if !json.Valid(raw) {
+			continue
+		}
+		next := redactSubjectTokens(tenantID, subjectRef, placeholder, string(raw))
+		if next == string(raw) {
+			continue
+		}
+		if _, err := tx.Exec(ctx, c.updateSQL(), tenantID, v, hex.EncodeToString([]byte(next))); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -551,6 +651,10 @@ func (s *Store) CheckPrivacyPersonColumnsTx(ctx context.Context, tx pgx.Tx, tena
 			args = []any{tenantID, "no such reference"}
 		case textColumn:
 			args = []any{tenantID, "no such text", "erased:000000000000"}
+		case jsonColumn:
+			args = []any{tenantID, "no such text", "[]"}
+		case bytesColumn:
+			args = []any{tenantID, "00", "00"}
 		}
 		if _, err := tx.Exec(ctx, c.updateSQL(), args...); err != nil {
 			return errors.Join(errors.New("store: privacy registry "+c.table+"."+c.column), err)

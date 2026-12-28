@@ -201,6 +201,8 @@ type setupClaimRequest struct {
 	Code       localSecret `json:"code"`
 	Username   string      `json:"username"`
 	Passphrase localSecret `json:"passphrase"`
+	// Email is where notices that name the first administrator go. It may be left out.
+	Email string `json:"email,omitempty"`
 }
 
 type localLoginRequest struct {
@@ -531,7 +533,7 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	if err := DecodeSignInBody(w, r, &req); err != nil {
 		req.Code.Wipe()
 		req.Passphrase.Wipe()
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid setup request: it takes code, username and passphrase, and nothing else"))
+		a.writeError(w, errStatus(http.StatusBadRequest, "invalid setup request: it takes code, username, passphrase and, if you want, email, and nothing else"))
 		return
 	}
 	defer req.Code.Wipe()
@@ -548,6 +550,11 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := checkPassphrase(req.Passphrase, username); err != nil {
 		a.writeError(w, errStatusFrom(http.StatusUnprocessableEntity, err))
+		return
+	}
+	email := strings.TrimSpace(req.Email)
+	if !invitationEmailOK(email) {
+		a.writeError(w, errStatus(http.StatusUnprocessableEntity, "that is not one mail address; correct it or leave the field empty"))
 		return
 	}
 	if count != 1 {
@@ -579,7 +586,7 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	defer secret.Wipe(sealed.SealedHash)
 	err = a.orch.ClaimInstall(ctx, orchestrator.ClaimInstallInput{
-		TenantID: tenantID, Username: username, Presented: req.Code,
+		TenantID: tenantID, Username: username, Email: email, Presented: req.Code,
 		Credential: sealed, ClaimDigest: digest, Now: l.now,
 	})
 	switch {

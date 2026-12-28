@@ -547,10 +547,11 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// listing and revoking what is left of a move to another CA 1141, the recurring access
 	// reviews 1158, central policy for several installations 1188, the migration
 	// across forests, with the offline check of its evidence, 1209, reading one rule
-	// version 1210, ordered rollouts 1225, and checking a delegated call (offline and
-	// online) and waiting for an issuance 1228.
-	if len(out) != 1228 {
-		t.Fatalf("CLI commands = %d, want 1228", len(out))
+	// version 1210, ordered rollouts 1225, checking a delegated call (offline and
+	// online) and waiting for an issuance 1228, and the offline checks of a recording
+	// and of a feed's copy 1230.
+	if len(out) != 1230 {
+		t.Fatalf("CLI commands = %d, want 1230", len(out))
 	}
 	return out
 }

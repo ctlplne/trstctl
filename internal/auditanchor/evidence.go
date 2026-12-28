@@ -224,3 +224,13 @@ func newestRecordTime(records []audit.Record) time.Time {
 	}
 	return newest
 }
+
+// SignedRecords returns the records of a saved signed export after checking the audit key's
+// signature over them, for a check that compares them with another copy.
+func SignedRecords(raw []byte, keys *jose.JWKSet) (audit.Bundle, error) {
+	if keys == nil {
+		return audit.Bundle{}, errors.New("auditanchor: a separately pinned audit JWK set is required")
+	}
+	bundle, _, err := verifySignedEvidenceEnvelope(raw, keys)
+	return bundle, err
+}

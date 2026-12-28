@@ -272,7 +272,8 @@ trailer is one RFC 5424 message, facility *log audit* and severity
 *informational*, with the record JSON as its message body, octet-counted as RFC
 5425 requires (over RELP each message is one command instead). The receiver's
 certificate is verified through the system roots,
-or through the CA certificate a `token_ref` names; the dial passes the same
+or through the CA certificate a `token_ref` names (the value behind a syslog feed's
+reference is that certificate in PEM form, not a password); the dial passes the same
 egress guard as the HTTP collectors. A receiver that requires mutual TLS is shown
 the client certificate a `client_cert_ref` names (P5-L2): an operator-approved
 `env:` reference holding the certificate chain and its key in one PEM bundle, read

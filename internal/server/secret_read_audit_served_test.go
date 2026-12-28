@@ -77,6 +77,9 @@ func TestServedSecretReadsAreAuditedPerSecretAndOutcome(t *testing.T) {
 	}
 	var found struct {
 		Items []struct {
+			Actor *struct {
+				Subject string `json:"subject"`
+			} `json:"actor"`
 			Data json.RawMessage `json:"data"`
 		} `json:"events"`
 	}
@@ -89,6 +92,10 @@ func TestServedSecretReadsAreAuditedPerSecretAndOutcome(t *testing.T) {
 		var read projections.SecretReadRecorded
 		if err := json.Unmarshal(item.Data, &read); err != nil {
 			t.Fatalf("record %s: %v", item.Data, err)
+		}
+		// The history names the reader where it names who did something.
+		if item.Actor == nil || item.Actor.Subject != read.Principal {
+			t.Errorf("read record of %s has actor %+v", read.Principal, item.Actor)
 		}
 		if bytes.Contains(item.Data, []byte("stage-db-secret")) {
 			t.Fatal("a read record carried the secret's value")

@@ -599,13 +599,19 @@ func (a *API) erasePrivacySubject(w http.ResponseWriter, r *http.Request) {
 			// Nothing was erased, so the same key sends the request again after the approval.
 			return 0, nil, orchestrator.RefusedInput(err)
 		}
+		// The record of the erasure names the person only by the pseudonym, whichever of
+		// their names the reason uses.
+		reason := req.Reason
+		for _, name := range names {
+			reason, _ = events.PseudonymizeTextForSubject(reason, tenantID, name)
+		}
 		var response privacySubjectErasureResponse
 		for i, name := range names {
 			key, check := idempotencyKey, reviewed
 			if i > 0 {
 				key, check = idempotencyKey+"/name/"+strconv.Itoa(i), func(context.Context) error { return nil }
 			}
-			erasure, err := a.orch.ErasePrivacySubjectReviewed(ctx, tenantID, name, req.Reason, key, binding, check)
+			erasure, err := a.orch.ErasePrivacySubjectReviewed(ctx, tenantID, name, reason, key, binding, check)
 			if err != nil {
 				return 0, nil, err
 			}

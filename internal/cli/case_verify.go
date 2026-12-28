@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
@@ -60,6 +61,17 @@ func runCaseVerifyExport(args []string, stdout, stderr io.Writer) int {
 	}
 	_, _ = fmt.Fprintf(stdout, "verified: case %s (%s, revision %d), exported %s by %s for %s, signed by the pinned audit evidence key\n",
 		manifest.CaseID, manifest.State, manifest.Revision, manifest.MadeAt, manifest.MadeBy, manifest.Recipient)
+	var named struct {
+		Recordings []struct {
+			SessionID      string `json:"session_id"`
+			ManifestSHA256 string `json:"manifest_sha256"`
+		} `json:"recordings"`
+	}
+	if err := json.Unmarshal(document, &named); err == nil {
+		for _, r := range named.Recordings {
+			_, _ = fmt.Fprintf(stdout, "  recording of session %s: manifest sha256:%s\n", r.SessionID, r.ManifestSHA256)
+		}
+	}
 	_, _ = fmt.Fprintln(stdout, "  left out:")
 	for _, line := range manifest.LeftOut {
 		_, _ = fmt.Fprintf(stdout, "    %s\n", line)
@@ -89,10 +101,15 @@ func verifyCaseExport(packagePath, jwksPath string) (caseExportManifest, []byte,
 		return manifest, nil, fmt.Errorf("read package: %w", err)
 	}
 	var saved struct {
-		Signed   string `json:"signed"`
-		Document string `json:"document"`
+		Format   string   `json:"format"`
+		Signed   string   `json:"signed"`
+		Document string   `json:"document"`
+		LeftOut  []string `json:"left_out"`
 	}
-	if err := json.Unmarshal(raw, &saved); err != nil || saved.Signed == "" || saved.Document == "" {
+	if err := decodeSaved(raw, &saved, "format", "signed", "document", "left_out"); err != nil {
+		return manifest, nil, fmt.Errorf("read package: %w", err)
+	}
+	if saved.Signed == "" || saved.Document == "" {
 		return manifest, nil, errors.New("this is not a case export; save the whole 'access cases export' answer")
 	}
 	payload, err := keys.VerifyArtifact(saved.Signed, jose.ArtifactPAMCaseExport)
@@ -113,6 +130,15 @@ func verifyCaseExport(packagePath, jwksPath string) (caseExportManifest, []byte,
 	document, err := io.ReadAll(io.LimitReader(zr, caseDocumentLimit+1))
 	if err != nil || len(document) > caseDocumentLimit || !json.Valid(document) {
 		return manifest, nil, errors.New("the document cannot be unpacked, or is too large")
+	}
+	if saved.Format != manifest.Format {
+		return manifest, nil, changedCopy("format")
+	}
+	var written struct {
+		LeftOut []string `json:"left_out"`
+	}
+	if err := json.Unmarshal(document, &written); err != nil || !slices.Equal(written.LeftOut, saved.LeftOut) {
+		return manifest, nil, changedCopy("left_out")
 	}
 	return manifest, document, nil
 }

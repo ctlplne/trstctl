@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
@@ -43,6 +45,34 @@ type document struct {
 	Timeline []api.PAMCaseTimelineItem `json:"timeline"`
 	Notes    []api.PAMCaseNote         `json:"notes"`
 	LeftOut  []string                  `json:"left_out"`
+	// Recordings ties the case to the recordings it names: an export of one is checked to
+	// have this digest, so it is the recording of the case and no other.
+	Recordings []exportRecording `json:"recordings"`
+}
+
+type exportRecording struct {
+	SessionID      string `json:"session_id"`
+	ManifestSHA256 string `json:"manifest_sha256"`
+}
+
+// recordingDigests names each sealed recording of the sessions by the digest of its signed
+// manifest.
+func (s *Service) recordingDigests(ctx context.Context, tenantID string, sessions []api.PAMCaseSession) ([]exportRecording, error) {
+	ids := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		ids = append(ids, session.ID)
+	}
+	out := []exportRecording{}
+	err := s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT session_id::text, manifest_sha256 FROM pam_session_recordings
+			WHERE tenant_id = $1 AND session_id::text = ANY($2) AND manifest_sha256 <> '' ORDER BY session_id`, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.AppendRows(out, rows, pgx.RowToStructByPos[exportRecording])
+		return err
+	})
+	return out, err
 }
 
 type exportCase struct {
@@ -140,6 +170,9 @@ func (s *Service) Export(ctx context.Context, who Caller, caseID, recipient stri
 		leftOut = append(leftOut, "Some lines: the timeline reached its size limit.")
 	}
 	doc.LeftOut = leftOut
+	if doc.Recordings, err = s.recordingDigests(ctx, who.Tenant, g.sessions); err != nil {
+		return out, err
+	}
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		return out, err

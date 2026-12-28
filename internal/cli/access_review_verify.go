@@ -50,11 +50,15 @@ func runAccessReviewVerifyResult(args []string, stdout, stderr io.Writer) int {
 		return fail("parse audit JWK set", err)
 	}
 	var saved struct {
+		Artifact  string          `json:"artifact"`
 		Result    json.RawMessage `json:"result"`
 		Signature string          `json:"signature"`
 	}
-	if err := json.Unmarshal(document, &saved); err != nil {
+	if err := decodeSaved(document, &saved, "artifact", "result", "signature"); err != nil {
 		return fail("decode result", err)
+	}
+	if saved.Artifact != "" && saved.Artifact != jose.ArtifactPAMCertificationResult {
+		return fail("decode result", changedCopy("artifact"))
 	}
 	payload, err := keys.VerifyArtifact(saved.Signature, jose.ArtifactPAMCertificationResult)
 	if err != nil {

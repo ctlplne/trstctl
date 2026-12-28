@@ -101,10 +101,17 @@ func verifyAccessCampaignResult(resultPath, jwksPath string) (accessCampaignResu
 		return out, fmt.Errorf("read result: %w", err)
 	}
 	var saved struct {
+		Artifact  string          `json:"artifact"`
 		Result    json.RawMessage `json:"result"`
 		Signature string          `json:"signature"`
 	}
-	if err := json.Unmarshal(raw, &saved); err != nil || saved.Signature == "" || len(saved.Result) == 0 {
+	if err := decodeSaved(raw, &saved, "artifact", "result", "signature"); err != nil {
+		return out, fmt.Errorf("read result: %w", err)
+	}
+	if saved.Artifact != "" && saved.Artifact != jose.ArtifactAccessCampaignResult {
+		return out, changedCopy("artifact")
+	}
+	if saved.Signature == "" || len(saved.Result) == 0 {
 		return out, errors.New("this is not a review result; save the whole 'access campaigns result' answer")
 	}
 	payload, err := keys.VerifyArtifact(saved.Signature, jose.ArtifactAccessCampaignResult)

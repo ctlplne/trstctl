@@ -274,7 +274,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 	)
 	approvalRequested := privacyRules(
 		privacyRule("/id", opaque), privacyRule("/intent_digest", opaque),
-		privacyRule("/resource_kind", opaque), privacyRule("/resource_id", opaque),
+		privacyRule("/resource_kind", opaque), privacyRule("/resource_id", token),
 		privacyRule("/resource_name", token), privacyRule("/action", opaque),
 		privacyRule("/requester", exact), privacyRule("/from_state", opaque),
 		privacyRule("/to_state", opaque), privacyRule("/target_version", opaque),
@@ -287,7 +287,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/approver", exact), privacyRule("/decision", opaque),
 		privacyRule("/reason", clear), privacyRule("/decided_at", opaque),
 		privacyRule("/expected_resource_kind", opaque),
-		privacyRule("/expected_resource_id", opaque),
+		privacyRule("/expected_resource_id", token),
 		privacyRule("/expected_action", opaque),
 	)
 	approvalStatus := privacyRules(
@@ -901,7 +901,7 @@ func exactProjectorPrivacyPolicies() map[privacyEventPolicyKey]events.PrivacyEve
 		privacyRule("/id", opaque), privacyRule("/ended_at", opaque),
 	)
 	accessReviewCampaign := privacyRules(
-		privacyRule("/id", opaque), privacyRule("/name", opaque),
+		privacyRule("/id", opaque), privacyRule("/name", token),
 		privacyRule("/scope", opaque), privacyRule("/reviewer_subject", exact),
 		privacyRule("/requested_by", exact), privacyRule("/due_at", opaque),
 		// An item can be about a person, name approvers, or hold them in its evidence.

@@ -250,7 +250,9 @@ To check a saved pack offline, pin the evidence signing key first
 (`trstctl-cli compliance report-signing-key`, or `GET
 /api/v1/compliance/report-signing-key`, over an authenticated channel), then run
 `trstctl-cli compliance evidence-pack verify --pack <file> --public-key <key>`.
-It verifies the signature over the exact manifest inside `signed_export` and
+It verifies the signature over the exact manifest inside `signed_export`,
+compares every field the file shows beside it (`custody`, `adcs`,
+`crypto_readiness`, `framework`) with that manifest, refuses any other field, and
 prints the framework, tenant, window and control verdicts; `--manifest <file>`
 writes the verified manifest. The evidence key signs the manifest bytes exactly
 as they appear inside `signed_export`, so a verifier must not re-serialize the
@@ -393,6 +395,14 @@ unbounded loop. The console intentionally accepts whole days from one through 36
 API and CLI automation may use the finer one-hour minimum.
 `recipient_ref` is an optional non-secret correlation label in the schedule;
 it does not route the report or override `audit.archive_dir`.
+
+**What a notice by mail holds.** A `dispatch` sends an announcement, not the report:
+the schedule's name, the run, the report's SHA-256 and the path to download it from
+with `audit:read`. Attachments are not sent. A downloaded run holds the signed
+manifest, its signature and the public key; for an evidence pack the manifest holds
+the framework's controls with their verdicts and references, the gaps left to the
+operator, the certificate-custody and AD CS summaries and the crypto-readiness data
+of the evidence window.
 
 The worker checks due schedules every minute, bounds each sweep to 100
 attempts and each tenant to five, and locks the exact due edge in PostgreSQL.

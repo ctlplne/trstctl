@@ -71,6 +71,8 @@ type ClaimInstallInput struct {
 	TenantID string
 	// Username is the normalized (lower case) member subject.
 	Username string
+	// Email is where notices that name the person go, or nothing.
+	Email string
 	// Presented is the setup code as the person typed it. The caller wipes it.
 	Presented []byte
 	// Credential holds the encoded Argon2id hash of the chosen passphrase, sealed
@@ -150,7 +152,7 @@ func (o *Orchestrator) ClaimInstall(ctx context.Context, in ClaimInstallInput) e
 			payload   any
 		}{
 			{projections.EventTenantMemberUpserted, projections.TenantMemberUpserted{
-				Subject: in.Username, DisplayName: in.Username, Roles: []string{"admin"}, Source: "local"}},
+				Subject: in.Username, DisplayName: in.Username, Email: in.Email, Roles: []string{"admin"}, Source: "local"}},
 			{projections.EventTenantMemberLoginSourceBound, projections.TenantMemberLoginSourceBound{
 				Subject: in.Username, Source: "local"}},
 			{projections.EventInstallClaimed, projections.InstallClaimed{

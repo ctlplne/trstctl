@@ -1959,10 +1959,55 @@ outbox intent before a worker can call the collector. A retry or restart therefo
 uses the same batch ID and bytes. `GET /api/v1/audit/feeds` exposes the delivered
 cursor, persistent record-count lag, attempts, next retry, terminal error code,
 and collector request ID without exposing response bodies or credentials.
-Failed delivery retains the exact batch and delivered cursor. Automatic retry
-reuses the same durable batch ID and idempotency key; the cursor advances only
-after the collector accepts that exact batch. Disable the feed to stop scheduling
-new batches while retaining failure and delivery evidence.
+A failed delivery keeps the delivered cursor. One batch is tried up to 10 times
+with the same batch ID and bytes. After that the feed shows `failed` and tries the
+records again by itself, as a new batch, with a pause that doubles from the feed's
+interval up to one hour (or the interval, where that is longer), without end. The
+cursor advances only after the collector accepts a batch. Saving the feed starts it
+again with the new settings within a minute, and a batch queued with the earlier
+settings is not sent. Disable the feed to stop scheduling new batches while
+retaining failure and delivery evidence.
+
+The console, `audit feeds list` (`last_error_code`) and the server log name the
+reason, never the credential:
+
+| `last_error_code` | What to check |
+| --- | --- |
+| `receiver_ca_unreadable` | The value behind a syslog feed's `token_ref` is not a PEM CA certificate. |
+| `client_certificate_unreadable` | The value behind `client_cert_ref` is not a certificate and key in PEM form. |
+| `credential_unavailable` | The reference has no value, or is not bound to this feed's address. |
+| `receiver_name_not_found` | DNS does not know the receiver's name. |
+| `receiver_refused_connection` | Nothing listens at that address and port. |
+| `receiver_certificate_untrusted` | The receiver's certificate does not chain to the CA, or does not carry the name. |
+| `tls_handshake_failed` | TLS failed for another reason, such as a required client certificate. |
+| `endpoint_refused` | The address is not allowed for outgoing connections. |
+| `collector_http_error`, `collector_rejected_records` | The collector answered with an error. |
+| `collector_timeout`, `collector_transport_error` | The network path to the receiver. |
+| `collector_source_unavailable` | The queued records could not be read from the log, for example after an erasure. The next batch reads them again. |
+
+### What a feed sends, and how to check the copy
+
+For a `syslog` feed, `token_ref` names no password: its value is the CA
+certificate, in PEM form, that the receiver's certificate is checked against.
+Leave `token_ref` empty to use the system's roots.
+
+A feed sends every record of the log except its own delivery records
+(`audit.feed.batch.*` and `audit.feed.schedule.*`), which would otherwise cause the
+next delivery without end. Each record carries the same `chain_hash` as in a signed
+export. Each batch ends with a trailer that names `after_sequence`, `end_sequence`,
+`prev_hash` (the `chain_head` of the batch before), `chain_head` and `omitted`, the
+ranges of record numbers that were left out. A lost batch therefore shows.
+
+To compare what the collector holds with the log, save a signed export and the
+audit keys, then run:
+
+```sh
+trstctl-cli audit feeds compare --received siem.log --export audit.json --audit-jwks audit.jwks.json
+```
+
+It names what is missing, doubled or changed, and exits with status 1 if anything
+is. An erasure rewrites records of the log and with them the later hashes; the
+command says so for an export that holds an erasure.
 
 ## ITSM and ServiceNow bindings
 
@@ -2214,7 +2259,19 @@ retention, and backups share a history barrier with that cutover. This keeps fut
 hot-log replay, audit queries, and full backups taken after the erasure from carrying
 the raw subject without ever purging and rebuilding the sole authoritative stream.
 Backups and signed audit archives created before the erasure are not rewritten
-automatically. Record the outcome of your legal-hold, WORM,
+automatically.
+
+What each kind of copy holds after an erasure:
+
+| Copy | What holds |
+| --- | --- |
+| Full backup (`--full-backup-dir`) or event backup (`--backup`) taken after the erasure | It is read from the rewritten history and the live rows: the person's names are not in it. |
+| Offline evaluation copy (`trstctl standalone backup`) | It copies the database's files as they are. A restore shows no name, but the files can still hold earlier row versions and write-ahead log with the name until the database reuses the space. Do not count it as a backup without the person: treat it as a copy made before the erasure. |
+| Any backup, export, archive or snapshot of your own storage made before the erasure | It still holds the name. Delete it, hold it or destroy its key, and record which. |
+| Copies outside trstctl: mail already sent, records a collector or SIEM received, saved exports | trstctl cannot recall them. |
+
+Names that people chose for things, such as a secret's path or a certificate's DNS
+name, are not the person's name and stay. Record the outcome of your legal-hold, WORM,
 backup-deletion, or cryptographic-shredding procedure with
 `POST /api/v1/privacy/archive-erasure-attestations`; inspect the tenant evidence
 ledger with `GET /api/v1/privacy/archive-erasure-attestations` or

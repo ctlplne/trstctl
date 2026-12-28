@@ -112,7 +112,10 @@ func verifyEstateEvidence(packagePath, jwksPath string) (estateEvidenceManifest,
 		Signed string `json:"signed"`
 		Table  string `json:"table"`
 	}
-	if err := json.Unmarshal(raw, &saved); err != nil || saved.Signed == "" || saved.Table == "" {
+	if err := decodeSaved(raw, &saved, "format", "signed", "table"); err != nil {
+		return manifest, nil, fmt.Errorf("read package: %w", err)
+	}
+	if saved.Signed == "" || saved.Table == "" {
 		return manifest, nil, errors.New("this is not an evidence package; save the whole 'estate evidence' answer")
 	}
 	payload, err := keys.VerifyArtifact(saved.Signed, jose.ArtifactEstateEvidence)
@@ -137,6 +140,9 @@ func verifyEstateEvidence(packagePath, jwksPath string) (estateEvidenceManifest,
 	rows, err := csv.NewReader(bytes.NewReader(table)).ReadAll()
 	if err != nil || len(rows)-1 != manifest.Rows {
 		return manifest, nil, errors.New("the table does not hold the rows that the manifest counts")
+	}
+	if saved.Format != manifest.Format {
+		return manifest, nil, changedCopy("format")
 	}
 	return manifest, table, nil
 }

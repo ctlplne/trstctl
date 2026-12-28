@@ -152,6 +152,7 @@ export function Setup() {
       // Passphrase whitespace belongs to the credential; never trim it.
       passphrase: z.string().refine((value) => Array.from(value).length >= 12, translateNow("auth.setup.passphraseShort")),
       confirm: z.string(),
+      email: z.union([z.literal(""), z.string().trim().email(translateNow("auth.setup.emailInvalid"))]),
     })
     .refine((values) => values.passphrase === values.confirm, { message: translateNow("auth.setup.confirmMismatch"), path: ["confirm"] })
     .refine((values) => values.passphrase.toLowerCase() !== values.username.toLowerCase(), {
@@ -165,7 +166,7 @@ export function Setup() {
     formState: { errors, isSubmitting },
   } = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    defaultValues: { code: initialCode, username: resetLink.user, passphrase: "", confirm: "" },
+    defaultValues: { code: initialCode, username: resetLink.user, passphrase: "", confirm: "", email: "" },
   });
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [alreadyDone, setAlreadyDone] = useState(false);
@@ -188,6 +189,7 @@ export function Setup() {
           code: values.code,
           username: values.username,
           passphrase: values.passphrase,
+          ...(mode === "claim" && values.email ? { email: values.email } : {}),
         }),
       });
       lastStatus = response.status;
@@ -235,7 +237,7 @@ export function Setup() {
         setPreviewError(translateNow("auth.invite.rejected"));
       }
       if (!claimed && !finished) setCodeFailed(true);
-      reset({ code: keepCode, username: values.username, passphrase: "", confirm: "" });
+      reset({ code: keepCode, username: values.username, passphrase: "", confirm: "", email: values.email });
       values.code = "";
       values.passphrase = "";
       values.confirm = "";
@@ -321,6 +323,11 @@ export function Setup() {
                       <Input {...control} {...register("username")} readOnly={isInvite} autoComplete="username" autoCapitalize="none" spellCheck={false} />
                     )}
                   </Field>
+                  {mode === "claim" && (
+                    <Field label={translateNow("auth.setup.email")} description={translateNow("auth.setup.emailHelp")} error={errors.email?.message}>
+                      {(control) => <Input {...control} {...register("email")} type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} />}
+                    </Field>
+                  )}
                   <Field
                     label={translateNow("auth.setup.passphrase")}
                     description={translateNow("auth.setup.passphraseHelp")}

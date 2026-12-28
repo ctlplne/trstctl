@@ -216,7 +216,8 @@ export function AuditFeedPanel() {
         <span className="grid gap-1 text-xs">
           <span>{t("audit.feeds.attempts", { count: formatNumber(feed.attempts) })}</span>
           <span>{t("audit.feeds.nextRun", { time: formatDateTime(feed.next_attempt_at || feed.next_run_at) })}</span>
-          {feed.last_error_code ? <span className="font-mono text-risk-critical">{feed.last_error_code}</span> : null}
+          {feed.last_error_code ? <span className="text-risk-critical">{reasonLabel(feed.last_error_code, t)}</span> : null}
+          {feed.status === "failed" && feed.enabled ? <span>{t("audit.feeds.triesAgain")}</span> : null}
           {feed.collector_request_id ? <span className="font-mono text-muted-foreground">{feed.collector_request_id}</span> : null}
         </span>
       ),
@@ -504,6 +505,28 @@ function statusTone(status: AuditFeed["status"]): "success" | "warning" | "criti
   if (status === "retrying") return "warning";
   if (status === "queued" || status === "delivering") return "info";
   return "neutral";
+}
+
+// The server answers one of a fixed set of words; a newer word is shown as it is.
+function reasonLabel(code: string, t: ReturnType<typeof useTranslation>["t"]): string {
+  const reasons: Record<string, () => string> = {
+    collector_source_unavailable: () => t("audit.feeds.reason.source"),
+    credential_unavailable: () => t("audit.feeds.reason.credential"),
+    receiver_ca_unreadable: () => t("audit.feeds.reason.receiverCa"),
+    client_certificate_unreadable: () => t("audit.feeds.reason.clientCertificate"),
+    receiver_name_not_found: () => t("audit.feeds.reason.nameNotFound"),
+    receiver_refused_connection: () => t("audit.feeds.reason.connectionRefused"),
+    receiver_certificate_untrusted: () => t("audit.feeds.reason.untrusted"),
+    tls_handshake_failed: () => t("audit.feeds.reason.tls"),
+    endpoint_refused: () => t("audit.feeds.reason.endpoint"),
+    collector_rejected_records: () => t("audit.feeds.reason.records"),
+    collector_http_error: () => t("audit.feeds.reason.http"),
+    collector_timeout: () => t("audit.feeds.reason.timeout"),
+    collector_transport_error: () => t("audit.feeds.reason.transport"),
+    superseded_by_new_settings: () => t("audit.feeds.reason.superseded"),
+    collector_retry_scheduled: () => t("audit.feeds.reason.retry"),
+  };
+  return reasons[code]?.() ?? code;
 }
 
 function statusLabel(status: AuditFeed["status"], t: ReturnType<typeof useTranslation>["t"]): string {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -378,6 +379,9 @@ func auditFeedFromStore(feed store.AuditFeed) auditFeedResponse {
 	errorCode := feed.LastErrorCode
 	if feed.EffectiveStatus() == "retrying" && errorCode == "" {
 		errorCode = "collector_retry_scheduled"
+		if slices.Contains(auditsink.FailureReasons(), feed.OutboxLastError) {
+			errorCode = feed.OutboxLastError
+		}
 	}
 	out := auditFeedResponse{
 		ID: feed.ID, TenantID: feed.TenantID, Name: feed.Name, Provider: feed.Provider,

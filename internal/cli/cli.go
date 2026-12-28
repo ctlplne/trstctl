@@ -252,6 +252,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runAuditVerify(rest[2:], stdin, stdout, stderr)
 	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"audit", "feeds", "compare"}) {
+		if commandHelpRequested(rest[3:]) {
+			auditFeedCompareUsage(stdout)
+			return 0
+		}
+		return runAuditFeedCompare(rest[3:], stdin, stdout, stderr)
+	}
 	if len(rest) >= 4 && hasPrefix(rest, []string{"secrets", "scans", "hooks", "test"}) {
 		if commandHelpRequested(rest[4:]) {
 			secretScanHookTestUsage(stdout)
@@ -328,6 +335,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 			return 0
 		}
 		return runCompareApplication(rest[2:], stdout, stderr)
+	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"access", "sessions", "verify-recording"}) {
+		if commandHelpRequested(rest[3:]) {
+			recordingVerifyUsage(stdout)
+			return 0
+		}
+		return runRecordingVerify(rest[3:], stdout, stderr)
 	}
 	if len(rest) >= 3 && hasPrefix(rest, []string{"access", "cases", "verify-export"}) {
 		if commandHelpRequested(rest[3:]) {

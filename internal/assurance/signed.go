@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -75,8 +76,15 @@ func Verify(document []byte, keys *jose.JWKSet) (Verified, error) {
 		return Verified{}, errors.New("assurance: a pinned JWK set is required")
 	}
 	var signed Signed
-	if err := json.Unmarshal(document, &signed); err != nil {
+	strict := json.NewDecoder(bytes.NewReader(document))
+	// The signature covers the record. A field of another name is not one this check compares,
+	// so the file may hold none.
+	strict.DisallowUnknownFields()
+	if err := strict.Decode(&signed); err != nil {
 		return Verified{}, fmt.Errorf("assurance: decode signed record: %w", err)
+	}
+	if _, err := strict.Token(); !errors.Is(err, io.EOF) {
+		return Verified{}, errors.New("assurance: there is something after the signed record")
 	}
 	if signed.SignedRecord == "" {
 		return Verified{}, errors.New("assurance: the document carries no signed_record")

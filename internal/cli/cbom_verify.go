@@ -10,7 +10,9 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"strings"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
 )
 
@@ -125,10 +127,16 @@ func verifyCBOMCycloneDXExport(exportPath string, keys *jose.JWKSet) ([]byte, er
 func verifyCBOMExportBytes(raw []byte, keys *jose.JWKSet) ([]byte, error) {
 	var export struct {
 		SpecVersion string          `json:"spec_version"`
+		Components  *int            `json:"components"`
 		BOM         json.RawMessage `json:"bom"`
+		BOMSHA256   string          `json:"bom_sha256"`
 		SignedBOM   string          `json:"signed_bom"`
+		PublicJWKS  json.RawMessage `json:"public_jwks"`
 	}
-	if err := json.Unmarshal(raw, &export); err != nil || export.SignedBOM == "" || len(export.BOM) == 0 {
+	if err := decodeSaved(raw, &export, "spec_version", "components", "bom", "bom_sha256", "signed_bom", "public_jwks"); err != nil {
+		return nil, err
+	}
+	if export.SignedBOM == "" || len(export.BOM) == 0 {
 		return nil, errors.New("the export has no bom and signed_bom; save the whole 'cbom export-cyclonedx' response")
 	}
 	signed, err := keys.VerifyArtifact(export.SignedBOM, jose.ArtifactCBOMCycloneDX)
@@ -138,6 +146,15 @@ func verifyCBOMExportBytes(raw []byte, keys *jose.JWKSet) ([]byte, error) {
 	var signedDoc, exportDoc any
 	if json.Unmarshal(signed, &signedDoc) != nil || json.Unmarshal(export.BOM, &exportDoc) != nil || !reflect.DeepEqual(signedDoc, exportDoc) {
 		return nil, errors.New("the export's bom is not the document the signature covers")
+	}
+	var listed struct {
+		Components []json.RawMessage `json:"components"`
+	}
+	if json.Unmarshal(signed, &listed) != nil || (export.Components != nil && *export.Components != len(listed.Components)) {
+		return nil, changedCopy("components")
+	}
+	if export.BOMSHA256 != "" && strings.TrimPrefix(export.BOMSHA256, "sha256:") != crypto.SHA256Hex(signed) {
+		return nil, changedCopy("bom_sha256")
 	}
 	if export.SpecVersion != "" {
 		var header struct {

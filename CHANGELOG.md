@@ -73,6 +73,11 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 - A shared inventory sends only what the agreement names: imported libraries, package versions and certificate
   fingerprints need their part.
 - One organization's slow addresses or many exports no longer hold up the estate and policy rounds of the others.
+- Erasing a person now also reaches request justifications, approval records and their facts, who used a key, review names, stored answers and queued messages, and the reason of the erasure itself. Erase again if the name is written again.
+- A mail that asks to approve an erasure no longer names the person. The first administrator can give a mail address when the installation is claimed. The history names who read a secret.
+- An audit feed that failed now tries again by itself, with a longer pause each time, says why, and starts anew when you save it. Records carry the same hash as in a signed export, batches are chained, and `audit feeds compare` checks a collector's copy against an export.
+- The offline checks of evidence packs, reports, case, estate, review and CBOM exports now also find a change in the readable copy beside the signature. New: `access sessions verify-recording` checks a saved recording, and a case export names each recording by its digest.
+
 - Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
   [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
   license it needs and what stays when a license ends. The support status now says what is offered,

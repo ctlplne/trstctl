@@ -661,6 +661,7 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 			)),
 		entry(accessreviews.EventExceptionEnded, 1,
 			typedLicensedPrivacyPolicy[accessreviews.ExceptionRef](
+				licensedPrivacyRule("/ended_by", events.PrivacyFieldIdentityExact),
 				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
 			)),
 
