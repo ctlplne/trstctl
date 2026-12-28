@@ -4,6 +4,7 @@ package netsec
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"sync/atomic"
@@ -76,9 +77,6 @@ func checkProcessEgressAddr(address string) error {
 // against the process egress policy, and every resolved address against the
 // SSRF denylist with the given private-range allowances.
 func SafeDialContext(timeout time.Duration, opts SafeClientOptions) func(ctx context.Context, network, address string) (net.Conn, error) {
-	d := &net.Dialer{Timeout: timeout, Resolver: opts.Resolver, Control: func(_ string, address string, _ syscall.RawConn) error {
-		return safeDialControl(opts, address)
-	}}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		if err := checkProcessEgressHost(address); err != nil {
 			return nil, err
@@ -86,6 +84,21 @@ func SafeDialContext(timeout time.Duration, opts SafeClientOptions) func(ctx con
 		if opts.ExactNames {
 			address = ExactAddress(address)
 		}
-		return d.DialContext(ctx, network, address)
+		// Of several addresses of a name, one may be refused here and another allowed. The
+		// dialer reports its first error only, so the refusal would hide why the allowed
+		// address did not answer: that one is asked again for its own reason.
+		var allowed atomic.Pointer[string]
+		d := &net.Dialer{Timeout: timeout, Resolver: opts.Resolver, Control: func(_ string, resolved string, _ syscall.RawConn) error {
+			if err := safeDialControl(opts, resolved); err != nil {
+				return err
+			}
+			allowed.CompareAndSwap(nil, &resolved)
+			return nil
+		}}
+		conn, err := d.DialContext(ctx, network, address)
+		if one := allowed.Load(); one != nil && errors.Is(err, ErrSSRFBlocked) && ctx.Err() == nil {
+			return d.DialContext(ctx, network, *one)
+		}
+		return conn, err
 	}
 }
