@@ -46,12 +46,19 @@ func (s *Server) agentKeySet(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "agent keys are unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		// One certificate per renewal can stand for the same key; a key set names a key once.
+		listed := map[string]bool{}
 		for _, key := range keys {
 			spki, err := crypto.CertificateSubjectPublicKeyInfo(key.CertificateDER)
 			if err != nil {
 				continue
 			}
-			jwk, err := crypto.PublicJWK(crypto.PublicKey{DER: spki}, crypto.SHA256Hex(spki))
+			kid := crypto.SHA256Hex(spki)
+			if listed[kid] {
+				continue
+			}
+			listed[kid] = true
+			jwk, err := crypto.PublicJWK(crypto.PublicKey{DER: spki}, kid)
 			if err != nil {
 				continue
 			}

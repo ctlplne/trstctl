@@ -271,12 +271,17 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		if cert.OwnerID != nil {
 			ownerID = *cert.OwnerID
 		}
+		name, may, workload := workloadCertificateName(cert)
+		if !workload {
+			name = firstNonEmpty(cert.Subject, cert.Fingerprint)
+		}
 		add(nhiInventoryItem{
+			May:         may,
 			ID:          "certificate/" + cert.ID,
 			TenantID:    cert.TenantID,
 			Kind:        "certificate",
 			Source:      "certificate_inventory",
-			DisplayName: firstNonEmpty(cert.Subject, cert.Fingerprint),
+			DisplayName: name,
 			OwnerID:     ownerID,
 			Status:      inventoryStatus(cert, out.GeneratedAt),
 			Ref:         cert.ID,

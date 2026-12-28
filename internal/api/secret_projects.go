@@ -208,7 +208,7 @@ func secretProjectMemberManagerFor(principal authz.Principal, target authz.Scope
 			detail: "the administrators of project " + project + " decide who joins it: ask one of them to add you",
 			ext:    map[string]any{"code": "project_admin_required"}}
 	}
-	if !principal.Can(authz.Wildcard, target) {
+	if !tenantAdministrator(principal, target) {
 		return secretProjectMemberManager{}, &apiError{status: http.StatusForbidden,
 			detail: "project " + project + " has no administrator yet: a tenant administrator names one, with a reason",
 			ext:    map[string]any{"code": "project_admin_required"}}
@@ -218,6 +218,20 @@ func secretProjectMemberManagerFor(principal authz.Principal, target authz.Scope
 		return secretProjectMemberManager{}, errStatus(http.StatusBadRequest, "project "+project+" has no administrator, so a tenant administrator acts for it with a reason (1-500 characters)")
 	}
 	return secretProjectMemberManager{perm: authz.AccessWrite, full: true, reason: reason}, nil
+}
+
+// tenantAdministrator reports whether the caller acts as an administrator of
+// the tenant. A signed-in one holds every right. An access key never does: it
+// lists its rights, so an administrator's key counts when its person is an
+// administrator and the key may manage both access and secrets.
+func tenantAdministrator(principal authz.Principal, target authz.Scope) bool {
+	if principal.Can(authz.Wildcard, target) {
+		return true
+	}
+	administrator := slices.ContainsFunc(principal.Grants, func(g authz.Grant) bool {
+		return g.Role.Name == "admin" && g.Scope.Covers(target)
+	})
+	return administrator && principal.Can(authz.AccessWrite, target) && principal.Can(authz.SecretsWrite, target)
 }
 
 // secretProjectMemberManagerOf resolves the request's manager and evaluates

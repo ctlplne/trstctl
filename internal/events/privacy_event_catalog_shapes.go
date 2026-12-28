@@ -307,13 +307,13 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "attestation.bound":
 		return shape(`{"attestation_id":"","credential_id":"","method":""}`), true
 	case "attestation.rejected":
-		return shape(`{"method":"","error":""}`), true
+		return shape(`{"method":"","error":"","reference":""}`, catalogPrivacyShapeOptions{Optional: []string{"/reference"}}), true
 	case "attestation.verified":
 		return shape(`{"id":"","method":"","subject":"","selectors":[""],"claims":{"key":""},"verified_at":"","trust_source":""}`,
 			catalogPrivacyShapeOptions{DynamicObject: []string{"/claims"}, Nullable: []string{"/claims"}, Optional: []string{"/trust_source"}}), true
 	case "auth.rejected":
-		return shape(`{"method":"","issuer":"","subject":"","claim":""}`,
-			catalogPrivacyShapeOptions{Optional: []string{"/issuer", "/subject", "/claim"}}), true
+		return shape(`{"method":"","issuer":"","subject":"","claim":"","reference":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/issuer", "/subject", "/claim", "/reference"}}), true
 	case "auth.session.issued":
 		return shape(`{"method":"","principal":"","scopes":1}`), true
 	case "breakglass.admin_login":

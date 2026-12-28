@@ -59,6 +59,27 @@ func TestSecretProjectMemberManagerIsTheProjectsAdministrators(t *testing.T) {
 		{"tenant administrator with a reason", memberPrincipal("root", builtin["admin"]), noAdmin, "the lead left", 0, true, nil},
 		{"no subject", authz.Principal{TenantID: "t1"}, noAdmin, "", http.StatusUnauthorized, false, nil},
 	}
+	// An access key never holds "*": it lists the rights, and carries its
+	// person's role names. This is what the console's new-key form makes.
+	var every []authz.Permission
+	for _, role := range builtin {
+		for _, p := range role.Permissions {
+			if p != authz.Wildcard {
+				every = append(every, p)
+			}
+		}
+	}
+	keyOf := func(subject, role string, scopes ...authz.Permission) authz.Principal {
+		return withMemberRoleNames(memberPrincipal(subject, authz.Role{Name: "api-token", Permissions: scopes}), []string{role})
+	}
+	cases = append(cases, cases[0], cases[0], cases[0])
+	added := cases[len(cases)-3:]
+	added[0].name, added[0].who, added[0].members, added[0].reason, added[0].status, added[0].full =
+		"tenant administrator's access key", keyOf("root", "admin", every...), noAdmin, "the lead left", 0, true
+	added[1].name, added[1].who, added[1].members, added[1].reason, added[1].status =
+		"a narrow access key of an administrator", keyOf("root", "admin", authz.SecretsWrite), noAdmin, "x", http.StatusForbidden
+	added[2].name, added[2].who, added[2].members, added[2].reason, added[2].status =
+		"an operator's full access key", keyOf("bob", "operator", every...), noAdmin, "x", http.StatusForbidden
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := secretProjectMemberManagerFor(c.who, target, "pay", c.members, c.reason)

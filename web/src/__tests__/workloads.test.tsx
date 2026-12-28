@@ -277,7 +277,7 @@ describe("workload identity disclosure surface", () => {
     expect(within(attention).getByRole("link", { name: "Review workload identity" })).toHaveAttribute("href", "/identities");
 
     const health = screen.getByRole("list", { name: "Machine and workload health" });
-    expect(within(health).getByRole("link", { name: "2 registered identities" })).toHaveAttribute("href", "/identities");
+    expect(within(health).getByRole("link", { name: "2 managed identities" })).toHaveAttribute("href", "/identities");
     expect(screen.getByRole("link", { name: "Browse issued certificates" })).toHaveAttribute("href", "/certificates");
     expect(within(health).getByRole("link", { name: /1 agent needs attention/i })).toHaveAttribute("href", "/agents");
     expect(within(health).getByRole("link", { name: /4 standing SSH grants/i })).toHaveAttribute("href", "/ssh");

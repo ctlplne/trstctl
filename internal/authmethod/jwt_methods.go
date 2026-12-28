@@ -45,6 +45,8 @@ type JWTMethod struct {
 	// before it expires (M4-L4); zero or one means once. Machine login reads
 	// AllowTokenReuse instead.
 	ExchangeUses int
+	// ExchangeAudiences limits what an exchange may ask for; see AudiencesAllowed.
+	ExchangeAudiences []AudienceRule
 }
 
 // Name implements Method.
@@ -114,6 +116,8 @@ type KubernetesSATMethod struct {
 	// before it expires (M4-L4); zero or one means once. Machine login reads
 	// AllowTokenReuse instead.
 	ExchangeUses int
+	// ExchangeAudiences limits what an exchange may ask for; see AudiencesAllowed.
+	ExchangeAudiences []AudienceRule
 	// AllowTokenReuse marks a method whose operator let the same token log in
 	// again until it expires (A238-L8). Authenticate never reads it: the
 	// machine login's durable replay guard is attached only to a method that
@@ -203,6 +207,8 @@ type GCPMethod struct {
 	// before it expires (M4-L4); zero or one means once. Machine login reads
 	// AllowTokenReuse instead.
 	ExchangeUses int
+	// ExchangeAudiences limits what an exchange may ask for; see AudiencesAllowed.
+	ExchangeAudiences []AudienceRule
 	// AllowTokenReuse: see KubernetesSATMethod.AllowTokenReuse.
 	AllowTokenReuse bool
 }
@@ -277,6 +283,8 @@ type AzureMethod struct {
 	// before it expires (M4-L4); zero or one means once. Machine login reads
 	// AllowTokenReuse instead.
 	ExchangeUses int
+	// ExchangeAudiences limits what an exchange may ask for; see AudiencesAllowed.
+	ExchangeAudiences []AudienceRule
 	// AllowTokenReuse: see KubernetesSATMethod.AllowTokenReuse.
 	AllowTokenReuse bool
 }

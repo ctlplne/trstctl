@@ -13210,6 +13210,7 @@ MachineAuthMethod = TypedDict(
         'bound_claims': dict[str, Any],
         'bound_subjects': list[str],
         'disabled': bool,
+        'exchange_audiences': list[dict[str, Any]],
         'exchange_uses': int,
         'issuer': str,
         'jwks_configured': bool,

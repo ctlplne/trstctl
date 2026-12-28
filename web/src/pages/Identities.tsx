@@ -58,6 +58,7 @@ import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { PageHeader } from "@/components/PageHeader";
 import { formatDateTime as formatDateTimePolicy } from "@/i18n/format";
+import { OtherIdentitiesNotice } from "@/components/OtherIdentitiesNotice";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { useLifetimeText } from "@/components/issuance/Lifetime";
 import { graphNodeIdForIdentity, revocationReasons } from "@/lib/revocation";
@@ -1180,7 +1181,7 @@ export function Identities() {
 
       {items && items.length === 0 && !(showForm && canIssue) && (
         <EmptyState
-          title={translateNow("source.no.identities.yet.c8697bd1bc")}
+          title={t("identities.emptyTitle")}
           ctaTo={canIssue ? "/wizard" : canRequest ? "/request" : undefined}
           ctaLabel={canIssue ? "Set up your first certificate" : canRequest ? t("nav.item.requestCredential") : undefined}
         >
@@ -1191,6 +1192,8 @@ export function Identities() {
               : t("identities.issue.unavailable")}
         </EmptyState>
       )}
+
+      {items && <OtherIdentitiesNotice shown={items.length} />}
 
       {items && items.length > 0 && (
         <div id="manual-lifecycle-transitions" className="space-y-3">

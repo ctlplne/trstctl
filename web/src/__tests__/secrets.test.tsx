@@ -5054,13 +5054,17 @@ describe("secrets auth-method console (C-S4 / DA-02)", () => {
     const base = await apiMock.machineAuthMethods();
     apiMock.machineAuthMethods.mockResolvedValue({
       ...base,
-      items: base.items.map((method: { name: string }) => (method.name === "kubernetes" ? { ...method, exchange_uses: 3 } : method)),
+      items: base.items.map((method: { name: string }) =>
+        method.name === "kubernetes" ? { ...method, exchange_uses: 3, exchange_audiences: [{ subject: "ci-*", audiences: ["https://a.example"] }] } : method,
+      ),
     });
     await openAccessTab();
     const kubernetesRow = (await screen.findByText("https://kubernetes.default.svc.cluster.local")).closest("tr") as HTMLTableRowElement;
     expect(within(kubernetesRow).getByText("Token exchanges: one subject token may make 3 before it expires")).toBeInTheDocument();
     const jwtRow = screen.getByText("ci-jwt").closest("tr") as HTMLTableRowElement;
     expect(within(jwtRow).queryByText(/Token exchanges:/)).not.toBeInTheDocument();
+    expect(within(kubernetesRow).getByText("Token exchange: ci-* may ask for https://a.example")).toBeInTheDocument();
+    expect(within(jwtRow).getByText("Token exchange: any audience")).toBeInTheDocument();
   });
 
   it("reviews one exact method before accepting a credential, executes it once, and verifies the durable session", async () => {

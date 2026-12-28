@@ -219,7 +219,7 @@ var operationsThatDecideNothing = map[string]string{
 // bundleWorkPermissions are the permissions beside reading that a run may hold.
 var bundleWorkPermissions = []authz.Permission{
 	authz.AccessSessionsOpen, authz.AgentsHeartbeat, authz.AgentsJobComplete, authz.AgentsJobPoll, authz.AgentsJobReport,
-	authz.AgentsTrustManage, authz.AgentsWrite, authz.AuditArchiveRead, authz.AuditWrite, authz.CertsAttest,
+	authz.AgentsTrustManage, authz.AgentsVerify, authz.AgentsWrite, authz.AuditArchiveRead, authz.AuditWrite, authz.CertsAttest,
 	authz.CertsIssue, authz.CertsRequest, authz.CertsRevoke, authz.CertsWrite, authz.ChangesWrite,
 	authz.ConnectorsWrite, authz.DecoyEventsReport, authz.DecoysWrite, authz.DiscoveryWrite, authz.EstateExport,
 	authz.EstateManage, authz.IdentitiesWrite, authz.IncidentsGameDay, authz.IncidentsWrite, authz.IssuersWrite,

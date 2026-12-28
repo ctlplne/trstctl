@@ -398,6 +398,20 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runAgentDelegationBuild(rest[2:], stdout, stderr)
 	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"agent-delegation", "issuance", "wait"}) {
+		if commandHelpRequested(rest[3:]) {
+			agentDelegationWaitUsage(stdout)
+			return 0
+		}
+		return runAgentDelegationWait(ctx, args, len(args)-len(rest)+2, env, stdin, stdout, stderr)
+	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"agent-delegation", "verify"}) {
+		if commandHelpRequested(rest[2:]) {
+			agentDelegationVerifyUsage(stdout)
+			return 0
+		}
+		return runAgentDelegationVerify(rest[2:], *tenant, stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"certificates", "new-request"}) {
 		if commandHelpRequested(rest[2:]) {
 			certificateNewRequestUsage(stdout)

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
@@ -75,5 +77,50 @@ func TestOutboxCommandFailuresDoNotHoldBackALane(t *testing.T) {
 	}
 	if !open {
 		t.Fatal("a CA that does not work never opened its circuit")
+	}
+}
+
+// A refusal of one request ends that request after its one attempt, with its
+// reason, and keeps no other request of the lane waiting.
+func TestOutboxARefusedRequestEndsAtOnce(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Add(time.Hour).Truncate(time.Millisecond)
+	ob := orchestrator.NewOutbox(s,
+		orchestrator.WithNow(func() time.Time { return now }),
+		orchestrator.WithCircuitBreaker(1, time.Minute),
+	)
+	for _, key := range []string{"refused-one", "good-one"} {
+		enqueue(t, s, ob, orchestrator.Entry{TenantID: tenantA, Destination: "agentid.issue-chain-bound", IdempotencyKey: key, Payload: []byte(`{}`)})
+	}
+	var seen []string
+	handler := orchestrator.HandlerFunc(func(_ context.Context, m orchestrator.Message) error {
+		seen = append(seen, m.IdempotencyKey)
+		if m.IdempotencyKey == "refused-one" {
+			return orchestrator.EndRefused(errors.New("refused"), "hop 2 asks for a tool that hop 1 does not hold")
+		}
+		return nil
+	})
+	if n, err := ob.Dispatch(ctx, handler); err != nil || n != 2 {
+		t.Fatalf("dispatched %d of 2, err %v", n, err)
+	}
+	now = now.Add(time.Hour)
+	if n, err := ob.Dispatch(ctx, handler); err != nil || n != 0 {
+		t.Fatalf("a refused request was tried again: %d, %v (%v)", n, err, seen)
+	}
+	for _, circuit := range ob.CircuitStates() {
+		if circuit.State != orchestrator.CircuitClosed {
+			t.Fatalf("a refusal opened a circuit: %+v", circuit)
+		}
+	}
+	var status, reason string
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT status, refusal_reason FROM outbox
+			WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid AND idempotency_key = 'refused-one'`).Scan(&status, &reason)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" || !strings.Contains(reason, "hop 2") {
+		t.Fatalf("refused request is %q with reason %q", status, reason)
 	}
 }

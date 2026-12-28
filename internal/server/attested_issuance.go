@@ -297,13 +297,19 @@ func (s *attestedIssuerService) IssueAttestedSVID(ctx context.Context, tenantID,
 	if err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("%w: verifier is invalid: %v", api.ErrAttestedIssuanceInvalid, err)
 	}
-	att, err := verifier.Verify(ctx, method, req.Payload)
+	att, err := verifier.Check(ctx, method, req.Payload)
 	if err != nil {
 		// N0143: the verifier's text can name decoder internals. Log it and
 		// answer with a closed reason; the audit event carries the rejection.
 		slog.WarnContext(ctx, "attested issuance: proof verification failed",
 			slog.String("tenant_id", tenantID), slog.String("method", method), slog.String("error", err.Error()))
-		return api.AttestedSVID{}, fmt.Errorf("%w: %s", api.ErrAttestedIssuanceRejected, attestedRejectionReason)
+		var rejected *attest.Rejected
+		if !errors.As(err, &rejected) {
+			return api.AttestedSVID{}, fmt.Errorf("%w: %s", api.ErrAttestedIssuanceRejected, attestedRejectionReason)
+		}
+		return api.AttestedSVID{}, &api.AttestedRefusal{
+			Detail: auditsink.RefusalSentence("attestation rejected", rejected.Class, rejected.Reference),
+		}
 	}
 
 	ttl := s.ttl(req.TTLSeconds)
@@ -535,6 +541,7 @@ func (s *attestedIssuerService) finish(ctx context.Context, tenantID string, ver
 		return api.AttestedSVID{}, err
 	}
 	credentialID := "cred:" + crypto.SHA256Hex(certDER)
+	verifier.Record(ctx, att)
 	if err := verifier.Bind(ctx, att, credentialID); err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("server: bind attestation: %w", err)
 	}
@@ -651,4 +658,10 @@ func (s *Server) ResolveAttestedPrincipal(ctx context.Context, tenantID string, 
 		return api.AttestedPrincipal{}, errors.New("server: the tenant has no enabled self-authenticating github_oidc trust source")
 	}
 	return api.AttestedPrincipal{}, fmt.Errorf("server: no self-authenticating trust source accepted the bearer proof: %s", strings.Join(failures, "; "))
+}
+
+// refuseUsedProof records and refuses a proof that already got a certificate for
+// another key or command.
+func refuseUsedProof(ctx context.Context, verifier *attest.Verifier, method string) error {
+	return api.AttestedProofAlreadyUsed(verifier.Refuse(ctx, method, "the proof was already used for another key or request"))
 }

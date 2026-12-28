@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -97,19 +98,31 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 	return &Verifier{attestors: m, audit: cfg.Audit, graph: cfg.Graph, tenantID: tenantID, clock: cfg.Clock}, nil
 }
 
-// Verify selects the attestor for method, verifies payload, normalizes the
-// result, records it in the graph, and audits it. A failed verification returns
-// an error and records nothing (fail-closed).
+// Verify is Check and Record: for a caller whose proof cannot be refused after
+// it verified.
 func (v *Verifier) Verify(ctx context.Context, method string, payload []byte) (Attestation, error) {
+	att, err := v.Check(ctx, method, payload)
+	if err != nil {
+		return Attestation{}, err
+	}
+	v.Record(ctx, att)
+	return att, nil
+}
+
+// Check selects the attestor for method, verifies payload and normalizes the
+// result. It records a proof that did not verify and nothing else: whether a
+// good proof may be used (once, for this key) is the caller's to say, which
+// then records it with Record or refuses it with Refuse.
+func (v *Verifier) Check(ctx context.Context, method string, payload []byte) (Attestation, error) {
 	a, ok := v.attestors[method]
 	if !ok {
 		return Attestation{}, fmt.Errorf("attest: no attestor for method %q", method)
 	}
 	att, err := a.Attest(ctx, payload)
 	if err != nil {
-		_ = auditsink.Emit(ctx, v.audit, nil, "attestation.rejected", v.tenantID,
-			[]byte(fmt.Sprintf(`{"method":%q,"error":%q}`, method, err.Error())))
-		return Attestation{}, fmt.Errorf("attest: %s verification failed: %w", method, err)
+		reference := v.Refuse(ctx, method, err.Error())
+		return Attestation{}, fmt.Errorf("attest: %s verification failed: %w", method,
+			&Rejected{Class: refusalClass(err), Reference: reference, Err: err})
 	}
 	if att.Subject == "" {
 		return Attestation{}, fmt.Errorf("attest: %s returned an attestation with no subject", method)
@@ -118,14 +131,56 @@ func (v *Verifier) Verify(ctx context.Context, method string, payload []byte) (A
 	att.VerifiedAt = v.clock().UTC()
 	att.ID = AttestationID(method, att.Subject)
 	sort.Strings(att.Selectors)
+	return att, nil
+}
 
+// Record writes down a proof that was verified and is used.
+func (v *Verifier) Record(ctx context.Context, att Attestation) {
 	if v.graph != nil {
-		attrs := map[string]string{"tenant_id": v.tenantID, "method": method, "subject": att.Subject}
-		v.graph.AddNode(graph.Node{ID: att.ID, Kind: graph.KindAttestation, Name: method + ":" + att.Subject, Attrs: attrs})
+		attrs := map[string]string{"tenant_id": v.tenantID, "method": att.Method, "subject": att.Subject}
+		v.graph.AddNode(graph.Node{ID: att.ID, Kind: graph.KindAttestation, Name: att.Method + ":" + att.Subject, Attrs: attrs})
 	}
 	data, _ := json.Marshal(att)
 	_ = auditsink.Emit(ctx, v.audit, nil, "attestation.verified", v.tenantID, data)
-	return att, nil
+}
+
+// Refuse records a refused proof, within the bound for refusals, and returns the
+// reference of the record. why never holds the proof.
+func (v *Verifier) Refuse(ctx context.Context, method, why string) string {
+	reference, _ := auditsink.RecordRefusal(ctx, v.audit, "attestation.rejected", v.tenantID, method, func(reference string) []byte {
+		return auditsink.Object("method", method, "error", why, "reference", reference)
+	})
+	return reference
+}
+
+// Rejected is a proof that did not verify, as its sender may see it: a class of
+// refusal from a closed list and the reference of the audit record.
+type Rejected struct {
+	Class, Reference string
+	Err              error
+}
+
+func (r *Rejected) Error() string { return r.Err.Error() }
+func (r *Rejected) Unwrap() error { return r.Err }
+
+// refusalClass reads the verifiers' words for the kind of refusal. A bad
+// signature gets none.
+func refusalClass(err error) string {
+	text := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(text, "signature"):
+		return ""
+	case strings.Contains(text, "expired"):
+		return "the proof has expired"
+	case strings.Contains(text, "audience"):
+		return "the proof is for another audience"
+	case strings.Contains(text, "issuer"):
+		return "the proof's issuer is not trusted"
+	case strings.Contains(text, "not allowed"):
+		return "no rule of the trust source admits this workload"
+	default:
+		return ""
+	}
 }
 
 // Bind links a verified attestation to the issuance it justified: it emits an

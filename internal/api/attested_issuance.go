@@ -241,12 +241,26 @@ func (a *API) writeAttestedIssuanceError(w http.ResponseWriter, err error) bool 
 		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, attestedInvalidReason(err)))
 	case errors.Is(err, ErrAttestedIssuanceRejected):
 		slog.Warn("attested issuance rejected", slog.String("error", err.Error()))
-		a.writeProblem(w, problem.New(http.StatusForbidden, "attestation rejected"))
+		detail := "attestation rejected"
+		var refusal *AttestedRefusal
+		if errors.As(err, &refusal) {
+			detail = refusal.Detail
+		}
+		a.writeProblem(w, problem.New(http.StatusForbidden, detail))
 	default:
 		return false
 	}
 	return true
 }
+
+// AttestedRefusal is an ErrAttestedIssuanceRejected with the sentence the
+// sender of the proof reads: the class of the refusal and its audit reference.
+type AttestedRefusal struct{ Detail string }
+
+func (r *AttestedRefusal) Error() string { return r.Detail }
+
+// Is makes it an ErrAttestedIssuanceRejected.
+func (r *AttestedRefusal) Is(target error) bool { return target == ErrAttestedIssuanceRejected }
 
 // attestedInvalidReason maps an invalid-request error to a closed reason.
 func attestedInvalidReason(err error) string {

@@ -40,6 +40,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agentid/delegation"
+	"trstctl.com/trstctl/internal/agentid/receiver"
 	"trstctl.com/trstctl/internal/agentid/revoke"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
@@ -107,6 +108,8 @@ type IssuanceStatusResponse struct {
 	CredentialID string `json:"credential_id,omitempty"`
 	Attempts     int    `json:"attempts"`
 	Found        bool   `json:"found"`
+	// Reason says why a refused request was refused.
+	Reason string `json:"reason,omitempty"`
 }
 
 // RevokeRequest asks to revoke a subject (a delegation record, agent identity, or
@@ -271,6 +274,9 @@ type Service interface {
 	// GetIssuance follows the receipt through the durable outbox and the exact
 	// immutable issuance result event; it never guesses a credential from a subject.
 	GetIssuance(ctx context.Context, tenantID, issuanceID string) (IssuanceStatusResponse, error)
+	// CheckCall answers whether a service that received a delegated call may
+	// act on it.
+	CheckCall(ctx context.Context, tenantID string, req CallCheckRequest) (receiver.Answer, error)
 	// Revoke stages a revocation directive as an idempotent outbox job
 	// (agentid.revoke-directive) for the orchestrator's cascade to drive.
 	Revoke(ctx context.Context, tenantID string, req RevokeRequest) (RevokeResponse, error)
@@ -412,6 +418,13 @@ func Routes(svc Service) []api.LicensedRoute {
 			Summary:        "Fetch the tenant's agent issuing CA for relying services to pin",
 			Handler:        func(a *api.API) http.HandlerFunc { return issuingCAHandler(a, svc) },
 			ResponseSchema: "AGIDIssuingCA", SuccessCode: "200", Permission: authz.AgentsRead,
+		},
+		{
+			Method: "POST", Path: "/api/v1/agent-delegation/verify", OperationID: "checkAgentDelegationCall",
+			Summary:       "Check a delegated call that a service received: the chain behind the credential, its limits, audience, end and withdrawal",
+			Handler:       func(a *api.API) http.HandlerFunc { return verifyHandler(a, svc) },
+			RequestSchema: "AGIDCallCheckRequest", ResponseSchema: "AGIDCallCheck",
+			SuccessCode: "200", Permission: authz.AgentsVerify,
 		},
 		{
 			Method: "GET", Path: "/api/v1/agent-delegation/credential-status", OperationID: "getAgentDelegationCredentialStatus",
@@ -616,6 +629,9 @@ func issueHandler(a *api.API, svc Service) http.HandlerFunc {
 				if errors.Is(err, orchestrator.ErrAgentIDTaken) {
 					return 0, nil, api.ErrStatus(http.StatusForbidden, err.Error())
 				}
+				if errors.Is(err, ErrDelegationRefused) {
+					return 0, nil, api.ErrStatus(http.StatusUnprocessableEntity, strings.TrimPrefix(err.Error(), ErrDelegationRefused.Error()+": "))
+				}
 				if errors.Is(err, ErrInvalidIssuanceChain) {
 					return 0, nil, api.ErrStatus(http.StatusBadRequest, "delegation chain encoding is invalid")
 				}
@@ -818,6 +834,9 @@ func writeProblem(w http.ResponseWriter, status int, detail string) {
 func schemas() map[string]*api.Schema {
 	out := baseSchemas()
 	for name, schema := range relyingPartySchemas() {
+		out[name] = schema
+	}
+	for name, schema := range callCheckSchemas() {
 		out[name] = schema
 	}
 	return out

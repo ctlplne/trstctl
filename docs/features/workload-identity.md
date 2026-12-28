@@ -87,6 +87,22 @@ token or an instance document) can race its first use, because those methods do 
 prove possession of the submitted private key. Keep proofs and `certs:issue` tokens
 inside the workload boundary.
 
+A job or pipeline therefore needs an access key to present its proof: the proof does
+not replace it. Give it the narrowest one, with the right `certs:attest` only: without
+a valid proof such a key gets nothing. On the control-plane host, with the settings of
+the server in the shell:
+
+```sh
+trstctl token create --claimed --subject ci-attest --scopes certs:attest --expires-in 720h
+```
+
+Store the printed key as a secret of your CI system and replace it before it ends.
+
+A refused proof answers `attestation rejected`, then the kind of refusal where naming
+it helps nobody who forged a proof (expired, another audience, an issuer that is not
+trusted, no rule for this workload, used already), and a reference to search for in
+the audit log.
+
 #### TPM quote challenge
 
 ```bash
@@ -564,6 +580,46 @@ agent's socket and holds no secret. It uses the names of the examples above; rep
    end of the newest certificate fetched for it. The list starts empty after a restart of the
    control plane and fills as workloads fetch. Without the console,
    `openssl x509 -noout -serial -enddate` on the helper's certificate file shows the same.
+
+#### Services under different accounts on one host
+
+The agent's socket is open to the agent's own account only, so services that run as
+different accounts cannot share one agent. Run one agent for each account, as that
+account, each with its own name, token, working directory and socket. On the control
+plane give each entry the agent of its account:
+
+```yaml
+protocols:
+  spiffe:
+    entries:
+      - spiffe_id: spiffe://example.org/payments
+        selectors: ["unix:uid:1001", "unix:path:/opt/payments/server"]
+        agent: host-a-payments
+      - spiffe_id: spiffe://example.org/ledger
+        selectors: ["unix:uid:1002", "unix:path:/opt/ledger/server"]
+        agent: host-a-ledger
+```
+
+Mint one token for each name (`allowed_identity`), then, as `root` on the host:
+
+```sh
+for a in payments ledger; do
+  install -d -o $a -g $a -m 0700 /var/lib/trstctl-agent-$a /run/trstctl-agent-$a
+  install -o $a -g $a -m 0600 $a.token /var/lib/trstctl-agent-$a/token
+  runuser -u $a -- sh -c "cd /var/lib/trstctl-agent-$a && exec trstctl-agent \
+    --enroll-url https://trstctl.example.test:8443 --bootstrap-token-file token \
+    --ca-bundle /etc/trstctl-agent-trust.pem --server trstctl.example.test:9443 \
+    --server-name trstctl.example.test --name host-a-$a \
+    --workload-api-socket /run/trstctl-agent-$a/workload.sock" &
+done
+```
+
+Each service sets `SPIFFE_ENDPOINT_SOCKET=unix:///run/trstctl-agent-<account>/workload.sock`.
+Another account is refused at the socket. The package installs one service unit; to
+start these at boot, write one unit for each account with its `User`,
+`WorkingDirectory` and the command above, and create the directory under `/run` with
+`RuntimeDirectory`. The commands above were tried in a Linux container, not under
+systemd.
 
 The control plane's own socket no longer issues SVIDs to workloads by default. Run
 `trstctl-agent` on each host with `--workload-api-socket`, bind registration entries

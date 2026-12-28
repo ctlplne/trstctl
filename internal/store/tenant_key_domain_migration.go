@@ -41,6 +41,8 @@ var tenantKeyDomainCiphertextStages = []string{
 	// A tenant's shared transit keyring is sealed through its key domain
 	// (the deployment KEK before migration) like every other tenant secret.
 	"transit_keyrings.sealed",
+	// The copies of a key that an open ordered rollout keeps for its destinations.
+	"ordered_rollout_sealed_copies.sealed",
 }
 
 // TenantKeyDomainCiphertextMigrationStages returns a copy of the ordered
@@ -223,6 +225,9 @@ func tenantKeyDomainCiphertextStageSQL(stage string) (selectSQL, updateSQL strin
 		// replica holding this revision already holds the same keys.
 		return `SELECT ctid::text, sealed FROM transit_keyrings WHERE tenant_id = $1 AND octet_length(sealed) > 0 FOR UPDATE`,
 			`UPDATE transit_keyrings SET sealed = $1 WHERE tenant_id = $2 AND ctid = $3::tid AND sealed = $4`, true
+	case "ordered_rollout_sealed_copies.sealed":
+		return `SELECT ctid::text, sealed FROM ordered_rollout_sealed_copies WHERE tenant_id = $1 AND octet_length(sealed) > 0 FOR UPDATE`,
+			`UPDATE ordered_rollout_sealed_copies SET sealed = $1 WHERE tenant_id = $2 AND ctid = $3::tid AND sealed = $4`, true
 	default:
 		return "", "", false
 	}

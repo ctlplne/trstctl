@@ -55,7 +55,7 @@ const EventTenantCustomRoleDefined = "access.role.defined"
 // laterPermissions came after the last release.
 var laterPermissions = []authz.Permission{authz.KeysSign, authz.ProviderPermissionsWrite, authz.CertsAttest,
 	authz.EstateRead, authz.EstateManage, authz.EstateExport, authz.AccessReview,
-	authz.PolicyFleetRead, authz.PolicyFleetManage, authz.PolicyFleetSync}
+	authz.PolicyFleetRead, authz.PolicyFleetManage, authz.PolicyFleetSync, authz.AgentsVerify}
 
 // releasedPermission reports a permission that the last release lets a custom role grant.
 func releasedPermission(permission string) bool {

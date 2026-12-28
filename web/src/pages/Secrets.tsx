@@ -2540,6 +2540,7 @@ function SecretsWorkspace() {
                                   {t("secrets.methods.exchangeUses", { count: String(method.exchange_uses) })}
                                 </p>
                               ) : null}
+                              <ExchangeAudiences method={method} />
                             </td>
                             {canAdminMethods && (
                               <td>
@@ -3544,5 +3545,26 @@ function SecretsWorkspace() {
         </Dialog>
       )}
     </section>
+  );
+}
+
+/** Which audiences a token exchange may ask this login method for. */
+function ExchangeAudiences({ method }: { method: MachineAuthMethod }) {
+  const { t } = useTranslation();
+  // Only a method that verifies a token takes part in a token exchange.
+  if (!method.issuer) return null;
+  const rules = method.exchange_audiences ?? [];
+  if (rules.length === 0) return <p className="mt-1 text-xs text-muted-foreground">{t("secrets.methods.audiencesAny")}</p>;
+  return (
+    <>
+      {rules.map((rule) => (
+        <p key={`${rule.subject ?? ""} ${(rule.audiences ?? []).join(" ")}`} className="mt-1 text-xs text-muted-foreground wrap-anywhere">
+          {t("secrets.methods.audiences", {
+            subject: rule.subject || t("secrets.methods.audiencesEvery"),
+            audiences: (rule.audiences ?? []).join(", "),
+          })}
+        </p>
+      ))}
+    </>
   );
 }

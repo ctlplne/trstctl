@@ -9554,6 +9554,7 @@ export interface MachineAuthMethod {
   bound_claims?: Record<string, unknown>;
   bound_subjects?: string[];
   disabled?: boolean;
+  exchange_audiences?: { audiences?: string[]; subject?: string; subject_person?: string }[];
   exchange_uses?: number;
   issuer?: string;
   jwks_configured: boolean;

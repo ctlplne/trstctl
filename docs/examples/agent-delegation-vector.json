@@ -1,0 +1,82 @@
+{
+  "comment": "Made by go test ./internal/agentid/receiver -run TestTheGuidesTestVector -update-vector. Check the cases at the time now + seconds_later. Its lifetime is ten years so that it can be tried at any time; a real agent credential lives for less than an hour. Every key behind it was thrown away.",
+  "tenant_id": "11111111-1111-1111-1111-111111111111",
+  "now": 1798451034,
+  "credential_der": "MIIC0zCCAnigAwIBAgIRAIRf+5bdzHanCMZYs88L4gEwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAxMYRXhhbXBsZSBhZ2VudCBpc3N1aW5nIENBMB4XDTI2MTIyODA5Mzg1NFoXDTM2MTIyNTA5NDM1NFowGzEZMBcGA1UEAxMQYWdlbnQ6cmVjb25jaWxlcjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABEJEvaTFm7DsZxzfdZqB/+lKCKJ4P473YuxcA/hKUZrhoACItX4q+q90NjiK6xi8Mz9x8MIF27xDMXPN56T4tGSjggGTMIIBjzAOBgNVHQ8BAf8EBAMCBaAwHQYDVR0lBBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMAwGA1UdEwEB/wQCMAAwHQYDVR0OBBYEFL9lXOxoWqSMI7n6/cQcPQnzVBGYMB8GA1UdIwQYMBaAFCX6b6s7uoze9WkiiKQvKTmvwCt3MIIBDgYKKwYBBAGDzAgEAQSB/wSB/HsiY2hhaW5faGVhZF9kaWdlc3QiOiJCNjZSazdWN2c4SzhxZ2RWU0I4WnkzOTJtbUFVWmNid0JHZEtQcXloaXZ3PSIsImRlc2lnbmF0ZWRfY2xhc3MiOiJhZ2VudC13b3JrZXIiLCJ2ZXJpZmllZF9oZWFkX3Njb3BlcyI6WyJpbnZvaWNlcy5yZWFkIl0sInZlcmlmaWVkX2hlYWRfdG9vbHMiOlsic2VhcmNoIl0sInZlcmlmaWVkX2hlYWRfYXV0aG9yaXR5X2NsYXNzZXMiOlsiYWdlbnQtd29ya2VyIl0sImNvbXBhcmF0b3JfdmVyc2lvbiI6IjEifTAKBggqhkjOPQQDAgNJADBGAiEAkFoi9EqPFPLSo1P4nlouUQ5JTiqc6s0i3U0VVsnW9tACIQDVJkj+BF6FSCYtXuJOeM/29KPuZvTsHNAKCuahg1DYzw==",
+  "issuing_ca_der": "MIIBijCCATCgAwIBAgIRAJVyFu+fZRaoPoxxqJWR2ykwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAxMYRXhhbXBsZSBhZ2VudCBpc3N1aW5nIENBMB4XDTI2MTIyODA5Mzg1NFoXDTQ2MTIyMzA5NDM1NFowIzEhMB8GA1UEAxMYRXhhbXBsZSBhZ2VudCBpc3N1aW5nIENBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQDz5KN72OEui0h0qDQNuTZ9xbQLNRcQEZDkDC2q8VBkORRuCGkqhDFYUoLhkOaEWjKexnphbpqXMpb/3Z+n4SqNFMEMwDgYDVR0PAQH/BAQDAgGGMBIGA1UdEwEB/wQIMAYBAf8CAQAwHQYDVR0OBBYEFCX6b6s7uoze9WkiiKQvKTmvwCt3MAoGCCqGSM49BAMCA0gAMEUCIGNSXPUnSnZMJNZC3svRl3Y9X9f+TGSU6TDwHiGxywEgAiEAx3l2LgmbxZF+XH5yISm4fGVDBuGsTHF9y40m4IyTU7w=",
+  "root_public_keys": [
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1TwYcs/V3mRf+JPK3MifyvbLA7Pb+DM1iy8vLT2MVgrazymJJDophcNx045PQ76EGohjaafA4WHI0eNIaxwFYg=="
+  ],
+  "chain_records": [
+    "eyJyZWNvcmQiOnsidGVuYW50X2lkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiZGVsZWdhdG9yX2lkIjoicGVyc29uOm1hcmlhIiwiZGVsZWdhdG9yX2tleSI6eyJpZCI6Im1hcmlhLWtleSIsImFsZ29yaXRobSI6IkVDRFNBLVAyNTYifSwiZGVsZWdhdGVfaWQiOiJhZ2VudDpwbGFubmVyIiwiZGVsZWdhdGVfa2V5X3RodW1icHJpbnQiOiJXVkVLVGUya0Uxd0wzQlFEZG0rNk9iTElqY3MvN2RsYmo5eVJuWUMxYnNNPSIsImF1dGhvcml0eSI6eyJzY29wZXMiOlsiaW52b2ljZXMuYXBwcm92ZSIsImludm9pY2VzLnJlYWQiXSwidG9vbHMiOlsic2VhcmNoIl0sInJlc291cmNlcyI6W3sia2luZCI6ImF1ZGllbmNlIiwidmFsdWUiOiJ0b29sLXNlcnZlciJ9XSwiYXV0aG9yaXR5X2NsYXNzZXMiOlsiYWdlbnQtd29ya2VyIl0sInNwZW5kIjp7ImFtb3VudCI6MCwiY3VycmVuY3kiOiJ1c2QifSwicmF0ZSI6eyJsaW1pdCI6MTAsInBlciI6Im1pbnV0ZSJ9LCJkZXB0aCI6MiwidmFsaWRpdHkiOnsibm90X2JlZm9yZSI6MTc5ODQ1MDk3NCwibm90X2FmdGVyIjoyMTE0MDcwMjM0fX0sImRlcHRoX3JlbWFpbmluZyI6MiwidmFsaWRpdHkiOnsibm90X2JlZm9yZSI6MTc5ODQ1MDk3NCwibm90X2FmdGVyIjoyMTE0MDcwMjM0fSwicm9vdF9hbmNob3IiOnRydWUsInNpZ25hdHVyZSI6Ik1FVUNJUUQxcHRIOVdrbWFjNjJuSVpOZFVmT0l6ZTFHdUwxOEtsZnRwZktKR0ZTU2NBSWdUWGt1TFFEZmozcXRUOTl5bnl2QyswTW5TTXRRVW9JMEl1Wmg3VkhRRWNvPSJ9LCJkZWxlZ2F0b3JfcHVibGljX2RlciI6Ik1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRTFUd1ljcy9WM21SZitKUEszTWlmeXZiTEE3UGIrRE0xaXk4dkxUMk1WZ3JhenltSkpEb3BoY054MDQ1UFE3NkVHb2hqYWFmQTRXSEkwZU5JYXh3RllnPT0ifQ==",
+    "eyJyZWNvcmQiOnsidGVuYW50X2lkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiZGVsZWdhdG9yX2lkIjoiYWdlbnQ6cGxhbm5lciIsImRlbGVnYXRvcl9rZXkiOnsiaWQiOiJwbGFubmVyLWtleSIsImFsZ29yaXRobSI6IkVDRFNBLVAyNTYifSwiZGVsZWdhdGVfaWQiOiJhZ2VudDpyZWNvbmNpbGVyIiwiZGVsZWdhdGVfa2V5X3RodW1icHJpbnQiOiJIVy9PbS82ZWl2Z0RRbW9LOUR0UWlyeG5ZSnZaclVvKzhPSFRTajFnYXdjPSIsImF1dGhvcml0eSI6eyJzY29wZXMiOlsiaW52b2ljZXMucmVhZCJdLCJ0b29scyI6WyJzZWFyY2giXSwicmVzb3VyY2VzIjpbeyJraW5kIjoiYXVkaWVuY2UiLCJ2YWx1ZSI6InRvb2wtc2VydmVyIn1dLCJhdXRob3JpdHlfY2xhc3NlcyI6WyJhZ2VudC13b3JrZXIiXSwic3BlbmQiOnsiYW1vdW50IjowLCJjdXJyZW5jeSI6InVzZCJ9LCJyYXRlIjp7ImxpbWl0IjoxMCwicGVyIjoibWludXRlIn0sImRlcHRoIjoxLCJ2YWxpZGl0eSI6eyJub3RfYmVmb3JlIjoxNzk4NDUwOTc0LCJub3RfYWZ0ZXIiOjIxMTQwNzAyMzR9fSwiZGVwdGhfcmVtYWluaW5nIjoxLCJ2YWxpZGl0eSI6eyJub3RfYmVmb3JlIjoxNzk4NDUwOTc0LCJub3RfYWZ0ZXIiOjIxMTQwNzAyMzR9LCJwYXJlbnRfZGlnZXN0IjoiREJ0V20wQjgrVmduSlUxSTIxVGpaa29QVlE4bVR2Rmdkby92ZHBkY3hxOD0iLCJzaWduYXR1cmUiOiJNRVlDSVFETFg2Mi9JVUowWXVCUjFQTnR0TW9uMW1XT3pmQnRjdTE3T3I5bUlySzdsZ0loQU5JU09Pa3M5V2hkK1dwT05vM05HRlZYQktTUDROcUhlVG5wS1FQM1RuYWwifSwiZGVsZWdhdG9yX3B1YmxpY19kZXIiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVYVlhVY0hPRkIwR1lEYXhYcThGTXN4NnMzT3FwWU1OMmgwVE9lQWs2VEs2N1RKMFhjMnZoaFc4U1k2amxhTkI3U3RGeXkweUVZM2R4UmJzaDJqM3cvdz09In0="
+  ],
+  "status": "active",
+  "status_credential_sha256": "ba066f1401e5e7ff5e1f831693428a58a5bb8ce790c6822f60dfb38aebdb8931",
+  "cases": [
+    {
+      "name": "within the limits",
+      "scope": "invoices.read",
+      "tool": "search",
+      "audience": "tool-server",
+      "caller": "agent:reconciler",
+      "allowed": true,
+      "behind_the_call": [
+        "person:maria",
+        "agent:planner",
+        "agent:reconciler"
+      ]
+    },
+    {
+      "name": "a scope the last link does not hold",
+      "scope": "invoices.approve",
+      "audience": "tool-server",
+      "allowed": false,
+      "reason_contains": "not delegated"
+    },
+    {
+      "name": "a tool that is not delegated",
+      "tool": "shell",
+      "audience": "tool-server",
+      "allowed": false,
+      "reason_contains": "not delegated"
+    },
+    {
+      "name": "another service",
+      "scope": "invoices.read",
+      "audience": "billing",
+      "allowed": false,
+      "reason_contains": "not for this service"
+    },
+    {
+      "name": "a service that gives no name",
+      "scope": "invoices.read",
+      "allowed": false,
+      "reason_contains": "not for this service"
+    },
+    {
+      "name": "another caller",
+      "scope": "invoices.read",
+      "audience": "tool-server",
+      "caller": "agent:planner",
+      "allowed": false,
+      "reason_contains": "not to the connected agent"
+    },
+    {
+      "name": "after the end",
+      "scope": "invoices.read",
+      "audience": "tool-server",
+      "seconds_later": 346896000,
+      "allowed": false,
+      "reason_contains": "ended"
+    },
+    {
+      "name": "withdrawn",
+      "scope": "invoices.read",
+      "audience": "tool-server",
+      "status": "revoked",
+      "allowed": false,
+      "reason_contains": "revoked"
+    }
+  ]
+}

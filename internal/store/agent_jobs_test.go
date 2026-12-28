@@ -5,7 +5,6 @@ package store_test
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -606,8 +605,9 @@ func TestStoppedRolloutDoesNotExtendAWaitingUpgradeOrder(t *testing.T) {
 	for _, status := range []string{"running", "paused", "halted", "complete"} {
 		setStatus(status)
 		for _, job := range jobs {
-			windowed := strings.HasSuffix(job.IdempotencyKey, ":windowed")
-			want := !windowed || status == "running" || status == "complete"
+			// With and without maintenance windows: the agent asks again before it
+			// installs, and a stopped rollout takes every order back.
+			want := status == "running" || status == "complete"
 			ok, err := st.ExtendAgentJobClaim(ctx, tenantID, agent, job.ID, job.ClaimAttempts, now, now.Add(time.Minute))
 			if err != nil || ok != want {
 				t.Errorf("rollout %s, order %s: extended %v (%v), want %v", status, job.IdempotencyKey, ok, err, want)

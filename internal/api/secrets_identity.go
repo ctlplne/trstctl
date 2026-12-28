@@ -779,7 +779,12 @@ func (a *API) machineLoginForTenant(w http.ResponseWriter, r *http.Request, tena
 		}
 		if loginErr != nil || sess.TenantID != resolvedTenantID || len(sess.Scopes) == 0 {
 			// Never echo the credential or the verifier's failure detail.
-			return 0, nil, errStatus(http.StatusUnauthorized, "machine login failed")
+			detail := "machine login failed"
+			var refused *authmethod.Refused
+			if errors.As(loginErr, &refused) {
+				detail = auditsink.RefusalSentence(detail, refused.Class, refused.Reference)
+			}
+			return 0, nil, errStatus(http.StatusUnauthorized, detail)
 		}
 		if scopeErr := a.validatePermissionScopes(sess.Scopes); scopeErr != nil {
 			// Configuration and signed claims are still untrusted input at this
@@ -896,6 +901,9 @@ type machineAuthMethodInfo struct {
 	// ExchangeUses (M4-L4) is how many token exchanges one subject token of
 	// the method may make before it expires; absent means one.
 	ExchangeUses int `json:"exchange_uses,omitempty"`
+	// ExchangeAudiences limits what a token exchange may ask for; absent means
+	// any audience.
+	ExchangeAudiences []authmethod.AudienceRule `json:"exchange_audiences,omitempty"`
 	// Disabled reflects the event-sourced per-tenant overlay (C-S3): a
 	// disabled method is refused by the login exchange until re-enabled.
 	Disabled bool `json:"disabled,omitempty"`
@@ -958,7 +966,7 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.ScopesByPrincipal = copyScopesByPrincipal(v.Scopes)
 	case authmethod.OIDCMethod:
 		info.BoundSubjects, info.BoundClaims = v.BoundSubjects, v.BoundClaims
-		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
+		info.ExchangeUses, info.ExchangeAudiences = exchangeUsesView(v.ExchangeUses), v.ExchangeAudiences
 		info.Type = "oidc"
 		info.Issuer = v.Issuer
 		info.Audience = v.Audience
@@ -970,7 +978,7 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.JWKSConfigured = len(v.JWKS.Keys) > 0
 	case authmethod.JWTMethod:
 		info.BoundSubjects, info.BoundClaims = v.BoundSubjects, v.BoundClaims
-		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
+		info.ExchangeUses, info.ExchangeAudiences = exchangeUsesView(v.ExchangeUses), v.ExchangeAudiences
 		info.Type = "jwt"
 		info.Issuer = v.Issuer
 		info.Audience = v.Audience
@@ -982,7 +990,7 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.RequiredClaims = copyRequiredClaims(v.RequiredClaims)
 		info.JWKSConfigured = len(v.JWKS.Keys) > 0
 	case authmethod.KubernetesSATMethod:
-		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
+		info.ExchangeUses, info.ExchangeAudiences = exchangeUsesView(v.ExchangeUses), v.ExchangeAudiences
 		info.Type = "kubernetes"
 		info.Issuer = v.Issuer
 		info.Audience = v.Audience
@@ -993,7 +1001,7 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.JWKSConfigured = len(v.JWKS.Keys) > 0
 		info.AllowTokenReuse = v.AllowTokenReuse
 	case authmethod.GCPMethod:
-		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
+		info.ExchangeUses, info.ExchangeAudiences = exchangeUsesView(v.ExchangeUses), v.ExchangeAudiences
 		info.Type = "gcp"
 		info.Issuer = v.Issuer
 		info.Audience = v.Audience
@@ -1003,7 +1011,7 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.JWKSConfigured = len(v.JWKS.Keys) > 0
 		info.AllowTokenReuse = v.AllowTokenReuse
 	case authmethod.AzureMethod:
-		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
+		info.ExchangeUses, info.ExchangeAudiences = exchangeUsesView(v.ExchangeUses), v.ExchangeAudiences
 		info.Type = "azure"
 		info.Issuer = v.Issuer
 		info.Audience = v.Audience

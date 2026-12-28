@@ -6838,7 +6838,7 @@ export const messages = {
   "allIdentities.readFailed": { defaultMessage: "The identities could not be read", description: "Page that lists every non-human identity." },
   "allIdentities.count": { defaultMessage: "Showing {shown} of {total}", description: "Page that lists every non-human identity." },
   "allIdentities.never": { defaultMessage: "Never", description: "Page that lists every non-human identity." },
-  "allIdentities.notRecorded": { defaultMessage: "Not recorded", description: "Page that lists every non-human identity." },
+  "allIdentities.notRecorded": { defaultMessage: "Not known", description: "Page that lists every non-human identity." },
   "allIdentities.ownerMissing": { defaultMessage: "Owner missing", description: "Page that lists every non-human identity." },
   "allIdentities.close": { defaultMessage: "Close", description: "Page that lists every non-human identity." },
   "allIdentities.reason": { defaultMessage: "Reason", description: "Page that lists every non-human identity." },
@@ -11945,6 +11945,10 @@ export const messages = {
   "admin.access.scope.agents:read": { defaultMessage: "See host agents", description: "What an access key scope lets the holder do." },
   "admin.access.scope.agents:write": { defaultMessage: "Add and change host agents", description: "What an access key scope lets the holder do." },
   "admin.access.scope.agents:trust.manage": { defaultMessage: "Manage which roots agents trust", description: "What an access key scope lets the holder do." },
+  "admin.access.scope.agents:verify": {
+    defaultMessage: "Check the delegated calls a service receives",
+    description: "What an access key scope lets the holder do.",
+  },
   "admin.access.scope.agents:heartbeat": {
     defaultMessage: "Let an agent report that it is alive",
     description: "What an access key scope lets the holder do.",
@@ -25200,6 +25204,10 @@ export const messages = {
   "discovery.sourceKind.loadBalancerTls": {
     defaultMessage: "Load-balancer TLS policies",
     description: "Discovery source kind label: the TLS policy each load-balancer listener enforces, read as the protocol versions it allows.",
+  },
+  "discovery.sourceKind.tlsInspection": {
+    defaultMessage: "Firewall inspection rules",
+    description: "Kind of discovery source: the TLS inspection rules of a firewall",
   },
   "migration.form.controlPlaneExecutor": {
     defaultMessage: "Control plane (cloud certificate store, no agent)",
@@ -39374,11 +39382,11 @@ export const messages = {
     description: "Machine and Workload Trust delivery health check unavailable state.",
   },
   "workloads.overview.identitiesOne": {
-    defaultMessage: "1 registered identity",
+    defaultMessage: "1 managed identity",
     description: "Registered machine/workload identity records, not issued certificates.",
   },
   "workloads.overview.identitiesMany": {
-    defaultMessage: "{count} registered identities",
+    defaultMessage: "{count} managed identities",
     description: "Registered machine/workload identity records, not issued certificates.",
   },
   "workloads.overview.identityCountHelp": {
@@ -44916,10 +44924,18 @@ export const messages = {
     defaultMessage: "No heartbeat timestamp",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Agents.tsx.",
   },
-  "source.no.identities.yet.c8697bd1bc": {
-    defaultMessage: "No identities yet",
-    description: "DA-14 sweep: migrated hardcoded copy from src/pages/Identities.tsx.",
+  "identities.emptyTitle": { defaultMessage: "No managed identities yet", description: "Identities page with no managed identity." },
+  "identities.others": {
+    defaultMessage: "This page covers the identities that trstctl manages. It knows of {total} identity records in all.",
+    description: "Shown when the list of all identities holds more than this page.",
   },
+  "identities.others.link": { defaultMessage: "See all non-human identities", description: "Link to the list of every identity." },
+  "secrets.methods.audiencesAny": { defaultMessage: "Token exchange: any audience", description: "A login method with no limit on audiences." },
+  "secrets.methods.audiences": {
+    defaultMessage: "Token exchange: {subject} may ask for {audiences}",
+    description: "One limit on the audiences a login method's jobs may ask for.",
+  },
+  "secrets.methods.audiencesEvery": { defaultMessage: "every job", description: "The subject of a limit that names none." },
   "source.no.incident.executions.have.been.recorded.b14b9f6701": {
     defaultMessage: "No incident executions have been recorded.",
     description: "DA-14 sweep: migrated hardcoded copy from src/pages/Incidents.tsx.",

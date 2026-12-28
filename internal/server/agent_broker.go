@@ -327,6 +327,8 @@ func (s *agentBrokerService) issueForAgent(ctx context.Context, tenantID, idempo
 		TenantID: tenantID,
 		Verifier: verifier,
 		Sign:     s.sign(tenantID, req.AgentID, authorizeAttested, claim),
+		// The signing step still refuses a proof that was used before.
+		RecordAfterSigning: true,
 		Policy: ephemeral.TTLPolicy{
 			// This issuer is request-local. Carry the exact policy-bounded request
 			// lifetime into its signing policy instead of silently using the default.
@@ -371,14 +373,19 @@ func (s *agentBrokerService) issueForAgent(ctx context.Context, tenantID, idempo
 		if refused != nil {
 			return api.BrokerAgentIdentity{}, refused
 		}
+		if errors.Is(err, errAttestedProofBound) {
+			reference := verifier.Refuse(ctx, req.Method, "the proof was already used for another key")
+			return api.BrokerAgentIdentity{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected,
+				auditsink.RefusalSentence(brokerRefusalText(err), "", reference))
+		}
 		if strings.Contains(err.Error(), "verification failed") {
 			// N0143: the verifier's text stays in the log, not the response.
 			slog.WarnContext(ctx, "agent broker: proof verification failed",
 				slog.String("tenant_id", tenantID), slog.String("method", req.Method), slog.String("error", err.Error()))
-			return api.BrokerAgentIdentity{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected, attestedRejectionReason)
+			return api.BrokerAgentIdentity{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected, proofRefusal(err))
 		}
 		if strings.Contains(err.Error(), "policy denied") || strings.Contains(err.Error(), "refused") {
-			return api.BrokerAgentIdentity{}, fmt.Errorf("%w: %v", api.ErrBrokerRejected, err)
+			return api.BrokerAgentIdentity{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected, brokerRefusalText(err))
 		}
 		return api.BrokerAgentIdentity{}, err
 	}
@@ -546,7 +553,7 @@ func (s *agentBrokerService) verifyAndAuthorize(ctx context.Context, tenantID st
 		// N0143: log the verifier's text; the caller gets a closed reason.
 		slog.WarnContext(ctx, "agent broker: proof verification failed",
 			slog.String("tenant_id", tenantID), slog.String("method", req.Method), slog.String("error", err.Error()))
-		return attest.Attestation{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected, attestedRejectionReason)
+		return attest.Attestation{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected, proofRefusal(err))
 	}
 	// N0252: the policy decides with the verified attestation and the requester.
 	requester, _ := api.AuthenticatedPrincipalSubject(ctx)
@@ -696,4 +703,22 @@ func brokerAuditJSON(v any) []byte {
 		return []byte("{}")
 	}
 	return b
+}
+
+// brokerRefusalText is a refusal without the names of the packages it passed.
+func brokerRefusalText(err error) string {
+	text := err.Error()
+	for _, prefix := range []string{"ephemeral: sign: ", "ephemeral: refused — ", "ephemeral: ", "broker: "} {
+		text = strings.TrimPrefix(text, prefix)
+	}
+	return text
+}
+
+// proofRefusal is what the sender of a proof that did not verify reads.
+func proofRefusal(err error) string {
+	var rejected *attest.Rejected
+	if !errors.As(err, &rejected) {
+		return attestedRejectionReason
+	}
+	return auditsink.RefusalSentence(attestedRejectionReason, rejected.Class, rejected.Reference)
 }

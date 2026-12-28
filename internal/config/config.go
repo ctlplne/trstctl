@@ -3898,6 +3898,17 @@ type MachineAuthMethod struct {
 	// require single use; a pod that exchanges its kubelet-projected token
 	// more than once per rotation sets it.
 	ExchangeUses int `json:"exchange_uses,omitempty"`
+	// ExchangeAudiences (every method but aws-iam) limits the audiences a token
+	// exchange may ask for. Without it any audience is granted. With it a job
+	// gets only the audiences of the rules whose subject matches it.
+	ExchangeAudiences []ExchangeAudienceRule `json:"exchange_audiences,omitempty"`
+}
+
+// ExchangeAudienceRule gives the jobs whose subject matches Subject (* stands
+// for any characters, empty for every job of the method) these audiences.
+type ExchangeAudienceRule struct {
+	Subject   string   `json:"subject,omitempty"`
+	Audiences []string `json:"audiences"`
 }
 
 // MaxMachineAuthExchangeUses bounds a method's exchange_uses (M4-L4).
@@ -7186,6 +7197,14 @@ func validateSecretsMachineAuth(methods []MachineAuthMethod) []error {
 			errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].exchange_uses must be between 1 and %d (0 means 1)", i, MaxMachineAuthExchangeUses))
 		case m.ExchangeUses > 1 && name == "aws-iam":
 			errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].exchange_uses does not apply to aws-iam: the token exchange takes a JWT subject token", i))
+		}
+		if len(m.ExchangeAudiences) > 0 && name == "aws-iam" {
+			errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].exchange_audiences does not apply to aws-iam: the token exchange takes a JWT subject token", i))
+		}
+		for j, rule := range m.ExchangeAudiences {
+			if len(rule.Audiences) == 0 || slices.Contains(rule.Audiences, "") {
+				errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].exchange_audiences[%d].audiences must list at least one audience and no empty one", i, j))
+			}
 		}
 		if name != "aws-iam" && m.ServerID != "" {
 			errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].server_id applies only to aws-iam", i))

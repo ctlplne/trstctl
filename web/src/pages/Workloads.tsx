@@ -52,6 +52,7 @@ import { LeaseRequestHistory, pendingLeaseID } from "@/pages/secrets/LeaseReques
 import { useLeaseDeadlines } from "@/pages/secrets/useLeaseDeadlines";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { RevealPanel } from "@/pages/secrets/SecretsPageParts";
+import { OtherIdentitiesNotice } from "@/components/OtherIdentitiesNotice";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 
@@ -778,6 +779,7 @@ export function Workloads() {
                 urgent={deliveryHealthAvailable && failedCount > 0}
               />
             </ul>
+            {identityHealthAvailable && <OtherIdentitiesNotice shown={identities.length} />}
             <p className="text-sm text-muted-foreground">
               {t("workloads.overview.identityCountHelp")}{" "}
               <Link to="/certificates" className="text-brand-accent underline">

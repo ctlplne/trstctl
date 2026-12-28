@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/agentid/delegation"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -20,6 +21,7 @@ const (
 	nhiSourceBrokerAgent   = "broker_agent"
 	nhiSourceWorkloadAPI   = "workload_api"
 	nhiSourceTokenExchange = "token_exchange"
+	nhiSourceDelegation    = "agent_delegation"
 
 	nhiLastUsedRecorded    = "recorded"
 	nhiLastUsedNever       = "never"
@@ -31,6 +33,9 @@ func (a *API) addWorkloadRecords(ctx context.Context, tenantID string, add func(
 		return err
 	}
 	if err := a.addWorkloadAPIRecords(ctx, tenantID, add); err != nil {
+		return err
+	}
+	if err := a.addDelegatedRecords(ctx, tenantID, add); err != nil {
 		return err
 	}
 	jobs, _, err := pageNHISource(func(last *store.CredentialUsage, limit int) ([]store.CredentialUsage, error) {
@@ -155,6 +160,53 @@ func (a *API) addWorkloadAPIRecords(ctx context.Context, tenantID string, add fu
 	return nil
 }
 
+// addDelegatedRecords lists the credentials that agent delegation issued and
+// that have not ended. trstctl does not see them being presented.
+func (a *API) addDelegatedRecords(ctx context.Context, tenantID string, add func(nhiInventoryItem)) error {
+	credentials, err := a.store.ListLiveDelegatedCredentials(ctx, tenantID, time.Now(), maxNHIInventoryRowsPerSource)
+	if err != nil {
+		return err
+	}
+	for _, credential := range credentials {
+		item := nhiInventoryItem{
+			ID: "delegated-credential/" + credential.CredentialID, TenantID: tenantID, Kind: "agent", Source: nhiSourceDelegation,
+			DisplayName: credential.AgentID, Status: "active", Ref: credential.CredentialID,
+			NotBefore: &credential.NotBefore, NotAfter: &credential.NotAfter, CreatedAt: credential.NotBefore,
+			May: []string{},
+		}
+		if credential.Revoked {
+			item.Status = "revoked"
+		}
+		if bound, err := delegation.ExtractBindingMaterial(credential.DER); err == nil {
+			item.May = append(item.May, bound.VerifiedHeadScopes...)
+			for _, tool := range bound.VerifiedHeadTools {
+				item.May = append(item.May, "use the tool "+tool)
+			}
+		}
+		add(item)
+	}
+	return nil
+}
+
+// workloadCertificateName names a certificate of a workload by its identity and
+// says what it may do. ok is false for any other certificate.
+func workloadCertificateName(cert store.Certificate) (name string, may []string, ok bool) {
+	spiffeID := ""
+	for _, san := range cert.SANs {
+		if strings.HasPrefix(san, "spiffe://") {
+			spiffeID = san
+			break
+		}
+	}
+	if issued := cert.BrokerIssuance; issued != nil {
+		return issued.AgentID, append([]string{}, issued.Scopes...), true
+	}
+	if spiffeID == "" {
+		return "", nil, false
+	}
+	return spiffeID, []string{"prove that it is " + spiffeID + " to receivers that trust this CA"}, true
+}
+
 // describeNHIRecord fills what a record may do, when it was last used and what
 // ends it, from what the row already says.
 func describeNHIRecord(item *nhiInventoryItem) {
@@ -198,6 +250,8 @@ func nhiEndsBy(item nhiInventoryItem, meta map[string]any) string {
 		expiry = " It also ends by itself at " + raw + "."
 	}
 	switch item.Source {
+	case nhiSourceDelegation:
+		return "It ends by itself at " + item.NotAfter.UTC().Format(time.RFC3339) + ", or earlier when somebody in its chain is revoked."
 	case "access_api_token":
 		return strings.TrimSpace("Revoke the token." + expiry)
 	case "identity":

@@ -27,6 +27,7 @@ export const scopeMeaningKeys: Record<string, MessageKey> = {
   "agents:read": "admin.access.scope.agents:read",
   "agents:write": "admin.access.scope.agents:write",
   "agents:trust.manage": "admin.access.scope.agents:trust.manage",
+  "agents:verify": "admin.access.scope.agents:verify",
   "agents:heartbeat": "admin.access.scope.agents:heartbeat",
   "agents:job.poll": "admin.access.scope.agents:job.poll",
   "agents:job.complete": "admin.access.scope.agents:job.complete",

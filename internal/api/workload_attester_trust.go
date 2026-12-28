@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -1005,6 +1006,10 @@ var ErrAttestedProofUsed = errors.New("this proof was already used for another k
 // AttestedProofAlreadyUsed is the refusal of a proof that already got a
 // certificate for another key or command. It is about the proof, not about the
 // request's Idempotency-Key.
-func AttestedProofAlreadyUsed() error {
-	return errStatusFrom(http.StatusConflict, ErrAttestedProofUsed)
+func AttestedProofAlreadyUsed(reference string) error {
+	err := error(ErrAttestedProofUsed)
+	if reference != "" {
+		err = fmt.Errorf("%w (look up %s in the audit log)", err, reference)
+	}
+	return errStatusFrom(http.StatusConflict, err)
 }

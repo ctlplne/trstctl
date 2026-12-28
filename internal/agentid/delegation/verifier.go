@@ -601,7 +601,7 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 		if i == 0 {
 			anchor, ok := g.cfg.Roots.AnchorForTenant(tenantID, rec.DelegatorKey.ID)
 			if !ok {
-				return refusal(CheckRootAnchor, 0, "root delegator key id is not a held anchor")
+				return refusal(CheckRootAnchor, 0, fmt.Sprintf("its root key %q is not a registered root anchor", rec.DelegatorKey.ID))
 			}
 			if !bytesEqual(anchor.PublicDER, env.DelegatorPublicDER) {
 				return refusal(CheckRootAnchor, 0, "root delegator key does not match the held anchor")
@@ -611,10 +611,10 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 
 		// Validity: this hop's validity window must contain now (non-expiry / not-yet).
 		if !withinNow(rec.Validity, now) {
-			return refusal(CheckExpiry, i, "hop validity window does not contain the issuance time")
+			return refusal(CheckExpiry, i, "this delegation has ended or has not started")
 		}
 		if !withinNow(rec.Authority.Validity, now) {
-			return refusal(CheckExpiry, i, "conferred authority validity does not contain the issuance time")
+			return refusal(CheckExpiry, i, "the grant of this delegation has ended or has not started")
 		}
 
 		// Depth accounting: a child must have strictly less remaining depth than its
@@ -646,7 +646,7 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 			return refusal(CheckRevocation, i, "revocation reader error")
 		}
 		if revoked {
-			return refusal(CheckRevocation, i, "hop is revoked")
+			return refusal(CheckRevocation, i, "this delegation was withdrawn")
 		}
 		// A newly signed descendant may not have a projection row yet. Check both
 		// identities in the signed hop so a revoked delegator cannot mint a new
@@ -658,7 +658,7 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 					return refusal(CheckRevocation, i, "subject revocation reader error")
 				}
 				if revoked {
-					return refusal(CheckRevocation, i, "hop subject is revoked")
+					return refusal(CheckRevocation, i, fmt.Sprintf("%q was withdrawn", subjectID))
 				}
 			}
 		}
@@ -668,7 +668,7 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 				return refusal(CheckRevocation, i, "delegator key revocation reader error")
 			}
 			if revoked {
-				return refusal(CheckRevocation, i, "delegator key is revoked")
+				return refusal(CheckRevocation, i, "the delegator's key was withdrawn")
 			}
 		}
 
@@ -687,8 +687,8 @@ func (g *Gate) verifyNarrowing(chain []RecordEnvelope) verifyResult {
 	for i := 1; i < len(chain); i++ {
 		child := chain[i].Record.Authority
 		parent := chain[i-1].Record.Authority
-		if !WithinParent(child, parent, reg) {
-			return refusal(CheckNarrowing, i, "hop widens authority beyond its parent")
+		if extra := Widening(child, parent, reg); extra != "" {
+			return refusal(CheckNarrowing, i, fmt.Sprintf("it asks for %s, which hop %d does not hold", extra, i))
 		}
 	}
 	return verifyResult{}

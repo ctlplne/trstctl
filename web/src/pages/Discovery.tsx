@@ -152,6 +152,7 @@ const sourceKindLabels: Record<SourceKind, string> = {
   gcp_machine_identity: translateNow("discovery.gcp.title"),
   cloud_kms_key: translateNow("discovery.sourceKind.cloudKmsKey"),
   load_balancer_tls: translateNow("discovery.sourceKind.loadBalancerTls"),
+  tls_inspection: translateNow("discovery.sourceKind.tlsInspection"),
   cloud_secret: "Cloud secrets",
   ct_log: "Certificate Transparency",
   drift: "Drift",

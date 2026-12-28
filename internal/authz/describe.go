@@ -31,6 +31,7 @@ var descriptions = map[Permission]string{
 	AgentsRead:               "see agents and what they report",
 	AgentsWrite:              "enroll, offboard and upgrade host agents",
 	AgentsTrustManage:        "register the roots and attesters that agents are trusted by",
+	AgentsVerify:             "ask whether a delegated call may be honored",
 	AgentsGrantRelay:         "enroll relays, change an agent's roles and authorize upgrades",
 	AgentsHeartbeat:          "report as an agent; held by agents",
 	AgentsJobPoll:            "ask for work as an agent; held by agents",

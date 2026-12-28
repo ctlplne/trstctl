@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"trstctl.com/trstctl/internal/subjectmatch"
 )
@@ -68,4 +69,32 @@ func claimValues(raw json.RawMessage) []string {
 		}
 	}
 	return nil
+}
+
+// AudienceRule limits what the jobs of one subject may ask a token exchange for.
+type AudienceRule struct {
+	Subject   string   `json:"subject,omitempty"`
+	Audiences []string `json:"audiences"`
+}
+
+// AudiencesAllowed reports whether the job principal may ask for every one of
+// audiences under rules. No rules allow any audience. prefix is the method's
+// principal prefix, which the rules' subjects are written without.
+func AudiencesAllowed(rules []AudienceRule, prefix, principal string, audiences []string) (bool, string) {
+	if len(rules) == 0 {
+		return true, ""
+	}
+	subject := strings.TrimPrefix(principal, prefix)
+	var given []string
+	for _, rule := range rules {
+		if rule.Subject == "" || subjectmatch.Any([]string{rule.Subject}, subject) {
+			given = append(given, rule.Audiences...)
+		}
+	}
+	for _, audience := range audiences {
+		if !slices.Contains(given, audience) {
+			return false, audience
+		}
+	}
+	return true, ""
 }

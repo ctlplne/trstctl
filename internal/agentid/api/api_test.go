@@ -88,6 +88,7 @@ func TestRoutes_Surface(t *testing.T) {
 		{"GET /api/v1/agent-delegation/revocations/evidence-key", false, "200", authz.AgentsRead},
 		{"GET /api/v1/agent-delegation/issuing-ca", false, "200", authz.AgentsRead},
 		{"GET /api/v1/agent-delegation/credential-status", false, "200", authz.AgentsRead},
+		{"POST /api/v1/agent-delegation/verify", false, "200", authz.AgentsVerify},
 	}
 	if len(routes) != len(want) {
 		t.Fatalf("route count = %d, want %d", len(routes), len(want))

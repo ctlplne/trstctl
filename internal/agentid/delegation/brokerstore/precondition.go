@@ -459,6 +459,28 @@ func reservationDigest(req ChainBoundRequest) ([]byte, error) {
 	return crypto.SHA256Sum(buf), nil
 }
 
+// SignerRefusal is the signer's signed answer that a request is not allowed: the
+// check that failed, the hop (-1 for none) and what it found. A signer that did
+// not answer is not one.
+type SignerRefusal struct {
+	Check    string
+	HopIndex int
+	Detail   string
+}
+
+func (r *SignerRefusal) Error() string {
+	if r.Detail == "" {
+		return ErrSignerRefused.Error()
+	}
+	if r.HopIndex < 0 {
+		return ErrSignerRefused.Error() + ": " + r.Detail
+	}
+	return fmt.Sprintf("%v: hop %d: %s", ErrSignerRefused, r.HopIndex+1, r.Detail)
+}
+
+// Is makes every signed refusal an ErrSignerRefused.
+func (r *SignerRefusal) Is(target error) bool { return target == ErrSignerRefused }
+
 // verifyInSigner re-invokes the AGID-04 in-signer gate over the resolved chain +
 // attestation and returns the approving decision. A non-approving decision (the signer
 // refused) is turned into ErrSignerRefused with no key op (INV-A1). It NEVER performs a
@@ -505,7 +527,11 @@ func (p *BrokerPrecondition) verifyInSigner(ctx context.Context, tenantID string
 		if recErr := p.recordRefusal(ctx, tenantID, decision.RefusalRecord); recErr != nil {
 			return signing.IssuanceDecision{}, errors.Join(ErrSignerRefused, recErr)
 		}
-		return signing.IssuanceDecision{}, ErrSignerRefused
+		refused := &SignerRefusal{HopIndex: -1}
+		if art, err := delegation.DecodeRefusal(decision.RefusalRecord); err == nil {
+			refused.Check, refused.HopIndex, refused.Detail = art.FailedCheck, art.HopIndex, art.Detail
+		}
+		return signing.IssuanceDecision{}, refused
 	}
 	return decision, nil
 }

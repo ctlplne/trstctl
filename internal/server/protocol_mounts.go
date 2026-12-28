@@ -1373,7 +1373,7 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 		server:                 spiffe.NewWorkloadAPIServer(wl, []string{"unix"}, workloadOpts...),
 		socket:                 socket,
 		tenantID:               tenant,
-		registrationEntryCount: len(entries),
+		registrationEntryCount: registrationEntryCount(cfg),
 		hostEntries:            slices.Clone(cfg.Entries),
 		entries:                entries,
 		issued:                 newSPIFFEIssuanceLedger(spiffeEntryIDs(cfg.Entries)),
@@ -1570,4 +1570,18 @@ func spiffeEntryIDs(entries []config.SPIFFEEntry) []string {
 		ids = append(ids, e.SPIFFEID)
 	}
 	return ids
+}
+
+// registrationEntryCount is how many entries the operator can count on: their
+// own, and the control plane's default one where its own socket serves
+// workloads. Without any of their own it is the default one that is attached.
+func registrationEntryCount(cfg config.SPIFFEProtocol) int {
+	switch {
+	case len(cfg.Entries) == 0:
+		return 1
+	case cfg.ServeLocalWorkloads:
+		return len(cfg.Entries) + 1
+	default:
+		return len(cfg.Entries)
+	}
 }

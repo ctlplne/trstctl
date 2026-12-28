@@ -30485,6 +30485,13 @@ export interface components {
             };
             bound_subjects?: string[];
             disabled?: boolean;
+            /** @description which audiences a token exchange may ask for, by subject pattern; absent means any audience. */
+            exchange_audiences?: {
+                audiences?: string[];
+                subject?: string;
+                /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+                subject_person?: string;
+            }[];
             /** @description how many token exchanges (POST /oauth2/token) one subject token of the method may make before it expires (M4-L4), 2 to 10; absent means one. */
             exchange_uses?: number;
             issuer?: string;

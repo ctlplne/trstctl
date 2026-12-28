@@ -170,7 +170,7 @@ func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
 	if c.retryAttemptLimit == 0 && keepsTrying(err) && !c.msg.QueuedAt.IsZero() && time.Since(c.msg.QueuedAt) < keepTryingFor {
 		return false
 	}
-	if c.budgetSpent(limit) {
+	if c.budgetSpent(limit) || isEndedRefusal(err) {
 		return true
 	}
 	reason := persistedDeliveryError(err)

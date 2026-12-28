@@ -53,7 +53,10 @@ const (
 	AgentsWrite  Permission = "agents:write"
 	// AgentsTrustManage registers signer-provisioned AGID roots and attestors.
 	// Trust placement must not come with routine fleet enrollment authority.
-	AgentsTrustManage  Permission = "agents:trust.manage"
+	AgentsTrustManage Permission = "agents:trust.manage"
+	// AgentsVerify asks whether a delegated call may be honored. It reads
+	// nothing else, for a service that receives such calls.
+	AgentsVerify       Permission = "agents:verify"
 	AgentsHeartbeat    Permission = "agents:heartbeat"
 	AgentsJobPoll      Permission = "agents:job.poll"
 	AgentsJobComplete  Permission = "agents:job.complete"
@@ -254,7 +257,7 @@ func allResourcePermissions() []Permission {
 		OwnersRead, OwnersWrite, IssuersRead, IssuersWrite,
 		IdentitiesRead, IdentitiesWrite, CertsRead, CertsWrite,
 		AuditWrite, PrivacyRead, PrivacyWrite,
-		GraphRead, RiskRead, AgentsRead, AgentsWrite, AgentsGrantRelay, AgentsTrustManage,
+		GraphRead, RiskRead, AgentsRead, AgentsWrite, AgentsGrantRelay, AgentsTrustManage, AgentsVerify,
 		AgentsHeartbeat, AgentsJobPoll, AgentsJobComplete, AgentsJobReport,
 		DiscoveryRead, DiscoveryWrite, NHIRead, PolicyRead, PolicyWrite, NotificationsRead, NotificationsWrite,
 		ConnectorsRead, ConnectorsWrite, LifecycleRead,
@@ -376,7 +379,7 @@ func BuiltinRoles() map[string]Role {
 	// AccessWrite includes it. DecoyEventsReport (Q6-O2) belongs to a cluster's
 	// audit webhook token, not to a person's CLI. AccessReview belongs to the
 	// person a review names, not to a machine token.
-	cli := withPermissions(withoutPermissions(allResourcePermissions(), AccessRoleAssign, AccessTargetsWrite, AgentsGrantRelay, AgentsTrustManage,
+	cli := withPermissions(withoutPermissions(allResourcePermissions(), AccessRoleAssign, AccessTargetsWrite, AgentsGrantRelay, AgentsTrustManage, AgentsVerify,
 		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, DecoyEventsReport, OperationsPlatformRead,
 		ProviderPermissionsWrite, EstateRead, EstateManage, EstateExport, AccessReview,
 		PolicyFleetRead, PolicyFleetManage, PolicyFleetSync), AuditRead)

@@ -5,6 +5,9 @@
   write memory (`configuration_save=exclusive_device`), and a NetScaler that makes its own key needs `csr_country`,
   `csr_state` and `csr_organization`.
 
+- Agent delegation: a request that cannot succeed is refused at once with a sentence that names the hop; one that fails later ends as `refused` with its reason and no longer delays other requests. New: `agent-delegation issuance wait`, and a check for receiving services (`agent-delegation verify`, `POST /api/v1/agent-delegation/verify` with the right `agents:verify`, a test vector).
+- Login methods can limit the audiences a token exchange grants (`exchange_audiences`). Refused logins, exchanges and proofs say what kind of refusal it was and give a reference for the audit log; their records are rate bounded.
+- A tenant administrator's access key can name the first administrator of a secrets project. Delegated credentials are in the list of all identities, workload certificates are named by their identity, and the identity pages say when that list holds more.
 - Appliance connectors now send what the vendors document. Kemp uses the LoadMaster JSON API with an API key in
   `token_ref` (firmware 7.2.50 or later) and names the virtual service by index, `address:port` or nickname.
   FortiGate creates certificates with the import call. NetScaler changes a certkey with the change operation. F5

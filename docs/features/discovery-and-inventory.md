@@ -1630,8 +1630,8 @@ inbound-web`, as the newest successful run found it.
 Without a scan or endpoint check of the servers, no server is named: run a
 [network scan](#network-discovery-f2--scanning-from-an-enrolled-network-relay)
 of their addresses first. Panorama is not read yet. No real firewall has
-confirmed this; it is proven against a stand-in
-([what it assumes](../../internal/connector/paloalto/paloaltotest/ASSUMPTIONS.md)).
+confirmed this; it is proven against a stand-in (what it assumes stands in the
+source, in `internal/connector/paloalto/paloaltotest/ASSUMPTIONS.md`).
 
 ### Cloud certificate services
 
