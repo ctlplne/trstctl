@@ -323,6 +323,8 @@ const (
 	// ArtifactEstateEvidence the evidence package the center makes of them.
 	ArtifactEstateShare    = "trstctl.audit-evidence/estate-share/v1"
 	ArtifactEstateEvidence = "trstctl.audit-evidence/estate-evidence/v1"
+	// ArtifactPAMCaseExport is a privileged access case as handed to an auditor.
+	ArtifactPAMCaseExport = "trstctl.audit-evidence/pam-case-export/v1"
 )
 
 // GenerateRSASigningKey generates a 2048-bit RSA signing key tagged with kid.

@@ -456,3 +456,22 @@ func TestAttachEEEstateNeedsItsLicense(t *testing.T) {
 		t.Fatalf("enterprise: %d estate workers", got)
 	}
 }
+
+// Cases for privileged access attach their routes and their projection only
+// with a license that names them.
+func TestAttachEEPAMCasesRequiresEnterpriseLicense(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lic      *license.Manager
+		attached bool
+	}{
+		"community":  {license.Community(), false},
+		"enterprise": {enterpriseLicense(t), true},
+		"provider":   {commercialLicense(t, license.TierProvider), true},
+	} {
+		deps := &server.Deps{}
+		attachEEPAMCases(nil, tc.lic, deps)
+		if got := deps.LicensedAPIOptionsFactory != nil && len(deps.LicensedProjectionOptions) == 1; got != tc.attached {
+			t.Errorf("%s: attached %v, want %v", name, got, tc.attached)
+		}
+	}
+}

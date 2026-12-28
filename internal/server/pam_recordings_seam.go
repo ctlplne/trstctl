@@ -35,6 +35,19 @@ func (p pamRecordingsSeam) RecordSearch(ctx context.Context, tenantID string, se
 	return p.srv.pam.appendDeterministic(ctx, tenantID, uuid.NewString(), projections.EventPAMRecordingSearched, search)
 }
 
+// RecordRead records that a licensed case read the recording, as playback does.
+func (p pamRecordingsSeam) RecordRead(ctx context.Context, tenantID, sessionID, actor string) error {
+	if !p.Available() {
+		return api.ErrPAMUnavailable
+	}
+	return p.srv.pam.recordRead(ctx, tenantID, sessionID, actor, "frames")
+}
+
+func (p pamRecordingsSeam) SetLegalHold(ctx context.Context, tenantID, sessionID, actor string, hold bool, reason string) error {
+	_, err := p.srv.SetPAMRecordingLegalHold(ctx, tenantID, sessionID, actor, hold, reason)
+	return err
+}
+
 // pamRecordingSearchOption attaches the licensed search, or nothing.
 func (s *Server) pamRecordingSearchOption(d Deps) api.Option {
 	if d.PAMRecordingSearchFactory == nil {

@@ -115,7 +115,7 @@ var editables = map[string]editable{
 
 // unrevisedWrites lists the PUT and PATCH operations that replace nothing a person edits, with
 // the reason. Every other such operation belongs in editables.
-var unrevisedWrites = map[string]string{
+var unrevisedWrites = map[string]string{ // #nosec G101 -- names of operations with a reason in words, not credentials (CWE-798)
 	"appendPAMServiceDependentReviewPage": "adds the next page of a review, and a different page is refused",
 	"savePAMServiceDependentHost":         "a switch for one host that names the state it sets",
 	"setSetupGuideCompletion":             "a switch that names the state it sets",

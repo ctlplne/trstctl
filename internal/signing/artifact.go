@@ -88,6 +88,7 @@ var auditEvidenceKinds = map[string]bool{
 	jose.ArtifactCBOMCycloneDX:          true,
 	jose.ArtifactEstateShare:            true,
 	jose.ArtifactEstateEvidence:         true,
+	jose.ArtifactPAMCaseExport:          true,
 	jose.ArtifactCBOMCycloneDXJSF:       true,
 }
 

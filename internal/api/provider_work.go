@@ -318,6 +318,10 @@ func providerWorkRefusalFor(rt route) string {
 		return "a provider's work session cannot set up " + what + ", because it would go on working after the session ends; " +
 			"ask one of the customer's administrators"
 	}
+	// An investigation into an organization's privileged access is its own.
+	if strings.HasPrefix(rt.path, pamCasesPath) {
+		return "a provider's work session cannot change a customer's cases of privileged access; ask one of the customer's administrators"
+	}
 	_, listed := hostTokenRouteRefusals[rt.opID]
 	_, guarded := hostTokenGuarded[rt.opID]
 	// An enrollment token of a work session ends with the session, one of the host does not.

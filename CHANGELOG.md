@@ -46,6 +46,14 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   field of yours, and asks before it writes over an edit (see
   [Keep ServiceNow's configuration database right](docs/features/servicenow-sync.md)). The
   certificate export and the reading of owners stay free.
+- `access sessions recording-export` now writes the answer byte for byte, so that the saved frames still match the digests in the signed manifest.
+- The console no longer stops with an error when its menu shows a licensed page before that page was opened.
+- **Enterprise: cases for privileged access.** After an outage or a suspicion, a team gathers the
+  sessions of a case, reads one timeline that names the source of each line, writes notes for a named
+  circle, holds the recordings, has somebody who did not investigate review the finding, and exports a
+  signed file that verifies offline without a license. A case gives nobody a right: each look asks for
+  the right to each session at that moment and is recorded. Opening, replaying, verifying, exporting and
+  holding a recording stay free (see [Cases for privileged access](docs/features/privileged-access-cases.md)).
 - **Enterprise: one CBOM across several installations.** Each installation agrees what it shares
   and until when; a center collects over the network or reads carried, signed files, shows doubles
   and disagreements, records what was taken from each installation, and gives a signed

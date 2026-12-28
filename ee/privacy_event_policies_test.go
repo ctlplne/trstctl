@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/ee/cmdbsync"
 	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
+	"trstctl.com/trstctl/ee/pamcases"
 	"trstctl.com/trstctl/ee/provider"
 	"trstctl.com/trstctl/ee/silo"
 	"trstctl.com/trstctl/internal/config"
@@ -171,6 +172,18 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: estate.EventImportCompleted, SchemaVersion: 1},
 		{EventType: estate.EventConflictDecided, SchemaVersion: 1},
 		{EventType: estate.EventViewerSet, SchemaVersion: 1},
+		{EventType: pamcases.EventOpened, SchemaVersion: 1},
+		{EventType: pamcases.EventPersonSet, SchemaVersion: 1},
+		{EventType: pamcases.EventSessionLinked, SchemaVersion: 1},
+		{EventType: pamcases.EventSessionUnlinked, SchemaVersion: 1},
+		{EventType: pamcases.EventEvidenceAdded, SchemaVersion: 1},
+		{EventType: pamcases.EventLineAdded, SchemaVersion: 1},
+		{EventType: pamcases.EventNoteAdded, SchemaVersion: 1},
+		{EventType: pamcases.EventHoldSet, SchemaVersion: 1},
+		{EventType: pamcases.EventSubmitted, SchemaVersion: 1},
+		{EventType: pamcases.EventReviewed, SchemaVersion: 1},
+		{EventType: pamcases.EventReopened, SchemaVersion: 1},
+		{EventType: pamcases.EventLooked, SchemaVersion: 1},
 		// PCAS succession events register their policies in internal/succession/orchestrator.
 	}
 }

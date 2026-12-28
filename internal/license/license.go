@@ -53,7 +53,10 @@ const (
 	// FeatureCMDBSync keeps ServiceNow's configuration database up to date
 	// after every lifecycle change. The certificate export and the reading of
 	// owners stay free.
-	FeatureCMDBSync        Feature = "cmdb_sync"
+	FeatureCMDBSync Feature = "cmdb_sync"
+	// FeaturePAMCases is the investigation of privileged access as a case.
+	// Opening, verifying, exporting and holding a recording stay in Community.
+	FeaturePAMCases        Feature = "pam_cases"
 	FeatureProviderPlane   Feature = "provider_plane"
 	FeatureMetering        Feature = "metering"
 	FeatureWhiteLabel      Feature = "white_label"
@@ -64,7 +67,7 @@ const (
 // families (PCAS, AGID, XREC, VDEC) and PQC are not features: they ship in the
 // BSL core and attach in every build (cmd/trstctl/attach_families.go).
 var tierFeatures = map[Tier][]Feature{
-	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync},
+	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync, FeaturePAMCases},
 	TierProvider:   {FeatureProviderPlane, FeatureMetering, FeatureWhiteLabel, FeatureSiloedIsolation},
 }
 

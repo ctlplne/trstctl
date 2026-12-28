@@ -203,6 +203,24 @@ Outside `ee/`:
 | `internal/api/openapi_cmdbsync.go` | stays | The wire shapes of the routes, so that the contract and the clients are the same in every build. |
 | `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
 
+## cases for privileged access
+
+Feature `pam_cases`, in Enterprise and Provider / MSP.
+
+Code under `ee/`:
+
+- `ee/pamcases`
+
+Outside `ee/`:
+
+| Path | State | Why |
+| --- | --- | --- |
+| `internal/api/pamcases.go` | stays | Routes, wire shapes and the refusal; the work is ee/pamcases. |
+| `internal/api/openapi_pamcases.go` | stays | The wire shapes of the routes, so that the contract and the clients are the same in every build. |
+| `internal/editionseam/pam_cases.go` | stays | The narrow reach into session recordings that the attached code gets. |
+| `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
+| `internal/cli/case_verify.go` | stays | Checking a case export is free, for whoever receives one. |
+
 ## Provider plane
 
 Feature `provider_plane`, in Provider / MSP.

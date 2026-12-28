@@ -25,6 +25,7 @@ var constantNames = map[license.Feature]string{
 	license.FeatureAuditCompliance:    "FeatureAuditCompliance",
 	license.FeatureEstateCBOM:         "FeatureEstateCBOM",
 	license.FeatureCMDBSync:           "FeatureCMDBSync",
+	license.FeaturePAMCases:           "FeaturePAMCases",
 	license.FeatureProviderPlane:      "FeatureProviderPlane",
 	license.FeatureMetering:           "FeatureMetering",
 	license.FeatureWhiteLabel:         "FeatureWhiteLabel",

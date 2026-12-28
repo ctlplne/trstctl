@@ -20,13 +20,26 @@ export const paidConsole: PaidConsole = {
         })),
     },
     { path: "/cmdb-sync", plane: "shell", load: () => import("./pages/CmdbSync").then((page) => ({ default: page.CmdbSync })) },
+    { path: "/admin/privileged-access/cases", plane: "shell", load: () => import("./pages/Cases").then((page) => ({ default: page.Cases })) },
     { path: "/estate", plane: "shell", load: () => import("./pages/Estate").then((page) => ({ default: page.Estate })) },
   ],
   navigation: [
     {
       space: "platform",
       group: "nav.group.infrastructure",
-      item: { to: "/cmdb-sync", labelKey: "nav.item.cmdbSync", icon: "connector", mode: "real", featureIds: ["F29"] },
+      item: { to: "/cmdb-sync", under: "/connectors", labelKey: "nav.item.cmdbSync", icon: "connector", mode: "real", featureIds: ["F29"] },
+    },
+    {
+      space: "platform",
+      group: "nav.group.adminConsole",
+      item: {
+        to: "/admin/privileged-access/cases",
+        under: "/admin/privileged-access",
+        labelKey: "nav.item.accessCases",
+        icon: "platform",
+        mode: "real",
+        featureIds: ["F8"],
+      },
     },
     {
       space: "platform",

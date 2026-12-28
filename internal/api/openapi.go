@@ -218,6 +218,9 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range cloudFootprintSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range pamCaseSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range estateSchemas() {
 		schemas[name] = schema
 	}

@@ -56,8 +56,9 @@ describe("U8-6 navigation & IA refresh", () => {
     // activity, a workspace of its own beside Access. Ceiling: 44.
     // One more row lists every identity that is no person. Ceiling: 45.
     // The Enterprise picture of several installations is one more row of the paid console.
-    // Privileged access has its own row. Ceiling: 47.
-    expect(sidebarRoutes.length + taskNavItems.length).toBeLessThanOrEqual(47);
+    // Privileged access has its own row. Ceiling: 47. A row that belongs to another one shows
+    // only while that page is open, so it takes no room.
+    expect(sidebarItems.filter((item) => !item.under).length + taskNavItems.length).toBeLessThanOrEqual(47);
 
     // S-A1 promoted the formerly-hidden surfaces into the rail; they are no
     // longer contextual-only.

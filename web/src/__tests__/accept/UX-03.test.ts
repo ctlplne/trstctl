@@ -9,7 +9,8 @@ function basePath(to: string): string {
 describe("UX-03 task-based navigation", () => {
   it("keeps the sidebar compact and gives each grouped destination one row", () => {
     const groupedItems = navGroups.flatMap((group) => group.items.map((item) => ({ ...item, group: group.labelKey })));
-    const allSidebarItems = [...taskNavItems, ...groupedItems];
+    // A row that belongs to another one shows only while that page is open, so it takes no room.
+    const allSidebarItems = [...taskNavItems, ...groupedItems.filter((item) => !item.under)];
 
     // S-A1: the rail now shows every product surface (no contextual-only
     // routes), grouped into four question-shaped bands. Budget tracks the
@@ -33,7 +34,8 @@ describe("UX-03 task-based navigation", () => {
     // One more row lists every identity that is no person, whatever kind it is,
     // beside the certificates' own page. Ceiling: 45. The Enterprise picture of
     // several installations is one more row of the paid console. Ceiling: 46.
-    // Privileged access has its own row. Ceiling: 47.
+    // Privileged access has its own row. Ceiling: 47. The other pages of the paid console
+    // belong to a row that is there already.
     expect(allSidebarItems.length).toBeLessThanOrEqual(47);
     expect(navGroups.map((group) => everyMessage[group.labelKey].defaultMessage)).toEqual([
       "Overview",

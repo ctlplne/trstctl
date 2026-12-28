@@ -27,6 +27,7 @@ import (
 	eegovernance "trstctl.com/trstctl/ee/governance"
 	eemisuse "trstctl.com/trstctl/ee/governance/misuse"
 	eemanagedkeys "trstctl.com/trstctl/ee/managedkeys"
+	eepamcases "trstctl.com/trstctl/ee/pamcases"
 	eepamsearch "trstctl.com/trstctl/ee/pamsearch"
 	eeprovider "trstctl.com/trstctl/ee/provider"
 	eesilo "trstctl.com/trstctl/ee/silo"
@@ -34,6 +35,7 @@ import (
 	eewhitelabel "trstctl.com/trstctl/ee/whitelabel"
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	cryptosamlsp "trstctl.com/trstctl/internal/crypto/samlsp"
@@ -96,7 +98,7 @@ func eeLocalCommand(ctx context.Context, args []string, getenv func(string) stri
 
 // eeMigrationSources are the paid planes' own tables.
 func eeMigrationSources() []fs.FS {
-	return []fs.FS{eeprovider.MigrationsFS(), eeestate.MigrationsFS(), eecmdbsync.MigrationsFS()}
+	return []fs.FS{eeprovider.MigrationsFS(), eeestate.MigrationsFS(), eecmdbsync.MigrationsFS(), eepamcases.MigrationsFS()}
 }
 
 // attachEEProjectionOptions is the one-shot recovery twin of attachEE's
@@ -118,6 +120,9 @@ func attachEEProjectionOptions(
 	}
 	if lic != nil && lic.Has(license.FeatureCMDBSync) && st != nil {
 		coreOptions = append(coreOptions, projections.WithEventProjection(eecmdbsync.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeaturePAMCases) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eepamcases.NewProjection(st)))
 	}
 	if lic == nil || !lic.Has(license.FeatureProviderPlane) {
 		return coreOptions, nil
@@ -148,6 +153,7 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 	}
 	attachEEEstate(log, lic, deps)
 	attachEECMDBSync(log, lic, deps)
+	attachEEPAMCases(log, lic, deps)
 	if err := requireTenantAuthAttachment(cfg, deps); err != nil {
 		return err
 	}
@@ -918,5 +924,24 @@ func attachEECMDBSync(log *slog.Logger, lic *license.Manager, deps *server.Deps)
 		})
 	if log != nil {
 		log.Info("Enterprise ServiceNow sync attached", slog.String("feature", string(license.FeatureCMDBSync)))
+	}
+}
+
+// attachEEPAMCases wires cases for privileged access. After the license expires
+// it stays attached, so that what exists is read, finished and exported.
+func attachEEPAMCases(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeaturePAMCases) {
+		return
+	}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eepamcases.NewProjection(deps.Store)))
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eepamcases.Service{Store: d.Store, Log: d.Log, Signer: d.ArtifactSigner, Recordings: d.PAMRecordings,
+				Regulated: d.RegulatedGovernance, Mode: func() license.Mode { return lic.Mode(license.FeaturePAMCases) },
+				Audit: audit.NewService(d.Log, nil, audit.WithCheckpoints(d.Store), audit.WithPrivacyErasures(d.Store))}
+			return []api.Option{api.WithPAMCases(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise privileged-access cases attached", slog.String("feature", string(license.FeaturePAMCases)))
 	}
 }

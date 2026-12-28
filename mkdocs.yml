@@ -197,6 +197,7 @@ nav:
       - Observability and risk: features/observability-and-risk.md
       - Several installations: features/several-installations.md
       - ServiceNow sync: features/servicenow-sync.md
+      - Privileged access cases: features/privileged-access-cases.md
       - Issuance and certificate authorities: features/issuance-and-cas.md
       - ACME and DNS validation: features/acme-and-dns.md
       - Enrollment protocols: features/enrollment-protocols.md

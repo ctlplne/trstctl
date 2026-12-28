@@ -1288,6 +1288,13 @@ starts the next such campaign when the last one began longer ago than the interv
 reviews → **Build from: Privileged accounts and their approvers**, and **Download the
 signed result** on a completed campaign.
 
+#### Cases for privileged access
+
+With an Enterprise license, a team that looks into an outage or a suspicion keeps it as a case:
+sessions, one timeline with sources, notes for a named circle, held recordings, a review and a signed
+export. See [Cases for privileged access](privileged-access-cases.md). Opening, replaying, verifying,
+exporting and holding one recording need neither a case nor a license.
+
 #### Search across recordings (A275)
 
 Holders of `recordings:read` search every recorded gateway session of the tenant at once:

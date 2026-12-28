@@ -330,6 +330,9 @@ func auditRecord(e events.Event, redactor privacy.Redactor, ordinal uint64, hide
 	if err != nil {
 		return Record{}, events.Event{}, err
 	}
+	if data, err = withoutWithheldFields(redacted.Type, data); err != nil {
+		return Record{}, events.Event{}, err
+	}
 	if hideSealed {
 		if data, err = withoutSealedValues(data); err != nil {
 			return Record{}, events.Event{}, err

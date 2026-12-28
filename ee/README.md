@@ -95,6 +95,9 @@ What a customer needs to see, approve and end its provider's access stays in `we
   of installations, sharing by consent, the consolidated picture and its signed
   evidence. Core keeps the routes and their refusal, and verifies the evidence.
 - `ee/pamsearch`: search across session recordings (`pam_recording_search`).
+- `ee/pamcases`: the investigation of privileged access as a case (`pam_cases`). Core
+  keeps the routes and their refusal, the recordings with replay, export and legal
+  hold, and the offline check of a case export.
 - `ee/support`: the contracted support catalog (`ha_support`).
 - `ee/governance`: Enterprise compliance evidence packs and governance-policy
   source. Core keeps audit export, privacy redaction/retention, OPA policy, and

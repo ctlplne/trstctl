@@ -281,7 +281,7 @@ worker), `trstctl-operator`, `trstctl-cli`, `terraform-provider-trstctl`,
 `trstctl-license`, and `trstctl-spire-upstream-authority`. In single-node mode
 the control plane supervises the signer as a child; production-style Compose
 connects to the signer in its separate container.
-The repository contains ~11190 Go files across the internal subsystem packages, with
+The repository contains ~11195 Go files across the internal subsystem packages, with
 property, differential, fuzz, and real-PostgreSQL/NATS integration tests, plus
 the architecture linter in CI.
 
@@ -450,7 +450,7 @@ off, and [ee/LICENSE](ee/LICENSE) lets anyone copy, build and run them that way 
 read the source for evaluation and security review. [TRADEMARKS.md](TRADEMARKS.md)
 covers use of the trstctl name and logos.
 <!-- edition-ledger:begin readme-editions -->
-Enterprise adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations and continuous ServiceNow configuration database sync. Provider / MSP adds Provider plane, metering, white label and siloed isolation on top of every Enterprise feature, with the rights to operate as a managed service and resell. See the [edition and qualification ledger](docs/editions-ledger.md).
+Enterprise adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync and cases for privileged access. Provider / MSP adds Provider plane, metering, white label and siloed isolation on top of every Enterprise feature, with the rights to operate as a managed service and resell. See the [edition and qualification ledger](docs/editions-ledger.md).
 <!-- edition-ledger:end readme-editions -->
 Provider licenses include every Enterprise feature plus managed-service and resale
 rights. A Provider license is scoped by a managed-customer band; the MSP controls

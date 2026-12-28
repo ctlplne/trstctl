@@ -2181,6 +2181,7 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 			OutboxIntegrityKey: d.KEK,
 			TenantCrypto:       d.TenantCrypto,
 			ArtifactSigner:     artifactSigner(d), PrivateEgressCeiling: d.TenantPrivateEgressCIDRs,
+			PAMRecordings: pamRecordingsSeam{srv: s}, RegulatedGovernance: d.RegulatedGovernance,
 		})
 		if err != nil {
 			return nil, nil, err

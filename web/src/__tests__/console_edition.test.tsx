@@ -92,5 +92,11 @@ describe("the console without the paid screens", () => {
     expect(() => withPaidNavigation(navSpaces, [{ space: space.id, group: "nav.space.home", item: { ...item, featureIds: [] } }])).toThrow(
       /no navigation group/,
     );
+    const group = space.groups[0];
+    const [below] = withPaidNavigation(navSpaces, [{ space: space.id, group: group.labelKey, item: { ...item, under: group.items[0].to, featureIds: [] } }]);
+    expect(below.groups[0].items.slice(0, 2).map((entry) => entry.to)).toEqual([group.items[0].to, "/paid"]);
+    expect(() => withPaidNavigation(navSpaces, [{ space: space.id, group: group.labelKey, item: { ...item, under: "/gone", featureIds: [] } }])).toThrow(
+      /no row \/gone/,
+    );
   });
 });

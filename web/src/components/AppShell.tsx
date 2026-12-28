@@ -269,10 +269,14 @@ function PrimaryNav({ className, id, onNavigate, user }: PrimaryNavProps) {
   const activeSpaceId = spaceForRoute(location.pathname);
   const activeSpace = (activeSpaceId && activeSpaceId !== "home" ? navSpaces.find((space) => space.id === activeSpaceId) : null) ?? null;
 
+  // A row that belongs to another one is there while one of the two pages is open.
+  const openItem = navGroups.flatMap((group) => group.items).find((item) => navBasePath(item.to) === location.pathname);
+  const belongsHere = (under: string) => openItem?.under === under || location.pathname === under;
+
   const visibleGroups = (activeSpace?.groups ?? [])
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => hasAnyPermission(user, permissionAnyForPath(item.to))),
+      items: group.items.filter((item) => (!item.under || belongsHere(item.under)) && hasAnyPermission(user, permissionAnyForPath(item.to))),
     }))
     .filter((group) => group.items.length > 0);
 
@@ -382,14 +386,16 @@ function PrimaryNav({ className, id, onNavigate, user }: PrimaryNavProps) {
               </button>
               <ul id={contentId} hidden={collapsed} className="space-y-1">
                 {group.items.map((item) => {
-                  const { to, labelKey, icon, end } = item;
+                  const { to, labelKey, icon, under } = item;
+                  // Two pages are never the current one: a row with rows below it is that only for its own page.
+                  const end = item.end || group.items.some((other) => other.under === to);
                   const label = t(labelKey);
                   const Icon = iconMap[icon];
                   const suppressed = activeWorklist != null && navBasePath(activeWorklist.to) === navBasePath(to);
                   return (
                     <li key={`${group.labelKey}-${to}-${labelKey}`}>
-                      <NavLink to={to} end={end} onClick={onNavigate} className={({ isActive }) => navItemClass(isActive && !suppressed)}>
-                        <Icon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+                      <NavLink to={to} end={end} onClick={onNavigate} className={({ isActive }) => cn(navItemClass(isActive && !suppressed), under && "ml-7")}>
+                        {!under && <Icon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />}
                         <span className="min-w-0 flex-1 wrap-break-word">{label}</span>
                         <CapabilityNavStatus featureIds={item.featureIds} />
                       </NavLink>

@@ -9,6 +9,7 @@
 !ee/**/*.go
 !ee/cmdbsync/migrations/*.sql
 !ee/estate/migrations/*.sql
+!ee/pamcases/migrations/*.sql
 !ee/provider/migrations/*.sql
 !third_party/**/*.go
 !tools/**/*.go

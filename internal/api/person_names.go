@@ -22,18 +22,18 @@ import (
 
 // signInFields are the field names under which an answer carries the subject of somebody.
 var signInFields = map[string]bool{
-	"acknowledged_by": true, "actioned_by": true, "activated_by": true, "actor": true, "agreed_by": true, "approved_by": true,
+	"acknowledged_by": true, "actioned_by": true, "activated_by": true, "actor": true, "added_by": true, "agreed_by": true, "approved_by": true,
 	"approver": true, "approver_subject": true, "approvers": true, "assigned_by": true, "assignee": true,
 	"attached_by": true, "by": true, "ceremony_approved_by": true, "ceremony_opened_by": true, "closed_by": true, "consent_by": true,
 	"created_by": true, "cut_over_by": true, "decided_by": true, "decision_by": true, "declared_by": true,
 	"defined_by": true, "disabled_by": true, "enabled_by": true, "ended_by": true, "explained_by": true, "granted_by": true,
-	"imported_by": true, "installed_by": true, "issued_by": true, "last_transition_actor": true,
+	"imported_by": true, "installed_by": true, "issued_by": true, "last_transition_actor": true, "linked_by": true,
 	"minted_by": true, "moved_by": true, "notified_approvers": true, "offboarded_by": true, "operator": true,
-	"operator_id": true, "ownership_verified_by": true, "placed_by": true, "principal": true, "provisioned_by": true,
+	"opened_by": true, "operator_id": true, "ownership_verified_by": true, "placed_by": true, "principal": true, "provisioned_by": true,
 	"queued_by": true, "recipient_ref": true, "registered_by": true, "released_by": true, "removed_by": true,
 	"renewed_by": true, "replaced_by": true, "requested_by": true, "requester": true, "requester_subject": true,
 	"reset_by": true, "responder": true, "responder_id": true, "retire_approved_by": true, "reviewer": true,
-	"reviewer_subject": true, "revocation_requested_by": true, "revoked_by": true, "rolled_back_by": true,
+	"reviewed_by": true, "reviewer_subject": true, "revocation_requested_by": true, "revoked_by": true, "rolled_back_by": true,
 	"saved_by": true, "set_by": true, "standing_approval_principal": true, "started_by": true, "subject": true,
 	"triage_actor": true, "triage_assignee": true, "trigger_subject": true, "updated_by": true, "written_by": true,
 }

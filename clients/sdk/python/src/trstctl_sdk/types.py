@@ -15207,6 +15207,307 @@ PAMAutoApprovalWindow = TypedDict(
     total=False,
 )
 
+PAMCase = TypedDict(
+    'PAMCase',
+    {
+        'closed_at': str,
+        'done': str,
+        'evidence': list[dict[str, Any]],
+        'finding': str,
+        'holds': list[dict[str, Any]],
+        'id': str,
+        'lead': str,
+        'looks': list[dict[str, Any]],
+        'member': bool,
+        'open_items': str,
+        'opened_at': str,
+        'opened_by': str,
+        'opened_by_person': str,
+        'people': list[dict[str, Any]],
+        'reason': str,
+        'reopen_reason': str,
+        'review_comment': str,
+        'reviewed_by': str,
+        'reviewed_by_person': str,
+        'revision': int,
+        'sessions': list[dict[str, Any]],
+        'single_operator_review': bool,
+        'state': str,
+        'title': str,
+    },
+    total=False,
+)
+
+PAMCaseChanged = TypedDict(
+    'PAMCaseChanged',
+    {
+        'id': str,
+    },
+    total=False,
+)
+
+PAMCaseEvidence = TypedDict(
+    'PAMCaseEvidence',
+    {
+        'added_at': str,
+        'added_by': str,
+        'added_by_person': str,
+        'bytes': int,
+        'chunks': int,
+        'id': str,
+        'installation': str,
+        'installation_id': str,
+        'manifest_sha256': str,
+        'sealed_at': str,
+        'session_id': str,
+        'started_at': str,
+    },
+    total=False,
+)
+
+PAMCaseEvidenceRequest = TypedDict(
+    'PAMCaseEvidenceRequest',
+    {
+        'frames': list[dict[str, Any]],
+        'installation_id': str,
+        'manifest': dict[str, Any],
+        'manifest_signature': str,
+        'session_id': str,
+    },
+    total=False,
+)
+
+PAMCaseExport = TypedDict(
+    'PAMCaseExport',
+    {
+        'document': str,
+        'format': str,
+        'left_out': list[str],
+        'signed': str,
+    },
+    total=False,
+)
+
+PAMCaseHold = TypedDict(
+    'PAMCaseHold',
+    {
+        'at': str,
+        'by': str,
+        'by_person': str,
+        'held_now': bool,
+        'meaning': str,
+        'session_id': str,
+        'state': str,
+    },
+    total=False,
+)
+
+PAMCaseHoldList = TypedDict(
+    'PAMCaseHoldList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PAMCaseLineRequest = TypedDict(
+    'PAMCaseLineRequest',
+    {
+        'happened_at': str,
+        'text': str,
+    },
+    total=False,
+)
+
+PAMCaseList = TypedDict(
+    'PAMCaseList',
+    {
+        'items': list[dict[str, Any]],
+        'truncated': bool,
+    },
+    total=False,
+)
+
+PAMCaseLook = TypedDict(
+    'PAMCaseLook',
+    {
+        'at': str,
+        'by': str,
+        'by_person': str,
+        'read': list[str],
+        'refused': list[str],
+        'what': str,
+    },
+    total=False,
+)
+
+PAMCaseNote = TypedDict(
+    'PAMCaseNote',
+    {
+        'added_at': str,
+        'author': str,
+        'body': str,
+        'id': str,
+        'readers': list[str],
+        'whole_team': bool,
+    },
+    total=False,
+)
+
+PAMCaseNoteList = TypedDict(
+    'PAMCaseNoteList',
+    {
+        'items': list[dict[str, Any]],
+        'withheld': int,
+    },
+    total=False,
+)
+
+PAMCaseNoteRequest = TypedDict(
+    'PAMCaseNoteRequest',
+    {
+        'body': str,
+        'readers': list[str],
+    },
+    total=False,
+)
+
+PAMCaseOpenRequest = TypedDict(
+    'PAMCaseOpenRequest',
+    {
+        'investigators': list[str],
+        'lead': str,
+        'reason': str,
+        'subjects': list[str],
+        'title': str,
+    },
+    total=False,
+)
+
+PAMCasePerson = TypedDict(
+    'PAMCasePerson',
+    {
+        'added_at': str,
+        'added_by': str,
+        'added_by_person': str,
+        'role': str,
+        'subject': str,
+        'subject_person': str,
+    },
+    total=False,
+)
+
+PAMCasePersonRequest = TypedDict(
+    'PAMCasePersonRequest',
+    {
+        'remove': bool,
+        'role': str,
+        'subject': str,
+    },
+    total=False,
+)
+
+PAMCaseReopenRequest = TypedDict(
+    'PAMCaseReopenRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+PAMCaseReviewRequest = TypedDict(
+    'PAMCaseReviewRequest',
+    {
+        'accept': bool,
+        'comment': str,
+        'holds': str,
+        'revision': int,
+        'single_operator': bool,
+    },
+    total=False,
+)
+
+PAMCaseSession = TypedDict(
+    'PAMCaseSession',
+    {
+        'gateway_id': str,
+        'held': bool,
+        'holder': str,
+        'id': str,
+        'linked_at': str,
+        'linked_by': str,
+        'linked_by_person': str,
+        'recording': str,
+        'requested_by': str,
+        'requested_by_person': str,
+        'started_at': str,
+        'status': str,
+        'target_id': str,
+        'target_type': str,
+        'withheld': str,
+    },
+    total=False,
+)
+
+PAMCaseSessionRequest = TypedDict(
+    'PAMCaseSessionRequest',
+    {
+        'session_id': str,
+    },
+    total=False,
+)
+
+PAMCaseSubmitRequest = TypedDict(
+    'PAMCaseSubmitRequest',
+    {
+        'done': str,
+        'finding': str,
+        'open_items': str,
+        'revision': int,
+    },
+    total=False,
+)
+
+PAMCaseSummary = TypedDict(
+    'PAMCaseSummary',
+    {
+        'closed_at': str,
+        'id': str,
+        'lead': str,
+        'member': bool,
+        'opened_at': str,
+        'sessions': int,
+        'state': str,
+        'title': str,
+    },
+    total=False,
+)
+
+PAMCaseTimeline = TypedDict(
+    'PAMCaseTimeline',
+    {
+        'items': list[dict[str, Any]],
+        'left_out': list[str],
+        'sessions': list[dict[str, Any]],
+        'truncated': bool,
+    },
+    total=False,
+)
+
+PAMCaseTimelineItem = TypedDict(
+    'PAMCaseTimelineItem',
+    {
+        'at': str,
+        'by': str,
+        'by_person': str,
+        'kind': str,
+        'session_id': str,
+        'source': str,
+        'text': str,
+    },
+    total=False,
+)
+
 PAMCheckout = TypedDict(
     'PAMCheckout',
     {

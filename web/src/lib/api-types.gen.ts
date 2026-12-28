@@ -11045,6 +11045,211 @@ export interface PAMAutoApprovalWindow {
   time_zone: string;
 }
 
+export interface PAMCase {
+  closed_at?: string;
+  done?: string;
+  evidence: PAMCaseEvidence[];
+  finding?: string;
+  holds: PAMCaseHold[];
+  id: string;
+  lead: string;
+  looks: PAMCaseLook[];
+  member: boolean;
+  open_items?: string;
+  opened_at: string;
+  opened_by: string;
+  opened_by_person?: string;
+  people: PAMCasePerson[];
+  reason?: string;
+  reopen_reason?: string;
+  review_comment?: string;
+  reviewed_by?: string;
+  reviewed_by_person?: string;
+  revision: number;
+  sessions: PAMCaseSession[];
+  single_operator_review?: boolean;
+  state: string;
+  title: string;
+}
+
+export interface PAMCaseChanged {
+  id: string;
+}
+
+export interface PAMCaseEvidence {
+  added_at: string;
+  added_by: string;
+  added_by_person?: string;
+  bytes: number;
+  chunks: number;
+  id: string;
+  installation: string;
+  installation_id: string;
+  manifest_sha256: string;
+  sealed_at: string;
+  session_id: string;
+  started_at: string;
+}
+
+export interface PAMCaseEvidenceRequest {
+  frames: Record<string, unknown>[];
+  installation_id: string;
+  manifest?: Record<string, unknown>;
+  manifest_signature: string;
+  session_id?: string;
+}
+
+export interface PAMCaseExport {
+  document: string;
+  format: string;
+  left_out: string[];
+  signed: string;
+}
+
+export interface PAMCaseHold {
+  at: string;
+  by: string;
+  by_person?: string;
+  held_now: boolean;
+  meaning: string;
+  session_id: string;
+  state: string;
+}
+
+export interface PAMCaseHoldList {
+  items: PAMCaseHold[];
+}
+
+export interface PAMCaseLineRequest {
+  happened_at: string;
+  text: string;
+}
+
+export interface PAMCaseList {
+  items: PAMCaseSummary[];
+  truncated: boolean;
+}
+
+export interface PAMCaseLook {
+  at: string;
+  by: string;
+  by_person?: string;
+  read: string[];
+  refused: string[];
+  what: string;
+}
+
+export interface PAMCaseNote {
+  added_at: string;
+  author: string;
+  body: string;
+  id: string;
+  readers: string[];
+  whole_team: boolean;
+}
+
+export interface PAMCaseNoteList {
+  items: PAMCaseNote[];
+  withheld: number;
+}
+
+export interface PAMCaseNoteRequest {
+  body: string;
+  readers?: string[];
+}
+
+export interface PAMCaseOpenRequest {
+  investigators?: string[];
+  lead?: string;
+  reason: string;
+  subjects?: string[];
+  title: string;
+}
+
+export interface PAMCasePerson {
+  added_at: string;
+  added_by: string;
+  added_by_person?: string;
+  role: string;
+  subject: string;
+  subject_person?: string;
+}
+
+export interface PAMCasePersonRequest {
+  remove?: boolean;
+  role: string;
+  subject: string;
+}
+
+export interface PAMCaseReopenRequest {
+  reason: string;
+}
+
+export interface PAMCaseReviewRequest {
+  accept: boolean;
+  comment?: string;
+  holds?: string;
+  revision?: number;
+  single_operator?: boolean;
+}
+
+export interface PAMCaseSession {
+  gateway_id?: string;
+  held?: boolean;
+  holder?: string;
+  id: string;
+  linked_at: string;
+  linked_by: string;
+  linked_by_person?: string;
+  recording?: string;
+  requested_by?: string;
+  requested_by_person?: string;
+  started_at?: string;
+  status?: string;
+  target_id?: string;
+  target_type?: string;
+  withheld?: string;
+}
+
+export interface PAMCaseSessionRequest {
+  session_id: string;
+}
+
+export interface PAMCaseSubmitRequest {
+  done: string;
+  finding: string;
+  open_items: string;
+  revision?: number;
+}
+
+export interface PAMCaseSummary {
+  closed_at?: string;
+  id: string;
+  lead: string;
+  member: boolean;
+  opened_at: string;
+  sessions: number;
+  state: string;
+  title: string;
+}
+
+export interface PAMCaseTimeline {
+  items: PAMCaseTimelineItem[];
+  left_out: string[];
+  sessions: PAMCaseSession[];
+  truncated: boolean;
+}
+
+export interface PAMCaseTimelineItem {
+  at: string;
+  by?: string;
+  by_person?: string;
+  kind: string;
+  session_id?: string;
+  source: string;
+  text: string;
+}
+
 export interface PAMCheckout {
   account_secret: string;
   approval_request_id: string;

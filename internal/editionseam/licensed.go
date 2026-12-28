@@ -70,6 +70,10 @@ type LicensedAPIOptionsDeps struct {
 	// private addresses a tenant may ask the control plane to reach.
 	ArtifactSigner       api.PQCCampaignClosureSigner
 	PrivateEgressCeiling []string
+	// PAMRecordings reads and holds the broker's session recordings.
+	// RegulatedGovernance refuses every act by one person alone.
+	PAMRecordings       PAMCaseRecordings
+	RegulatedGovernance bool
 }
 
 // AgentRootAnchorProvisioner writes and reads only public tenant-bound trust

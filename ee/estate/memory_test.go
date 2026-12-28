@@ -70,6 +70,9 @@ func TestEstateReadingMemoryIsBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("reads large documents; skipped in -short")
 	}
+	if raceDetectorOn {
+		t.Skip("the race detector's own memory and time are not the product's; make ee-test runs this without it")
+	}
 	key, err := jose.GenerateRSASigningKey("m")
 	if err != nil {
 		t.Fatal(err)

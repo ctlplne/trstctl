@@ -260,7 +260,7 @@ def ee_only_routes() -> list[str]:
     for source in (ROOT / "ee").rglob("*.go"):
         if source.name.endswith("_test.go"):
             continue
-        for route in re.findall(r'"(?:[A-Z]+ )?(/(?:api|provider|scim|auth)/[A-Za-z0-9_./{}-]+)"', source.read_text()):
+        for route in re.findall(r'"(?:[A-Z]+ )?(/(?:api/v1|provider|scim|auth)/[A-Za-z0-9_./{}-]+)"', source.read_text()):
             if re.sub(r"\{[^}]*\}", "{}", route.rstrip("/")) not in known:
                 found.add(route)
     return sorted(found)

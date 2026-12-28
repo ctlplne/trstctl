@@ -474,9 +474,10 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// and asking for one more make 984. The estate routes make 1002. Marking a reconciled
 	// emergency certificate as to be revoked makes 1003. The estate's fetch list, its
 	// confirmation and the preview of a card make 1006. Reading, saving, switching on and
-	// switching off a tenant's recorded sign-in make 1010. The ServiceNow sync makes 1022.
-	if len(out) != 1022 {
-		t.Fatalf("OpenAPI operationIds = %d, want 1022", len(out))
+	// switching off a tenant's recorded sign-in make 1010. The ServiceNow sync makes 1022,
+	// and the cases for privileged access 1039.
+	if len(out) != 1039 {
+		t.Fatalf("OpenAPI operationIds = %d, want 1039", len(out))
 	}
 	return out
 }

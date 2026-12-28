@@ -612,7 +612,13 @@ func restorePostgresStateAdmitted(ctx context.Context, st *store.Store, r io.Rea
 		return summary, err
 	}
 
-	truncateList, err := joinQuotedTables(postgresStateTables())
+	// A table of an extension that this database never had holds nothing to clear. Rows of the set
+	// for it still end the restore, where they are written.
+	present, err := presentStateTables(ctx, tx)
+	if err != nil {
+		return summary, err
+	}
+	truncateList, err := joinQuotedTables(present)
 	if err != nil {
 		return summary, err
 	}

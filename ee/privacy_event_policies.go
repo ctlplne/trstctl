@@ -11,6 +11,7 @@ import (
 	"trstctl.com/trstctl/ee/cmdbsync"
 	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
+	"trstctl.com/trstctl/ee/pamcases"
 	"trstctl.com/trstctl/ee/provider"
 	"trstctl.com/trstctl/ee/silo"
 	"trstctl.com/trstctl/internal/eventprivacy"
@@ -478,6 +479,75 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		entry(estate.EventViewerSet, 1,
 			typedLicensedPrivacyPolicy[estate.ViewerSet](
 				licensedPrivacyRule("/subject", events.PrivacyFieldIdentityExact),
+			)),
+
+		// Cases for privileged access. Who acts and who a case names are people;
+		// what somebody wrote may name one.
+		entry(pamcases.EventOpened, 1,
+			typedLicensedPrivacyPolicy[pamcases.Opened](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/title", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/lead", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/investigators/*", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/subjects/*", events.PrivacyFieldIdentityExact),
+			)),
+		entry(pamcases.EventPersonSet, 1,
+			typedLicensedPrivacyPolicy[pamcases.PersonSet](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/person", events.PrivacyFieldIdentityExact),
+			)),
+		entry(pamcases.EventSessionLinked, 1,
+			typedLicensedPrivacyPolicy[pamcases.SessionLinked](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/holder", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/requester", events.PrivacyFieldIdentityExact),
+			)),
+		entry(pamcases.EventSessionUnlinked, 1,
+			typedLicensedPrivacyPolicy[pamcases.SessionUnlinked](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+			)),
+		entry(pamcases.EventEvidenceAdded, 1,
+			typedLicensedPrivacyPolicy[pamcases.EvidenceAdded](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/installation", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/lines/*/text", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(pamcases.EventLineAdded, 1,
+			typedLicensedPrivacyPolicy[pamcases.LineAdded](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/text", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(pamcases.EventNoteAdded, 1,
+			typedLicensedPrivacyPolicy[pamcases.NoteAdded](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/body", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/readers/*", events.PrivacyFieldIdentityExact),
+			)),
+		entry(pamcases.EventHoldSet, 1,
+			typedLicensedPrivacyPolicy[pamcases.HoldSet](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+			)),
+		entry(pamcases.EventSubmitted, 1,
+			typedLicensedPrivacyPolicy[pamcases.Submitted](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/finding", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/done", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/open_items", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(pamcases.EventReviewed, 1,
+			typedLicensedPrivacyPolicy[pamcases.Reviewed](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/comment", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(pamcases.EventReopened, 1,
+			typedLicensedPrivacyPolicy[pamcases.Reopened](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(pamcases.EventLooked, 1,
+			typedLicensedPrivacyPolicy[pamcases.Looked](
+				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
 			)),
 
 		// The PCAS succession vocabulary registers its own policies next to its

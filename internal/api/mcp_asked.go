@@ -83,6 +83,8 @@ var mcpDigestArgument = regexp.MustCompile(`(?i)(^|_)(id|ids|sha1|sha256|sha512|
 // mcpNotSecretArguments are the other names that look like a secret and are none.
 var mcpNotSecretArguments = map[string]string{ // #nosec G101 -- names of arguments with why each is no secret, not credentials (CWE-798)
 	"account_secret":               "the name of the stored secret of an account",
+	"manifest_signature":           "a signature over a recording's public list of digests",
+	"public_jwks":                  "public keys",
 	"acme_device_attestation":      "a rule for checking attestations, judged field by field",
 	"host_key_attestation":         "a rule for checking attestations, judged field by field",
 	"attestation_roots_pem":        "public trust anchors",
@@ -106,7 +108,6 @@ var mcpNotSecretArguments = map[string]string{ // #nosec G101 -- names of argume
 	"private_egress_cidrs":         "network ranges",
 	"public_key":                   "a public key",
 	"public_key_pem":               "a public key",
-	"public_jwks":                  "public keys",
 	"public_ca_key":                "a public key",
 	"signer_public_key_pem":        "a public key",
 	"ssh_public_key":               "a public key",

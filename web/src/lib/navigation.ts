@@ -39,6 +39,8 @@ export interface NavItem {
   labelKey: MessageKey;
   icon: NavIcon;
   end?: boolean;
+  /** The row this one belongs to. The menu shows it below that row, and only while that page or this one is open. */
+  under?: string;
   mode: "real" | "disclosure";
   featureIds: CanonicalCapabilityID[];
 }
@@ -481,6 +483,7 @@ const routePermissionAny: Record<string, string[]> = {
   "/owners": ["owners:read"],
   "/admin/access": ["access:read"],
   "/admin/privileged-access": ["access:read"],
+  "/admin/privileged-access/cases": ["recordings:read"],
   "/admin/agent-access": ["access:read"],
   "/admin/system": ["access:read"],
   "/admin/editions": ["access:read"],

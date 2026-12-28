@@ -264,6 +264,179 @@
    }
   ]
  },
+ "POST /api/v1/access/cases": {
+  "schema": "PAMCaseOpenRequest",
+  "fields": [
+   {
+    "name": "investigators",
+    "type": "array of string"
+   },
+   {
+    "name": "lead",
+    "type": "string"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "subjects",
+    "type": "array of string"
+   },
+   {
+    "name": "title",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/access/cases/{id}/evidence": {
+  "schema": "PAMCaseEvidenceRequest",
+  "fields": [
+   {
+    "name": "frames",
+    "type": "array of object",
+    "required": true
+   },
+   {
+    "name": "installation_id",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "manifest",
+    "type": "object"
+   },
+   {
+    "name": "manifest_signature",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "session_id",
+    "type": "string"
+   }
+  ]
+ },
+ "POST /api/v1/access/cases/{id}/lines": {
+  "schema": "PAMCaseLineRequest",
+  "fields": [
+   {
+    "name": "happened_at",
+    "type": "string (date-time)",
+    "required": true
+   },
+   {
+    "name": "text",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/access/cases/{id}/notes": {
+  "schema": "PAMCaseNoteRequest",
+  "fields": [
+   {
+    "name": "body",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "readers",
+    "type": "array of string"
+   }
+  ]
+ },
+ "POST /api/v1/access/cases/{id}/people": {
+  "schema": "PAMCasePersonRequest",
+  "fields": [
+   {
+    "name": "remove",
+    "type": "boolean"
+   },
+   {
+    "name": "role",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "subject",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/access/cases/{id}/reopen": {
+  "schema": "PAMCaseReopenRequest",
+  "fields": [
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/access/cases/{id}/review": {
+  "schema": "PAMCaseReviewRequest",
+  "fields": [
+   {
+    "name": "accept",
+    "type": "boolean",
+    "required": true
+   },
+   {
+    "name": "comment",
+    "type": "string"
+   },
+   {
+    "name": "holds",
+    "type": "string"
+   },
+   {
+    "name": "revision",
+    "type": "integer"
+   },
+   {
+    "name": "single_operator",
+    "type": "boolean"
+   }
+  ]
+ },
+ "POST /api/v1/access/cases/{id}/sessions": {
+  "schema": "PAMCaseSessionRequest",
+  "fields": [
+   {
+    "name": "session_id",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/access/cases/{id}/submit": {
+  "schema": "PAMCaseSubmitRequest",
+  "fields": [
+   {
+    "name": "done",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "finding",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "open_items",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "revision",
+    "type": "integer"
+   }
+  ]
+ },
  "POST /api/v1/access/checkouts": {
   "schema": "PAMCheckoutRequest",
   "fields": [

@@ -157,6 +157,10 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		"setCMDBSyncCredential", "previewCMDBSyncInstance", "enableCMDBSyncInstance", "disableCMDBSyncInstance", "syncCMDBSyncInstance",
 		"listCMDBSyncItems", "decideCMDBSyncItem":
 		return runtimeDependency(a.cmdbSync != nil, CMDBSyncUnlicensed)
+	case "listPAMCases", "openPAMCase", "getPAMCase", "setPAMCasePerson", "linkPAMCaseSession", "unlinkPAMCaseSession", "addPAMCaseEvidence",
+		"getPAMCaseTimeline", "addPAMCaseLine", "listPAMCaseNotes", "addPAMCaseNote", "holdPAMCaseRecordings", "releasePAMCaseHolds",
+		"submitPAMCase", "reviewPAMCase", "reopenPAMCase", "exportPAMCase":
+		return runtimeDependency(a.pamCases != nil, PAMCasesUnlicensed)
 	case "searchPAMRecordings":
 		if a.pamRecordingSearch == nil {
 			return false, PAMRecordingSearchUnlicensed

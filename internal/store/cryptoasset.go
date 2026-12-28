@@ -506,7 +506,7 @@ func (s *Store) CryptoAssetsPage(ctx context.Context, tenantID, afterID string, 
 		afterID = ZeroUUID
 	}
 	return s.queryCryptoAssets(ctx, tenantID, `SELECT `+cryptoAssetColumns+`
-		FROM crypto_assets WHERE tenant_id = $1 AND id > $2::uuid AND `+listedCryptoAssetSQL+` ORDER BY id LIMIT $3`, tenantID, afterID, limit)
+		FROM crypto_assets WHERE tenant_id = $1 AND id > $2::uuid AND `+listedCryptoAssetSQL+` ORDER BY crypto_assets.id LIMIT $3`, tenantID, afterID, limit)
 }
 
 func (s *Store) queryCryptoAssets(ctx context.Context, tenantID, query string, args ...any) ([]CryptoAsset, error) {

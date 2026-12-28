@@ -512,6 +512,28 @@ features:
         state: stays
         reason: The command line catalog holds names only; the server behind each route refuses without a license.
         covers: ["/api/v1/cmdb-sync*"]
+  pam_cases:
+    ee: [ee/pamcases]
+    signals:
+      routes: [/api/v1/access/cases]
+    outside:
+      - path: internal/api/pamcases.go
+        state: stays
+        reason: Routes, wire shapes and the refusal; the work is ee/pamcases.
+        covers: ["/api/v1/access/cases*"]
+      - path: internal/api/openapi_pamcases.go
+        state: stays
+        reason: The wire shapes of the routes, so that the contract and the clients are the same in every build.
+      - path: internal/editionseam/pam_cases.go
+        state: stays
+        reason: The narrow reach into session recordings that the attached code gets.
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/access/cases*"]
+      - path: internal/cli/case_verify.go
+        state: stays
+        reason: Checking a case export is free, for whoever receives one.
   estate_cbom:
     ee: [ee/estate]
     signals:

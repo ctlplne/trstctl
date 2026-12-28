@@ -314,6 +314,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runCompareApplication(rest[2:], stdout, stderr)
 	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"access", "cases", "verify-export"}) {
+		if commandHelpRequested(rest[3:]) {
+			caseVerifyUsage(stdout)
+			return 0
+		}
+		return runCaseVerifyExport(rest[3:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"estate", "verify-evidence"}) {
 		if commandHelpRequested(rest[2:]) {
 			estateVerifyUsage(stdout)

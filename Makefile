@@ -743,6 +743,7 @@ ee-test: ## Run the ee/ unit tests with a coverage floor (TEST-EE-CI-001)
 	test "$${#packages[@]}" -gt 0; \
 	python3 scripts/ci/go-test-units.py --go '$(GO)' --parallelism 2 --timeout 10m --coverpkg './ee/...' --coverprofile $(COVERPROFILE).ee \
 		"$${packages[@]}" ./ee/enterpriseauth#0/3 ./ee/enterpriseauth#1/3 ./ee/enterpriseauth#2/3; \
+	$(GO) test ./ee/estate -run '^TestEstateReadingMemoryIsBounded$$' -count=1 -timeout 10m; \
 	scripts/ci/coverage-normalize.sh $(COVERPROFILE).ee $(COVERPROFILE).ee.normalized; \
 	mv $(COVERPROFILE).ee.normalized $(COVERPROFILE).ee; \
 	total=$$($(GO) tool cover -func=$(COVERPROFILE).ee | awk '/^total:/ {print $$3}' | tr -d '%'); \
