@@ -22,7 +22,7 @@ import (
 // acceptLateTerminalReceipt is reached only after normal certificate and signed
 // terminal-statement verification. A retained claim binding proves the original
 // recipient after the mutable lease has been reclaimed. Acceptance records that
-// executor's completion only: no ingestion, target projection, outbox retirement,
+// executor's completion only, and what its attempt did with keys in an HSM: no other ingestion, target projection, outbox retirement,
 // claim extension, credential redemption or automatic rollback may occur here.
 func (a *agentService) acceptLateTerminalReceipt(ctx context.Context, info mtls.PeerCertInfo,
 	agentID string, req *transport.ReportJobResultRequest, now time.Time) (*transport.ReportJobResultResponse, error) {
@@ -63,6 +63,12 @@ func (a *agentService) acceptLateTerminalReceipt(ctx context.Context, info mtls.
 	}
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "signed job receipt could not be stored; retry the same report")
+	}
+	// What the attempt did with keys in an HSM happened on the device, also
+	// when the claim has lapsed since: the record of the keys takes it from the
+	// agent that had this attempt.
+	if _, err := a.takeHSMReport(ctx, info, req); err != nil {
+		return nil, status.Error(codes.Unavailable, "what the job did with keys in the HSM could not be recorded")
 	}
 	// A255: a recalled gateway session's job is cancelled before its gateway
 	// can report, so the gateway's report that it ended the session arrives

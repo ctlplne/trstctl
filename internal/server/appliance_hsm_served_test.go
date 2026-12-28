@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/f5"
 	"trstctl.com/trstctl/internal/crypto/mtls"
@@ -154,5 +155,122 @@ func TestServedApplianceHSMRemovalJobIsAccepted(t *testing.T) {
 	}
 	if len(removed) != 1 || status == "pending" {
 		t.Fatalf("removed %v, job %s", removed, status)
+	}
+}
+
+// recordingHSM keeps what the control plane hands on to the record of the keys.
+type recordingHSM struct{ told []connector.HSMResult }
+
+func (*recordingHSM) JobPlan(context.Context, string, connector.HSMResult, []byte) (*connector.HSMPlan, error) {
+	return &connector.HSMPlan{}, nil
+}
+
+func (r *recordingHSM) Reported(_ context.Context, _ string, result connector.HSMResult) error {
+	r.told = append(r.told, result)
+	return nil
+}
+
+// Only the agent that holds a job, or that held the attempt it speaks of, says
+// what became of the keys in an HSM. Whatever blocks a report carries, one from
+// another agent reaches no record.
+func TestServedOnlyTheAgentOfAJobWritesTheRecordOfKeysInAnHSM(t *testing.T) {
+	f := newF5Lab(t, nil, f5Active)
+	target, err := f.h.store.GetDeploymentTarget(t.Context(), f.h.tenant, f.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := []byte(strings.TrimSuffix(string(target.Config), "}") + `,"key_storage":"onboard_hsm"}`)
+	operator := events.ContextWithActor(t.Context(), events.Actor{Subject: "alex"})
+	if target, err = f.h.srv.orch.UpsertDeploymentTarget(operator, f.h.tenant, store.DeploymentTarget{ID: target.ID, Name: target.Name,
+		Type: target.Type, Config: config, Enabled: true, EnabledSet: true}); err != nil {
+		t.Fatal(err)
+	}
+	svc, ok := f.h.srv.agentServiceForTest()
+	if !ok {
+		t.Fatal("no agent service")
+	}
+	record := &recordingHSM{}
+	svc.applianceHSM = record
+	payload, err := json.Marshal(map[string]any{"connector": "f5", "target": target.Name, "target_id": target.ID,
+		"target_revision": target.RevisionID, "target_config": json.RawMessage(target.Config), "needs_appliance_hsm": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := func(key string) int64 {
+		t.Helper()
+		if err := f.h.store.WithTenant(t.Context(), f.h.tenant, func(tx pgx.Tx) error {
+			_, err := f.h.srv.outbox.EnqueueIfAbsent(t.Context(), tx, orchestrator.Entry{TenantID: f.h.tenant,
+				Destination: connector.ApplianceHSMRemoveKind, IdempotencyKey: key, Payload: payload,
+				RequiredAgentRole: mtls.AgentRoleNetwork, RequiredAgentID: agentRowID(f.h.tenant, f.h.agent)})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := f.h.client.ClaimJobs(t.Context(), &transport.ClaimJobsRequest{Kinds: []string{connector.ApplianceHSMRemoveKind},
+			Limit: 1, LeaseSeconds: 60})
+		if err != nil || len(claimed.Jobs) != 1 {
+			t.Fatalf("claim = %+v, %v", claimed, err)
+		}
+		return claimed.Jobs[0].JobID
+	}
+	one := connector.HSMObjects{Key: "trstctl-abcdefgh-j1.key", Cert: "payroll-wildcard.crt", Chain: "company-issuing-ca.crt", Storage: "fips"}
+	detail := connector.AppendHSMReport("nothing", &connector.HSMReport{Unit: "bigip-a", Made: &one, Previous: &one, Bound: true,
+		Restored: &one, Removed: []connector.HSMObjects{one}, Remained: []connector.HSMObjects{one}, Kept: []connector.HSMObjects{one},
+		Commands: []string{"bigip-a: anything"}, Refusal: "anything"})
+
+	job := queue("hsm-remove:held")
+	web := enrollAgentWithRoles(t, f.h.servedHarness, "web-7", f.h.serverName, []string{mtls.AgentRoleHost})
+	creds, err := web.Credentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := transport.Dial(f.h.channelAddr, creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	stranger := transport.NewAgentClient(conn)
+	if _, err := stranger.Heartbeat(t.Context(), &transport.HeartbeatRequest{AgentID: web.Identity().CommonName(), Version: "x", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, outcome := range []string{transport.JobOutcomeExecuted, transport.JobOutcomeVerified, transport.JobOutcomeFailed} {
+		resp, err := stranger.ReportJobResult(t.Context(), signedJobReport(t, web, job, 1, outcome, detail, ""))
+		if err == nil && resp.Accepted {
+			t.Fatalf("%s from an agent without the claim was accepted", outcome)
+		}
+	}
+	// The relay speaks of an attempt that it never had.
+	if _, err := f.h.client.ReportJobResult(t.Context(), signedJobReport(t, f.h.identity, job, 9, transport.JobOutcomeExecuted, detail, "")); err != nil {
+		t.Fatal(err)
+	}
+	if len(record.told) != 0 {
+		t.Fatalf("the record took reports of those who do not hold the job: %+v", record.told)
+	}
+
+	// The holder is heard, and the signed receipt still matches what it signed.
+	resp, err := f.h.client.ReportJobResult(t.Context(), signedJobReport(t, f.h.identity, job, 1, transport.JobOutcomeExecuted, detail, ""))
+	if err != nil || !resp.Accepted || len(record.told) != 1 || record.told[0].JobID != job {
+		t.Fatalf("the holder's report: %+v, %v, told %+v", resp, err, record.told)
+	}
+	var statement string
+	if err := f.h.store.SystemPool().QueryRow(t.Context(), `SELECT statement FROM agent_job_receipts WHERE tenant_id = $1 AND agent = $2
+		AND kind = $3`, f.h.tenant, f.h.agent, connector.ApplianceHSMRemoveKind).Scan(&statement); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(statement, transport.DetailDigest(detail)) {
+		t.Fatalf("the receipt does not commit to the detail that was signed: %s", statement)
+	}
+
+	// An agent that lost its claim is still heard for the attempt that it had.
+	late := queue("hsm-remove:late")
+	if _, err := f.h.store.SystemPool().Exec(t.Context(), `UPDATE outbox SET claim_expires_at = now() - interval '1 minute'
+		WHERE tenant_id = $1 AND idempotency_key = 'hsm-remove:late'`, f.h.tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.h.client.ReportJobResult(t.Context(), signedJobReport(t, f.h.identity, late, 1, transport.JobOutcomeExecuted, detail, "")); err != nil {
+		t.Fatal(err)
+	}
+	if len(record.told) != 2 || record.told[1].JobID != late {
+		t.Fatalf("the report of the attempt that the relay had: told %+v", record.told)
 	}
 }

@@ -446,7 +446,7 @@ func (j *job) discard(ctx context.Context, units pair, object, certName, chainNa
 		if err == nil && !there {
 			continue
 		}
-		if err := removeObjects(ctx, u, objects); err != nil {
+		if err := removeObjects(ctx, u, units, objects); err != nil {
 			kept = append(kept, u.label())
 			continue
 		}
@@ -468,7 +468,19 @@ func (j *job) discard(ctx context.Context, units pair, object, certName, chainNa
 	}
 }
 
-func removeObjects(ctx context.Context, u *unit, o connector.HSMObjects) error {
+// removeObjects deletes what a job made under a key. A certificate goes only
+// under a name that trstctl gives at this destination, whatever a plan says.
+func removeObjects(ctx context.Context, u *unit, units pair, o connector.HSMObjects) error {
+	var bases []string
+	for _, one := range units {
+		bases = append(bases, one.c.ObjectBase())
+	}
+	if !OwnCertificate(o.Cert, bases...) {
+		o.Cert = ""
+	}
+	if !OwnCertificate(o.Chain, bases...) {
+		o.Chain = ""
+	}
 	for _, path := range []struct{ kind, name string }{
 		{"csr", strings.TrimSuffix(o.Key, ".key")}, {"cert", o.Cert}, {"cert", o.Chain}, {"key", o.Key},
 	} {
@@ -802,7 +814,7 @@ func removeOne(ctx context.Context, units pair, plan connector.HSMPlan, o connec
 				return "", err
 			}
 		}
-		if err := removeObjects(ctx, active, o); err != nil {
+		if err := removeObjects(ctx, active, units, o); err != nil {
 			return "", err
 		}
 		if len(units) > 1 {

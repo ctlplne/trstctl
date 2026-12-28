@@ -176,10 +176,86 @@ func (s *Service) Reported(ctx context.Context, tenantID string, result connecto
 	} else if !store.IsNotFound(err) {
 		return err
 	}
+	report, err := s.ofThisJob(ctx, tenantID, result, target)
+	if err != nil || report.Empty() {
+		return err
+	}
 	return record(ctx, s.Store, s.Log, tenantID, fmt.Sprintf("%s:%d:%s", result.JobKey, result.Attempt, result.Outcome), EventJobReported,
 		JobReported{TargetID: result.TargetID, IdentityID: result.IdentityID, JobKind: result.JobKind, JobKey: result.JobKey,
 			Attempt: result.Attempt, Outcome: result.Outcome, Agent: result.AgentName, Fingerprint: result.Fingerprint,
-			OverlapSeconds: int64(overlap / time.Second), Report: result.Report}, nil)
+			OverlapSeconds: int64(overlap / time.Second), Report: report}, nil)
+}
+
+// ofThisJob is the part of a report that its job can speak of: the key that
+// this job may have made or that its plan named, and certificates only under
+// the names that trstctl gives at the destination. Anything else is dropped.
+func (s *Service) ofThisJob(ctx context.Context, tenantID string, result connector.HSMResult,
+	target store.DeploymentTarget) (connector.HSMReport, error) {
+	var makes, restores, removes []string
+	switch result.JobKind {
+	case relay.KindEndpointRenew:
+		if object := connector.ApplianceKeyObjectName(result.TargetID, result.JobID); object != "" {
+			makes = []string{object + ".key"}
+			removes = makes
+		}
+	case relay.KindConnectorRollback:
+		back, err := s.rollbackObjects(ctx, tenantID, result)
+		if err != nil {
+			return connector.HSMReport{}, err
+		}
+		if back != nil {
+			restores = []string{back.Key}
+		}
+	case connector.ApplianceHSMRemoveKind:
+		keys, err := s.keys(ctx, tenantID, `WHERE k.tenant_id = $1 AND k.removal_job = $2`, result.JobKey)
+		if err != nil {
+			return connector.HSMReport{}, err
+		}
+		for _, k := range keys {
+			removes = append(removes, k.KeyObject)
+		}
+	}
+	bases := device.ObjectBases(target.Config)
+	keep := func(o connector.HSMObjects, keys []string) (connector.HSMObjects, bool) {
+		if !slices.Contains(keys, o.Key) {
+			return o, false
+		}
+		if !device.OwnCertificate(o.Cert, bases...) {
+			o.Cert = ""
+		}
+		if !device.OwnCertificate(o.Chain, bases...) {
+			o.Chain = ""
+		}
+		return o, true
+	}
+	out := result.Report
+	out.Made, out.Restored, out.Removed, out.Remained, out.Kept = nil, nil, nil, nil, nil
+	if made := result.Report.Made; made != nil {
+		if o, ok := keep(*made, makes); ok {
+			out.Made = &o
+		}
+	}
+	if restored := result.Report.Restored; restored != nil {
+		if o, ok := keep(*restored, restores); ok {
+			out.Restored = &o
+		}
+	}
+	for _, list := range []struct {
+		from []connector.HSMObjects
+		to   *[]connector.HSMObjects
+	}{{result.Report.Removed, &out.Removed}, {result.Report.Remained, &out.Remained}, {result.Report.Kept, &out.Kept}} {
+		for _, o := range list.from {
+			if o, ok := keep(o, removes); ok {
+				*list.to = append(*list.to, o)
+			}
+		}
+	}
+	// What a slot served before counts only with the change that replaced it.
+	out.Bound = out.Bound && out.Made != nil
+	if out.Made == nil && out.Restored == nil {
+		out.Previous = nil
+	}
+	return out, nil
 }
 
 // Key is one key that trstctl had made in an HSM.

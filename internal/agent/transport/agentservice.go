@@ -814,6 +814,26 @@ type ReportJobResultRequest struct {
 	// keepalive would put the agent's key on the hot path of every heartbeat for
 	// no evidentiary gain.
 	Signature []byte `json:"signature,omitempty"`
+
+	// signedDetail is the digest of the detail that the agent signed, on a copy
+	// whose detail the server changed. It does not travel.
+	signedDetail string
+}
+
+// WithDetail is a copy of the request with another detail, for a part of it that the server
+// took out to record on its own. The copy still commits to the detail that the agent signed.
+func (r *ReportJobResultRequest) WithDetail(detail string) *ReportJobResultRequest {
+	out := *r
+	out.signedDetail, out.Detail = r.SignedDetailDigest(), detail
+	return &out
+}
+
+// SignedDetailDigest is the digest of the detail as the agent signed it.
+func (r *ReportJobResultRequest) SignedDetailDigest() string {
+	if r.signedDetail != "" {
+		return r.signedDetail
+	}
+	return DetailDigest(r.Detail)
 }
 
 // SignedReport builds a signed terminal report for a claimed job.

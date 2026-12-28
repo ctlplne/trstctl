@@ -79,3 +79,34 @@ func settingsOfPlan(p connector.HSMPlan, paired bool) Settings {
 	return Settings{Storage: p.Storage, Vendor: p.Vendor, Partition: p.Partition, Key: p.Key, DeviceGroup: p.DeviceGroup,
 		DeviceCommands: p.DeviceCommands, Paired: paired}
 }
+
+// ObjectBases are the names that the certificate objects of a destination start
+// with: its object name, or else its profile, and that of the second unit.
+func ObjectBases(config []byte) []string {
+	var in struct {
+		Profile    string `json:"client_ssl_profile"`
+		Object     string `json:"object_name"`
+		PeerObject string `json:"peer_object_name"`
+	}
+	if json.Unmarshal(config, &in) != nil {
+		return nil
+	}
+	base := in.Object
+	if base == "" {
+		base = in.Profile
+	}
+	return []string{base, in.PeerObject}
+}
+
+var certificateMark = regexp.MustCompile(`^[0-9a-f]{12}(\.chain)?\.crt$`)
+
+// OwnCertificate reports whether name is a certificate object that trstctl
+// gives under one of these bases.
+func OwnCertificate(name string, bases ...string) bool {
+	for _, base := range bases {
+		if rest, ok := strings.CutPrefix(strings.TrimPrefix(name, "/Common/"), base+"-"); base != "" && ok && certificateMark.MatchString(rest) {
+			return true
+		}
+	}
+	return false
+}

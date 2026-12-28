@@ -680,3 +680,30 @@ func TestThePreviewSaysWhatItWouldMakeAndChangesNothing(t *testing.T) {
 		}
 	}
 }
+
+// A removal deletes a certificate only under a name that trstctl gives at the
+// destination; whatever else a plan names stays on the device.
+func TestRemovalDeletesOnlyCertificatesThatTrstctlNamed(t *testing.T) {
+	l := newLab(t, connector.HSMPlan{Storage: connector.KeyStorageOnboardHSM, Key: "rsa-2048"})
+	one := l.renew(31)
+	if two := l.renew(32); one.outcome != "executed" || two.outcome != "executed" {
+		t.Fatalf("renewals = %s, %s", one.outcome, two.outcome)
+	}
+	stranger := objectsOf(one, 31)
+	stranger.Cert, stranger.Chain = "payroll-wildcard.crt", profile+"-wildcard.crt"
+	for _, name := range []string{stranger.Cert, stranger.Chain} {
+		l.a.SeedSlot("spare", name, name, "spare.key", "normal", "")
+	}
+	l.a.BindProfile("spare", "another.crt")
+	if got := l.remove(40, stranger); got.outcome != "executed" {
+		t.Fatalf("removal = %s %q %+v", got.outcome, got.detail, got.hsm)
+	}
+	for _, name := range []string{stranger.Cert, stranger.Chain} {
+		if !l.a.InstalledCert(name) {
+			t.Errorf("the relay deleted %s, which trstctl never installed", name)
+		}
+	}
+	if l.a.InstalledKey(object(31)) {
+		t.Errorf("the key whose overlap ended is still there")
+	}
+}

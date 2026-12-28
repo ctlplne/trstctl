@@ -503,9 +503,6 @@ func (a *agentService) ReportJobResult(ctx context.Context, req *transport.Repor
 		}
 	}
 	if terminal {
-		if req, err = a.takeHSMReport(ctx, info.TenantID, info.CommonName, req); err != nil {
-			return nil, status.Error(codes.Unavailable, "what the job did with keys in the HSM could not be recorded")
-		}
 		if err := a.tenantServiceCheck.Check(ctx, info.TenantID); err != nil {
 			if errors.Is(err, tenancy.ErrServiceUnavailable) {
 				return a.acceptLateTerminalReceipt(ctx, info, agentID, req, now)
@@ -693,6 +690,9 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 	if hostReprotectJob(claim) && req.Outcome != transport.JobOutcomeVerified {
 		return a.refuseExecutedReportPermanently(ctx, info, agentID, claim, req, now,
 			errors.New("CA re-protection requires a signed verified served-leaf readback"))
+	}
+	if req, err = a.takeHeldHSMReport(ctx, info, req); err != nil {
+		return nil, err
 	}
 
 	if claim.Destination == relay.KindDiscoveryRun {
@@ -1478,6 +1478,9 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	if !held {
 		return a.acceptLateTerminalReceipt(ctx, info, agentID, req, now)
 	}
+	if req, err = a.takeHeldHSMReport(ctx, info, req); err != nil {
+		return nil, err
+	}
 	if claim.Destination == relay.KindWindowsDependentRotation {
 		if err := a.ingestServiceDependentRotation(ctx, info, agentID, claim, req); err != nil {
 			return nil, status.Error(codes.Unavailable, "native dependent failure observation could not be retained")
@@ -2014,7 +2017,7 @@ func jobReceiptStatement(info mtls.PeerCertInfo, req *transport.ReportJobResultR
 	return transport.JobReceiptStatement{
 		TenantID: info.TenantID, AgentCommonName: info.CommonName, JobID: signedJobID,
 		Attempt: req.Attempt, Outcome: strings.TrimSpace(req.Outcome), EvidenceDigest: req.EvidenceDigest,
-		DetailDigest: transport.DetailDigest(req.Detail), CredentialFingerprint: req.CredentialFingerprint,
+		DetailDigest: req.SignedDetailDigest(), CredentialFingerprint: req.CredentialFingerprint,
 		Custody: record, AdoptedPredecessorFingerprint: strings.TrimSpace(req.AdoptedPredecessorFingerprint),
 		IssuedAtUnix: req.IssuedAtUnix,
 	}

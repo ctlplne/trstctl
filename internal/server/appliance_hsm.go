@@ -7,9 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -77,29 +81,49 @@ func (a *agentService) withApplianceHSMPlan(ctx context.Context, job store.Agent
 }
 
 // takeHSMReport records what a signed result says about keys in an HSM, and
-// returns the request with the report taken out of its detail.
-func (a *agentService) takeHSMReport(ctx context.Context, tenantID, agentName string,
+// returns the request with the report taken out of its detail. The caller has
+// established that the agent holds the job at this attempt, or held that
+// attempt: a report from anybody else must reach no record.
+func (a *agentService) takeHSMReport(ctx context.Context, info mtls.PeerCertInfo,
 	req *transport.ReportJobResultRequest) (*transport.ReportJobResultRequest, error) {
 	detail, report := connector.SplitHSMReport(req.Detail)
 	if report == nil {
 		return req, nil
 	}
-	clean := *req
-	clean.Detail = detail
-	kind, payload, key, err := a.store.AgentJobCommand(ctx, tenantID, req.JobID)
+	// The receipt goes on committing to what the agent signed.
+	clean := req.WithDetail(detail)
+	kind, payload, key, err := a.store.AgentJobCommand(ctx, info.TenantID, req.JobID)
 	if err != nil {
 		return nil, err
 	}
-	var named hsmJobFields
+	var named struct {
+		hsmJobFields
+		Successor string `json:"successor_fingerprint"`
+	}
 	if !hsmJobKinds[kind] || json.Unmarshal(payload, &named) != nil || !connector.KeysInHSM(named.TargetConfig) || a.applianceHSM == nil {
-		return &clean, nil
+		return clean, nil
 	}
 	if report.Refusal != "" && req.Outcome == transport.JobOutcomeFailed {
 		clean.Detail = connector.HSMRefusalPrefix + report.Refusal
 	}
-	return &clean, a.applianceHSM.Reported(ctx, tenantID, connector.HSMResult{
-		JobKind: kind, JobKey: key, JobID: req.JobID, Attempt: req.Attempt, TargetID: named.TargetID,
+	// A rollback is named by the certificate that it undoes, as its plan was.
+	fingerprint := req.CredentialFingerprint
+	if kind == orchestrator.DestinationConnectorRollback {
+		fingerprint = named.Successor
+	}
+	return clean, a.applianceHSM.Reported(ctx, info.TenantID, connector.HSMResult{
+		JobKind: kind, JobKey: key, JobID: agentWireJobID(info.TenantID, req.JobID), Attempt: req.Attempt, TargetID: named.TargetID,
 		IdentityID: named.IdentityID, PredecessorFingerprint: named.PredecessorFingerprint,
-		Fingerprint: req.CredentialFingerprint, Outcome: req.Outcome, AgentName: agentName, Report: *report,
+		Fingerprint: fingerprint, Outcome: req.Outcome, AgentName: info.CommonName, Report: *report,
 	})
+}
+
+// takeHeldHSMReport is takeHSMReport for an agent that holds the job.
+func (a *agentService) takeHeldHSMReport(ctx context.Context, info mtls.PeerCertInfo,
+	req *transport.ReportJobResultRequest) (*transport.ReportJobResultRequest, error) {
+	clean, err := a.takeHSMReport(ctx, info, req)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "what the job did with keys in the HSM could not be recorded")
+	}
+	return clean, nil
 }

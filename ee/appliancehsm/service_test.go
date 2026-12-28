@@ -136,11 +136,11 @@ func TestTheRecordOfAKeyFromRenewalToRollbackAndRemoval(t *testing.T) {
 	if p := c.plan(connector.HSMResult{JobKind: relay.KindEndpointRenew, JobKey: "job-1", JobID: 1}); p == nil || p.Vendor != "luna" || p.Key != "rsa-2048" {
 		t.Fatalf("plan = %+v", p)
 	}
-	c.reported(connector.HSMResult{JobKind: relay.KindEndpointRenew, JobKey: "job-1", Attempt: 1, Outcome: "verified", Fingerprint: "aaaaaaaaaaaa1111",
+	c.reported(connector.HSMResult{JobKind: relay.KindEndpointRenew, JobKey: "job-1", JobID: 1, Attempt: 1, Outcome: "verified", Fingerprint: "aaaaaaaaaaaa1111",
 		Report: connector.HSMReport{Made: made(one, "vip-ssl-aaaaaaaaaaaa.crt"), Bound: true,
 			Previous: &connector.HSMObjects{Key: "old.key", Cert: "old.crt", Storage: "software"}}})
 	c.plan(connector.HSMResult{JobKind: relay.KindEndpointRenew, JobKey: "job-2", JobID: 2})
-	c.reported(connector.HSMResult{JobKind: relay.KindEndpointRenew, JobKey: "job-2", Attempt: 1, Outcome: "verified", Fingerprint: "bbbbbbbbbbbb2222",
+	c.reported(connector.HSMResult{JobKind: relay.KindEndpointRenew, JobKey: "job-2", JobID: 2, Attempt: 1, Outcome: "verified", Fingerprint: "bbbbbbbbbbbb2222",
 		Report: connector.HSMReport{Made: made(two, "vip-ssl-bbbbbbbbbbbb.crt"), Bound: true,
 			Previous: &connector.HSMObjects{Key: one, Cert: "vip-ssl-aaaaaaaaaaaa.crt", Storage: "nethsm"}}})
 	if got := c.states(); got[one] != appliancehsm.StateKept || got[two] != appliancehsm.StateInUse {
@@ -251,5 +251,47 @@ func TestNoHSMSettingReadsAsASecret(t *testing.T) {
 		if strings.HasSuffix(name, "_key") {
 			t.Errorf("%s ends in _key, which the destination check takes for an inline secret", name)
 		}
+	}
+}
+
+// What a report says is taken only for the key that its job may have made and
+// for certificates under the names that trstctl gives at that destination.
+func TestAReportSaysNothingOfAKeyThatItsJobDidNotMake(t *testing.T) {
+	c := newControl(t)
+	one, two := connector.ApplianceKeyObjectName(c.target.ID, 1)+".key", connector.ApplianceKeyObjectName(c.target.ID, 2)+".key"
+	c.plan(connector.HSMResult{JobKind: relay.KindEndpointRenew, JobKey: "job-1", JobID: 1})
+	c.reported(connector.HSMResult{JobKind: relay.KindEndpointRenew, JobKey: "job-1", JobID: 1, Attempt: 1, Outcome: "verified",
+		Fingerprint: "aaaaaaaaaaaa1111", Report: connector.HSMReport{Made: made(one, "vip-ssl-aaaaaaaaaaaa.crt"), Bound: true}})
+	c.plan(connector.HSMResult{JobKind: relay.KindEndpointRenew, JobKey: "job-2", JobID: 2})
+	c.reported(connector.HSMResult{JobKind: relay.KindEndpointRenew, JobKey: "job-2", JobID: 2, Attempt: 1, Outcome: "verified",
+		Fingerprint: "bbbbbbbbbbbb2222", Report: connector.HSMReport{Made: made(two, "vip-ssl-bbbbbbbbbbbb.crt"), Bound: true,
+			Previous: &connector.HSMObjects{Key: one, Cert: "vip-ssl-aaaaaaaaaaaa.crt", Storage: "nethsm"}}})
+
+	// A later report of another job names the key that is kept for the rollback.
+	named := connector.HSMObjects{Key: one, Cert: "payroll-wildcard.crt", Chain: "company-issuing-ca.crt"}
+	for kind, key := range map[string]string{relay.KindEndpointRenew: "job-3", relay.KindConnectorRollback: "back",
+		connector.ApplianceHSMRemoveKind: "hsm-remove:none", relay.KindConnectorTest: "test"} {
+		c.reported(connector.HSMResult{JobKind: kind, JobKey: key, JobID: 3, Attempt: 1, Outcome: "executed",
+			Report: connector.HSMReport{Made: &named, Restored: &named, Removed: []connector.HSMObjects{named},
+				Remained: []connector.HSMObjects{named}, Kept: []connector.HSMObjects{named}}})
+	}
+	if got := c.states(); len(got) != 2 || got[one] != appliancehsm.StateKept || got[two] != appliancehsm.StateInUse {
+		t.Fatalf("states = %v", got)
+	}
+
+	// The job's own key is taken, without names that trstctl does not give.
+	three := connector.ApplianceKeyObjectName(c.target.ID, 3) + ".key"
+	own := named
+	own.Key = three
+	c.reported(connector.HSMResult{JobKind: relay.KindEndpointRenew, JobKey: "job-3", JobID: 3, Attempt: 2, Outcome: "failed",
+		Report: connector.HSMReport{Made: &own}})
+	c.sweep()
+	queued := c.removals()
+	if len(queued) != 1 {
+		t.Fatalf("removals = %v", queued)
+	}
+	plan := c.plan(connector.HSMResult{JobKind: connector.ApplianceHSMRemoveKind, JobKey: queued[0]})
+	if len(plan.Remove) != 1 || plan.Remove[0].Key != three || plan.Remove[0].Cert != "" || plan.Remove[0].Chain != "" {
+		t.Fatalf("remove plan = %+v", plan.Remove)
 	}
 }
