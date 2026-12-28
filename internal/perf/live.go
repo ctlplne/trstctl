@@ -143,6 +143,8 @@ func RunLiveLoadWithObservations(profile string, samples int, observations map[s
 		breakdown.DiskWriteFsyncMS, breakdown.DiskWriteBytes = ms(d), n
 	}
 	waits := map[string]WaitEventSample{}
+	databaseLog := openDatabaseLog(ctx, stack.store.SystemPool().Config().ConnConfig)
+	defer databaseLog.close(ctx)
 	for _, phase := range phases {
 		report.Summary.Phases = append(report.Summary.Phases, phase.Name)
 		for _, slo := range HotPaths() {
@@ -156,7 +158,11 @@ func RunLiveLoadWithObservations(profile string, samples int, observations map[s
 				sampler = startWaitEventSampler(ctx, stack.store.SystemPool().Config().ConnConfig, 20*time.Millisecond)
 			}
 			acceptance := liveAcceptanceSLO(profile, slo)
+			logBefore := databaseLog.position(ctx)
+			hostBefore, hostReadable := readHostCounters(procRoot)
 			result := measure(acceptance, op, phase.Samples, observations[slo.HotPath])
+			result.Window.Host = hostPressureSince(procRoot, hostBefore, hostReadable)
+			result.Window.DatabaseLog = logBefore.to(databaseLog.position(ctx))
 			result.MinThroughputPerSecond = acceptance.MinThroughputPerSecond
 			if sampler != nil {
 				waits[phase.Name] = sampler.finish()
