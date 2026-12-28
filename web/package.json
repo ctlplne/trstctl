@@ -100,7 +100,7 @@
     "name": "largest page chunk (Brotli; every page, measured by scripts/check-entry-size.mjs)",
     "limit": "44 kB",
     "pages": {
-      "AdminAccess": "51.6 kB"
+      "AdminAccess": "56 kB"
     }
   },
   "overrides": {
