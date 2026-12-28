@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"trstctl.com/trstctl/ee/accessreviews"
 	"trstctl.com/trstctl/ee/billing"
 	"trstctl.com/trstctl/ee/cmdbsync"
 	"trstctl.com/trstctl/ee/estate"
@@ -548,6 +549,79 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		entry(pamcases.EventLooked, 1,
 			typedLicensedPrivacyPolicy[pamcases.Looked](
 				licensedPrivacyRule("/by", events.PrivacyFieldIdentityExact),
+			)),
+
+		// Recurring access reviews. People are reviewed, review, decide and answer
+		// for exceptions; what a row says and what somebody typed may name them.
+		entry(accessreviews.EventCampaignDefined, 1,
+			typedLicensedPrivacyPolicy[accessreviews.CampaignDefined](
+				licensedPrivacyRule("/requested_by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/definition/escalate_to", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/definition/reviewers/*/subjects/*", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/definition/name", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/definition/scope/value", events.PrivacyFieldSubjectToken),
+			)),
+		entry(accessreviews.EventCampaignStopped, 1, rejectingTypedLicensedPrivacyPolicy[accessreviews.CampaignRef]()),
+		entry(accessreviews.EventRoundStarted, 1, rejectingTypedLicensedPrivacyPolicy[accessreviews.RoundStarted]()),
+		entry(accessreviews.EventItemsAdded, 1,
+			typedLicensedPrivacyPolicy[accessreviews.ItemsAdded](
+				licensedPrivacyRule("/items/*/holder", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/items/*/reviewer", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/items/*/concerned/*", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/items/*/access_ref", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/items/*/display_name", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/items/*/resource", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/items/*/entitlement", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/items/*/facts/*", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/items/*/reviewer_rule", events.PrivacyFieldSubjectToken),
+				licensedPrivacyRule("/items/*/previous_decision", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(accessreviews.EventRoundOpened, 1,
+			typedLicensedPrivacyPolicy[accessreviews.RoundOpened](
+				licensedPrivacyRule("/problems/*", events.PrivacyFieldSubjectToken),
+			)),
+		entry(accessreviews.EventItemsDecided, 1,
+			typedLicensedPrivacyPolicy[accessreviews.ItemsDecided](
+				licensedPrivacyRule("/decisions/*/decided_by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/decisions/*/on_behalf_of", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/decisions/*/exception/accountable", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/decisions/*/reason", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/decisions/*/exception/control", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(accessreviews.EventItemsReassigned, 1,
+			typedLicensedPrivacyPolicy[accessreviews.ItemsReassigned](
+				licensedPrivacyRule("/reviewer", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/reviewer_rule", events.PrivacyFieldSubjectToken),
+			)),
+		entry(accessreviews.EventWithdrawalChecked, 1,
+			typedLicensedPrivacyPolicy[accessreviews.WithdrawalChecked](
+				licensedPrivacyRule("/carried_by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/detail", events.PrivacyFieldSubjectToken),
+			)),
+		entry(accessreviews.EventNoticeSent, 1, rejectingTypedLicensedPrivacyPolicy[accessreviews.NoticeSent]()),
+		entry(accessreviews.EventRoundClosed, 1,
+			typedLicensedPrivacyPolicy[accessreviews.RoundClosed](
+				licensedPrivacyRule("/closed_by", events.PrivacyFieldIdentityExact),
+			)),
+		entry(accessreviews.EventDelegationSet, 1,
+			typedLicensedPrivacyPolicy[accessreviews.DelegationSet](
+				licensedPrivacyRule("/reviewer", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/delegate", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/created_by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(accessreviews.EventDelegationEnded, 1, rejectingTypedLicensedPrivacyPolicy[accessreviews.DelegationRef]()),
+		entry(accessreviews.EventExceptionAsked, 1, rejectingTypedLicensedPrivacyPolicy[accessreviews.ExceptionRef]()),
+		entry(accessreviews.EventExceptionRenewed, 1,
+			typedLicensedPrivacyPolicy[accessreviews.ExceptionRenewed](
+				licensedPrivacyRule("/accountable", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/granted_by", events.PrivacyFieldIdentityExact),
+				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
+				licensedPrivacyRule("/control", events.PrivacyFieldFreeTextClear),
+			)),
+		entry(accessreviews.EventExceptionEnded, 1,
+			typedLicensedPrivacyPolicy[accessreviews.ExceptionRef](
+				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
 			)),
 
 		// The PCAS succession vocabulary registers its own policies next to its

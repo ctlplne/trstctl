@@ -291,6 +291,8 @@ var providerWorkRefusedPermissions = []authz.Permission{
 	authz.ChangesWrite, authz.SecretsMembersManage,
 	// What an organization shares with a center, and who reads the estate, stays with it.
 	authz.EstateManage,
+	// Who decides an access review is the customer's reviewer.
+	authz.AccessReview,
 }
 
 const providerWorkRefusal = "a provider's work session cannot approve requests, change who gets in, " +

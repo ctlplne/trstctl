@@ -101,7 +101,7 @@ type windowsProof struct {
 
 func (p *windowsProof) run(name string, args ...string) string {
 	p.t.Helper()
-	out, err := exec.Command(name, args...).CombinedOutput() // #nosec G204 -- the test runs this machine's tools and the programs it built (CWE-78)
+	out, err := exec.Command(name, args...).CombinedOutput() // #nosec G204 G702 -- the test runs this machine's tools and the programs it built (CWE-78)
 	if err != nil {
 		p.t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
 	}
@@ -109,7 +109,7 @@ func (p *windowsProof) run(name string, args ...string) string {
 }
 
 func (p *windowsProof) show(name string, args ...string) {
-	out, err := exec.Command(name, args...).CombinedOutput() // #nosec G204 -- the test runs this machine's tools and the programs it built (CWE-78)
+	out, err := exec.Command(name, args...).CombinedOutput() // #nosec G204 G702 -- the test runs this machine's tools and the programs it built (CWE-78)
 	p.t.Logf("$ %s %s (%v)\n%s", name, strings.Join(args, " "), err, out)
 }
 
@@ -299,7 +299,7 @@ func TestWindowsServiceUpgradeProof(t *testing.T) {
 	write := func(name string, content []byte) string {
 		t.Helper()
 		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { // #nosec G703 -- a folder that this test made (CWE-22)
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, content, 0o600); err != nil { // #nosec G703 -- under the folder that this test made (CWE-22)
@@ -336,7 +336,7 @@ func TestWindowsServiceUpgradeProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyPath, certPath := filepath.Join(dir, "state", "agent.key"), filepath.Join(dir, "state", "agent.crt")
-	if err := os.MkdirAll(filepath.Dir(keyPath), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0o700); err != nil { // #nosec G703 -- a folder that this test made (CWE-22)
 		t.Fatal(err)
 	}
 	if err := identity.Save(keyPath, certPath); err != nil {
@@ -364,7 +364,7 @@ func TestWindowsServiceUpgradeProof(t *testing.T) {
 	}
 	p.build("v9.2.0", "crashes")
 	p.build("v9.3.0", "mute")
-	installed, err := os.ReadFile(filepath.Join(dir, "releases", "v9.0.0", "agent.exe")) // #nosec G304 -- built by this test (CWE-22)
+	installed, err := os.ReadFile(filepath.Join(dir, "releases", "v9.0.0", "agent.exe")) // #nosec G304 G703 -- built by this test (CWE-22)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +382,7 @@ func TestWindowsServiceUpgradeProof(t *testing.T) {
 		_ = os.RemoveAll(p.layout.Root)
 		_ = os.Remove(upgradeguard.DefaultConsentFile())
 		time.Sleep(3 * time.Second)
-		_ = os.RemoveAll(dir)
+		_ = os.RemoveAll(dir) // #nosec G703 -- the folder that this test made (CWE-22)
 	})
 	p.closeToOthers(dir)
 	// The owner's consent, then the service.

@@ -28901,6 +28901,10 @@ export const messages = {
     defaultMessage: "API playground",
     description: "Contextual navigation item for the answer-first API playground.",
   },
+  "nav.item.accessCampaigns": {
+    defaultMessage: "Recurring reviews",
+    description: "Menu entry of the paid page for access reviews that come back on a schedule.",
+  },
   "nav.item.accessCases": { defaultMessage: "Access cases", description: "Menu entry of the paid page for cases of privileged access." },
   "nav.item.cmdbSync": { defaultMessage: "ServiceNow sync", description: "Menu entry of the paid page that keeps ServiceNow records right." },
   "nav.item.estate": { defaultMessage: "Several installations", description: "Menu entry of the paid page for several installations." },

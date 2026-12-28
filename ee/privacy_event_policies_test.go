@@ -11,6 +11,7 @@ import (
 	"trstctl.com/trstctl/internal/eventstest"
 
 	enterprise "trstctl.com/trstctl/ee"
+	"trstctl.com/trstctl/ee/accessreviews"
 	"trstctl.com/trstctl/ee/cmdbsync"
 	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
@@ -184,6 +185,21 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: pamcases.EventReviewed, SchemaVersion: 1},
 		{EventType: pamcases.EventReopened, SchemaVersion: 1},
 		{EventType: pamcases.EventLooked, SchemaVersion: 1},
+		{EventType: accessreviews.EventCampaignDefined, SchemaVersion: 1},
+		{EventType: accessreviews.EventCampaignStopped, SchemaVersion: 1},
+		{EventType: accessreviews.EventRoundStarted, SchemaVersion: 1},
+		{EventType: accessreviews.EventItemsAdded, SchemaVersion: 1},
+		{EventType: accessreviews.EventRoundOpened, SchemaVersion: 1},
+		{EventType: accessreviews.EventItemsDecided, SchemaVersion: 1},
+		{EventType: accessreviews.EventItemsReassigned, SchemaVersion: 1},
+		{EventType: accessreviews.EventWithdrawalChecked, SchemaVersion: 1},
+		{EventType: accessreviews.EventNoticeSent, SchemaVersion: 1},
+		{EventType: accessreviews.EventRoundClosed, SchemaVersion: 1},
+		{EventType: accessreviews.EventDelegationSet, SchemaVersion: 1},
+		{EventType: accessreviews.EventDelegationEnded, SchemaVersion: 1},
+		{EventType: accessreviews.EventExceptionAsked, SchemaVersion: 1},
+		{EventType: accessreviews.EventExceptionRenewed, SchemaVersion: 1},
+		{EventType: accessreviews.EventExceptionEnded, SchemaVersion: 1},
 		// PCAS succession events register their policies in internal/succession/orchestrator.
 	}
 }

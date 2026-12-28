@@ -199,6 +199,7 @@ nav:
       - Several installations: features/several-installations.md
       - ServiceNow sync: features/servicenow-sync.md
       - Privileged access cases: features/privileged-access-cases.md
+      - Recurring access reviews: features/recurring-access-reviews.md
       - Issuance and certificate authorities: features/issuance-and-cas.md
       - ACME and DNS validation: features/acme-and-dns.md
       - Enrollment protocols: features/enrollment-protocols.md

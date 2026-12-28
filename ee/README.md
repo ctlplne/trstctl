@@ -54,6 +54,10 @@ What a customer needs to see, approve and end its provider's access stays in `we
 
 ## Packages (`ls ee/`)
 
+- `ee/accessreviews`: recurring access reviews (`access_campaigns`): campaigns and rounds,
+  reviewers by rule, delegation, reminders, exceptions, checked withdrawals and the signed result.
+  A review that somebody starts by hand stays core.
+
 - `ee/auditcompliance`: timestamp anchoring and retention execution, attached under
   `FeatureAuditCompliance`. Plain signed export, checkpoint recovery, offline
   verification, and non-audit privacy retention remain core.

@@ -143,6 +143,7 @@ type API struct {
 	estate             EstateService
 	cmdbSync           CMDBSyncService
 	pamCases           PAMCaseService
+	accessCampaigns    AccessCampaignService
 	supportCatalog     EnterpriseSupportCatalogSource
 	scim               *SCIMConfig
 
@@ -542,6 +543,7 @@ type config struct {
 	estate                      EstateService
 	cmdbSync                    CMDBSyncService
 	pamCases                    PAMCaseService
+	accessCampaigns             AccessCampaignService
 	supportCatalog              EnterpriseSupportCatalogSource
 	tsaCertificates             TSACertificateManager
 	featureObserver             func(feature, action, outcome string, seconds float64)
@@ -937,6 +939,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		estate:                      cfg.estate,
 		cmdbSync:                    cfg.cmdbSync,
 		pamCases:                    cfg.pamCases,
+		accessCampaigns:             cfg.accessCampaigns,
 		supportCatalog:              cfg.supportCatalog,
 		tsaCertificates:             cfg.tsaCertificates,
 	}
@@ -1120,6 +1123,10 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	a.mux = mux
 	if a.orch != nil {
 		a.orch.GovernAuthority(orchestrator.AuthorityRules{TwoPeople: a.governsChanges(), Roles: a.roles})
+	}
+	// A licensed worker acts through this API's rules (see access_campaigns.go).
+	if svc, ok := a.accessCampaigns.(interface{ Attach(*API) }); ok {
+		svc.Attach(a)
 	}
 	return a
 }
@@ -2202,6 +2209,7 @@ func (a *API) routes() []route {
 	routes = append(routes, a.estateRoutes()...)              // see estate.go
 	routes = append(routes, a.cmdbSyncRoutes()...)            // see cmdbsync.go
 	routes = append(routes, a.pamCaseRoutes()...)             // see pamcases.go
+	routes = append(routes, a.accessCampaignRoutes()...)      // see access_campaigns.go
 	routes = append(routes, a.pamAccountFlagRoutes()...)      // see pam_account_flags.go
 	routes = append(routes, a.nhiReviewResultRoutes()...)     // see nhi_access_review_generate.go
 	routes = append(routes, a.pamDiscoveryRoutes()...)        // see pam_discovery.go

@@ -56,7 +56,11 @@ const (
 	FeatureCMDBSync Feature = "cmdb_sync"
 	// FeaturePAMCases is the investigation of privileged access as a case.
 	// Opening, verifying, exporting and holding a recording stay in Community.
-	FeaturePAMCases        Feature = "pam_cases"
+	FeaturePAMCases Feature = "pam_cases"
+	// FeatureAccessCampaigns is access reviews that come back on a schedule, with
+	// reviewers by rule, exceptions and proof of withdrawal. A review that
+	// somebody starts by hand is free.
+	FeatureAccessCampaigns Feature = "access_campaigns"
 	FeatureProviderPlane   Feature = "provider_plane"
 	FeatureMetering        Feature = "metering"
 	FeatureWhiteLabel      Feature = "white_label"
@@ -67,7 +71,7 @@ const (
 // families (PCAS, AGID, XREC, VDEC) and PQC are not features: they ship in the
 // BSL core and attach in every build (cmd/trstctl/attach_families.go).
 var tierFeatures = map[Tier][]Feature{
-	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync, FeaturePAMCases},
+	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync, FeaturePAMCases, FeatureAccessCampaigns},
 	TierProvider:   {FeatureProviderPlane, FeatureMetering, FeatureWhiteLabel, FeatureSiloedIsolation},
 }
 

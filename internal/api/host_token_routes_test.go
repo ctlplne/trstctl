@@ -42,6 +42,8 @@ func TestEveryAuthorityWriteAnswersForTheHostToken(t *testing.T) {
 		"openAgentUpgradeCampaign": operating, "resumeAgentUpgradeCampaign": operating, "pauseAgentUpgradeCampaign": operating,
 		"cancelAgentUpgradeCampaign": operating, "assignAgentUpgradeRing": operating, "autoAssignAgentUpgradeRings": operating,
 		"startNHIReviewCampaign": records, "generateNHIReviewCampaign": records, "retryNHIReviewRevocation": records, "acknowledgeRestoreNotice": records,
+		"createAccessCampaign": records, "startAccessCampaignRound": records, "reassignAccessCampaignItems": records,
+		"stopAccessCampaign": ends, "closeAccessCampaignRound": ends, "retryAccessCampaignWithdrawal": ends,
 		"createAccessChangeRequest": "asks for a change that somebody else decides",
 		"applySecretPromotion":      secrets, "applySecretRestore": secrets,
 		"requestSSHTrustFleetApproval": "asks for a decision that somebody else takes",

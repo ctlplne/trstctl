@@ -325,6 +325,9 @@ const (
 	ArtifactEstateEvidence = "trstctl.audit-evidence/estate-evidence/v1"
 	// ArtifactPAMCaseExport is a privileged access case as handed to an auditor.
 	ArtifactPAMCaseExport = "trstctl.audit-evidence/pam-case-export/v1"
+	// ArtifactAccessCampaignResult signs what one round of a recurring access
+	// review came to.
+	ArtifactAccessCampaignResult = "trstctl.audit-evidence/access-campaign-result/v1"
 )
 
 // GenerateRSASigningKey generates a 2048-bit RSA signing key tagged with kid.

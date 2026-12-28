@@ -221,6 +221,24 @@ Outside `ee/`:
 | `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
 | `internal/cli/case_verify.go` | stays | Checking a case export is free, for whoever receives one. |
 
+## recurring access reviews
+
+Feature `access_campaigns`, in Enterprise and Provider / MSP.
+
+Code under `ee/`:
+
+- `ee/accessreviews`
+
+Outside `ee/`:
+
+| Path | State | Why |
+| --- | --- | --- |
+| `internal/api/access_campaigns.go` | stays | Routes and the refusal; the work is ee/accessreviews. |
+| `internal/api/openapi_access_campaigns.go` | stays | The wire shapes of the routes, so that the contract and the clients are the same in every build. |
+| `internal/api/access_withdrawal.go` | stays | Taking one access away and checking that it is gone uses the free rules for people, keys, identities and accounts. |
+| `internal/cli/command.go` | stays | The command line catalog holds names only; the server behind each route refuses without a license. |
+| `internal/cli/access_campaign_verify.go` | stays | Checking a saved review result is free, for whoever receives one. |
+
 ## Provider plane
 
 Feature `provider_plane`, in Provider / MSP.

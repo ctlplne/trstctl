@@ -21,6 +21,11 @@ export const paidConsole: PaidConsole = {
     },
     { path: "/cmdb-sync", plane: "shell", load: () => import("./pages/CmdbSync").then((page) => ({ default: page.CmdbSync })) },
     { path: "/admin/privileged-access/cases", plane: "shell", load: () => import("./pages/Cases").then((page) => ({ default: page.Cases })) },
+    {
+      path: "/access/campaigns",
+      plane: "shell",
+      load: () => import("./pages/AccessCampaigns").then((page) => ({ default: page.AccessCampaigns })),
+    },
     { path: "/estate", plane: "shell", load: () => import("./pages/Estate").then((page) => ({ default: page.Estate })) },
   ],
   navigation: [
@@ -40,6 +45,11 @@ export const paidConsole: PaidConsole = {
         mode: "real",
         featureIds: ["F8"],
       },
+    },
+    {
+      space: "platform",
+      group: "nav.group.governAdminister",
+      item: { to: "/access/campaigns", under: "/policy", labelKey: "nav.item.accessCampaigns", icon: "approval", mode: "real", featureIds: ["F62"] },
     },
     {
       space: "platform",

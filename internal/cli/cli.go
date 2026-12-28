@@ -328,6 +328,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runEstateVerifyEvidence(rest[2:], stdout, stderr)
 	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"access", "campaigns", "verify-result"}) {
+		if commandHelpRequested(rest[3:]) {
+			accessCampaignVerifyUsage(stdout)
+			return 0
+		}
+		return runAccessCampaignVerify(rest[3:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"cbom", "verify-cyclonedx"}) {
 		if commandHelpRequested(rest[2:]) {
 			cbomVerifyCycloneDXUsage(stdout)

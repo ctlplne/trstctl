@@ -92,6 +92,9 @@ const (
 	// DestinationBillingSync carries the Provider billing sync's held and
 	// failed period alerts (MSP-2).
 	DestinationBillingSync = "notification.billing_sync"
+	// DestinationAccessReview asks a reviewer, or whom the review escalates to,
+	// about rows of a recurring access review.
+	DestinationAccessReview = "notification.access_review"
 )
 
 // Alert kinds.
@@ -244,6 +247,9 @@ const (
 	// row. It goes out through the other channels of the installation, since the failing
 	// one cannot carry it.
 	KindChannelFailing = "notification.channel_failing"
+	// KindAccessReviewWaiting tells one person which access review rows or
+	// exceptions wait for them.
+	KindAccessReviewWaiting = "access.review_waiting"
 )
 
 // Alert severity tiers. Low is the safe fallback tier for unknown or missing

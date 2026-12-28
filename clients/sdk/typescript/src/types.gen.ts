@@ -333,6 +333,177 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access/campaign-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the rows that wait for your decision, in every open round */
+        get: operations["listAccessCampaignQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/campaign-rounds/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one round: every row with its facts, reviewer, decision and proof */
+        get: operations["getAccessCampaignRound"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/campaign-rounds/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a round now and apply what happens to the rows that nobody decided */
+        post: operations["closeAccessCampaignRound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/campaign-rounds/{id}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide several rows of a round that wait for you */
+        post: operations["decideAccessCampaignItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/campaign-rounds/{id}/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give waiting rows to another reviewer, with a reason */
+        post: operations["reassignAccessCampaignItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/campaign-rounds/{id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the signed result of a round: decisions, exceptions, withdrawals with their proof and what stayed open */
+        get: operations["getAccessCampaignResult"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/campaign-rounds/{id}/withdrawals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take away, with your own rights, access that a round decided to withdraw and that is still there */
+        post: operations["retryAccessCampaignWithdrawal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/campaigns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the recurring access reviews and their rounds */
+        get: operations["listAccessCampaigns"];
+        put?: never;
+        /** Create an access review that repeats: its scope, reviewers, timing and what happens to what nobody decides */
+        post: operations["createAccessCampaign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/campaigns/{id}/rounds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a round now instead of waiting for its date */
+        post: operations["startAccessCampaignRound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/campaigns/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start no further rounds; an open round goes on to its end */
+        post: operations["stopAccessCampaign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/access/cases": {
         parameters: {
             query?: never;
@@ -638,6 +809,41 @@ export interface paths {
         /** Reveal an approved check-out's credential once to its requester; checking in or its deadline rotates it */
         post: operations["revealPAMCheckout"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/delegations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List who decides for whom while they are away */
+        get: operations["listAccessDelegations"];
+        put?: never;
+        /** Name who decides for a reviewer who is away, with a reason and an end */
+        post: operations["createAccessDelegation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/delegations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** End a delegation at once */
+        delete: operations["endAccessDelegation"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1220,6 +1426,40 @@ export interface paths {
         /** Replace named emergency responders as an independent access approver and target custodian; the author cannot name themselves */
         put: operations["setPAMEmergencyResponders"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List access that stays although it was not approved by the rule: who answers for it, why, until when and what protects instead */
+        get: operations["listAccessExceptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/exceptions/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Renew an exception with a new end, or end it so that the access is withdrawn */
+        post: operations["answerAccessException"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17056,6 +17296,37 @@ export interface components {
             };
             ended_sessions: components["schemas"]["PAMSession"][];
         };
+        AccessCampaign: {
+            /** Format: date-time */
+            created_at: string;
+            definition: components["schemas"]["AccessCampaignRequest"];
+            id: string;
+            /** Format: date-time */
+            next_start?: string;
+            requested_by: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            requested_by_person?: string;
+            rounds?: components["schemas"]["AccessRoundSummary"][];
+            /** Format: date-time */
+            stopped_at?: string;
+        };
+        AccessCampaignList: {
+            items: components["schemas"]["AccessCampaign"][];
+        };
+        AccessCampaignRequest: {
+            escalate_days?: number;
+            escalate_to: string;
+            every_months: number;
+            /** Format: date-time */
+            first_start?: string;
+            name: string;
+            remind_days?: number;
+            reviewers: components["schemas"]["AccessReviewerRule"][];
+            scope: components["schemas"]["AccessScope"];
+            /** @enum {string} */
+            undecided?: "leave" | "withdraw";
+            window_days?: number;
+        };
         AccessChangeDecision: {
             approver_subject: string;
             /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
@@ -17135,6 +17406,252 @@ export interface components {
         AccessChangeRequestList: {
             items: components["schemas"]["AccessChangeRequest"][];
             next_cursor?: string;
+        };
+        AccessDecision: {
+            accountable?: string;
+            control?: string;
+            /** @enum {string} */
+            decision: "keep" | "withdraw" | "exception";
+            /** Format: date-time */
+            ends_at?: string;
+            item_id: string;
+            reason?: string;
+        };
+        AccessDecisions: {
+            decided: string[];
+            refused: components["schemas"]["AccessRefusedRow"][];
+        };
+        AccessDecisionsRequest: {
+            decisions: components["schemas"]["AccessDecision"][];
+        };
+        AccessDelegation: {
+            active: boolean;
+            created_by: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            created_by_person?: string;
+            delegate: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: date-time */
+            from: string;
+            id: string;
+            reason: string;
+            reviewer: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            reviewer_person?: string;
+            /** Format: date-time */
+            until: string;
+        };
+        AccessDelegationList: {
+            items: components["schemas"]["AccessDelegation"][];
+        };
+        AccessDelegationRequest: {
+            delegate: string;
+            /** Format: date-time */
+            from?: string;
+            reason: string;
+            reviewer?: string;
+            /** Format: date-time */
+            until: string;
+        };
+        AccessException: {
+            access_ref: string;
+            accountable: string;
+            /** Format: date-time */
+            asked_at?: string;
+            control: string;
+            display_name: string;
+            end_reason?: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: date-time */
+            ends_at: string;
+            /** Format: date-time */
+            granted_at: string;
+            granted_by: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            granted_by_person?: string;
+            id: string;
+            item_id: string;
+            reason: string;
+            round_id: string;
+        };
+        AccessExceptionAnswer: {
+            accountable?: string;
+            /** @enum {string} */
+            answer: "renew" | "end";
+            control?: string;
+            /** Format: date-time */
+            ends_at?: string;
+            reason: string;
+        };
+        AccessExceptionList: {
+            items: components["schemas"]["AccessException"][];
+        };
+        AccessItem: {
+            access_ref: string;
+            by_default?: boolean;
+            carried_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            carried_by_person?: string;
+            change: string;
+            /** Format: date-time */
+            checked_at?: string;
+            /** Format: date-time */
+            decided_at?: string;
+            decided_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            decided_by_person?: string;
+            /** @enum {string} */
+            decision?: "keep" | "withdraw" | "exception";
+            display_name: string;
+            entitlement: string;
+            exception_id?: string;
+            facts: string[];
+            holder?: string;
+            item_id: string;
+            /** @enum {string} */
+            kind: "person" | "role" | "access_key" | "machine" | "privileged_account" | "secrets_project";
+            /** Format: date-time */
+            last_used_at?: string;
+            on_behalf_of?: string;
+            owner_record?: string;
+            previous_decision?: string;
+            reason?: string;
+            resource: string;
+            reviewer?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            reviewer_person?: string;
+            reviewer_rule: string;
+            /** @enum {string} */
+            risk: "high" | "medium" | "low";
+            round_id: string;
+            /** Format: date-time */
+            since?: string;
+            /** @enum {string} */
+            withdrawal?: "due" | "open" | "proven";
+            withdrawal_detail?: string;
+        };
+        AccessQueue: {
+            exceptions: components["schemas"]["AccessException"][];
+            items: components["schemas"]["AccessQueueRow"][];
+        };
+        AccessQueueRow: {
+            access_ref: string;
+            by_default?: boolean;
+            campaign_name: string;
+            carried_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            carried_by_person?: string;
+            change: string;
+            /** Format: date-time */
+            checked_at?: string;
+            /** Format: date-time */
+            decided_at?: string;
+            decided_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            decided_by_person?: string;
+            /** @enum {string} */
+            decision?: "keep" | "withdraw" | "exception";
+            display_name: string;
+            /** Format: date-time */
+            ends_at: string;
+            entitlement: string;
+            exception_id?: string;
+            facts: string[];
+            holder?: string;
+            item_id: string;
+            /** @enum {string} */
+            kind: "person" | "role" | "access_key" | "machine" | "privileged_account" | "secrets_project";
+            /** Format: date-time */
+            last_used_at?: string;
+            on_behalf_of?: string;
+            owner_record?: string;
+            previous_decision?: string;
+            reason?: string;
+            resource: string;
+            reviewer?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            reviewer_person?: string;
+            reviewer_rule: string;
+            /** @enum {string} */
+            risk: "high" | "medium" | "low";
+            round_id: string;
+            /** Format: date-time */
+            since?: string;
+            /** @enum {string} */
+            withdrawal?: "due" | "open" | "proven";
+            withdrawal_detail?: string;
+        };
+        AccessReassignRequest: {
+            item_ids: string[];
+            reason: string;
+            reviewer: string;
+        };
+        AccessRefusedRow: {
+            item_id: string;
+            why: string;
+        };
+        AccessReviewerRule: {
+            /** @enum {string} */
+            kind: "owner" | "manager" | "named" | "role";
+            role?: string;
+            subjects?: string[];
+        };
+        AccessRound: {
+            campaign_id: string;
+            campaign_name: string;
+            /** Format: date-time */
+            closed_at?: string;
+            closed_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            closed_by_person?: string;
+            counts?: components["schemas"]["AccessRoundCounts"];
+            /** Format: date-time */
+            ends_at: string;
+            id: string;
+            items: components["schemas"]["AccessItem"][];
+            number: number;
+            problems: string[];
+            /** Format: date-time */
+            started_at: string;
+            /** @enum {string} */
+            state: "collecting" | "open" | "closed";
+        };
+        AccessRoundCounts: {
+            excepted: number;
+            kept: number;
+            proven_gone: number;
+            rows: number;
+            still_open: number;
+            waiting: number;
+            withdrawn: number;
+        };
+        AccessRoundRequest: {
+            /** Format: date-time */
+            ends_at?: string;
+        };
+        AccessRoundResult: {
+            artifact: string;
+            result: Record<string, never>;
+            signature: string;
+        };
+        AccessRoundSummary: {
+            campaign_id: string;
+            /** Format: date-time */
+            closed_at?: string;
+            closed_by?: string;
+            /** @description The name and address that this person's sign-in brought. Present when known and the caller may read people. */
+            closed_by_person?: string;
+            counts?: components["schemas"]["AccessRoundCounts"];
+            /** Format: date-time */
+            ends_at: string;
+            id: string;
+            number: number;
+            /** Format: date-time */
+            started_at: string;
+            /** @enum {string} */
+            state: "collecting" | "open" | "closed";
         };
         AccessRun: {
             bundle_ids: string[];
@@ -17268,6 +17785,15 @@ export interface components {
             permissions?: string[];
             principal?: string;
             ttl_seconds?: number;
+        };
+        AccessScope: {
+            kinds?: ("person" | "role" | "access_key" | "machine" | "privileged_account" | "secrets_project")[];
+            /** @enum {string} */
+            type: "organization" | "department" | "application" | "administrators";
+            value?: string;
+        };
+        AccessWithdrawalRequest: {
+            item_id: string;
         };
         ActiveActiveIssuancePlan: {
             architecture_invariants: string[];
@@ -40302,6 +40828,481 @@ export interface operations {
             };
         };
     };
+    listAccessCampaignQueue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessQueue"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getAccessCampaignRound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRound"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    closeAccessCampaignRound: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRound"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decideAccessCampaignItems: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessDecisionsRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessDecisions"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reassignAccessCampaignItems: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessReassignRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRound"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getAccessCampaignResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRoundResult"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retryAccessCampaignWithdrawal: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessWithdrawalRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRound"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listAccessCampaigns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCampaignList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createAccessCampaign: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessCampaignRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCampaign"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startAccessCampaignRound: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRoundRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRound"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    stopAccessCampaign: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCampaign"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPAMCases: {
         parameters: {
             query?: never;
@@ -41254,6 +42255,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PAMCheckoutReveal"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listAccessDelegations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessDelegationList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createAccessDelegation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessDelegationRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessDelegation"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endAccessDelegation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessDelegation"];
                 };
             };
             /** @description client error */
@@ -42967,6 +44094,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PAMEmergencyResponders"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listAccessExceptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessExceptionList"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answerAccessException: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessExceptionAnswer"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessException"];
                 };
             };
             /** @description client error */

@@ -24,7 +24,7 @@ import (
 var signInFields = map[string]bool{
 	"acknowledged_by": true, "actioned_by": true, "activated_by": true, "actor": true, "added_by": true, "agreed_by": true, "approved_by": true,
 	"approver": true, "approver_subject": true, "approvers": true, "assigned_by": true, "assignee": true,
-	"attached_by": true, "by": true, "ceremony_approved_by": true, "ceremony_opened_by": true, "closed_by": true, "consent_by": true,
+	"attached_by": true, "by": true, "carried_by": true, "ceremony_approved_by": true, "ceremony_opened_by": true, "closed_by": true, "consent_by": true,
 	"created_by": true, "cut_over_by": true, "decided_by": true, "decision_by": true, "declared_by": true,
 	"defined_by": true, "disabled_by": true, "enabled_by": true, "ended_by": true, "explained_by": true, "granted_by": true,
 	"imported_by": true, "installed_by": true, "issued_by": true, "last_transition_actor": true, "linked_by": true,

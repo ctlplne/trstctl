@@ -1649,6 +1649,46 @@ AccessBundleStandingApprovalRevoked = TypedDict(
     total=False,
 )
 
+AccessCampaign = TypedDict(
+    'AccessCampaign',
+    {
+        'created_at': str,
+        'definition': dict[str, Any],
+        'id': str,
+        'next_start': str,
+        'requested_by': str,
+        'requested_by_person': str,
+        'rounds': list[dict[str, Any]],
+        'stopped_at': str,
+    },
+    total=False,
+)
+
+AccessCampaignList = TypedDict(
+    'AccessCampaignList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessCampaignRequest = TypedDict(
+    'AccessCampaignRequest',
+    {
+        'escalate_days': int,
+        'escalate_to': str,
+        'every_months': int,
+        'first_start': str,
+        'name': str,
+        'remind_days': int,
+        'reviewers': list[dict[str, Any]],
+        'scope': dict[str, Any],
+        'undecided': str,
+        'window_days': int,
+    },
+    total=False,
+)
+
 AccessChangeDecision = TypedDict(
     'AccessChangeDecision',
     {
@@ -1739,6 +1779,301 @@ AccessChangeRequestList = TypedDict(
     total=False,
 )
 
+AccessDecision = TypedDict(
+    'AccessDecision',
+    {
+        'accountable': str,
+        'control': str,
+        'decision': str,
+        'ends_at': str,
+        'item_id': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+AccessDecisions = TypedDict(
+    'AccessDecisions',
+    {
+        'decided': list[str],
+        'refused': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessDecisionsRequest = TypedDict(
+    'AccessDecisionsRequest',
+    {
+        'decisions': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessDelegation = TypedDict(
+    'AccessDelegation',
+    {
+        'active': bool,
+        'created_by': str,
+        'created_by_person': str,
+        'delegate': str,
+        'ended_at': str,
+        'from': str,
+        'id': str,
+        'reason': str,
+        'reviewer': str,
+        'reviewer_person': str,
+        'until': str,
+    },
+    total=False,
+)
+
+AccessDelegationList = TypedDict(
+    'AccessDelegationList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessDelegationRequest = TypedDict(
+    'AccessDelegationRequest',
+    {
+        'delegate': str,
+        'from': str,
+        'reason': str,
+        'reviewer': str,
+        'until': str,
+    },
+    total=False,
+)
+
+AccessException = TypedDict(
+    'AccessException',
+    {
+        'access_ref': str,
+        'accountable': str,
+        'asked_at': str,
+        'control': str,
+        'display_name': str,
+        'end_reason': str,
+        'ended_at': str,
+        'ends_at': str,
+        'granted_at': str,
+        'granted_by': str,
+        'granted_by_person': str,
+        'id': str,
+        'item_id': str,
+        'reason': str,
+        'round_id': str,
+    },
+    total=False,
+)
+
+AccessExceptionAnswer = TypedDict(
+    'AccessExceptionAnswer',
+    {
+        'accountable': str,
+        'answer': str,
+        'control': str,
+        'ends_at': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+AccessExceptionList = TypedDict(
+    'AccessExceptionList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessItem = TypedDict(
+    'AccessItem',
+    {
+        'access_ref': str,
+        'by_default': bool,
+        'carried_by': str,
+        'carried_by_person': str,
+        'change': str,
+        'checked_at': str,
+        'decided_at': str,
+        'decided_by': str,
+        'decided_by_person': str,
+        'decision': str,
+        'display_name': str,
+        'entitlement': str,
+        'exception_id': str,
+        'facts': list[str],
+        'holder': str,
+        'item_id': str,
+        'kind': str,
+        'last_used_at': str,
+        'on_behalf_of': str,
+        'owner_record': str,
+        'previous_decision': str,
+        'reason': str,
+        'resource': str,
+        'reviewer': str,
+        'reviewer_person': str,
+        'reviewer_rule': str,
+        'risk': str,
+        'round_id': str,
+        'since': str,
+        'withdrawal': str,
+        'withdrawal_detail': str,
+    },
+    total=False,
+)
+
+AccessQueue = TypedDict(
+    'AccessQueue',
+    {
+        'exceptions': list[dict[str, Any]],
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessQueueRow = TypedDict(
+    'AccessQueueRow',
+    {
+        'access_ref': str,
+        'by_default': bool,
+        'campaign_name': str,
+        'carried_by': str,
+        'carried_by_person': str,
+        'change': str,
+        'checked_at': str,
+        'decided_at': str,
+        'decided_by': str,
+        'decided_by_person': str,
+        'decision': str,
+        'display_name': str,
+        'ends_at': str,
+        'entitlement': str,
+        'exception_id': str,
+        'facts': list[str],
+        'holder': str,
+        'item_id': str,
+        'kind': str,
+        'last_used_at': str,
+        'on_behalf_of': str,
+        'owner_record': str,
+        'previous_decision': str,
+        'reason': str,
+        'resource': str,
+        'reviewer': str,
+        'reviewer_person': str,
+        'reviewer_rule': str,
+        'risk': str,
+        'round_id': str,
+        'since': str,
+        'withdrawal': str,
+        'withdrawal_detail': str,
+    },
+    total=False,
+)
+
+AccessReassignRequest = TypedDict(
+    'AccessReassignRequest',
+    {
+        'item_ids': list[str],
+        'reason': str,
+        'reviewer': str,
+    },
+    total=False,
+)
+
+AccessRefusedRow = TypedDict(
+    'AccessRefusedRow',
+    {
+        'item_id': str,
+        'why': str,
+    },
+    total=False,
+)
+
+AccessReviewerRule = TypedDict(
+    'AccessReviewerRule',
+    {
+        'kind': str,
+        'role': str,
+        'subjects': list[str],
+    },
+    total=False,
+)
+
+AccessRound = TypedDict(
+    'AccessRound',
+    {
+        'campaign_id': str,
+        'campaign_name': str,
+        'closed_at': str,
+        'closed_by': str,
+        'closed_by_person': str,
+        'counts': dict[str, Any],
+        'ends_at': str,
+        'id': str,
+        'items': list[dict[str, Any]],
+        'number': int,
+        'problems': list[str],
+        'started_at': str,
+        'state': str,
+    },
+    total=False,
+)
+
+AccessRoundCounts = TypedDict(
+    'AccessRoundCounts',
+    {
+        'excepted': int,
+        'kept': int,
+        'proven_gone': int,
+        'rows': int,
+        'still_open': int,
+        'waiting': int,
+        'withdrawn': int,
+    },
+    total=False,
+)
+
+AccessRoundRequest = TypedDict(
+    'AccessRoundRequest',
+    {
+        'ends_at': str,
+    },
+    total=False,
+)
+
+AccessRoundResult = TypedDict(
+    'AccessRoundResult',
+    {
+        'artifact': str,
+        'result': dict[str, Any],
+        'signature': str,
+    },
+    total=False,
+)
+
+AccessRoundSummary = TypedDict(
+    'AccessRoundSummary',
+    {
+        'campaign_id': str,
+        'closed_at': str,
+        'closed_by': str,
+        'closed_by_person': str,
+        'counts': dict[str, Any],
+        'ends_at': str,
+        'id': str,
+        'number': int,
+        'started_at': str,
+        'state': str,
+    },
+    total=False,
+)
+
 AccessRun = TypedDict(
     'AccessRun',
     {
@@ -1791,6 +2126,24 @@ AccessRunRequest = TypedDict(
         'permissions': list[str],
         'principal': str,
         'ttl_seconds': int,
+    },
+    total=False,
+)
+
+AccessScope = TypedDict(
+    'AccessScope',
+    {
+        'kinds': list[str],
+        'type': str,
+        'value': str,
+    },
+    total=False,
+)
+
+AccessWithdrawalRequest = TypedDict(
+    'AccessWithdrawalRequest',
+    {
+        'item_id': str,
     },
     total=False,
 )

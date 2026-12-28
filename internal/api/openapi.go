@@ -224,6 +224,9 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range estateSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range accessCampaignSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range cmdbSyncSchemas() {
 		schemas[name] = schema
 	}

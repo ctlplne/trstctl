@@ -25,6 +25,7 @@ func TestEESystemPoolProductionUseInventory(t *testing.T) {
 		"whitelabel/pgstore.go":             {1, "a request on a custom domain names no organization yet; the host identifies it, and only presentation is read"},
 		"federation/checkpoints.go":         {1, "replication cursors are positions of the deployment, not rows of an organization"},
 		"governance/misuse/misuse.go":       {1, "a rebuild clears the whole findings read model before it replays"},
+		"accessreviews/events.go":           {1, "a rebuild clears the whole read model of the recurring access reviews before it replays"},
 		"cmdbsync/events.go":                {1, "a rebuild clears the whole read model of the ServiceNow sync before it replays"},
 		"estate/events.go":                  {1, "a rebuild clears the whole read model of the estate before it replays"},
 		"pamcases/events.go":                {1, "a rebuild clears the whole read model of the cases before it replays"},

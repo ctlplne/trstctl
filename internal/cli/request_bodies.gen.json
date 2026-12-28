@@ -264,6 +264,130 @@
    }
   ]
  },
+ "POST /api/v1/access/campaign-rounds/{id}/decisions": {
+  "schema": "AccessDecisionsRequest",
+  "fields": [
+   {
+    "name": "decisions",
+    "type": "array of AccessDecision",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/access/campaign-rounds/{id}/reassign": {
+  "schema": "AccessReassignRequest",
+  "fields": [
+   {
+    "name": "item_ids",
+    "type": "array of string",
+    "required": true
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "reviewer",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/access/campaign-rounds/{id}/withdrawals": {
+  "schema": "AccessWithdrawalRequest",
+  "fields": [
+   {
+    "name": "item_id",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/access/campaigns": {
+  "schema": "AccessCampaignRequest",
+  "fields": [
+   {
+    "name": "escalate_days",
+    "type": "integer"
+   },
+   {
+    "name": "escalate_to",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "every_months",
+    "type": "integer",
+    "required": true
+   },
+   {
+    "name": "first_start",
+    "type": "string (date-time)"
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "remind_days",
+    "type": "integer"
+   },
+   {
+    "name": "reviewers",
+    "type": "array of AccessReviewerRule",
+    "required": true
+   },
+   {
+    "name": "scope",
+    "type": "AccessScope",
+    "required": true,
+    "fields": [
+     {
+      "name": "kinds",
+      "type": "array of string"
+     },
+     {
+      "name": "type",
+      "type": "string",
+      "required": true,
+      "enum": [
+       "organization",
+       "department",
+       "application",
+       "administrators"
+      ]
+     },
+     {
+      "name": "value",
+      "type": "string"
+     }
+    ]
+   },
+   {
+    "name": "undecided",
+    "type": "string",
+    "enum": [
+     "leave",
+     "withdraw"
+    ]
+   },
+   {
+    "name": "window_days",
+    "type": "integer"
+   }
+  ]
+ },
+ "POST /api/v1/access/campaigns/{id}/rounds": {
+  "schema": "AccessRoundRequest",
+  "fields": [
+   {
+    "name": "ends_at",
+    "type": "string (date-time)"
+   }
+  ]
+ },
  "POST /api/v1/access/cases": {
   "schema": "PAMCaseOpenRequest",
   "fields": [
@@ -493,6 +617,34 @@
     "type": "string",
     "required": true,
     "description": "the approval's intent digest"
+   }
+  ]
+ },
+ "POST /api/v1/access/delegations": {
+  "schema": "AccessDelegationRequest",
+  "fields": [
+   {
+    "name": "delegate",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "from",
+    "type": "string (date-time)"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "reviewer",
+    "type": "string"
+   },
+   {
+    "name": "until",
+    "type": "string (date-time)",
+    "required": true
    }
   ]
  },
@@ -922,6 +1074,37 @@
     "name": "single_operator",
     "type": "boolean",
     "description": "the grant's responder reviews their own emergency access as the tenant's only operator (single-operator mode; refused under regulated governance)"
+   }
+  ]
+ },
+ "POST /api/v1/access/exceptions/{id}/answer": {
+  "schema": "AccessExceptionAnswer",
+  "fields": [
+   {
+    "name": "accountable",
+    "type": "string"
+   },
+   {
+    "name": "answer",
+    "type": "string",
+    "required": true,
+    "enum": [
+     "renew",
+     "end"
+    ]
+   },
+   {
+    "name": "control",
+    "type": "string"
+   },
+   {
+    "name": "ends_at",
+    "type": "string (date-time)"
+   },
+   {
+    "name": "reason",
+    "type": "string",
+    "required": true
    }
   ]
  },

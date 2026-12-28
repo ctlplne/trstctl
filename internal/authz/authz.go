@@ -223,6 +223,9 @@ const (
 	// EstateExport fetches what this installation agreed to share with one center,
 	// and nothing else. It is the whole scope of the token a center holds.
 	EstateExport Permission = "estate:export"
+	// AccessReview decides the rows of a recurring access review that are
+	// assigned to its holder. It changes no right by itself.
+	AccessReview Permission = "access:review"
 	// OperationsPlatformRead reads exact process-wide counters, such as the
 	// worker-pool bulkheads, that every tenant shares (C0340). A tenant that
 	// lacks it sees only coarse pressure bands. It is separate from AccessRead
@@ -252,7 +255,7 @@ func allResourcePermissions() []Permission {
 		ProfilesRead, ProfilesWrite, CertsRequest, CertsIssue, CertsRevoke, CertsAttest,
 		SecretsRead, SecretsWrite, DecoyEventsReport, DecoysRead, DecoysWrite,
 		KeysRead, KeysWrite, KeysApprove, KeysSign, OperationsPlatformRead,
-		EstateRead, EstateManage, EstateExport,
+		EstateRead, EstateManage, EstateExport, AccessReview,
 	}
 }
 
@@ -361,10 +364,11 @@ func BuiltinRoles() map[string]Role {
 	// withheld the same way: they belong to an operator or auditor, not to a
 	// machine token. AccessSessionsOpen (A257) is not listed: the role's
 	// AccessWrite includes it. DecoyEventsReport (Q6-O2) belongs to a cluster's
-	// audit webhook token, not to a person's CLI.
+	// audit webhook token, not to a person's CLI. AccessReview belongs to the
+	// person a review names, not to a machine token.
 	cli := withPermissions(withoutPermissions(allResourcePermissions(), AccessRoleAssign, AccessTargetsWrite, AgentsGrantRelay, AgentsTrustManage,
 		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, DecoyEventsReport, OperationsPlatformRead,
-		ProviderPermissionsWrite, EstateRead, EstateManage, EstateExport), AuditRead)
+		ProviderPermissionsWrite, EstateRead, EstateManage, EstateExport, AccessReview), AuditRead)
 	return map[string]Role{
 		"admin": {Name: "admin", Permissions: []Permission{Wildcard}},
 		// Deciding what a provider may do to the tenant is the administrator's alone.
@@ -564,7 +568,7 @@ type Principal struct {
 // session never holds them, whatever its role lists.
 func keptFromProviderWork(perm Permission) bool {
 	switch perm {
-	case Wildcard, AccessWrite, AccessApprove, AccessRoleAssign, ProviderPermissionsWrite, EstateManage, EstateExport:
+	case Wildcard, AccessWrite, AccessApprove, AccessRoleAssign, AccessReview, ProviderPermissionsWrite, EstateManage, EstateExport:
 		return true
 	}
 	return false

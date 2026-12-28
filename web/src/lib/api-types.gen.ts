@@ -1195,6 +1195,34 @@ export interface AccessBundleStandingApprovalRevoked {
   ended_sessions: PAMSession[];
 }
 
+export interface AccessCampaign {
+  created_at: string;
+  definition: AccessCampaignRequest;
+  id: string;
+  next_start?: string;
+  requested_by: string;
+  requested_by_person?: string;
+  rounds?: AccessRoundSummary[];
+  stopped_at?: string;
+}
+
+export interface AccessCampaignList {
+  items: AccessCampaign[];
+}
+
+export interface AccessCampaignRequest {
+  escalate_days?: number;
+  escalate_to: string;
+  every_months: number;
+  first_start?: string;
+  name: string;
+  remind_days?: number;
+  reviewers: AccessReviewerRule[];
+  scope: AccessScope;
+  undecided?: "leave" | "withdraw";
+  window_days?: number;
+}
+
 export interface AccessChangeDecision {
   approver_subject: string;
   approver_subject_person?: string;
@@ -1265,6 +1293,221 @@ export interface AccessChangeRequestList {
   next_cursor?: string;
 }
 
+export interface AccessDecision {
+  accountable?: string;
+  control?: string;
+  decision: "keep" | "withdraw" | "exception";
+  ends_at?: string;
+  item_id: string;
+  reason?: string;
+}
+
+export interface AccessDecisions {
+  decided: string[];
+  refused: AccessRefusedRow[];
+}
+
+export interface AccessDecisionsRequest {
+  decisions: AccessDecision[];
+}
+
+export interface AccessDelegation {
+  active: boolean;
+  created_by: string;
+  created_by_person?: string;
+  delegate: string;
+  ended_at?: string;
+  from: string;
+  id: string;
+  reason: string;
+  reviewer: string;
+  reviewer_person?: string;
+  until: string;
+}
+
+export interface AccessDelegationList {
+  items: AccessDelegation[];
+}
+
+export interface AccessDelegationRequest {
+  delegate: string;
+  from?: string;
+  reason: string;
+  reviewer?: string;
+  until: string;
+}
+
+export interface AccessException {
+  access_ref: string;
+  accountable: string;
+  asked_at?: string;
+  control: string;
+  display_name: string;
+  end_reason?: string;
+  ended_at?: string;
+  ends_at: string;
+  granted_at: string;
+  granted_by: string;
+  granted_by_person?: string;
+  id: string;
+  item_id: string;
+  reason: string;
+  round_id: string;
+}
+
+export interface AccessExceptionAnswer {
+  accountable?: string;
+  answer: "renew" | "end";
+  control?: string;
+  ends_at?: string;
+  reason: string;
+}
+
+export interface AccessExceptionList {
+  items: AccessException[];
+}
+
+export interface AccessItem {
+  access_ref: string;
+  by_default?: boolean;
+  carried_by?: string;
+  carried_by_person?: string;
+  change: string;
+  checked_at?: string;
+  decided_at?: string;
+  decided_by?: string;
+  decided_by_person?: string;
+  decision?: "keep" | "withdraw" | "exception";
+  display_name: string;
+  entitlement: string;
+  exception_id?: string;
+  facts: string[];
+  holder?: string;
+  item_id: string;
+  kind: "person" | "role" | "access_key" | "machine" | "privileged_account" | "secrets_project";
+  last_used_at?: string;
+  on_behalf_of?: string;
+  owner_record?: string;
+  previous_decision?: string;
+  reason?: string;
+  resource: string;
+  reviewer?: string;
+  reviewer_person?: string;
+  reviewer_rule: string;
+  risk: "high" | "medium" | "low";
+  round_id: string;
+  since?: string;
+  withdrawal?: "due" | "open" | "proven";
+  withdrawal_detail?: string;
+}
+
+export interface AccessQueue {
+  exceptions: AccessException[];
+  items: AccessQueueRow[];
+}
+
+export interface AccessQueueRow {
+  access_ref: string;
+  by_default?: boolean;
+  campaign_name: string;
+  carried_by?: string;
+  carried_by_person?: string;
+  change: string;
+  checked_at?: string;
+  decided_at?: string;
+  decided_by?: string;
+  decided_by_person?: string;
+  decision?: "keep" | "withdraw" | "exception";
+  display_name: string;
+  ends_at: string;
+  entitlement: string;
+  exception_id?: string;
+  facts: string[];
+  holder?: string;
+  item_id: string;
+  kind: "person" | "role" | "access_key" | "machine" | "privileged_account" | "secrets_project";
+  last_used_at?: string;
+  on_behalf_of?: string;
+  owner_record?: string;
+  previous_decision?: string;
+  reason?: string;
+  resource: string;
+  reviewer?: string;
+  reviewer_person?: string;
+  reviewer_rule: string;
+  risk: "high" | "medium" | "low";
+  round_id: string;
+  since?: string;
+  withdrawal?: "due" | "open" | "proven";
+  withdrawal_detail?: string;
+}
+
+export interface AccessReassignRequest {
+  item_ids: string[];
+  reason: string;
+  reviewer: string;
+}
+
+export interface AccessRefusedRow {
+  item_id: string;
+  why: string;
+}
+
+export interface AccessReviewerRule {
+  kind: "owner" | "manager" | "named" | "role";
+  role?: string;
+  subjects?: string[];
+}
+
+export interface AccessRound {
+  campaign_id: string;
+  campaign_name: string;
+  closed_at?: string;
+  closed_by?: string;
+  closed_by_person?: string;
+  counts?: AccessRoundCounts;
+  ends_at: string;
+  id: string;
+  items: AccessItem[];
+  number: number;
+  problems: string[];
+  started_at: string;
+  state: "collecting" | "open" | "closed";
+}
+
+export interface AccessRoundCounts {
+  excepted: number;
+  kept: number;
+  proven_gone: number;
+  rows: number;
+  still_open: number;
+  waiting: number;
+  withdrawn: number;
+}
+
+export interface AccessRoundRequest {
+  ends_at?: string;
+}
+
+export interface AccessRoundResult {
+  artifact: string;
+  result: Record<string, unknown>;
+  signature: string;
+}
+
+export interface AccessRoundSummary {
+  campaign_id: string;
+  closed_at?: string;
+  closed_by?: string;
+  closed_by_person?: string;
+  counts?: AccessRoundCounts;
+  ends_at: string;
+  id: string;
+  number: number;
+  started_at: string;
+  state: "collecting" | "open" | "closed";
+}
+
 export interface AccessRun {
   bundle_ids: string[];
   bundle_names: string[];
@@ -1303,6 +1546,16 @@ export interface AccessRunRequest {
   permissions?: string[];
   principal?: string;
   ttl_seconds?: number;
+}
+
+export interface AccessScope {
+  kinds?: ("person" | "role" | "access_key" | "machine" | "privileged_account" | "secrets_project")[];
+  type: "organization" | "department" | "application" | "administrators";
+  value?: string;
+}
+
+export interface AccessWithdrawalRequest {
+  item_id: string;
 }
 
 export interface ActiveActiveIssuancePlan {

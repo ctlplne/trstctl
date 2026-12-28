@@ -18,6 +18,7 @@ import (
 	"time"
 
 	_ "trstctl.com/trstctl/ee"
+	eeaccessreviews "trstctl.com/trstctl/ee/accessreviews"
 	eeauditcompliance "trstctl.com/trstctl/ee/auditcompliance"
 	eebilling "trstctl.com/trstctl/ee/billing"
 	eecmdbsync "trstctl.com/trstctl/ee/cmdbsync"
@@ -98,7 +99,8 @@ func eeLocalCommand(ctx context.Context, args []string, getenv func(string) stri
 
 // eeMigrationSources are the paid planes' own tables.
 func eeMigrationSources() []fs.FS {
-	return []fs.FS{eeprovider.MigrationsFS(), eeestate.MigrationsFS(), eecmdbsync.MigrationsFS(), eepamcases.MigrationsFS()}
+	return []fs.FS{eeprovider.MigrationsFS(), eeestate.MigrationsFS(), eecmdbsync.MigrationsFS(), eepamcases.MigrationsFS(),
+		eeaccessreviews.MigrationsFS()}
 }
 
 // attachEEProjectionOptions is the one-shot recovery twin of attachEE's
@@ -123,6 +125,9 @@ func attachEEProjectionOptions(
 	}
 	if lic != nil && lic.Has(license.FeaturePAMCases) && st != nil {
 		coreOptions = append(coreOptions, projections.WithEventProjection(eepamcases.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeatureAccessCampaigns) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eeaccessreviews.NewProjection(st)))
 	}
 	if lic == nil || !lic.Has(license.FeatureProviderPlane) {
 		return coreOptions, nil
@@ -154,6 +159,7 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 	attachEEEstate(log, lic, deps)
 	attachEECMDBSync(log, lic, deps)
 	attachEEPAMCases(log, lic, deps)
+	attachEEAccessReviews(log, lic, deps)
 	if err := requireTenantAuthAttachment(cfg, deps); err != nil {
 		return err
 	}
@@ -879,6 +885,28 @@ func enterpriseSSOWriteGates(lic *license.Manager) []server.CommercialWriteGate 
 		Prefixes: []string{"/scim/v2"},
 		Writable: featureWritable(lic, license.FeatureEnterpriseSSO),
 	}}
+}
+
+// attachEEAccessReviews wires access reviews that come back on a schedule.
+// After the license expires it stays attached, so that open rounds are finished,
+// read and exported; nothing new starts.
+func attachEEAccessReviews(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeatureAccessCampaigns) {
+		return
+	}
+	worker := &eeaccessreviews.Worker{}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eeaccessreviews.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, worker)
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eeaccessreviews.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Signer: d.ArtifactSigner,
+				Logger: log, Mode: func() license.Mode { return lic.Mode(license.FeatureAccessCampaigns) }}
+			worker.Use(service)
+			return []api.Option{api.WithAccessCampaigns(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise recurring access reviews attached", slog.String("feature", string(license.FeatureAccessCampaigns)))
+	}
 }
 
 // attachEEEstate wires one CBOM across several installations. After the license

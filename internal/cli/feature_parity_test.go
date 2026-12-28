@@ -543,10 +543,11 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// The fetch list, confirmation and card preview make 1091. Taking on a customer (its
 	// sign-in, proof, first administrator and staff) makes 1108. Asking for the revocation of
 	// an emergency certificate makes 1109. The ServiceNow sync makes 1121,
-	// the cases for privileged access, with the offline check of an export, 1139, and
-	// listing and revoking what is left of a move to another CA 1141.
-	if len(out) != 1141 {
-		t.Fatalf("CLI commands = %d, want 1141", len(out))
+	// the cases for privileged access, with the offline check of an export, 1139,
+	// listing and revoking what is left of a move to another CA 1141, and the recurring
+	// access reviews 1158.
+	if len(out) != 1158 {
+		t.Fatalf("CLI commands = %d, want 1158", len(out))
 	}
 	return out
 }

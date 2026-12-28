@@ -50,13 +50,13 @@ func openPrivate(path string) (*File, error) {
 	dir := filepath.Dir(path)
 	// The folder above is checked before anything is made inside it: a link
 	// there would take what a service makes to a place that another chose.
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil { // #nosec G703 -- below ProgramData or beside the agent's key; its owner is checked next (CWE-22)
 		return nil, err
 	}
 	if err := ours(filepath.Dir(dir), true); err != nil {
 		return nil, err
 	}
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) { // #nosec G703 -- a fixed name below the folder just checked (CWE-22)
 		return nil, err
 	}
 	if err := ours(dir, true); err != nil {
@@ -74,7 +74,7 @@ func openPrivate(path string) (*File, error) {
 }
 
 func ours(path string, folder bool) error {
-	info, err := os.Lstat(path)
+	info, err := os.Lstat(path) // #nosec G703 -- this check is what refuses a link or another account's path (CWE-22)
 	if err != nil {
 		return err
 	}

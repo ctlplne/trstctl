@@ -33,7 +33,7 @@ type File struct {
 // OpenFile opens or continues the log at path.
 func OpenFile(path string, maxBytes int64) (*File, error) {
 	// Not O_APPEND: on Windows such a handle cannot be truncated.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- fixed name in the agent's own log folder (CWE-22)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 G703 -- fixed name in the agent's own log folder (CWE-22)
 	if err != nil {
 		return nil, err
 	}

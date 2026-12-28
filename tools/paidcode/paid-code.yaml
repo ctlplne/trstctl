@@ -534,6 +534,28 @@ features:
       - path: internal/cli/case_verify.go
         state: stays
         reason: Checking a case export is free, for whoever receives one.
+  access_campaigns:
+    ee: [ee/accessreviews]
+    signals:
+      routes: [/api/v1/access/campaigns, /api/v1/access/campaign-rounds, /api/v1/access/campaign-queue, /api/v1/access/delegations, /api/v1/access/exceptions]
+    outside:
+      - path: internal/api/access_campaigns.go
+        state: stays
+        reason: Routes and the refusal; the work is ee/accessreviews.
+      - path: internal/api/openapi_access_campaigns.go
+        state: stays
+        reason: The wire shapes of the routes, so that the contract and the clients are the same in every build.
+      - path: internal/api/access_withdrawal.go
+        state: stays
+        reason: Taking one access away and checking that it is gone uses the free rules for people, keys, identities and accounts.
+        covers: ["/api/v1/access/campaign-rounds*"]
+      - path: internal/cli/command.go
+        state: stays
+        reason: The command line catalog holds names only; the server behind each route refuses without a license.
+        covers: ["/api/v1/access/campaigns*", "/api/v1/access/campaign-rounds*", "/api/v1/access/campaign-queue*", "/api/v1/access/delegations*", "/api/v1/access/exceptions*"]
+      - path: internal/cli/access_campaign_verify.go
+        state: stays
+        reason: Checking a saved review result is free, for whoever receives one.
   estate_cbom:
     ee: [ee/estate]
     signals:

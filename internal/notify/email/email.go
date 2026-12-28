@@ -554,6 +554,8 @@ func consolePath(kind string) (path, page string) {
 		return "/notifications", "Notifications"
 	case notify.KindProviderAccess:
 		return "/", "Home"
+	case notify.KindAccessReviewWaiting:
+		return "/access/campaigns", "Recurring access reviews"
 	case notify.KindOwnershipReattestation:
 		return "/owners", "Owners"
 	}

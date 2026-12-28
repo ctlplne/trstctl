@@ -24,13 +24,27 @@ mkdir -p "$work/$prefix/mpl-modules"
 
 git -C "$root" archive --format=tar --prefix="$prefix/" HEAD | tar -xf - -C "$work"
 
+# module_info reads where a module lies, and tries again when the network fails.
+# go writes that failure into the answer and not to standard error.
+module_info() {
+	local try
+	for try in 1 2 3 4; do
+		if info="$(cd "$root" && go mod download -json "$1")"; then
+			return 0
+		fi
+		echo "source archive: no answer for module $1 (attempt ${try} of 4): $(printf '%s' "$info" | tr '\n' ' ')" >&2
+		sleep "$((try * 5))"
+	done
+	return 1
+}
+
 # Every Go module in the repository that a released program is built from.
 for module in . clients/terraform; do
 	go -C "$root/$module" mod download
 	go -C "$root/$module" list -m -f '{{if and (not .Main) (not .Replace)}}{{.Path}} {{.Version}}{{end}}' all
 done | sort -u | while read -r path version_of; do
 	[ -n "$path" ] || continue
-	info="$(cd "$root" && go mod download -json "${path}@${version_of}")"
+	module_info "${path}@${version_of}"
 	dir="$(printf '%s' "$info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')"
 	zip="$(printf '%s' "$info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Zip"])')"
 	if grep -qs "Mozilla Public License.*2\.0" "$dir"/LICENSE* 2>/dev/null; then

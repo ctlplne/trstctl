@@ -74,6 +74,12 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
   signed file that verifies offline without a license. A case gives nobody a right: each look asks for
   the right to each session at that moment and is recorded. Opening, replaying, verifying, exporting and
   holding a recording stay free (see [Cases for privileged access](docs/features/privileged-access-cases.md)).
+- **Enterprise: recurring access reviews.** A review comes back every quarter for a department,
+  an application or the administrators, gives each row an independent reviewer, reminds and
+  escalates, takes exceptions that end by themselves, checks that withdrawn access is gone and
+  signs the result, which verifies offline without a license (see [Recurring access
+  reviews](docs/features/recurring-access-reviews.md)). Reviewers need the new permission
+  `access:review`.
 - **Enterprise: one CBOM across several installations.** Each installation agrees what it shares
   and until when; a center collects over the network or reads carried, signed files, shows doubles
   and disagreements, records what was taken from each installation, and gives a signed

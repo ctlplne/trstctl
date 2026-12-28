@@ -475,3 +475,22 @@ func TestAttachEEPAMCasesRequiresEnterpriseLicense(t *testing.T) {
 		}
 	}
 }
+
+// Recurring access reviews attach only with their license, and stay attached
+// after the license expires so that open rounds are finished and exported.
+func TestAttachEEAccessReviewsNeedsItsLicense(t *testing.T) {
+	workers := func(lic *license.Manager) int {
+		deps := &server.Deps{}
+		attachEEAccessReviews(nil, lic, deps)
+		if (deps.LicensedAPIOptionsFactory != nil) != (len(deps.LicensedBackgroundWorkers) == 1) {
+			t.Fatal("the service and its worker attach together")
+		}
+		return len(deps.LicensedBackgroundWorkers)
+	}
+	if got := workers(license.Community()); got != 0 {
+		t.Fatalf("community: %d access review workers", got)
+	}
+	if got := workers(enterpriseLicense(t)); got != 1 {
+		t.Fatalf("enterprise: %d access review workers", got)
+	}
+}
