@@ -67475,7 +67475,8 @@
               "pam_command",
               "pam_checkout",
               "pam_import",
-              "pam_account"
+              "pam_account",
+              "profile_edit"
             ],
             "type": "string"
           },
@@ -67629,6 +67630,9 @@
           ],
           "privacy_subject": [
             "erase"
+          ],
+          "profile_edit": [
+            "change"
           ],
           "revocation_set": [
             "revoke_certificates",
@@ -83979,6 +83983,10 @@
       },
       "TSACertificateList": {
         "properties": {
+          "ca_certificate_pem": {
+            "description": "The certificate of the issuing CA. Who verifies timestamps trusts it.",
+            "type": "string"
+          },
           "crl": {
             "description": "Where the issuing CA publishes the CRL that lists revoked TSA certificates.",
             "type": "string"
@@ -83997,7 +84005,8 @@
         "required": [
           "items",
           "crl",
-          "ocsp"
+          "ocsp",
+          "ca_certificate_pem"
         ],
         "type": "object"
       },
@@ -113584,6 +113593,16 @@
     "/api/v1/code-signing/identities": {
       "get": {
         "operationId": "listCodeSigningIdentities",
+        "parameters": [
+          {
+            "description": "only the signatures of this key; total then counts all of them",
+            "in": "query",
+            "name": "key_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -113624,7 +113643,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "List signing operations with their transparency-log verification state",
+        "summary": "List signing operations with their transparency-log verification state, newest first",
         "x-trstctl-permission": "certs:read"
       }
     },
@@ -114349,8 +114368,8 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Switch a code-signing key off: it refuses to sign until it is switched on again",
-        "x-trstctl-permission": "keys:write"
+        "summary": "Switch a code-signing key off at once: it refuses to sign until it is switched on again. Whoever may sign with the key, manage keys or approve signatures or key changes may do it, and no second person is asked",
+        "x-trstctl-permission": "access:signing_keys.stop"
       }
     },
     "/api/v1/code-signing/keys/{key_id}/enable": {

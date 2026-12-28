@@ -8,7 +8,8 @@ const { mocks } = vi.hoisted(() => ({
   mocks: { listCodeSigningKeys: vi.fn(), setCodeSigningKeyState: vi.fn(), createCodeSigningKey: vi.fn() },
 }));
 
-vi.mock("@/components/rbac", () => ({ useCan: () => true }));
+const held = vi.hoisted(() => ({ rights: null as string[] | null }));
+vi.mock("@/components/rbac", () => ({ useCan: (right: string) => held.rights === null || held.rights.includes(right) }));
 vi.mock("@/lib/heldActionsApi", async (original) => ({ ...(await original<typeof import("@/lib/heldActionsApi")>()), ...mocks }));
 
 const key = {
@@ -24,6 +25,7 @@ const key = {
 
 describe("signing keys table", () => {
   beforeEach(() => {
+    held.rights = null;
     mocks.listCodeSigningKeys.mockReset().mockResolvedValue({ items: [key] });
     mocks.setCodeSigningKeyState.mockReset().mockResolvedValue({ ...key, state: "disabled" });
   });
@@ -79,5 +81,26 @@ describe("signing keys table", () => {
     await user.click(screen.getByRole("button", { name: "Make a key" }));
     await waitFor(() => expect(mocks.createCodeSigningKey).toHaveBeenCalledWith({ key_id: "release-2027", algorithm: "ecdsa-p256" }, expect.any(String)));
     expect(await screen.findByRole("status")).toHaveTextContent("Key release-2027 is made");
+  });
+
+  it("lets a person who may only sign stop a key, and says why it is off once", async () => {
+    held.rights = ["keys:sign"];
+    mocks.listCodeSigningKeys.mockResolvedValue({ items: [key, { ...key, key_id: "off-key", state: "disabled", disabled_reason: "laptop lost" }] });
+    const user = userEvent.setup();
+    render(
+      <AppQueryProvider>
+        <CodeSigningKeys />
+      </AppQueryProvider>,
+    );
+    expect(await screen.findByText("laptop lost")).toBeInTheDocument();
+    expect(screen.getAllByText("laptop lost")).toHaveLength(1);
+    // Starting again, and every other change, stays with those who manage keys.
+    expect(screen.queryByRole("button", { name: "Switch on" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Exchange" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Switch off" }));
+    expect(screen.getByText(/takes effect at once/i)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Reason for key release-key"), "token leaked");
+    await user.click(screen.getByRole("button", { name: "Switch off" }));
+    await waitFor(() => expect(mocks.setCodeSigningKeyState).toHaveBeenCalledWith("release-key", true, { reason: "token leaked" }, expect.any(String)));
   });
 });

@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
@@ -93,10 +94,10 @@ type CodeSigningCounts struct {
 }
 
 // CodeSigningCountsProvider is the server-side seam over the store count.
-type CodeSigningCountsProvider func(ctx context.Context, tenantID string) (CodeSigningCounts, error)
+type CodeSigningCountsProvider func(ctx context.Context, tenantID, keyID string) (CodeSigningCounts, error)
 
 // CodeSigningIdentityProvider is the server-side seam over the store join.
-type CodeSigningIdentityProvider func(ctx context.Context, tenantID string) ([]CodeSigningIdentity, error)
+type CodeSigningIdentityProvider func(ctx context.Context, tenantID, keyID string) ([]CodeSigningIdentity, error)
 
 // ownSigningRecord says whether the caller may read a signing record. A token bound to
 // keys reads the signatures it asked for with them, and no others.
@@ -114,7 +115,8 @@ func (a *API) listCodeSigningIdentities(w http.ResponseWriter, r *http.Request) 
 		a.writeJSON(w, http.StatusOK, CodeSigningIdentityList{Enabled: a.CodeSigningServed(), Items: []CodeSigningIdentity{}})
 		return
 	}
-	items, err := a.codeSigningIdentities(r.Context(), tenantID)
+	keyID := strings.TrimSpace(r.URL.Query().Get("key_id"))
+	items, err := a.codeSigningIdentities(r.Context(), tenantID, keyID)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -143,7 +145,7 @@ func (a *API) listCodeSigningIdentities(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if a.codeSigningCounts != nil && principal.SigningKeys == nil {
-		counts, err := a.codeSigningCounts(r.Context(), tenantID)
+		counts, err := a.codeSigningCounts(r.Context(), tenantID, keyID)
 		if err != nil {
 			a.writeError(w, err)
 			return

@@ -968,7 +968,7 @@ var coreCommandTable = []Command{
 	{Name: []string{"risk", "credentials"}, Method: "GET", Path: "/api/v1/risk/credentials", Query: []string{"sort", "min_score", "privilege", "owner", "limit"}, Summary: "Rank the certificates in use by risk score"},
 	{Name: []string{"risk", "contextual-priorities"}, Method: "GET", Path: "/api/v1/risk/contextual-priorities", Query: []string{"limit"}, Summary: "Prioritize credential risk with blast-radius context"},
 	// B-4: which identities signed, and did the transparency entry land.
-	{Name: []string{"code-signing", "identities"}, Method: "GET", Path: "/api/v1/code-signing/identities", Summary: "List signing operations with transparency-log verification state"},
+	{Name: []string{"code-signing", "identities"}, Method: "GET", Path: "/api/v1/code-signing/identities", Query: []string{"key_id"}, Summary: "List signing operations with transparency-log verification state; --key_id lists one key's signatures"},
 
 	// B-2: hosts whose SSH access does not run through the CA.
 	{Name: []string{"ssh", "fleet"}, Method: "GET", Path: "/api/v1/ssh/fleet", Summary: "List hosts with standing SSH key access not under the CA"},

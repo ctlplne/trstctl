@@ -45,6 +45,10 @@ pipelines on a test installation first.
   person alone uses single-operator mode. An access key so old that it records no maker counts for nobody:
   make new ones for people who approve from a script. See
   [who counts as a person](../features/policy-and-governance.md#who-counts-as-a-person).
+- **One person stops a code-signing key, and no policy rule is asked.** `code-signing keys
+  disable` takes effect at once, also with two-person control; 0.7.5 opened an approval request.
+  Whoever may sign with the key, manage keys or approve may run it, a pipeline's own token included.
+  Switching on still waits for the second person.
 - **Deliveries to appliances use the requests that their vendors document.** Check every
   appliance and Key Vault destination before and after the upgrade:
   [the table by connector](#appliance-and-cloud-connectors-across-this-upgrade).

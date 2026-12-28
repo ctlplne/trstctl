@@ -1,6 +1,6 @@
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, Clock3, FileSignature, KeyRound, Stamp } from "lucide-react";
 import { api, type CodeSigningIdentity } from "@/lib/api";
 import { useAuth } from "@/auth/AuthProvider";
@@ -16,6 +16,8 @@ import { CodeSigningKeyCertificate } from "@/pages/codesigning/CodeSigningKeyCer
 import { CodeSigningKeyIssueForm } from "@/pages/codesigning/CodeSigningKeyIssue";
 import { CodeSigningKeyCSRForm } from "@/pages/codesigning/CodeSigningKeyCSR";
 import { CodeSigningRekorEntry } from "@/pages/codesigning/CodeSigningRekorEntry";
+import { CompromisedKeys, signingKeysQuery } from "@/pages/codesigning/CodeSigningCompromise";
+import { listCodeSigningKeys, listSigningsByKey } from "@/lib/heldActionsApi";
 import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { who, whoAll } from "@/lib/people";
 
@@ -44,19 +46,29 @@ export function CodeSigning() {
     live: { intervalMs: 30_000 },
   });
   const protocols = useApiQuery(["protocol-statuses"], api.protocolStatuses, { live: { intervalMs: 60_000 } });
+  const [search] = useSearchParams();
+  const signedBy = search.get("signed_by") ?? "";
+  const signed = useApiQuery(["code-signing", "identities", signedBy], ({ signal }) => listSigningsByKey(signedBy, signal), { enabled: signedBy !== "" });
   // Whether code signing is on comes with the operations: the keys are not asked for before.
   const operationsLoading = operationList.checking || (operationList.runnable && operations.loading);
-  const loading = operationsLoading || approvalList.checking || (approvalList.runnable && approvals.loading) || protocols.loading;
+  const signingOn = operationList.runnable && operations.data !== null && operations.data.enabled !== false;
+  const keys = useApiQuery(signingKeysQuery, ({ signal }) => listCodeSigningKeys(signal), { enabled: signingOn, live: { intervalMs: 30_000 } });
+  const loading =
+    operationsLoading || approvalList.checking || (approvalList.runnable && approvals.loading) || protocols.loading || (signingOn && keys.loading);
   const operationsUnavailable = !operationList.runnable || operations.error !== null;
   const approvalsUnavailable = !approvalList.runnable || approvals.error !== null;
-  const sourceUnavailable = operationsUnavailable || approvalsUnavailable || protocols.error !== null;
+  const keysUnavailable = signingOn && keys.error !== null;
+  const sourceUnavailable = operationsUnavailable || approvalsUnavailable || protocols.error !== null || keysUnavailable;
   const signingApprovals = (approvals.data ?? []).filter((row) => row.status === "pending" && row.resource_kind === "code_signing");
   // The server counts every operation; the list holds only the newest.
   const failedOperations = (operations.data?.items ?? []).filter((row) => row.status === "failed" || row.transparency === "failed");
   const failedCount = Math.max(operations.data?.failed_count ?? 0, failedOperations.length);
   const tsa = protocols.data?.items.find((row) => row.protocol.toLowerCase() === "tsa");
   const tsaNeedsAction = protocols.data !== null && (!tsa || !tsa.enabled || !tsa.served);
-  const attentionCount = failedCount + signingApprovals.length + (tsaNeedsAction ? 1 : 0);
+  const keyItems = keys.data?.items ?? [];
+  const compromised = keyItems.filter((key) => key.compromised);
+  const exposed = compromised.filter(stillToDo);
+  const attentionCount = failedCount + signingApprovals.length + (tsaNeedsAction ? 1 : 0) + exposed.length;
 
   return (
     <section aria-labelledby="codesign-heading" className="grid gap-6">
@@ -78,7 +90,9 @@ export function CodeSigning() {
                   {sourceUnavailable
                     ? t("codesign.attention.unknown")
                     : attentionCount > 0
-                      ? t("codesign.attention.count", { count: String(attentionCount) })
+                      ? exposed.length === attentionCount
+                        ? t("codesign.compromise.headline")
+                        : t("codesign.attention.count", { count: String(attentionCount) })
                       : t("codesign.attention.clear")}
                 </h2>
                 <p className="mt-1 text-sm text-muted-foreground">{sourceUnavailable ? t("codesign.attention.unknownHelp") : t("codesign.attention.help")}</p>
@@ -89,9 +103,12 @@ export function CodeSigning() {
                 {operationsUnavailable ? <li>{t("codesign.source.operationsUnavailable")}</li> : null}
                 {approvalsUnavailable ? <li>{t("codesign.source.approvalsUnavailable")}</li> : null}
                 {protocols.error ? <li>{t("codesign.source.tsaUnavailable")}</li> : null}
+                {keysUnavailable ? <li>{t("codesign.health.keysUnavailable")}</li> : null}
               </ul>
             ) : null}
           </section>
+
+          <CompromisedKeys keys={exposed} />
 
           <section aria-labelledby="codesign-health-heading" className="space-y-3">
             <div>
@@ -136,12 +153,19 @@ export function CodeSigning() {
                 }
                 to="/protocols"
               />
-              <SoftwareHealth
-                icon={<KeyRound className="h-4 w-4" aria-hidden="true" />}
-                urgent
-                label={t("codesign.health.keysUnavailable")}
-                to="/ca-hierarchy"
-              />
+              {signingOn ? (
+                <SoftwareHealth
+                  icon={<KeyRound className="h-4 w-4" aria-hidden="true" />}
+                  urgent={keysUnavailable || exposed.length > 0}
+                  label={
+                    keysUnavailable
+                      ? t("codesign.health.keysUnavailable")
+                      : keyItems.length === 1
+                        ? t("codesign.health.keys.one")
+                        : t("codesign.health.keys.many", { count: String(keyItems.length) })
+                  }
+                />
+              ) : null}
               <SoftwareHealth
                 icon={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
                 urgent={operationsUnavailable}
@@ -156,7 +180,21 @@ export function CodeSigning() {
             </ul>
           </section>
 
-          {(operations.data?.items ?? []).length > 0 ? (
+          {signedBy !== "" && signed.data ? (
+            <>
+              <div>
+                <h2 className="text-title font-semibold">{t("codesign.signedBy.title", { key: signedBy })}</h2>
+                <p className="text-sm text-muted-foreground">
+                  {t("codesign.signedBy.count", { count: String(signed.data.total) })}{" "}
+                  <Link className="text-link underline" to="/codesign">
+                    {t("codesign.signedBy.all")}
+                  </Link>
+                </p>
+              </div>
+              <SigningOutcomes items={signed.data.items} serverCut={signed.data.total > signed.data.items.length} />
+            </>
+          ) : null}
+          {signedBy === "" && (operations.data?.items ?? []).length > 0 ? (
             <SigningOutcomes items={operations.data?.items ?? []} serverCut={(operations.data?.total ?? 0) > (operations.data?.items ?? []).length} />
           ) : null}
         </>
@@ -205,6 +243,11 @@ export function CodeSigning() {
     </section>
   );
 }
+
+// A compromise keeps its steps in view until another key took the place, and for a month after
+// the revocation, while the people who verify signatures are told.
+const stillToDo = (key: { replaced_by?: string; certificate_revoked_at?: string }) =>
+  !key.replaced_by || Date.now() - Date.parse(key.certificate_revoked_at ?? "") < 30 * 24 * 60 * 60 * 1000;
 
 function SoftwareHealth({ icon, label, urgent, to }: { icon: ReactNode; label: string; urgent: boolean; to?: string }) {
   const content = (

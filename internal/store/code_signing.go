@@ -246,12 +246,49 @@ type CodeSigningOperationCounts struct {
 	Total, Verified, NotPublished, Failed int
 }
 
+// signaturesOfKey lists the completed operations that signed with one key, newest
+// first. The key is named in the stored answer, which is read one row at a time
+// because an answer that cannot be read names no key.
+func signaturesOfKey(ctx context.Context, tx pgx.Tx, tenantID, keyID string) ([]string, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT operation_id, response FROM code_signing_operations
+		  WHERE tenant_id = $1 AND status = 'completed' AND mode = 'key'
+		  ORDER BY created_at DESC, operation_id`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		var response []byte
+		if err := rows.Scan(&id, &response); err != nil {
+			return nil, err
+		}
+		var answer struct {
+			KeyID string `json:"key_id"`
+		}
+		if json.Unmarshal(response, &answer) == nil && answer.KeyID == keyID {
+			ids = append(ids, id)
+		}
+	}
+	return ids, rows.Err()
+}
+
 // CountCodeSigningOperations counts every operation by the same transparency
 // state the list shows: delivered rows are verified, a missing row is
-// not-published, and a failed operation or entry is a failure.
-func (s *Store) CountCodeSigningOperations(ctx context.Context, tenantID, destination string) (CodeSigningOperationCounts, error) {
+// not-published, and a failed operation or entry is a failure. With a keyID it
+// counts the signatures of that key only.
+func (s *Store) CountCodeSigningOperations(ctx context.Context, tenantID, destination, keyID string) (CodeSigningOperationCounts, error) {
 	var out CodeSigningOperationCounts
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var only []string
+		if keyID != "" {
+			var err error
+			if only, err = signaturesOfKey(ctx, tx, tenantID, keyID); err != nil {
+				return err
+			}
+		}
 		return tx.QueryRow(ctx,
 			`SELECT count(*),
 			        count(*) FILTER (WHERE COALESCE(ob.status, 'not-published') = 'delivered'),
@@ -267,21 +304,29 @@ func (s *Store) CountCodeSigningOperations(ctx context.Context, tenantID, destin
 			      ORDER BY id DESC
 			      LIMIT 1
 			   ) ob ON true
-			  WHERE op.tenant_id = $1`, tenantID, destination).Scan(&out.Total, &out.Verified, &out.NotPublished, &out.Failed)
+			  WHERE op.tenant_id = $1
+			    AND ($3::text[] IS NULL OR op.operation_id = ANY($3))`, tenantID, destination, only).Scan(&out.Total, &out.Verified, &out.NotPublished, &out.Failed)
 	})
 	return out, err
 }
 
 // ListCodeSigningIdentities returns recent signing operations with their
-// transparency state, newest first. Tenant-scoped (RLS-enforced); it reads no
+// transparency state, newest first, of one key when keyID is set. Tenant-scoped (RLS-enforced); it reads no
 // sealed command bytes, so no plaintext identity assertion or digest can leave
 // through this path.
-func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destination string, limit int) ([]CodeSigningIdentityRow, error) {
+func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destination, keyID string, limit int) ([]CodeSigningIdentityRow, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	var out []CodeSigningIdentityRow
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var only []string
+		if keyID != "" {
+			var err error
+			if only, err = signaturesOfKey(ctx, tx, tenantID, keyID); err != nil {
+				return err
+			}
+		}
 		rows, err := tx.Query(ctx,
 			`SELECT op.operation_id,
 			        CASE op.mode WHEN 'key' THEN 'managed' ELSE op.mode END AS public_mode,
@@ -301,8 +346,9 @@ func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destina
 			      LIMIT 1
 			   ) ob ON true
 			  WHERE op.tenant_id = $1
+			    AND ($4::text[] IS NULL OR op.operation_id = ANY($4))
 			  ORDER BY op.created_at DESC, op.operation_id
-			  LIMIT $3`, tenantID, destination, limit)
+			  LIMIT $3`, tenantID, destination, limit, only)
 		if err != nil {
 			return err
 		}

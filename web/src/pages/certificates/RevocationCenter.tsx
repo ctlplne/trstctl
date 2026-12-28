@@ -35,6 +35,7 @@ import { lifecycleApproval, lifecycleCommandKey, reviewedCommandKey, type Lifecy
 import { useApiQuery } from "@/lib/query";
 import { KeyCompromiseEffects } from "./KeyCompromiseEffects";
 import { KeyCompromiseRecovery } from "./KeyCompromiseRecovery";
+import { SigningKeyUse } from "@/pages/codesigning/CodeSigningCompromise";
 import { RevocationProbeNow } from "./RevocationProbeNow";
 import { RevocationRelayWaits } from "./RevocationRelayWaits";
 import { EndpointHostReadinessPanel } from "@/pages/connectors/EndpointHostReadinessPanel";
@@ -788,6 +789,7 @@ export function RevocationCenter({
                 </ul>
               ) : null}
             </div>
+            {review.kind === "certificate" ? <SigningKeyUse fingerprint={review.certificate.fingerprint} /> : null}
             {review.kind === "certificate" ? (
               <p className="rounded-control border border-status-warning/30 bg-status-warning/5 p-3 text-status-warning">
                 {certificateOutlookCopy(review.replacement, review.impact, t)}

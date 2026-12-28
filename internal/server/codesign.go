@@ -1595,7 +1595,7 @@ func (emptyCodeSigningKeys) CodeSigningKeyMetadata(_, _ string) (string, bool) {
 }
 
 // CodeSigningCounts counts every signing operation by transparency state.
-func (s *Server) CodeSigningCounts(ctx context.Context, tenantID string) (api.CodeSigningCounts, error) {
+func (s *Server) CodeSigningCounts(ctx context.Context, tenantID, keyID string) (api.CodeSigningCounts, error) {
 	if s.store == nil {
 		return api.CodeSigningCounts{}, nil
 	}
@@ -1603,7 +1603,7 @@ func (s *Server) CodeSigningCounts(ctx context.Context, tenantID string) (api.Co
 	if s.codeSign != nil && s.codeSign.cfg.RekorDestination != "" {
 		destination = s.codeSign.cfg.RekorDestination
 	}
-	c, err := s.store.CountCodeSigningOperations(ctx, tenantID, destination)
+	c, err := s.store.CountCodeSigningOperations(ctx, tenantID, destination, keyID)
 	return api.CodeSigningCounts{Total: c.Total, Verified: c.Verified, NotPublished: c.NotPublished, Failed: c.Failed}, err
 }
 
@@ -1612,7 +1612,7 @@ func (s *Server) CodeSigningCounts(ctx context.Context, tenantID string) (api.Co
 // acknowledge an entry whose signed receipt does not verify, so a delivered
 // transparency outbox row IS a verified entry — the store join reads that
 // state rather than a parallel flag that could drift from it.
-func (s *Server) CodeSigningIdentities(ctx context.Context, tenantID string) ([]api.CodeSigningIdentity, error) {
+func (s *Server) CodeSigningIdentities(ctx context.Context, tenantID, keyID string) ([]api.CodeSigningIdentity, error) {
 	if s.store == nil {
 		return nil, nil
 	}
@@ -1620,7 +1620,7 @@ func (s *Server) CodeSigningIdentities(ctx context.Context, tenantID string) ([]
 	if s.codeSign != nil && s.codeSign.cfg.RekorDestination != "" {
 		destination = s.codeSign.cfg.RekorDestination
 	}
-	rows, err := s.store.ListCodeSigningIdentities(ctx, tenantID, destination, 0)
+	rows, err := s.store.ListCodeSigningIdentities(ctx, tenantID, destination, keyID, 0)
 	if err != nil {
 		return nil, err
 	}

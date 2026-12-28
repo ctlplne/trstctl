@@ -39,7 +39,7 @@ func TestCodeSigningIdentitiesReportTransparencyState(t *testing.T) {
 	signed := time.Date(2026, 7, 24, 10, 0, 0, 0, time.UTC)
 	handler := api.New(nil, nil, nil,
 		api.WithInsecureHeaderResolver(),
-		api.WithCodeSigningIdentities(func(_ context.Context, tenantID string) ([]api.CodeSigningIdentity, error) {
+		api.WithCodeSigningIdentities(func(_ context.Context, tenantID, _ string) ([]api.CodeSigningIdentity, error) {
 			if tenantID != connectorTenantA {
 				t.Errorf("provider called with tenant %q", tenantID)
 			}
@@ -79,7 +79,7 @@ func TestCodeSigningIdentitiesReportTransparencyState(t *testing.T) {
 func TestCodeSigningIdentitiesEmptyAndUnwired(t *testing.T) {
 	empty := api.New(nil, nil, nil,
 		api.WithInsecureHeaderResolver(),
-		api.WithCodeSigningIdentities(func(context.Context, string) ([]api.CodeSigningIdentity, error) { return nil, nil }),
+		api.WithCodeSigningIdentities(func(context.Context, string, string) ([]api.CodeSigningIdentity, error) { return nil, nil }),
 	)
 	code, body := fetchCodeSigningIdentities(t, empty, true)
 	if code != http.StatusOK || body.Items == nil || body.Total != 0 {
@@ -96,7 +96,7 @@ func TestCodeSigningIdentitiesEmptyAndUnwired(t *testing.T) {
 func TestCodeSigningIdentitiesSurfaceReadFailure(t *testing.T) {
 	handler := api.New(nil, nil, nil,
 		api.WithInsecureHeaderResolver(),
-		api.WithCodeSigningIdentities(func(context.Context, string) ([]api.CodeSigningIdentity, error) {
+		api.WithCodeSigningIdentities(func(context.Context, string, string) ([]api.CodeSigningIdentity, error) {
 			return nil, errors.New("read failed")
 		}),
 	)
@@ -108,7 +108,7 @@ func TestCodeSigningIdentitiesSurfaceReadFailure(t *testing.T) {
 func TestCodeSigningIdentitiesRequireAuthenticatedTenant(t *testing.T) {
 	handler := api.New(nil, nil, nil,
 		api.WithInsecureHeaderResolver(),
-		api.WithCodeSigningIdentities(func(context.Context, string) ([]api.CodeSigningIdentity, error) {
+		api.WithCodeSigningIdentities(func(context.Context, string, string) ([]api.CodeSigningIdentity, error) {
 			return []api.CodeSigningIdentity{{OperationID: "op-1", Mode: "keyless"}}, nil
 		}),
 	)
@@ -122,10 +122,10 @@ func TestCodeSigningIdentitiesRequireAuthenticatedTenant(t *testing.T) {
 func TestCodeSigningIdentityTotalsComeFromTheServerCount(t *testing.T) {
 	handler := api.New(nil, nil, nil,
 		api.WithInsecureHeaderResolver(),
-		api.WithCodeSigningIdentities(func(context.Context, string) ([]api.CodeSigningIdentity, error) {
+		api.WithCodeSigningIdentities(func(context.Context, string, string) ([]api.CodeSigningIdentity, error) {
 			return []api.CodeSigningIdentity{{OperationID: "op-1", Mode: "managed", Status: "succeeded", Transparency: "verified"}}, nil
 		}),
-		api.WithCodeSigningCounts(func(context.Context, string) (api.CodeSigningCounts, error) {
+		api.WithCodeSigningCounts(func(context.Context, string, string) (api.CodeSigningCounts, error) {
 			return api.CodeSigningCounts{Total: 5000, Verified: 4000, NotPublished: 900, Failed: 7}, nil
 		}),
 	)

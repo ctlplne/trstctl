@@ -1045,7 +1045,7 @@ func FormatMessage(a Alert) string {
 		return "Approval requested: " + a.Detail + linkAfter(a, "\n")
 	}
 	if (a.Kind == KindOwnershipRoleRequest || a.Kind == KindKeyCompromised || a.Kind == KindCompromiseDeclared || a.Kind == KindEmergencyCertificate ||
-		a.Kind == KindProviderAccess || a.Kind == KindSitesHandedOver || a.Kind == KindAccessReviewWaiting || a.Kind == KindCaseHoldEnded) && a.Detail != "" {
+		a.Kind == KindProviderAccess || a.Kind == KindSitesHandedOver || a.Kind == KindSigningKeyStopped || a.Kind == KindAccessReviewWaiting || a.Kind == KindCaseHoldEnded) && a.Detail != "" {
 		// Whole sentences: who asks for what, and what to do.
 		return a.Detail + linkAfter(a, " — ")
 	}
@@ -1131,6 +1131,8 @@ func FormatMessage(a Alert) string {
 		b.WriteString("An owner record needs a confirmation")
 	case KindEmergencyAccess:
 		b.WriteString("Emergency access opened without approval")
+	case KindSigningKeyStopped:
+		b.WriteString("A signing key was switched off")
 	case KindEmergencyRespondersChanged:
 		b.WriteString("Emergency responders changed")
 	case KindSessionRiskAlert:

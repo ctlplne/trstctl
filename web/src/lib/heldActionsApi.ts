@@ -12,6 +12,7 @@ import type {
   CodeSigningKeyCreateRequest,
   CodeSigningKeyExchangeRequest,
   CodeSigningKeyList,
+  CodeSigningIdentityList,
   CodeSigningKeyStateRequest,
   CodeSigningKeyStatus,
   CodeSigningRekorBundle,
@@ -93,6 +94,9 @@ export const listCodeSigningKeys = (signal?: AbortSignal) => req<CodeSigningKeyL
 
 export const setCodeSigningKeyState = (keyID: string, disabled: boolean, body: CodeSigningKeyStateRequest, idempotencyKey?: string) =>
   mutate<CodeSigningKeyStatus>("POST", `/api/v1/code-signing/keys/${enc(keyID)}/${disabled ? "disable" : "enable"}`, body, idempotencyKey);
+
+export const listSigningsByKey = (keyID: string, signal?: AbortSignal) =>
+  req<CodeSigningIdentityList>(`/api/v1/code-signing/identities?key_id=${enc(keyID)}`, { signal });
 
 export const listSSHKRLAdoptions = (signal?: AbortSignal) => req<SSHKRLAdoptionList>("/api/v1/ssh/krl/adoptions", { signal });
 

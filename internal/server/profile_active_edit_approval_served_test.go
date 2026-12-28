@@ -5,6 +5,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"trstctl.com/trstctl/internal/config"
@@ -140,5 +141,64 @@ func TestOlderProfileProposalCannotReplaceANewerReviewedRule(t *testing.T) {
 	}
 	if err := json.Unmarshal(active.Spec, &spec); err != nil || spec.MaxValidity != "12h" {
 		t.Fatalf("newer reviewed spec changed: %s %v", active.Spec, err)
+	}
+}
+
+// The requester takes a waiting rule change back with the command that takes every other
+// request back, and the same create run again after the approval opens no second request.
+func TestServedProfileChangeRequestIsWithdrawnAndNotAskedTwice(t *testing.T) {
+	h := newServedHarness(t, config.Protocols{})
+	registerServedTenant(t, h, "profile request tenant")
+	requester := seedScopedTokenSubject(t, h.store, h.tenant, "rule-author", "profiles:read", "profiles:write")
+	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "rule-reviewer", "profiles:read", "profiles:write")
+	rule := map[string]any{"name": "release-rule", "spec": map[string]any{"requires_approval": true, "max_validity": "24h"}}
+
+	waiting := func(key string) string {
+		t.Helper()
+		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", requester, key, rule)
+		var parked struct {
+			ApprovalRequestID string `json:"approval_request_id"`
+		}
+		if status != http.StatusAccepted || json.Unmarshal(body, &parked) != nil || parked.ApprovalRequestID == "" {
+			t.Fatalf("create %s = %d %s; want it to wait", key, status, body)
+		}
+		return parked.ApprovalRequestID
+	}
+	first := waiting("rule-1")
+	withdraw := "/api/v1/approval-requests/" + first + "/withdrawals"
+	if status, body := secretsReqKey(t, h, http.MethodPost, withdraw, reviewer, "other-withdraws", map[string]any{}); status != http.StatusNotFound {
+		t.Fatalf("another person takes the request back: %d %s; want not found", status, body)
+	}
+	status, body := secretsReqKey(t, h, http.MethodPost, withdraw, requester, "author-withdraws", map[string]any{})
+	var withdrawn struct {
+		Status      string `json:"status"`
+		EndedReason string `json:"ended_reason"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &withdrawn) != nil || withdrawn.Status != "superseded" || withdrawn.EndedReason != "withdrawn_by_requester" {
+		t.Fatalf("the requester takes the request back: %d %s", status, body)
+	}
+	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles/approvals/"+first+"/approvals", reviewer, "late-approval", map[string]any{}); status == http.StatusOK && strings.Contains(string(body), `"state":"issued"`) {
+		t.Fatalf("a request that was taken back was applied: %d %s", status, body)
+	}
+
+	second := waiting("rule-2")
+	if second == first {
+		t.Fatal("the withdrawn request is asked again")
+	}
+	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles/approvals/"+second+"/approvals", reviewer, "review-2", map[string]any{}); status != http.StatusOK {
+		t.Fatalf("review: %d %s", status, body)
+	}
+	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", requester, "rule-3", rule)
+	if status != http.StatusCreated || !strings.Contains(string(body), `"version":1`) {
+		t.Fatalf("the same create after the approval: %d %s; want the version that was approved", status, body)
+	}
+	listed, err := h.srv.orch.ListProfileEditApprovals(t.Context(), h.tenant)
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("requests = %d, %v; want the withdrawn one and the approved one only", len(listed), err)
+	}
+	// Somebody else asking for the same is told that nothing has to change either way: their
+	// request is their own.
+	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", reviewer, "rule-4", rule); status != http.StatusAccepted {
+		t.Fatalf("another person's identical save: %d %s; want it reviewed", status, body)
 	}
 }

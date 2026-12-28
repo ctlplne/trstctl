@@ -5472,7 +5472,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List signing operations with their transparency-log verification state */
+        /** List signing operations with their transparency-log verification state, newest first */
         get: operations["listCodeSigningIdentities"];
         put?: never;
         post?: never;
@@ -5613,7 +5613,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch a code-signing key off: it refuses to sign until it is switched on again */
+        /** Switch a code-signing key off at once: it refuses to sign until it is switched on again. Whoever may sign with the key, manage keys or approve signatures or key changes may do it, and no second person is asked */
         post: operations["disableCodeSigningKey"];
         delete?: never;
         options?: never;
@@ -35688,7 +35688,7 @@ export interface components {
             required_approvals: number;
             resource_id: string;
             /** @enum {string} */
-            resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "cmdb_sync_instance" | "ordered_rollout" | "policy_release" | "policy_rollout" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
+            resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "cmdb_sync_instance" | "ordered_rollout" | "policy_release" | "policy_rollout" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account" | "profile_edit";
             resource_name: string;
             /** @enum {string} */
             status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
@@ -40322,6 +40322,8 @@ export interface components {
             state: "active" | "retired" | "revoked" | "ended";
         };
         TSACertificateList: {
+            /** @description The certificate of the issuing CA. Who verifies timestamps trusts it. */
+            ca_certificate_pem: string;
             /** @description Where the issuing CA publishes the CRL that lists revoked TSA certificates. */
             crl: string;
             items: components["schemas"]["TSACertificate"][];
@@ -57971,7 +57973,10 @@ export interface operations {
     };
     listCodeSigningIdentities: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description only the signatures of this key; total then counts all of them */
+                key_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

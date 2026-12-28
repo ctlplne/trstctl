@@ -12,6 +12,7 @@ import (
 var consolePages = map[string]string{
 	"/": "Home", "/access/campaigns": "Recurring access reviews", "/admin/access": "Access", "/admin/system": "System", "/agents": "Agents",
 	"/approvals": "Requests waiting for approval", "/ca-hierarchy": "Certificate authorities", "/central-policy": "Central policy", "/certificates": "Certificates",
+	"/codesign":  "Software Trust",
 	"/cmdb-sync": "ServiceNow sync", "/connectors": "Where credentials are installed", "/discovery": "Discover",
 	"/identities": "Machine identities", "/incidents": "Security incidents", "/notifications": "Alerts and delivery",
 	"/owners": "Owners", "/policy": "Policy", "/risk": "What to fix first", "/secrets": "Secrets",
@@ -64,6 +65,8 @@ func actionPage(a Alert) string {
 			return a.RecordingPath
 		}
 		return "/admin/access"
+	case KindSigningKeyStopped:
+		return "/codesign"
 	case KindOwnershipReattestation:
 		return "/owners"
 	case KindSitesHandedOver:

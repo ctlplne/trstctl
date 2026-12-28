@@ -11,6 +11,7 @@ import { ApiError, api, type CodeSigningKeyCertificate as KeyCertificate } from 
 import { mutate, newIdempotencyKey } from "@/lib/apiTransport";
 import { useCan } from "@/components/rbac";
 import { who } from "@/lib/people";
+import { invalidateAppQueryKeys } from "@/lib/query";
 
 /** CodeSigningKeyCertificate reads the certificate chain stock signing tools
  * get for a managed code-signing key, and attaches or rotates it (P9-L1):
@@ -57,6 +58,7 @@ export function CodeSigningKeyCertificate() {
       setMissing(false);
       setChainPEM("");
       setNotice(t("codesign.keyCertificate.attached", { keyId: attached.key_id }));
+      invalidateAppQueryKeys([["code-signing", "keys"]]);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : t("codesign.keyCertificate.error"));
     } finally {
@@ -73,6 +75,7 @@ export function CodeSigningKeyCertificate() {
       await mutate("DELETE", `/api/v1/code-signing/keys/${encodeURIComponent(id)}/certificate`, undefined, newIdempotencyKey());
       setDetaching(false);
       setCertificate(null);
+      invalidateAppQueryKeys([["code-signing", "keys"]]);
       await load();
       setNotice(t("codesign.keyCertificate.detached", { keyId: id }));
     } catch (failure) {

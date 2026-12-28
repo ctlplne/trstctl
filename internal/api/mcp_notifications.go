@@ -90,7 +90,7 @@ func mcpNoticeKind(kind string) string {
 	switch kind {
 	case notify.KindCertificateExpiry, notify.KindRenewalFailed, notify.KindRenewalRecovered, notify.KindRevokedInService, notify.KindUnexpectedIssuance,
 		notify.KindCredentialDrift, notify.KindHostFileChanged, notify.KindCompromiseDeclared, notify.KindEmergencyCertificate, notify.KindResponseIntegration, notify.KindNotificationChannelTest,
-		notify.KindApprovalRequest, notify.KindEmergencyAccess, notify.KindEmergencyRespondersChanged,
+		notify.KindApprovalRequest, notify.KindEmergencyAccess, notify.KindEmergencyRespondersChanged, notify.KindSigningKeyStopped,
 		notify.KindEndpointVerificationFailed, notify.KindEndpointUnreachable, notify.KindCAHorizon,
 		notify.KindCAValidityCompression, notify.KindRevocationHealth, notify.KindOwnershipReattestation,
 		notify.KindOwnershipHandoff, notify.KindOwnershipRoleRequest, notify.KindAccessReviewWaiting, notify.KindCaseHoldEnded, notify.KindKeyCompromised, notify.KindProviderAccess, notify.KindSitesHandedOver, notify.KindComplianceReportReady, notify.KindRestoreDrillFailed,

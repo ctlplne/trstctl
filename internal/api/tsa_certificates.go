@@ -37,6 +37,9 @@ type TSACertificateList struct {
 	Items []TSACertificate `json:"items"`
 	CRL   string           `json:"crl"`
 	OCSP  string           `json:"ocsp"`
+	// CACertificatePEM is the certificate of the CA that issued these, which a
+	// verifier of timestamps trusts.
+	CACertificatePEM string `json:"ca_certificate_pem"`
 }
 
 // TSARotation is the result of moving the TSA onto a new certificate.

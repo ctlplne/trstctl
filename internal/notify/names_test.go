@@ -104,6 +104,7 @@ var alertsByKind = []struct {
 	{Alert{Kind: KindNotificationChannelTest, Subject: "Test", Detail: "Sent by " + anaSubject + "."}, []string{"Ana Lopez"}},
 	{Alert{Kind: KindApprovalRequest, OperationID: "approval-" + requestID, Subject: identityID, Detail: anaSubject + " asks to revoke a certificate\nCertificate: " + identityID}, []string{"Ana Lopez", "shop.example.com"}},
 	{Alert{Kind: KindEmergencyAccess, Subject: "ssh/web-01", Detail: anaSubject + " opened emergency access to ssh/web-01 as root without approval: outage."}, []string{"Ana Lopez"}},
+	{Alert{Kind: KindSigningKeyStopped, Subject: "release-key", Detail: anaSubject + " switched off signing key release-key."}, []string{"Ana Lopez", "release-key"}},
 	{Alert{Kind: KindEmergencyRespondersChanged, Subject: "emergency/responders", Detail: anaSubject + " replaced the emergency responder list with: " + benSubject + ", " + anaSubject + "."}, []string{"Ana Lopez", "Ben Okafor"}},
 	{Alert{Kind: KindSessionRiskAlert, Subject: "ssh/web-01", RecordingPath: "/admin/access?session=" + sessionID, Detail: benSubject + " ran rm on ssh/web-01 in privileged session " + sessionID + ", matching command rule r1."}, []string{"Ben Okafor", "of Ana Lopez"}},
 	{Alert{Kind: KindRecordingIncomplete, Subject: "session/" + sessionID, RecordingPath: "/admin/access?session=" + sessionID}, []string{"session of Ana Lopez <ana@example.com> on ssh/web-01"}},

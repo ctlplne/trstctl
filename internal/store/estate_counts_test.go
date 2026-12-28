@@ -104,11 +104,11 @@ func TestCountCodeSigningOperationsByTransparencyState(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := st.CountCodeSigningOperations(ctx, tenantA, destination)
+	got, err := st.CountCodeSigningOperations(ctx, tenantA, destination, "")
 	if err != nil || got.Total != 3 || got.Verified != 1 || got.Failed != 1 {
 		t.Fatalf("counts = %+v (%v), want 3 operations, 1 verified, 1 failed", got, err)
 	}
-	if other, err := st.CountCodeSigningOperations(ctx, tenantB, destination); err != nil || other.Total != 0 {
+	if other, err := st.CountCodeSigningOperations(ctx, tenantB, destination, ""); err != nil || other.Total != 0 {
 		t.Fatalf("tenant B counted tenant A's operations: %+v (%v)", other, err)
 	}
 }

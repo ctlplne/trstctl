@@ -519,6 +519,18 @@ func (o *Orchestrator) createProfileVersionWithOptions(ctx context.Context, tena
 			if err != nil {
 				return err
 			}
+			// The same command run again after the approval: what it asks for is in
+			// force, so it answers with that version and asks nobody again.
+			if gated && base > 0 {
+				applied, found, err := o.appliedProfileEdit(ctx, tenantID, name, actor, spec, opts)
+				if err != nil {
+					return err
+				}
+				if found {
+					rec = applied
+					return nil
+				}
+			}
 			// Compare under the same lock as the review request. Never
 			// relabel a draft with a version the author did not select.
 			if opts.ExpectedActiveVersion != 0 && opts.ExpectedActiveVersion != base {
@@ -919,6 +931,40 @@ func (o *Orchestrator) requestProfileEditApproval(ctx context.Context, tenantID,
 		return approval.Request{}, err
 	}
 	return req, nil
+}
+
+// appliedProfileEdit returns the version in force when it is exactly what this person
+// asked for and another person approved.
+func (o *Orchestrator) appliedProfileEdit(ctx context.Context, tenantID, name, requester string, spec json.RawMessage, opts profileVersionOptions) (store.ProfileRecord, bool, error) {
+	requests, err := o.ListProfileEditApprovals(ctx, tenantID)
+	if err != nil {
+		return store.ProfileRecord{}, false, err
+	}
+	active, err := o.store.GetActiveProfile(ctx, tenantID, name)
+	if err != nil {
+		return store.ProfileRecord{}, false, err
+	}
+	for _, r := range requests {
+		if r.ProfileID != active.ID || r.Requester != requester || r.RestoredFromVersion != opts.RestoredFromVersion || r.RestoreReason != opts.RestoreReason {
+			continue
+		}
+		same, err := sameProfileSpec(spec, r.Spec)
+		if err != nil || same {
+			return active, same, err
+		}
+	}
+	return store.ProfileRecord{}, false, nil
+}
+
+func sameProfileSpec(a, b json.RawMessage) (bool, error) {
+	var left, right any
+	if err := json.Unmarshal(a, &left); err != nil {
+		return false, fmt.Errorf("orchestrator: decode the proposed certificate profile: %w", err)
+	}
+	if err := json.Unmarshal(b, &right); err != nil {
+		return false, fmt.Errorf("orchestrator: decode a certificate profile request: %w", err)
+	}
+	return reflect.DeepEqual(left, right), nil
 }
 
 // sameWaitingProfileEdit returns the request with which this person already asks for exactly

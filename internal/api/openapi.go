@@ -3,7 +3,9 @@
 package api
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -684,10 +686,11 @@ func componentSchemas() map[string]*Schema {
 		"reason":      {Type: "string", Description: "RFC 5280 revocation reason name."},
 	}, "serial", "state", "not_before", "not_after", "cert_sha256", "cert_pem")
 	tsaCertificateList := object(map[string]*Schema{
-		"items": {Type: "array", Items: ref("TSACertificate")},
-		"crl":   {Type: "string", Description: "Where the issuing CA publishes the CRL that lists revoked TSA certificates."},
-		"ocsp":  {Type: "string", Description: "The issuing CA's OCSP responder for this tenant."},
-	}, "items", "crl", "ocsp")
+		"items":              {Type: "array", Items: ref("TSACertificate")},
+		"crl":                {Type: "string", Description: "Where the issuing CA publishes the CRL that lists revoked TSA certificates."},
+		"ocsp":               {Type: "string", Description: "The issuing CA's OCSP responder for this tenant."},
+		"ca_certificate_pem": {Type: "string", Description: "The certificate of the issuing CA. Who verifies timestamps trusts it."},
+	}, "items", "crl", "ocsp", "ca_certificate_pem")
 	tsaRotation := object(map[string]*Schema{
 		"current":  ref("TSACertificate"),
 		"previous": ref("TSACertificate"),
@@ -1715,7 +1718,7 @@ func componentSchemas() map[string]*Schema {
 	approvalRequestRecord := object(map[string]*Schema{
 		"certificate_review": ref("CertificateSigningReview"),
 		"id":                 uuid(), "intent_digest": str(), "resource_id": str(), "resource_name": str(),
-		"resource_kind": {Type: "string", Enum: operationApprovalResourceKinds},
+		"resource_kind": {Type: "string", Enum: append(slices.Clone(operationApprovalResourceKinds), profileEditResourceKind)},
 		"action":        {Type: "string", Enum: operationApprovalActions}, "requester": str(),
 		"from_state": str(), "to_state": str(), "target_version": str(), "reason": str(),
 		"evidence_refs": {Type: "array", Items: str()},
@@ -1731,7 +1734,10 @@ func componentSchemas() map[string]*Schema {
 		"covered_by":         approvalCoverSchema(),
 		"created_at":         timestamp(), "expires_at": timestamp(),
 	}, "id", "intent_digest", "resource_id", "resource_name", "resource_kind", "action", "requester", "target_version", "evidence_refs", "approval_count", "required_approvals", "status", "created_at", "expires_at")
-	approvalRequestRecord.ApprovalActions = byKind
+	// Taking back a change of a certificate rule answers in the same shape, though
+	// such a change waits in the list of profile approvals and not in this queue.
+	approvalRequestRecord.ApprovalActions = maps.Clone(byKind)
+	approvalRequestRecord.ApprovalActions[profileEditResourceKind] = []string{"change"}
 	approvalRequestList := object(map[string]*Schema{
 		"items":                  {Type: "array", Items: ref("PendingApprovalRequest")},
 		"next_cursor":            str(),

@@ -20,6 +20,9 @@ import { CodeSigningKeyCreateForm, CodeSigningKeyExchangeForm } from "@/pages/co
 export function CodeSigningKeys() {
   const { t, formatDateTime } = useTranslation();
   const canWrite = useCan("keys:write");
+  // Stopping a key is open to whoever may use it, manage it or approve for it.
+  const rights = [useCan("keys:sign"), useCan("keys:approve"), useCan("certs:issue")];
+  const canStop = canWrite || rights.includes(true);
   const keys = useApiQuery(["code-signing", "keys"], ({ signal }) => listCodeSigningKeys(signal), { live: { intervalMs: 30_000 } });
   const [asking, setAsking] = useState<string | null>(null);
   const [exchanging, setExchanging] = useState<string | null>(null);
@@ -84,7 +87,6 @@ export function CodeSigningKeys() {
                   </td>
                   <td>
                     <KeyState item={key} />
-                    {off && key.disabled_reason ? <div className="text-caption text-muted-foreground">{key.disabled_reason}</div> : null}
                   </td>
                   <td>{key.location === "signer" ? t("codesign.keys.signer") : key.location}</td>
                   <td className="text-sm">
@@ -103,8 +105,10 @@ export function CodeSigningKeys() {
                   </td>
                   <td>{key.last_used_at ? formatDateTime(key.last_used_at) : t("codesign.keys.neverUsed")}</td>
                   <td>
-                    {!canWrite ? (
-                      <span className="text-caption text-muted-foreground">{t("codesign.keys.needsPermission")}</span>
+                    {!(off ? canWrite : canStop) ? (
+                      <span className="text-caption text-muted-foreground">
+                        {off ? t("codesign.keys.needsPermission") : t("codesign.keys.needsStopPermission")}
+                      </span>
                     ) : asking === key.key_id ? (
                       <div className="flex flex-wrap items-center gap-2">
                         <Input
@@ -121,6 +125,7 @@ export function CodeSigningKeys() {
                         <Button type="button" size="sm" variant="outline" onClick={() => setAsking(null)}>
                           {t("codesign.keys.cancel")}
                         </Button>
+                        <p className="basis-full text-caption text-muted-foreground">{off ? t("codesign.keys.onHelp") : t("codesign.keys.offHelp")}</p>
                       </div>
                     ) : exchanging === key.key_id ? (
                       <CodeSigningKeyExchangeForm
@@ -136,7 +141,7 @@ export function CodeSigningKeys() {
                         <Button type="button" size="sm" variant="outline" onClick={() => setAsking(key.key_id)}>
                           {off ? t("codesign.keys.switchOn") : t("codesign.keys.switchOff")}
                         </Button>
-                        {key.state === "retired" ? null : (
+                        {key.state === "retired" || !canWrite ? null : (
                           <Button type="button" size="sm" variant="outline" onClick={() => setExchanging(key.key_id)}>
                             {t("codesign.keys.exchange")}
                           </Button>

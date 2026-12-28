@@ -54,6 +54,10 @@ func TestServedTSACertificateRotationAndRevocation(t *testing.T) {
 	if len(list.Items) != 1 || list.Items[0].State != "active" || list.CRL != "/crl/"+servedTestTenant+".crl" {
 		t.Fatalf("boot certificates = %+v", list)
 	}
+	// A verifier gets the root of the authority's timestamps here, without a file from the host.
+	if root, _ := pem.Decode([]byte(list.CACertificatePEM)); root == nil || !bytes.Equal(root.Bytes, caDER) {
+		t.Fatalf("list names no certificate of the issuing CA: %q", list.CACertificatePEM)
+	}
 	firstSerial := list.Items[0].Serial
 	evidence, err := h.srv.TSAStatusEvidence(ctx, [][]byte{h.srv.protocols.tsa.Certificate()})
 	if err != nil || len(evidence) != 1 {

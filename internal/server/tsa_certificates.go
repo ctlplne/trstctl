@@ -161,6 +161,7 @@ func (s *Server) TSACertificates(ctx context.Context, tenantID string) (api.TSAC
 	list := api.TSACertificateList{
 		Items: make([]api.TSACertificate, 0, len(certs)),
 		CRL:   "/crl/" + tenantID + ".crl", OCSP: "/ocsp/" + tenantID,
+		CACertificatePEM: string(crypto.EncodeCertificatePEM(s.caCertDER)),
 	}
 	for _, c := range certs {
 		list.Items = append(list.Items, tsaCertificateView(c, activeInfo.SerialNumber))

@@ -137,6 +137,9 @@ const (
 	// KindEmergencyRespondersChanged reports a replacement of the principals
 	// who can bypass ordinary access review. It carries identities only.
 	KindEmergencyRespondersChanged = "access.emergency_responders_changed"
+	// KindSigningKeyStopped tells the approval channels that one person switched a
+	// code-signing key off.
+	KindSigningKeyStopped = "code_signing.key_stopped"
 	// KindCAHorizon marks a CA authority crossing into a tighter expiry band
 	// (H5). Replacing a trust anchor is a quarters-long program, so this fires
 	// years ahead and again at each tightening.

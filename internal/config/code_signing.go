@@ -123,10 +123,8 @@ func validateCodeSigning(c CodeSigning) []error {
 	if !c.Enabled {
 		return nil
 	}
+	// No key is needed to start: keys are made later in the console or the API.
 	var errs []error
-	if len(c.Keys) == 0 && len(c.GitHubOIDCTenants) == 0 {
-		errs = append(errs, errors.New("code_signing requires at least one tenant key or GitHub OIDC trust source when enabled"))
-	}
 	seenIDs := map[string]bool{}
 	seenHandles := map[string]bool{}
 	for i, key := range c.Keys {

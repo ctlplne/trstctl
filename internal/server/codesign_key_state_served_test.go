@@ -30,7 +30,8 @@ func (f codeSigningApprovalFixture) listKeys(t *testing.T) api.CodeSigningKeySta
 
 // A key that is switched off refuses to sign before anybody is asked to
 // approve, and signs again once it is switched on. With two-person control
-// each switch waits for a second member's approval of that exact change.
+// one person switches it off, and switching it on waits for a second member's
+// approval of that exact change.
 func TestServedCodeSigningKeyDisableAndEnable(t *testing.T) {
 	f := newCodeSigningApprovalFixture(t)
 	key := f.listKeys(t)
@@ -39,13 +40,7 @@ func TestServedCodeSigningKeyDisableAndEnable(t *testing.T) {
 		t.Fatalf("listed key = %+v; want an active signer key with its certificate", key)
 	}
 
-	if status, out := f.keyAdmin(t, "disable", "off-1", "moving to a new key"); status != http.StatusForbidden {
-		t.Fatalf("disable before approval: HTTP %d %s", status, out)
-	}
-	f.decide(t, "approvals", map[string]string{})
-	if status, out := f.keyAdmin(t, "disable", "off-1", "moving to a new key"); status != http.StatusOK {
-		t.Fatalf("disable after approval: HTTP %d %s", status, out)
-	}
+	f.switchKey(t, "disable", "off-1", "moving to a new key")
 	if key = f.listKeys(t); key.State != "disabled" || key.DisabledReason != "moving to a new key" || key.DisabledBy == "" {
 		t.Fatalf("listed key after disable = %+v", key)
 	}
@@ -88,13 +83,7 @@ func TestServedCodeSigningKeySwitchedOffAfterApprovalRefusesTheApprovedSigning(t
 	if err := f.h.srv.codeSign.refuseUnusableKey(t.Context(), f.h.tenant, "release-key"); err != nil {
 		t.Fatalf("a key that is on refused: %v", err)
 	}
-	if status, out := f.keyAdmin(t, "disable", "off-2", "leaked"); status != http.StatusForbidden {
-		t.Fatalf("disable before approval: HTTP %d %s", status, out)
-	}
-	f.decide(t, "approvals", map[string]string{})
-	if status, out := f.keyAdmin(t, "disable", "off-2", "leaked"); status != http.StatusOK {
-		t.Fatalf("disable: HTTP %d %s", status, out)
-	}
+	f.switchKey(t, "disable", "off-2", "leaked")
 	if status, out := f.sign(t); status != http.StatusConflict || !strings.Contains(string(out), api.CodeSigningKeyDisabled) {
 		t.Fatalf("the approved signing after the key was switched off: HTTP %d %s; want a refusal that names the switch", status, out)
 	}
@@ -142,14 +131,16 @@ func TestServedCodeSigningOldApprovalDoesNotUndoALaterSwitchOff(t *testing.T) {
 	}
 }
 
-// switchKey switches the key with an approval of its own.
+// switchKey switches the key: off at once, on with an approval of its own.
 func (f codeSigningApprovalFixture) switchKey(t *testing.T, action, idem, reason string) {
 	t.Helper()
-	if status, out := f.keyAdmin(t, action, idem, reason); status != http.StatusForbidden {
-		t.Fatalf("%s before approval: HTTP %d %s", action, status, out)
+	if action == "enable" {
+		if status, out := f.keyAdmin(t, action, idem, reason); status != http.StatusForbidden {
+			t.Fatalf("%s before approval: HTTP %d %s", action, status, out)
+		}
+		f.decide(t, "approvals", map[string]string{})
 	}
-	f.decide(t, "approvals", map[string]string{})
 	if status, out := f.keyAdmin(t, action, idem, reason); status != http.StatusOK {
-		t.Fatalf("%s after approval: HTTP %d %s", action, status, out)
+		t.Fatalf("%s: HTTP %d %s", action, status, out)
 	}
 }

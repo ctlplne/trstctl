@@ -40,7 +40,7 @@ describe("transparency log entry of a signing operation", () => {
     expect(await within(dialog).findByText("4711")).toBeInTheDocument();
     expect(within(dialog).getByText("24296fb2")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Download the bundle" }));
-    expect(download).toHaveBeenCalledWith("op-1.sigstore-bundle.json", '{"mediaType":"bundle"}', "application/json");
+    expect(download).toHaveBeenCalledWith("op-1.cosign-bundle.json", '{"mediaType":"bundle"}', "application/json");
   });
 
   it("says when the log has no entry yet", async () => {

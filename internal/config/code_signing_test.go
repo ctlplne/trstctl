@@ -112,3 +112,11 @@ func TestCodeSigningKeyAlgorithmIgnoresCase(t *testing.T) {
 		}
 	}
 }
+
+// Keys are made later in the console or the API, so an installation starts without one.
+func TestCodeSigningStartsWithoutAKey(t *testing.T) {
+	cfg := CodeSigning{Enabled: true, Rekor: CodeSigningRekor{LogPublicKeyFile: "rekor.pub"}}
+	if errs := validateCodeSigning(cfg); len(errs) != 0 {
+		t.Fatalf("code signing with a transparency log and no key yet: %v", errs)
+	}
+}

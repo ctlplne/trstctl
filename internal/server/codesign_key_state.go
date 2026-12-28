@@ -4,15 +4,19 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -21,7 +25,8 @@ import (
 var _ api.CodeSigningKeyOperations = (*servedCodeSigningService)(nil)
 
 // SetKeyDisabled switches a key off or on. A key that is already in the state
-// asked for records nothing. Under two-person control the change consumes one
+// asked for records nothing. Switching off takes effect at once, by one person,
+// and the others are told. Under two-person control switching on consumes one
 // approval bound to the key, the action and the caller's Idempotency-Key.
 func (s *servedCodeSigningService) SetKeyDisabled(ctx context.Context, tenantID, principal, keyID string, disabled bool, reason, idempotencyKey string) (api.CodeSigningKeyStatus, error) {
 	if _, err := s.codeSigningKey(tenantID, keyID); err != nil {
@@ -29,10 +34,6 @@ func (s *servedCodeSigningService) SetKeyDisabled(ctx context.Context, tenantID,
 	}
 	if s.store == nil || s.log == nil {
 		return api.CodeSigningKeyStatus{}, errors.New("codesign: switching a key needs the store and the event log")
-	}
-	action, eventType, verb := projections.CodeSigningKeyActionEnable, projections.EventCodeSigningKeyEnabled, "switch on"
-	if disabled {
-		action, eventType, verb = projections.CodeSigningKeyActionDisable, projections.EventCodeSigningKeyDisabled, "switch off"
 	}
 	state, found, err := s.store.GetCodeSigningKeyState(ctx, tenantID, keyID)
 	if err != nil {
@@ -44,25 +45,65 @@ func (s *servedCodeSigningService) SetKeyDisabled(ctx context.Context, tenantID,
 	if !found && !disabled {
 		return s.keyStatus(ctx, tenantID, keyID)
 	}
-	// The approval answers the state that the key has now. When somebody switches the key off
-	// again, an approval to switch it on from before counts for nothing.
-	since := "never"
-	if found {
-		since = state.ChangedAt.UTC().Format(time.RFC3339Nano)
+	if disabled {
+		err = s.stopKey(ctx, tenantID, principal, keyID, reason, idempotencyKey)
+	} else {
+		err = s.startKey(ctx, tenantID, principal, keyID, reason, idempotencyKey, state.ChangedAt)
 	}
-	operation := codeSigningOperationID(tenantID, "key-state:"+keyID+":"+action+":"+idempotencyKey)
-	approval, done, err := s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey, action, eventType, operation,
-		verb+" code-signing key "+keyID+": "+reason, []string{"reason-sha256:" + crypto.SHA256Hex([]byte(reason)), "key-state-since:" + since})
 	if err != nil {
 		return api.CodeSigningKeyStatus{}, err
 	}
-	if !done {
-		if err := s.appendKeyAdminEvent(ctx, tenantID, eventType, operation, approval != nil,
-			projections.CodeSigningKeyStateChanged{KeyID: keyID, Reason: reason, ChangedBy: principal, Approval: approval}); err != nil {
-			return api.CodeSigningKeyStatus{}, fmt.Errorf("codesign: record the key change: %w", err)
-		}
-	}
 	return s.keyStatus(ctx, tenantID, keyID)
+}
+
+// stopKey switches a key off. The next signature reads the switch, so it holds on
+// every replica and for requests that were approved before.
+func (s *servedCodeSigningService) stopKey(ctx context.Context, tenantID, principal, keyID, reason, idempotencyKey string) error {
+	operation := codeSigningOperationID(tenantID, "key-state:"+keyID+":"+projections.CodeSigningKeyActionDisable+":"+idempotencyKey)
+	if err := s.appendKeyAdminEvent(ctx, tenantID, projections.EventCodeSigningKeyDisabled, operation, false,
+		projections.CodeSigningKeyStateChanged{KeyID: keyID, Reason: reason, ChangedBy: principal}); err != nil {
+		return fmt.Errorf("codesign: record the key change: %w", err)
+	}
+	return s.tellKeyStopped(ctx, tenantID, principal, keyID, operation)
+}
+
+// tellKeyStopped tells the approval channels, where the other people who decide
+// about the key are, that one of them stopped it.
+func (s *servedCodeSigningService) tellKeyStopped(ctx context.Context, tenantID, principal, keyID, operation string) error {
+	if s.outbox == nil {
+		return nil
+	}
+	alert, err := json.Marshal(notify.Alert{Kind: notify.KindSigningKeyStopped, TenantID: tenantID,
+		OperationID: operation, Subject: keyID, Severity: notify.AlertSeverityCritical,
+		Detail: principal + " switched off signing key " + keyID + ". It signs nothing until it is switched on again, also for requests that were approved before. Open Software Trust to read why."})
+	if err != nil {
+		return err
+	}
+	return s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := s.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{TenantID: tenantID, Destination: notify.DestinationApproval,
+			IdempotencyKey: "signing-key-stopped:" + operation, EffectLane: notify.DestinationApproval + ":signing-key-stopped:" + operation,
+			Payload: alert})
+		return err
+	})
+}
+
+// startKey switches a key on again, which under two-person control waits for a
+// second person. The approval answers the state that the key has now: when somebody
+// switches the key off again, an approval from before counts for nothing.
+func (s *servedCodeSigningService) startKey(ctx context.Context, tenantID, principal, keyID, reason, idempotencyKey string, offSince time.Time) error {
+	action, eventType := projections.CodeSigningKeyActionEnable, projections.EventCodeSigningKeyEnabled
+	operation := codeSigningOperationID(tenantID, "key-state:"+keyID+":"+action+":"+idempotencyKey)
+	approval, done, err := s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey, action, eventType, operation,
+		"switch on code-signing key "+keyID+": "+reason,
+		[]string{"reason-sha256:" + crypto.SHA256Hex([]byte(reason)), "key-state-since:" + offSince.UTC().Format(time.RFC3339Nano)})
+	if err != nil || done {
+		return err
+	}
+	if err := s.appendKeyAdminEvent(ctx, tenantID, eventType, operation, approval != nil,
+		projections.CodeSigningKeyStateChanged{KeyID: keyID, Reason: reason, ChangedBy: principal, Approval: approval}); err != nil {
+		return fmt.Errorf("codesign: record the key change: %w", err)
+	}
+	return nil
 }
 
 // ListKeys returns the tenant's keys: those of the configuration, those made through the

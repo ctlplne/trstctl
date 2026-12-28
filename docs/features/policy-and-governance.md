@@ -2645,6 +2645,25 @@ Splunk HEC/Sentinel delivery with cursor, record lag, retry, failure, and collec
 receipt state; the `/privacy` screen renders
 the served data-subject controls and catalog. See [The web console](../web-console.md).
 
+## Stopping in an emergency
+
+Stopping something never waits for a second person where starting it does, with the exceptions that
+this table names. Those exceptions revoke certificates, which cannot be undone.
+
+| What you stop | How (command line) | One person, at once? | Starting again |
+| --- | --- | --- | --- |
+| A code-signing key | `code-signing keys disable` | Yes, whoever may use, manage or approve the key | A second person approves `keys enable` |
+| A certificate or an identity | `certificates bulk-revoke` | No. Revocation cannot be undone, so a second person decides where one decides issuance | A new certificate, decided as before |
+| A CA | `ca authorities revoke` | No. It cannot be undone and takes a key ceremony with its quorum. There is no switch that pauses a CA | A new CA |
+| An access key | `access tokens revoke`, `access my-keys revoke` | Yes | A new key |
+| A session | `access sessions terminate` or `revoke`, `secrets sessions revoke`, `access members end-sessions` | Yes | A new sign-in or request, approved as before |
+| A secret sync | `secrets scoped-syncs mode` (manual), `cmdb-sync disable` | Yes. Leaving an approval-gated sync needs `access:write` | ServiceNow writing and approval-gated syncs are approved again |
+| Work of a connector | `connector target cancel`, `access targets disable` | Yes | Set the target up again |
+| A rollout to agents or installations | `agents upgrade-campaign pause`, `policy-fleet rollouts pause`, `kubernetes trust-rollouts pause` | Yes | A policy rollout goes on with a second person |
+| What an AI agent can reach | `access runs revoke`, `access sessions terminate` | Yes | A new run, approved as before |
+| An AI agent's identity | `broker agents withdraw` | No. It revokes the agent's certificates. End its runs and sessions first | A new registration |
+| A service provider's access | `tenant provider-work end`, `tenant provider-permissions set` | Yes | The customer allows it again |
+
 ## Use it
 
 The audit log is served — query it and export evidence:

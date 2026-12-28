@@ -85,7 +85,7 @@ func (a *API) refuseOthersSigningRecord(r *http.Request, tenantID, operationID s
 		return nil
 	}
 	if a.codeSigningIdentities != nil {
-		items, err := a.codeSigningIdentities(r.Context(), tenantID)
+		items, err := a.codeSigningIdentities(r.Context(), tenantID, "")
 		if err != nil {
 			return err
 		}

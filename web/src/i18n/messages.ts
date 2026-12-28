@@ -15164,8 +15164,7 @@ export const messages = {
     description: "Software Trust clear state when all required evidence loaded.",
   },
   "codesign.attention.help": {
-    defaultMessage:
-      "Failures, pending signing approvals, and TSA readiness are counted once from the available evidence. Key inventory remains a named visibility gap.",
+    defaultMessage: "Failures, pending signing approvals, timestamping readiness and compromised signing keys are counted once from the available evidence.",
     description: "Software Trust attention explanation.",
   },
   "codesign.source.operationsUnavailable": { defaultMessage: "Signing outcomes are unavailable", description: "Unavailable code-signing ledger source." },
@@ -15173,7 +15172,7 @@ export const messages = {
   "codesign.source.tsaUnavailable": { defaultMessage: "Timestamping readiness is unavailable", description: "Unavailable TSA-probe source." },
   "codesign.health.title": { defaultMessage: "Software-signing health", description: "Software Trust health heading." },
   "codesign.health.help": {
-    defaultMessage: "These are operational facts from current product reads, plus one explicit key-inventory visibility gap.",
+    defaultMessage: "These are operational facts from current product reads.",
     description: "Software Trust health explanation.",
   },
   "codesign.health.label": { defaultMessage: "Software Trust health", description: "Accessible label for Software Trust health cards." },
@@ -15186,10 +15185,47 @@ export const messages = {
   "codesign.health.tsaUnavailable": { defaultMessage: "Timestamping readiness is unavailable", description: "Unavailable TSA-health card." },
   "codesign.health.tsaServing": { defaultMessage: "Timestamping is serving", description: "TSA probe healthy state." },
   "codesign.health.tsaReview": { defaultMessage: "Timestamping needs review", description: "TSA probe unhealthy or disabled state." },
-  "codesign.health.keysUnavailable": {
-    defaultMessage: "Managed-key inventory is not exposed by this read model",
-    description: "Honest managed-key visibility gap.",
+  "codesign.health.keys.one": { defaultMessage: "1 signing key", description: "Software Trust: number of signing keys." },
+  "codesign.health.keys.many": { defaultMessage: "{count} signing keys", description: "Software Trust: number of signing keys." },
+  "codesign.health.keysUnavailable": { defaultMessage: "The signing keys could not be read", description: "Software Trust: the key list failed." },
+  "codesign.compromise.title": { defaultMessage: "After a key compromise", description: "Software Trust: what is left to do." },
+  "codesign.compromise.headline": {
+    defaultMessage: "A signing key was compromised",
+    description: "Software Trust: heading while a compromised key exists and nothing else waits.",
   },
+  "codesign.compromise.key": {
+    defaultMessage: "{key} is recorded as stolen or exposed. It signs nothing again.",
+    description: "Software Trust: one compromised key.",
+  },
+  "codesign.compromise.newKey": {
+    defaultMessage: "Make a new key: exchange {key} under Signing keys, then change the key name in your pipelines and their tokens.",
+    description: "Software Trust: step after a key compromise.",
+  },
+  "codesign.compromise.newKeyDone": {
+    defaultMessage: "New key: {key} took its place. Check that your pipelines and their tokens name it.",
+    description: "Software Trust: step after a key compromise.",
+  },
+  "codesign.compromise.signatures": { defaultMessage: "Check what it signed:", description: "Software Trust: step after a key compromise." },
+  "codesign.compromise.signatureLink.one": { defaultMessage: "1 signature", description: "Software Trust: link to the signatures of a key." },
+  "codesign.compromise.signatureLink.many": {
+    defaultMessage: "{count} signatures",
+    description: "Software Trust: link to the signatures of a key.",
+  },
+  "codesign.compromise.signatureLink.unknown": {
+    defaultMessage: "see its signatures",
+    description: "Software Trust: link to the signatures of a key.",
+  },
+  "codesign.compromise.tell": {
+    defaultMessage:
+      "Tell everyone who verifies its signatures to reject all of them, also timestamped ones: whoever has the key can make new ones. Give them the new certificate.",
+    description: "Software Trust: step after a key compromise.",
+  },
+  "codesign.signedBy.title": { defaultMessage: "Signatures by {key}", description: "Software Trust: the signatures of one key." },
+  "codesign.signedBy.count": {
+    defaultMessage: "{count} in all. The newest are listed here.",
+    description: "Software Trust: the signatures of one key.",
+  },
+  "codesign.signedBy.all": { defaultMessage: "Show all signatures", description: "Software Trust: leave the list of one key." },
   "codesign.health.operations.one": { defaultMessage: "1 signing operation", description: "One signing operation." },
   "codesign.health.operations.many": { defaultMessage: "{count} signing operations", description: "Signing operation count." },
   "codesign.outcomes.title": { defaultMessage: "Recent signing outcomes", description: "Recent Software Trust outcomes heading." },
@@ -15329,6 +15365,18 @@ export const messages = {
   "codesign.keys.neverUsed": { defaultMessage: "Not used yet", description: "Code signing: the list of signing keys." },
   "codesign.keys.needsPermission": {
     defaultMessage: "You may not switch keys. Ask an administrator for the permission to manage keys.",
+    description: "Code signing: the list of signing keys.",
+  },
+  "codesign.keys.needsStopPermission": {
+    defaultMessage: "You may not switch off keys. Ask somebody who signs with this key, manages keys or approves signatures.",
+    description: "Code signing: the list of signing keys.",
+  },
+  "codesign.keys.offHelp": {
+    defaultMessage: "Takes effect at once, also for signatures that are approved and not yet made. The others are told.",
+    description: "Code signing: the list of signing keys.",
+  },
+  "codesign.keys.onHelp": {
+    defaultMessage: "Where two people must approve key changes, a second person approves this before the key signs again.",
     description: "Code signing: the list of signing keys.",
   },
   "codesign.keys.reasonLabel": { defaultMessage: "Reason for key {key}", description: "Code signing: the list of signing keys." },
@@ -17962,6 +18010,11 @@ export const messages = {
   "certificates.revocation.impactUnknown": {
     defaultMessage: "Affected systems are unknown: {error}",
     description: "Honest blast-radius unavailable state.",
+  },
+  "certificates.revocation.signingKey": {
+    defaultMessage:
+      "This certificate names the signing key {key}. Revoked for key compromise, the key signs nothing again, and everyone who verifies has to reject what it signed. Check:",
+    description: "Revocation review of a code-signing certificate.",
   },
   "certificates.revocation.impactOne": {
     defaultMessage: "{count} downstream system is linked to this credential.",
@@ -54531,7 +54584,7 @@ export const messages = {
   },
   "codesign.rekor.explain": {
     defaultMessage:
-      "The signing operation is recorded in the transparency log that this installation uses. The bundle lets standard signing tools check this entry without network access.",
+      "The signing operation is recorded in the transparency log that this installation uses. The file to download is a cosign bundle: cosign reads it to check this entry without network access.",
     description: "Code signing: transparency log entry and certificate request for a managed key.",
   },
   "codesign.rekor.index": { defaultMessage: "Log index", description: "Code signing: transparency log entry and certificate request for a managed key." },

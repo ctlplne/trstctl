@@ -63,7 +63,7 @@ function Entry({ operationId, onClose }: { operationId: string; onClose: () => v
       </div>
       <div className="flex flex-wrap gap-2">
         {bundle ? (
-          <Button type="button" onClick={() => downloadText(`${operationId}.sigstore-bundle.json`, bundle.cosign_bundle, "application/json")}>
+          <Button type="button" onClick={() => downloadText(`${operationId}.cosign-bundle.json`, bundle.cosign_bundle, "application/json")}>
             {t("codesign.rekor.download")}
           </Button>
         ) : null}

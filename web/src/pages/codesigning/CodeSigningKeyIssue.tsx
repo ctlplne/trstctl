@@ -10,7 +10,7 @@ import { api } from "@/lib/api";
 import type { CodeSigningKeyCertificate } from "@/lib/api-types.gen";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { issueCodeSigningKeyCertificate } from "@/lib/heldActionsApi";
-import { useApiQuery } from "@/lib/query";
+import { invalidateAppQueryKeys, useApiQuery } from "@/lib/query";
 import { useRetryKey } from "@/lib/useRetryKey";
 
 /** Gets the certificate of a managed key from one of the tenant's CAs in one step: the key signs
@@ -44,6 +44,7 @@ export function CodeSigningKeyIssueForm() {
     try {
       setResult(await issueCodeSigningKeyCertificate(keyId.trim(), body, key.keyFor({ keyId: keyId.trim(), ...body })));
       key.finish();
+      invalidateAppQueryKeys([["code-signing", "keys"]]);
     } catch (err) {
       setError(apiProblemMessage(err, t("codesign.issue.failed")));
     } finally {

@@ -188,6 +188,10 @@ const (
 	// the person who calls them, with no more than that person's own rights, so
 	// it gives no authority. Never grantable and never in a role.
 	OwnKeys Permission = "access:keys.own"
+	// SigningKeyStop is a computed route-admission predicate for the emergency
+	// brake of a code-signing key: whoever may use, manage or approve for a key
+	// may switch it off. The handler decides for the key that is named.
+	SigningKeyStop Permission = "access:signing_keys.stop"
 
 	// MCPTools admits an authenticated tenant member to the tool dispatcher.
 	// It confers no domain permissions and cannot be assigned to a role.
@@ -601,7 +605,7 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 	}
 	// The two computed admissions below do not look at the target, so a limited token
 	// gets no part of them.
-	if p.TokenLimit.IsSet() && (perm == MCPTools || perm == SecretsSessionSelf || perm == OwnKeys) {
+	if p.TokenLimit.IsSet() && (perm == MCPTools || perm == SecretsSessionSelf || perm == OwnKeys || perm == SigningKeyStop) {
 		return false
 	}
 	if perm == MCPTools {
@@ -631,6 +635,9 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 	if perm == SecretsMembersManage {
 		return p.Can(AccessWrite, target) || p.Can(SecretsWrite, target)
 	}
+	if perm == SigningKeyStop {
+		return slices.ContainsFunc(SigningKeyStopRights(), func(right Permission) bool { return p.Can(right, target) })
+	}
 	if perm == SecretsSessionSelf || perm == OwnKeys {
 		return true
 	}
@@ -647,7 +654,14 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 // route admission does not send it through ABAC, and its handlers evaluate
 // ABAC against the real permission the caller acts under.
 func IsComputed(perm Permission) bool {
-	return perm == MCPTools || perm == ApprovalsReview || perm == SecretsMembersManage || perm == SecretsSessionSelf || perm == OwnKeys
+	return perm == MCPTools || perm == ApprovalsReview || perm == SecretsMembersManage || perm == SecretsSessionSelf || perm == OwnKeys || perm == SigningKeyStop
+}
+
+// SigningKeyStopRights are the rights of which one lets a person switch a
+// code-signing key off: to manage it, to sign with it, to approve a change of it
+// or to approve its signatures.
+func SigningKeyStopRights() []Permission {
+	return []Permission{KeysWrite, KeysSign, KeysApprove, CertsIssue}
 }
 
 // Registry is the catalog of role definitions — the built-in roles plus any

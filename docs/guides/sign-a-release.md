@@ -27,7 +27,8 @@ nothing else.
 
 Run a transparency log first if you want one (step 8), because its public key goes into the settings
 below. Add the `code_signing` settings to the configuration file and restart trstctl. This is done
-once; keys are made later, without touching the file.
+once. The server starts without any signing key; you make the first one below, without touching the
+file.
 
 ```json
 {
@@ -44,16 +45,72 @@ the public log's key.
 Step 7 needs the timestamp authority. Turn it on with `TRSTCTL_PROTOCOLS_TSA_ENABLED=true` and
 `TRSTCTL_PROTOCOLS_TSA_TENANT_ID=<your organization ID>` in the same restart.
 
+Set `TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL` in that restart too, to the address where the people who
+verify your releases reach trstctl, for example `https://trstctl.example.com`. A certificate names its
+revocation list only if this is set before it is issued. Without it, a verifier cannot learn that you
+revoked your key.
+
+With Docker Compose, put all of these settings in one override file and mount the log's public key.
+Every setting here is an environment variable, so you need no configuration file:
+
+```yaml
+# signing.yml, beside docker-compose.yml
+services:
+  trstctl:
+    environment:
+      TRSTCTL_CA_POLICY_ENABLED: "true"
+      TRSTCTL_CA_POLICY_REQUIRE_APPROVAL: "true"
+      TRSTCTL_CODE_SIGNING_ENABLED: "true"
+      TRSTCTL_CODE_SIGNING_REKOR_LOG_PUBLIC_KEY_FILE: /etc/trstctl/rekor.pub
+      TRSTCTL_PROTOCOLS_TSA_ENABLED: "true"
+      TRSTCTL_PROTOCOLS_TSA_TENANT_ID: "<your organization ID>"
+      TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL: https://localhost:8443
+    volumes:
+      - /etc/trstctl/rekor.pub:/etc/trstctl/rekor.pub:ro
+```
+
+```bash
+docker compose -f deploy/docker/docker-compose.yml -f signing.yml up --detach --wait trstctl
+```
+
+`trstctl token create` in step 5 then runs inside the container, as
+`docker compose -f deploy/docker/docker-compose.yml exec -T trstctl /usr/local/bin/trstctl token create ...`.
+The signer's key-encryption key is in the signer's own volume there, not beside the server's files.
+The test log of step 8 serves plain HTTP, which trstctl accepts only from the same machine, and a
+container is not the same machine. With Compose, point trstctl at a log that serves HTTPS
+(`TRSTCTL_CODE_SIGNING_REKOR_ENDPOINT`). To try the rest of this guide without a log, set
+`TRSTCTL_CODE_SIGNING_TRANSPARENCY: "off"` in place of the public key and its volume; each signature
+is then recorded as not logged, and steps 8 and 9 do not apply.
+
 Now make the signing key:
 
 ```bash
 trstctl-cli code-signing keys create --name release-key --algorithm ecdsa-p256
 ```
 
-The key is made in the isolated signer and never leaves it. Under dual control the command answers
+The key is made in the isolated signer and never leaves it: trstctl has no command or request that
+returns the private key. Under dual control the command answers
 `403` and names the approval request; the second person approves it and you run the same command again.
 The console has the same under **Software Trust**, **Signing keys**. A key named in the configuration
 (`code_signing.keys`) still works and is listed with `"source": "configuration"`.
+
+### What protects the key
+
+The signer writes each key to a file in its key store, encrypted under the signer's key-encryption key
+(`TRSTCTL_SECRETS_KEK_FILE`, `data/secrets/kek.bin` in the archive). By default that key is a file on
+the same host, so whoever controls the host, as the account that runs trstctl or as root, can read both
+and decrypt the signing key. File permissions and the separate signer process are the protection; a
+stolen backup that holds both files is as good as the key.
+
+For release keys, keep the private key out of the host's files. Both ways need an
+[Enterprise license](../editions.md#keys-in-an-hsm-a-cloud-kms-or-under-your-own-master-key):
+
+- Make the signing key inside an HSM or a cloud KMS and name it as the code-signing key
+  (`managed_key_provider` and `managed_key_id`). Each signature runs there, and the private key never
+  exists on the trstctl host. A thief of the host can ask for signatures while they hold it, but cannot
+  take the key with them.
+- Wrap the signer's whole key store with a KMS or HSM key. A copy of the disk is then useless alone;
+  somebody in control of the running host still can use what the signer can use.
 
 ## 2. Make a CA that signs code
 
@@ -156,14 +213,16 @@ rotate, revoke or destroy a key. Make the token on the host, where the installat
 
 ```bash
 umask 077
-trstctl token create --claimed --subject ci-release-pipeline --scopes keys:sign:release-key,certs:read \
+trstctl token create --claimed --subject ci-release-pipeline --scopes keys:sign:release-key \
   --expires-in 2h > /secure/ci-release-pipeline.token
 ```
 
 The token lives for the time you give (here two hours). `keys:sign:release-key` lets it sign with that
-key and no other; `keys:sign` would let it sign with every key of the organization. Each signature needs
-a second person while dual control is on. It reads certificates, and only its own signing records. A token
-approves nothing. End it early with
+key and no other; `keys:sign` would let it sign with every key of the organization. Signing files needs
+nothing else. Each signature needs a second person while dual control is on. A token approves nothing,
+but it can switch its own key off (see [When a key was misused](#when-a-key-was-misused)). Only a
+pipeline that fetches the transparency-log bundle itself, as in step 9, also needs `certs:read`. That
+right lists every certificate of the organization, so leave it out where you can. End it early with
 `trstctl-cli access tokens revoke <id>` (`access tokens list` shows the ID, and `made_on_host_by` and `made_on_host` name the operating-system user and the host of the command that made it; the console says "Made on the host by ...").
 The token file holds a secret: keep it readable by the pipeline only.
 
@@ -185,13 +244,30 @@ name you gave the artifact, its digest and type, the key, the serial number of t
 who approved and the state of its log entry. A `key_id` that names no key is refused at once (`404`), and
 nobody is asked to approve it.
 
-Verify with no trstctl:
+### Publish the files that a verifier needs
+
+A verifier has no trstctl and no token. An administrator writes these files once, with their own
+token, and publishes them where your users get the release. The pipeline token cannot read them.
+
+| File | What it is | Where it comes from |
+| --- | --- | --- |
+| `release-key.pub` | the public key that signatures are checked with | step 4 |
+| `release-key-chain.pem` | the key's certificate and the intermediate CA | `code-signing keys certificate` (`keys:read`), below |
+| `root.pem` | the root CA that the verifier trusts | `ca authorities list` (`issuers:read`), below |
+| `tsa-root.pem` | the CA of the timestamp authority | `protocols tsa certificates list` (`certs:read`), step 7 |
+| `rekor.pub` | the public key of the transparency log | step 8 |
+
+```bash
+trstctl-cli code-signing keys certificate release-key | jq -r .chain_pem > release-key-chain.pem
+trstctl-cli ca authorities list | jq -r '.items[] | select(.kind=="root") | .certificate_pem' > root.pem
+```
+
+Publish a new chain whenever the key gets a new certificate. With each release, publish the file, its
+`.sig` and the timestamp `sig.tsr`. The verifier then needs no trstctl:
 
 ```bash
 jq -r .signature signed-file.json | base64 -d > acme-agent-1.0.0.sig
 openssl dgst -sha256 -verify release-key.pub -signature acme-agent-1.0.0.sig acme-agent-1.0.0.bin
-trstctl-cli code-signing keys certificate release-key | jq -r .chain_pem > release-key-chain.pem
-trstctl-cli ca authorities list | jq -r '.items[] | select(.kind=="root") | .certificate_pem' > root.pem
 openssl verify -purpose codesign -CAfile root.pem -untrusted release-key-chain.pem release-key-chain.pem
 ```
 
@@ -208,15 +284,22 @@ A pipeline reads the `code` of the answer. Only `codesign_approval_required` mea
 | `approval_ended` | the request can no longer be approved | stop; a new idempotency key asks again |
 | `key_disabled`, `key_retired`, `key_compromised`, `key_certificate_revoked`, `key_certificate_expired` | the key does not sign | stop; the message says what to use instead |
 
+A signing request waits one hour. The hour counts from the first call, so an approval that the
+pipeline has not used by then signs nothing either; the answer is `approval_expired`. The script stops
+waiting on its own after `WAIT_SECONDS`, so that a job does not hang when nobody decides.
+
 ```bash
 #!/bin/sh
 # Usage: sign.sh <file> <release name>. Signs one file and waits for the approval.
+# Exit 0: signed. 3: refused, the message says why. 4: nobody decided in time.
 set -eu
+deadline=$(($(date +%s) + ${WAIT_SECONDS:-1800}))
 digest=$(openssl dgst -sha256 -binary "$1" | base64)
 printf '{"key_id":"release-key","artifact_type":"file","digest":"%s","artifact_name":"%s","reason":"%s"}' \
   "$digest" "$(basename "$1")" "$2" > sign.json
 while ! trstctl-cli --idempotency-key "$2" code-signing sign -f sign.json > answer.json 2> error.txt; do
   grep -q 'codesign_approval_required' answer.json error.txt || { cat error.txt >&2; exit 3; }
+  [ "$(date +%s)" -lt "$deadline" ] || { echo "nobody approved in time; run this again with the same release name" >&2; exit 4; }
   sleep 30
 done
 jq -r .signature answer.json | base64 -d > "$1.sig"
@@ -232,9 +315,12 @@ openssl ts -verify -data acme-agent-1.0.0.sig -in sig.tsr -CAfile tsa-root.pem
 ```
 
 Add `--cacert` to `curl` while the server uses its own certificate. A verifier needs the root of the
-timestamp authority: the certificate of the CA that issued the timestamp certificate. `trstctl-cli protocols tsa certificates list` gives the timestamp certificate (`cert_pem`) and its
-issuer's status addresses; the issuing CA certificate is the file named by the CA certificate setting on the
-host. Give that file to verifiers as `tsa-root.pem`. It is not the root of your code-signing CA.
+timestamp authority, which is the CA that issued the timestamp certificate. It is not the root of your
+code-signing CA. The API gives it:
+
+```bash
+trstctl-cli protocols tsa certificates list | jq -r .ca_certificate_pem > tsa-root.pem
+```
 
 ## 8. Publish to a transparency log
 
@@ -293,6 +379,9 @@ An address on this machine is private; without the last line the log stays `pend
 
 `jq -j` writes the signature without a line end. A line end makes cosign refuse the signature.
 
+A pipeline that runs these commands itself needs `certs:read` beside `keys:sign:release-key`, for
+`rekor-bundle`.
+
 ```bash
 image=registry.example.com/app@sha256:<digest>
 cosign generate "$image" > payload.json
@@ -322,19 +411,28 @@ token. `code-signing keys list` shows the old key as `retired` with `replaced_by
 
 ## When a key was misused
 
-- Stop the key at once: `trstctl-cli code-signing keys disable release-key --reason "key leaked"`. A key that is
-  switched off signs nothing, also for a request that was approved before; `keys enable` switches it on again.
+- Stop the key at once: `trstctl-cli code-signing keys disable release-key --reason "key leaked"`, or
+  **Software Trust**, **Signing keys**, **Switch off**. One person does it, with a reason, also where
+  everything else needs two: whoever may sign with the key, manage keys, or approve its signatures or
+  key changes. No second person and no policy rule is asked. It holds from the next signature on every
+  replica, also for a request that was approved before, and the approval channels are told who stopped
+  it. Switching it on again (`keys enable`) waits for a second person where two-person control is on.
+  [Stopping in an emergency](../features/policy-and-governance.md#stopping-in-an-emergency) says what
+  else one person can stop.
 - Revoke its certificate in trstctl: put its certificate ID (`trstctl-cli certificates list --q "Acme Release Engineering"`)
   in `{"certificate_ids":["<id>"],"reason":"keyCompromise"}` and run `trstctl-cli --force certificates bulk-revoke -f revoke.json`.
   From then on trstctl signs nothing with that key (`key_certificate_revoked`), `code-signing keys list` shows it as
   `revoked` with the time and the reason, and the key gets no new certificate. Where dual control is on, the revocation
   waits for a second person: the command answers `403` with `certificate_approval_required` and the approval request,
   which names the certificate, its serial number and its CA. Once they approve it, run the same command again; the CLI
-  keeps the key of the first attempt, and the revocation runs once. Do not turn dual control off for this.
+  keeps the key of the first attempt, and the revocation runs once. Do not turn dual control off for this:
+  the key is already stopped. The revocation review in the console names the signing key and links to
+  what it signed.
 - Move to a new key with `code-signing keys exchange` (above).
-- Find everything the key signed: `trstctl-cli code-signing identities` lists the artifact names, digests, the key, the
+- Find everything the key signed: `trstctl-cli code-signing identities --key_id release-key` lists the artifact names, digests, the key, the
   certificate serial, who asked and who approved, and `trstctl-cli audit events --type codesign.signed` lists each
   signature with its time.
+- **Software Trust** shows **After a key compromise** with these steps and the number of signatures.
 - Tell the people who verify. Nothing already signed changes by itself, so send them the commands below.
 
 ### What a verifier has to do

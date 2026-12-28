@@ -23250,6 +23250,7 @@ TSACertificate = TypedDict(
 TSACertificateList = TypedDict(
     'TSACertificateList',
     {
+        'ca_certificate_pem': str,
         'crl': str,
         'items': list[dict[str, Any]],
         'ocsp': str,

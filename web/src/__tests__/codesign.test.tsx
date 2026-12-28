@@ -20,6 +20,13 @@ const { apiMock } = vi.hoisted(() => ({
   },
 }));
 
+const { keyList } = vi.hoisted(() => ({ keyList: vi.fn() }));
+vi.mock("@/lib/heldActionsApi", async (original) => ({
+  ...(await original<typeof import("@/lib/heldActionsApi")>()),
+  listCodeSigningKeys: keyList,
+  listSigningsByKey: () => Promise.resolve({ enabled: true, items: [], total: 4, verified_count: 4, not_published_count: 0, failed_count: 0 }),
+}));
+
 vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, ...apiMock } };
@@ -77,6 +84,7 @@ beforeEach(() => {
     public_key_der: "BASE64DER",
     signature: "BASE64SIG",
   });
+  keyList.mockReset().mockResolvedValue({ items: [] });
   apiMock.codeSigningIdentities.mockResolvedValue({
     total: 2,
     verified_count: 1,
@@ -355,7 +363,7 @@ describe("code signing console", () => {
     expect(screen.getByText("1 signing or transparency failure")).toBeInTheDocument();
     expect(screen.getByText("1 signing approval waiting")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Timestamping is serving" })).toHaveAttribute("href", "/protocols");
-    expect(screen.getByRole("link", { name: "Managed-key inventory is not exposed by this read model" })).toHaveAttribute("href", "/ca-hierarchy");
+    expect(within(health).getByText("0 signing keys")).toBeInTheDocument();
     expect(within(health).getByText("2 signing operations")).toBeInTheDocument();
 
     const outcomes = screen.getByRole("table", { name: "Recent software-signing outcomes" });
@@ -457,6 +465,33 @@ describe("code signing console", () => {
     renderPage(codeSigningRuntime());
 
     await waitFor(() => expect(apiMock.approvalRequests).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("code signing after a key compromise", () => {
+  const compromised = {
+    key_id: "release-key",
+    state: "revoked",
+    algorithm: "ECDSA-P256",
+    location: "signer",
+    compromised: true,
+    certificate_revoked_at: new Date().toISOString(),
+    certificate_revocation_reason: "keyCompromise",
+  };
+
+  it("says what is left to do instead of saying that nothing needs attention", async () => {
+    keyList.mockResolvedValue({ items: [compromised] });
+    apiMock.codeSigningIdentities.mockResolvedValue({ total: 4, verified_count: 4, not_published_count: 0, failed_count: 0, items: [] });
+    apiMock.approvalRequests.mockResolvedValue([]);
+    renderPage();
+
+    const left = await screen.findByRole("region", { name: "After a key compromise" });
+    expect(within(left).getByText(/release-key is recorded as stolen or exposed/)).toBeInTheDocument();
+    expect(within(left).getByText(/Make a new key/)).toBeInTheDocument();
+    expect(within(left).getByText(/Tell everyone who verifies/)).toBeInTheDocument();
+    expect(await within(left).findByRole("link", { name: /4 signatures/ })).toHaveAttribute("href", "/codesign?signed_by=release-key");
+    expect(screen.queryByText("No Software Trust work needs attention")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Managed-key inventory is not exposed/)).not.toBeInTheDocument();
   });
 });
 

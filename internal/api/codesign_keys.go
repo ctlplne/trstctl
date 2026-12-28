@@ -356,11 +356,14 @@ func (a *API) setCodeSigningKeyDisabled(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	keyID := strings.TrimSpace(r.PathValue("key_id"))
-	action := "enable_key"
+	// Stopping is an emergency brake: no rule and no second person stands in front
+	// of it. Starting a key again passes the gate of every other key change.
 	if disabled {
-		action = "disable_key"
+		err = a.mayStopCodeSigningKey(r, keyID)
+	} else {
+		err = a.gateCodeSigningKeyAdmin(r, keyID, "enable_key", nil)
 	}
-	if err := a.gateCodeSigningKeyAdmin(r, keyID, action, nil); err != nil {
+	if err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -374,6 +377,30 @@ func (a *API) setCodeSigningKeyDisabled(w http.ResponseWriter, r *http.Request, 
 		}
 		return http.StatusOK, status, nil
 	})
+}
+
+// mayStopCodeSigningKey decides whether the caller may switch this key off: one of
+// the rights to use, manage or approve for it, which the deployment's access rules
+// do not take away. A token bound to keys uses only those keys.
+func (a *API) mayStopCodeSigningKey(r *http.Request, keyID string) error {
+	principal, ok := a.principalFor(r)
+	if !ok {
+		return errStatus(http.StatusUnauthorized, "an authenticated principal is required")
+	}
+	target := authz.Scope{TenantID: principal.TenantID}
+	var refused error
+	for _, right := range authz.SigningKeyStopRights() {
+		if !principal.Can(right, target) || (right == authz.KeysSign && !principal.MaySignWith(keyID)) {
+			continue
+		}
+		if refused = a.checkABAC(r.Context(), r, principal, right, target); refused == nil {
+			return nil
+		}
+	}
+	if refused != nil {
+		return refused
+	}
+	return errStatus(http.StatusForbidden, "forbidden: switching key "+keyID+" off needs the right to sign with it, to manage keys or to approve signatures or key changes")
 }
 
 // CodeSigningKeyCertificateDetached reports a removed attached chain.
