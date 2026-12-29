@@ -4,6 +4,7 @@ package orchestrator_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -70,5 +71,49 @@ func TestEnqueueIfAbsentLocksAndInsertsInOneRoundTrip(t *testing.T) {
 	}
 	if len(tracer.sent) != 1 || !strings.Contains(tracer.sent[0], "pg_advisory_xact_lock") || !strings.Contains(tracer.sent[0], "INSERT INTO outbox") {
 		t.Fatalf("an enqueue sent %q", tracer.sent)
+	}
+}
+
+// The lock and insert are sent together. Neither insert form may commit if
+// the state change that scheduled it is rolled back.
+func TestEnqueueIfAbsentBatchRollsBackWithCaller(t *testing.T) {
+	s := newStore(t)
+	box := orchestrator.NewOutbox(s)
+	const tenant = "11111111-1111-1111-1111-111111111111"
+	abort := errors.New("abort after enqueue")
+	for _, id := range []int64{0, 701} {
+		entry := orchestrator.Entry{TenantID: tenant, Destination: "connector.deploy", IdempotencyKey: "abort-command", Payload: []byte(`{}`), ReservedID: id}
+		err := s.WithTenant(t.Context(), tenant, func(tx pgx.Tx) error {
+			inserted, err := box.EnqueueIfAbsent(t.Context(), tx, entry)
+			if err != nil {
+				return err
+			}
+			if !inserted {
+				t.Error("missing outbox insert")
+			}
+			var found bool
+			if err := tx.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM outbox WHERE tenant_id=$1 AND idempotency_key=$2)`, tenant, entry.IdempotencyKey).Scan(&found); err != nil {
+				return err
+			}
+			if !found {
+				t.Error("caller cannot see its insert")
+			}
+			return abort
+		})
+		if !errors.Is(err, abort) {
+			t.Fatalf("reserved id %d: %v", id, err)
+		}
+		if err := s.WithTenant(t.Context(), tenant, func(tx pgx.Tx) error {
+			var found bool
+			if err := tx.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM outbox WHERE tenant_id=$1 AND idempotency_key=$2)`, tenant, entry.IdempotencyKey).Scan(&found); err != nil {
+				return err
+			}
+			if found {
+				t.Errorf("reserved id %d: rollback left an outbox row", id)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
