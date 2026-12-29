@@ -34,7 +34,9 @@ jobs:
   analyze:
     name: analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30 # TEST-004 (CodeQL DB build + extended query suite)
+    # Run 52479108816 reached Go query 6 of 37 in the final batch before
+    # cancellation. Allow time for both the database and the full suite.
+    timeout-minutes: ${{ matrix.language == 'go' && 60 || 30 }} # TEST-004
     strategy:
       fail-fast: false
       matrix:
