@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"sort"
@@ -71,6 +72,21 @@ type mcpReadError struct {
 	body   []byte
 }
 
+// Preserve the refusal status and retry information. Even if the internal
+// route returns a browser page, present it as inert text on the tool endpoint.
+func (e *mcpReadError) write(w http.ResponseWriter) {
+	h := w.Header()
+	copyMCPRESTResponseHeaders(h, e.header)
+	media, _, err := mime.ParseMediaType(e.header.Get("Content-Type"))
+	if err != nil || (media != "application/json" && media != "application/problem+json") {
+		media = "text/plain; charset=utf-8"
+	}
+	h.Set("Content-Type", media)
+	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(e.status)
+	_, _ = w.Write(e.body)
+}
+
 func (e *mcpReadError) Error() string { return fmt.Sprintf("mcp: read answered HTTP %d", e.status) }
 
 func (a *API) mcpCallEvidence(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool string, req mcpCallRequest) {
@@ -106,9 +122,7 @@ func (a *API) mcpCallEvidence(w http.ResponseWriter, r *http.Request, principal 
 	if err != nil {
 		var refused *mcpReadError
 		if errors.As(err, &refused) {
-			copyMCPRESTResponseHeaders(w.Header(), refused.header)
-			w.WriteHeader(refused.status)
-			_, _ = w.Write(refused.body)
+			refused.write(w)
 			return
 		}
 		a.refuseMCPCall(w, r, principal, tool, err)

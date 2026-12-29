@@ -62,7 +62,7 @@ func runInspectionDiscovery(ctx context.Context, ch Channel, client *http.Client
 	c := paloalto.New(command.Endpoint, material[command.APIKeyRef])
 	defer c.Close()
 	if _, err := connector.Run(bounded, readInspection{c: c, report: &result}, connector.NewHTTPOps(client), connector.Deployment{}); err != nil {
-		log.Printf("trstctl-agent: job %d attempt %d: read inspection rules: %v", job.JobID, job.Attempt, err)
+		log.Printf("trstctl-agent: job %d attempt %d: read inspection rules: %v", job.JobID, job.Attempt, deviceFailureReason(err))
 		result = inspectiondiscovery.Report{CommandDigest: digest, Failure: inspectiondiscovery.FailureUnreachable}
 	}
 	detail, err := json.Marshal(result)

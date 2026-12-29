@@ -53,3 +53,57 @@ func TestReleaseFoldersSideBySide(t *testing.T) {
 		t.Fatalf("archive %s", got)
 	}
 }
+
+// Plain entry names can still name links. Checking and serving must both stay
+// inside the selected release, even if a file changes after manifest lookup.
+func TestReleaseChecksStayInTheirFolder(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "releases")
+	version := "v1.2.3"
+	release := filepath.Join(root, version)
+	if err := os.MkdirAll(release, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := json.Marshal(Manifest{Version: version, Artifacts: []ManifestEntry{
+		{OS: "linux", Arch: "amd64", File: "agent", SHA256: strings.Repeat("a", 64), Signature: "s"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(release, ManifestName), manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(parent, "outside")
+	if err := os.WriteFile(target, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(release, "agent")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no local symlink support: %v", err)
+	}
+	r := Releases{root}
+	if file, err := r.Open(version, "agent"); err == nil {
+		_ = file.Close()
+		t.Fatal("download followed an outside link")
+	}
+	if err := r.Check(version, [][]byte{{1}}); err == nil || strings.Contains(err.Error(), "manifest digest") {
+		t.Fatalf("checker read through a link outside the release: %v", err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(link, []byte("build"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := r.Open(version, "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := r.Open(version, ManifestName); err == nil {
+		_ = f.Close()
+		t.Fatal("opened an unlisted file")
+	}
+}

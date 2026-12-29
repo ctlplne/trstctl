@@ -51,16 +51,24 @@ func agentDownloads(set *bulkhead.Set, releases http.Handler) http.Handler {
 // publisher's signature, whoever it got the bytes from.
 func releaseDownloads(releases fleet.Releases, bytesPerSecond int64, grace time.Duration) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path, err := releases.File(r.PathValue("version"), r.PathValue("file"))
+		name := r.PathValue("file")
+		file, err := releases.Open(r.PathValue("version"), name)
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
+		defer func() { _ = file.Close() }()
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Cache-Control", "no-store")
 		paced := &pacedWriter{ResponseWriter: w, control: http.NewResponseController(w),
 			start: time.Now(), grace: grace, rate: bytesPerSecond}
-		http.ServeFile(paced, r, path) // #nosec G304 -- a file that the release manifest lists (CWE-22)
+		http.ServeContent(paced, r, name, info.ModTime(), file)
 	})
 }
 

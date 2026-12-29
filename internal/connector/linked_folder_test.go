@@ -5,7 +5,9 @@
 package connector
 
 import (
+	"bytes"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,5 +115,42 @@ func TestLinkedFoldersThatStayOrAreNamedKeepWorking(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(second, "server.crt")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Exercise both diagnostics on the real write path with a distinctive payload.
+// Neither the host log nor the job's link notice may contain that payload.
+func TestLinkedFolderAndModeNoticesOmitFileContents(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, link := filepath.Join(root, "first"), filepath.Join(root, "current")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(dir, "payload"), 0o644)
+	notes := &LinkNotes{}
+	ops, err := NewLocalOps(LocalOpsConfig{AllowedRoots: []string{root}, Delivered: true, Notes: notes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&output)
+	marker := []byte("example-file-content-7ad6")
+	if err := ops.WriteFile(filepath.Join(link, "payload"), marker); err != nil {
+		t.Fatal(err)
+	}
+	note := notes.AppendTo("")
+	if !strings.Contains(note, "allowed_links") || !strings.Contains(output.String(), "allowed_links") ||
+		!strings.Contains(output.String(), "mode 0640 instead of 0644") || modeOf(t, filepath.Join(dir, "payload")) != 0o640 {
+		t.Fatalf("expected both the link and the mode warning, got %q and %q", note, output.String())
+	}
+	if bytes.Contains(output.Bytes(), marker) || bytes.Contains([]byte(note), marker) {
+		t.Fatal("file contents appeared in connector diagnostics")
 	}
 }

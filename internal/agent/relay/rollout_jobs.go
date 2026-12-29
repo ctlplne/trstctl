@@ -321,7 +321,7 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 	}
 	run := &destinationRun{name: name, grant: grant, destiny: destination, request: request}
 	if _, err := connector.Run(ctx, run, connector.NewHTTPOps(client), connector.Deployment{}); err != nil {
-		log.Printf("trstctl-agent: job %d attempt %d: rollout step %s: %v", job.JobID, job.Attempt, request.Phase, err)
+		log.Printf("trstctl-agent: job %d attempt %d: rollout step %s: %v", job.JobID, job.Attempt, request.Phase, deviceFailureReason(err))
 		var refusal rolloutRefusal
 		if errors.As(err, &refusal) {
 			return refuseRollout(ctx, ch, job, ref, refusal.Error())
@@ -336,6 +336,23 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 	}
 	forgetAfterStep(hostRollback, payload, run.answer)
 	return true
+}
+
+// A remote device can echo credentials in its response, including inside a
+// wrapped error. Only controlled diagnostics belong in the relay log.
+func deviceFailureReason(err error) string {
+	switch {
+	case errors.Is(err, connector.ErrSignInRefused):
+		return "the device rejected the management credentials"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "the device did not finish before the deadline"
+	case errors.Is(err, context.Canceled):
+		return "the request was canceled"
+	}
+	if hint := connector.LocalActivationHint(err); hint != "" {
+		return hint
+	}
+	return "device operation failed, check connectivity and the device event log"
 }
 
 // rolloutRefusal is an error whose text is written for a person and holds

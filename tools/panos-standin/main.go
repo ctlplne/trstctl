@@ -208,7 +208,8 @@ func (s *site) byHand(fw *paloaltotest.Server, url string) error {
 	defer c.Close()
 	if _, err := connector.Run(context.Background(), c, connector.NewHTTPOps(netsec.InsecureLoopbackClient(30*time.Second)),
 		connector.NewDeployment("by-hand", s.chain, s.key)); err != nil {
-		return err
+		// A device may echo credential material in its reply.
+		return fmt.Errorf("initial certificate import failed, check the local firewall API and server certificate")
 	}
 	return fw.AddRule(paloaltotest.Administrator, rule("by-hand"))
 }

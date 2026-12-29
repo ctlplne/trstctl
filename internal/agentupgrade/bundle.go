@@ -99,12 +99,28 @@ func (r Releases) find(version string) (string, Manifest, error) {
 	return "", Manifest{}, failed
 }
 
+// openReleaseDir keeps both the version directory and its contents under
+// the selected release tree. Plain file names alone do not confine symlinks.
+func openReleaseDir(folder, version string) (*os.Root, error) {
+	if !PlainName(version) {
+		return nil, fs.ErrNotExist
+	}
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.OpenRoot(version)
+}
+
 func readManifest(folder, version string) (Manifest, error) {
 	var m Manifest
-	if !PlainName(version) {
-		return m, fs.ErrNotExist
+	dir, err := openReleaseDir(folder, version)
+	if err != nil {
+		return m, err
 	}
-	raw, err := os.ReadFile(filepath.Join(folder, version, ManifestName)) // #nosec G304 -- version is one plain path element under the operator's folder (CWE-22)
+	defer func() { _ = dir.Close() }()
+	raw, err := dir.ReadFile(ManifestName)
 	if err != nil {
 		return m, err
 	}
@@ -122,7 +138,7 @@ func readManifest(folder, version string) (Manifest, error) {
 	return m, nil
 }
 
-// File returns the path of a build that the release lists, and nothing else.
+// File returns the declared path for display. Use Open to read a build.
 func (r Releases) File(version, name string) (string, error) {
 	folder, m, err := r.find(version)
 	if err != nil {
@@ -134,6 +150,24 @@ func (r Releases) File(version, name string) (string, error) {
 		}
 	}
 	return "", fs.ErrNotExist
+}
+
+// Open returns a listed build through the release directory handle. The
+// caller must serve the open file without resolving its path a second time.
+func (r Releases) Open(version, name string) (*os.File, error) {
+	folder, m, err := r.find(version)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(m.Artifacts, func(a ManifestEntry) bool { return a.File == name }) {
+		return nil, fs.ErrNotExist
+	}
+	dir, err := openReleaseDir(folder, version)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	return dir.Open(name)
 }
 
 // ArchiveName is the download of an official release that holds its signed
@@ -163,8 +197,13 @@ func (r Releases) Check(version string, keys [][]byte) error {
 	if len(keys) == 0 {
 		return ErrNoPublisherKey
 	}
+	dir, err := openReleaseDir(folder, version)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
 	for _, a := range m.Artifacts {
-		f, err := os.Open(filepath.Join(folder, version, a.File)) // #nosec G304 -- a plain name listed in the manifest (CWE-22)
+		f, err := dir.Open(a.File)
 		if err != nil {
 			return err
 		}
