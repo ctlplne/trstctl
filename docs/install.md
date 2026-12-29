@@ -108,7 +108,7 @@ command).
 
 ### Download the standalone bundle
 
-The release workflow packages four executables together so the control plane can start its sibling signer and agent. Choose Linux or macOS on Intel/AMD64 or ARM64. Windows has separate agent MSI and CLI downloads. On macOS these archives have GitHub build provenance and are not Apple-notarized.
+The release workflow packages four executables together so the control plane can start its sibling signer and agent. Choose Linux or macOS on Intel/AMD64 or ARM64. Windows has a separate CLI download. The [Windows agent](#windows-agent) MSI is available when the release includes signed Windows binaries. On macOS these archives have GitHub build provenance and are not Apple-notarized.
 
 **Install and start the latest published bundle** under your own account. The installer uses Bash, curl, tar and the system SHA-256 utility. It obtains the pinned verifier automatically.
 

@@ -27,7 +27,8 @@ differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-07
 in the areas below.
 
 - **Check every appliance and Key Vault destination, before and after.** A renewal over a key in
-  hardware is now refused. Give a Key Vault identity `keys/get` and the F5 account the right to read
+  hardware refuses to replace it with a software key. For a new key inside a BIG-IP HSM,
+  [configure HSM renewal](docs/features/bigip-hsm-keys.md). Give a Key Vault identity `keys/get` and the F5 account the right to read
   key objects, and upgrade network relays with the control plane. [Upgrade notes](docs/runbooks/upgrade-rollback.md#appliance-and-cloud-connectors-across-this-upgrade).
 - **A relay sends nothing to a cloud certificate store over `http`** any more, except on its own
   loopback. Give such a destination an `https` endpoint. [Upgrade notes](docs/runbooks/upgrade-rollback.md#appliance-and-cloud-connectors-across-this-upgrade).
